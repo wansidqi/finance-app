@@ -1,4 +1,6 @@
 import { resolveNisab } from "@/local/nisab-resolver";
+import { getAllStateNisabRates } from "@/local/nisab-state-sync-service";
+import { useQueryClient } from "@tanstack/react-query";
 import { detectAndStoreLocation, getStoredLocation } from "@/local/state-location-service";
 import { notifyIfNisabChanged } from "@/services/nisab-notifications";
 import { useEffect, useRef } from "react";
@@ -17,21 +19,34 @@ import { useEffect, useRef } from "react";
  */
 export function StateNisabSync() {
   const ran = useRef(false);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (ran.current) return;
     ran.current = true;
 
+    const refreshScreens = () => {
+      queryClient.invalidateQueries({ queryKey: ["zakat-categories"] });
+      queryClient.invalidateQueries({ queryKey: ["zakat-state-nisab-rates"] });
+    };
+
     (async () => {
+      // The home screen renders from cached/persisted/static rates; start the
+      // network refresh now (in parallel with location detection, which can
+      // wait on a permission prompt) and re-render once fresh rates land.
+      const ratesRefresh = getAllStateNisabRates().then(refreshScreens);
+
       const existing = await getStoredLocation();
       if (!existing) {
         await detectAndStoreLocation();
       }
 
+      await ratesRefresh;
       const resolved = await resolveNisab();
       await notifyIfNisabChanged(resolved);
+      refreshScreens();
     })().catch((err) => console.warn("State nisab sync failed", err));
-  }, []);
+  }, [queryClient]);
 
   return null;
 }

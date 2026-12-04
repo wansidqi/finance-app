@@ -129,3 +129,18 @@ test("resolves the detected state's static fallback rate when the backend has no
   expect(result.nisabRM).toBe(perlis.nisabRM);
   expect(result.source).toMatchObject({ state: "perlis" });
 });
+
+test("allowNetwork: false never fetches, and uses the persisted backend rates once the in-memory cache is gone", async () => {
+  mockBackendStates([
+    { state: "wp_kl_putrajaya_labuan", zakatAgency: "PPZ-MAIWP", nisabRM: 77777, isScraped: true, asOf: "2026-08-31" },
+  ]);
+  await seedLocation("wp_kl_putrajaya_labuan");
+  await resolveNisab(); // normal path: fetches and persists
+  await new Promise((r) => setTimeout(r, 20)); // persistence is fire-and-forget
+
+  invalidateStateNisabCache(); // simulates a fresh process
+  global.fetch = jest.fn() as any;
+  const result = await resolveNisab({ allowNetwork: false });
+  expect(global.fetch).not.toHaveBeenCalled();
+  expect(result.nisabRM).toBe(77777);
+});

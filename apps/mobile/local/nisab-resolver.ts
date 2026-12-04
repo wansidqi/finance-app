@@ -1,6 +1,6 @@
 import { MalaysiaStateKey, NisabSource } from "@/interface/nisab-state";
 import { getDb } from "./db";
-import { getAllStateNisabRates } from "./nisab-state-sync-service";
+import { getAllStateNisabRates, getCachedStateNisabRates } from "./nisab-state-sync-service";
 import { getStoredLocation } from "./state-location-service";
 
 export interface ResolvedNisab {
@@ -24,9 +24,12 @@ const PPZ_STATE_KEY: MalaysiaStateKey = "wp_kl_putrajaya_labuan";
  * number that isn't actually from any real source was judged more confusing
  * than surfacing "unavailable" and letting the UI show a placeholder.
  */
-export async function resolveNisab(): Promise<ResolvedNisab> {
+export async function resolveNisab(opts: { allowNetwork?: boolean } = {}): Promise<ResolvedNisab> {
+  const { allowNetwork = true } = opts;
   const location = await getStoredLocation();
-  const rates = await getAllStateNisabRates();
+  // allowNetwork: false is for UI paths that must render immediately — they
+  // read the cached/persisted/static rates and rely on a background refresh.
+  const rates = allowNetwork ? await getAllStateNisabRates() : await getCachedStateNisabRates();
 
   if (location?.state) {
     const stateRate = rates.find((r) => r.state === location.state);

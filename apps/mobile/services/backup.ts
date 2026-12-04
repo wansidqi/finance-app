@@ -10,7 +10,7 @@ import { CURRENT_SCHEMA_VERSION, DB_NAME, checkpointWal, closeDb, getDb } from "
 import Constants from "expo-constants";
 import { Directory, File, Paths } from "expo-file-system";
 import * as SQLite from "expo-sqlite";
-import { decryptBytes, encryptBytes, generateIv, getOrCreateEncryptionKey } from "./backup-encryption";
+import { decryptBytes, encryptBytesAsync, generateIv, getOrCreateEncryptionKey } from "./backup-encryption";
 import { formatBackupFilename, parseBackupFilename, selectStaleBackups } from "./backup-naming";
 import {
   deleteBackupFile,
@@ -88,7 +88,7 @@ export async function backupNow(): Promise<BackupMetadataInterface> {
     if (settings.encryption_enabled) {
       const key = await getOrCreateEncryptionKey();
       const iv = await generateIv();
-      const encrypted = encryptBytes(await snapshot.bytes(), key, iv);
+      const encrypted = await encryptBytesAsync(await snapshot.bytes(), key, iv);
       uploadFile = new File(SCRATCH_DIR, filename);
       deleteQuietly(uploadFile);
       uploadFile.write(encrypted);

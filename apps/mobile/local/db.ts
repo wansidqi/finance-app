@@ -170,6 +170,14 @@ CREATE TABLE IF NOT EXISTS nisab_state_sync_state (
   last_notified_source_state TEXT NULL
 );
 
+-- Last backend nisab response, so a cold start can render from it instead
+-- of waiting on the network. Cache only; safe to drop at any time.
+CREATE TABLE IF NOT EXISTS nisab_rates_cache (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  payload TEXT NOT NULL,
+  fetched_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS user_location (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   state_key TEXT NULL,

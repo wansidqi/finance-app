@@ -1,4 +1,5 @@
 import { MalaysiaStateKey, StateNisabRate } from "@/interface/nisab-state";
+import { getDb } from "./db";
 import { STATIC_NISAB_FALLBACK } from "./nisab-static-fallback";
 
 /**
@@ -86,12 +87,53 @@ export async function getAllStateNisabRates(): Promise<StateNisabRate[]> {
   if (cache && Date.now() - cache.fetchedAt < CACHE_TTL_MS) return cache.rates;
 
   const backendRates = await fetchAllStateNisabRates();
-  const backendStates = new Set(backendRates.map((r) => r.state));
-  const fallback = STATIC_NISAB_FALLBACK.filter((r) => !backendStates.has(r.state));
-  const rates = [...backendRates, ...fallback];
+  const rates = mergeWithStaticFallback(backendRates);
 
   cache = { rates, fetchedAt: Date.now() };
+  if (backendRates.length > 0) void persistBackendRates(backendRates);
   return rates;
+}
+
+function mergeWithStaticFallback(backendRates: StateNisabRate[]): StateNisabRate[] {
+  const backendStates = new Set(backendRates.map((r) => r.state));
+  return [...backendRates, ...STATIC_NISAB_FALLBACK.filter((r) => !backendStates.has(r.state))];
+}
+
+async function persistBackendRates(rates: StateNisabRate[]): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.runAsync(
+      `INSERT INTO nisab_rates_cache (id, payload, fetched_at) VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at`,
+      JSON.stringify(rates),
+      new Date().toISOString(),
+    );
+  } catch (err) {
+    console.warn("Failed to persist nisab rates cache", err);
+  }
+}
+
+async function loadPersistedBackendRates(): Promise<StateNisabRate[]> {
+  try {
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ payload: string }>("SELECT payload FROM nisab_rates_cache WHERE id = 1");
+    if (!row) return [];
+    const parsed = JSON.parse(row.payload);
+    return Array.isArray(parsed) ? (parsed as StateNisabRate[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Same result shape as getAllStateNisabRates(), but never touches the
+ * network: in-memory cache (even if stale) → last response persisted on the
+ * device → the static snapshot. Used on the launch path so the home screen
+ * renders from local data; a background getAllStateNisabRates() refreshes it.
+ */
+export async function getCachedStateNisabRates(): Promise<StateNisabRate[]> {
+  if (cache) return cache.rates;
+  return mergeWithStaticFallback(await loadPersistedBackendRates());
 }
 
 export async function getStateNisab(state: MalaysiaStateKey): Promise<StateNisabRate | null> {

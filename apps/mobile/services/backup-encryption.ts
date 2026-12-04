@@ -25,6 +25,31 @@ export function encryptBytes(data: Uint8Array, key: Uint8Array, iv: Uint8Array):
   return out;
 }
 
+const ENCRYPT_CHUNK_BYTES = 256 * 1024;
+
+/**
+ * Same output as {@link encryptBytes} (byte-for-byte, so decryptBytes reads
+ * either), but encrypts in chunks and yields to the event loop between them.
+ * aes-js is pure JS, so encrypting a large database in one call freezes the
+ * UI for its whole duration — this keeps the JS thread responsive. CTR mode
+ * carries its counter state across encrypt() calls, so chunking is safe at
+ * any chunk size.
+ */
+export async function encryptBytesAsync(data: Uint8Array, key: Uint8Array, iv: Uint8Array): Promise<Uint8Array> {
+  if (key.length !== AES_KEY_LENGTH_BYTES) throw new Error("key must be 32 bytes (AES-256)");
+  if (iv.length !== IV_LENGTH_BYTES) throw new Error("iv must be 16 bytes");
+
+  const cipher = new aesjs.ModeOfOperation.ctr(key, new aesjs.Counter(iv));
+  const out = new Uint8Array(iv.length + data.length);
+  out.set(iv, 0);
+  for (let offset = 0; offset < data.length; offset += ENCRYPT_CHUNK_BYTES) {
+    const chunk = cipher.encrypt(data.subarray(offset, offset + ENCRYPT_CHUNK_BYTES));
+    out.set(chunk, iv.length + offset);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+  return out;
+}
+
 /** Reverses {@link encryptBytes} — reads the IV back off the front of `payload`. */
 export function decryptBytes(payload: Uint8Array, key: Uint8Array): Uint8Array {
   if (key.length !== AES_KEY_LENGTH_BYTES) throw new Error("key must be 32 bytes (AES-256)");

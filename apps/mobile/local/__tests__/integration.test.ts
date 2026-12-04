@@ -33,7 +33,7 @@ import {
   getReminderNotificationSettings,
   setReminderNotificationSettings,
 } from "../reminder-notification-settings-service";
-import { invalidateStateNisabCache } from "../nisab-state-sync-service";
+import { getAllStateNisabRates, invalidateStateNisabCache } from "../nisab-state-sync-service";
 import { STATIC_NISAB_FALLBACK } from "../nisab-static-fallback";
 import { getAllCategories, upsertTracker } from "../zakat-service";
 
@@ -64,6 +64,9 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
         ],
       }),
     }) as any;
+    // getAllCategories() reads cached rates only (the network refresh runs in
+    // the background in the app), so warm the cache the way that refresh would.
+    return getAllStateNisabRates();
   });
 
   afterAll(() => {
@@ -181,7 +184,9 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
     // location resolves through). The haul cycle from the previous test
     // must survive untouched, still evaluated against a real number.
     invalidateStateNisabCache();
+    await (await require("../db").getDb()).runAsync("DELETE FROM nisab_rates_cache");
     global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ states: [] }) }) as any;
+    await getAllStateNisabRates();
 
     const ppzFallback = STATIC_NISAB_FALLBACK.find((r) => r.state === "wp_kl_putrajaya_labuan")!;
     const categories = await getAllCategories();
@@ -209,6 +214,7 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
         ],
       }),
     }) as any;
+    await getAllStateNisabRates();
   }, 15000);
 
   test("a mid-cycle dip below nisab does not reset the haul cycle", async () => {

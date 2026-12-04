@@ -1,4 +1,4 @@
-import { decryptBytes, encryptBytes } from "../backup-encryption";
+import { decryptBytes, encryptBytes, encryptBytesAsync } from "../backup-encryption";
 
 function bytesFrom(text: string): Uint8Array {
   return new TextEncoder().encode(text);
@@ -44,5 +44,22 @@ describe("encryptBytes / decryptBytes", () => {
 
   test("rejects a payload too short to contain an IV on decrypt", () => {
     expect(() => decryptBytes(new Uint8Array(4), KEY)).toThrow();
+  });
+});
+
+describe("encryptBytesAsync", () => {
+  test("is byte-identical to encryptBytes, including across chunk boundaries and a ragged tail", async () => {
+    // > 2 chunks (256 KiB each) and not a multiple of the 16-byte AES block.
+    const data = new Uint8Array(600 * 1024 + 7).map((_, i) => (i * 31 + 7) & 0xff);
+    const sync = encryptBytes(data, KEY, IV);
+    const chunked = await encryptBytesAsync(data, KEY, IV);
+    expect(Buffer.from(chunked).equals(Buffer.from(sync))).toBe(true);
+    expect(Buffer.from(decryptBytes(chunked, KEY)).equals(Buffer.from(data))).toBe(true);
+  });
+
+  test("handles empty input and validates key/IV like encryptBytes", async () => {
+    expect((await encryptBytesAsync(new Uint8Array(0), KEY, IV)).length).toBe(16);
+    await expect(encryptBytesAsync(bytesFrom("x"), new Uint8Array(16), IV)).rejects.toThrow();
+    await expect(encryptBytesAsync(bytesFrom("x"), KEY, new Uint8Array(8))).rejects.toThrow();
   });
 });

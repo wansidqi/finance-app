@@ -132,7 +132,7 @@ export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
   const trackerMap = new Map(trackers.map((t) => [t.category, t]));
 
   const now = new Date();
-  const { nisabRM: currentNisab, source: nisabSource } = await resolveNisab();
+  const { nisabRM: currentNisab, source: nisabSource } = await resolveNisab({ allowNetwork: false });
   const dtos: ZakatTrackerDto[] = [];
 
   for (const [category, agg] of categories) {

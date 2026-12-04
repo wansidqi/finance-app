@@ -43,6 +43,8 @@ function onAppStateChange(status: AppStateStatus) {
   }
 }
 
+const MIN_SPLASH_MS = 1100;
+
 // Keep the splash screen visible while we fetch resources
 SplashScreen.preventAutoHideAsync();
 
@@ -67,7 +69,10 @@ export default function RootLayout() {
     // to our own full-bleed animated splash (AppSplashScreen) in JS instead
     // of holding the native one on screen.
     SplashScreen.hideAsync();
-    const timer = setTimeout(() => setIsReady(true), 2000);
+    // Minimum time on the branded splash: just long enough for its one-shot
+    // animation (~1.06s: 120ms delay + 700ms measure + 240ms line) to finish.
+    // The app still also waits on fonts below, so it never shows early.
+    const timer = setTimeout(() => setIsReady(true), MIN_SPLASH_MS);
     return () => clearTimeout(timer);
   }, []);
 
