@@ -1,0 +1,434 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T12:00:00.000Z",
+  "title": "Design System: Zakat Tracker",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Blackened Teal",
+        "canonical": "#0a1c21",
+        "tonalRamp": [
+          "#040c0f",
+          "#0a1c21",
+          "#0e2429",
+          "#0f272d",
+          "#143238",
+          "#17373d",
+          "#1b4147",
+          "#2a555c"
+        ]
+      },
+      "plate": {
+        "role": "neutral",
+        "displayName": "Plate",
+        "canonical": "#0f272d",
+        "tonalRamp": [
+          "#0a1c21",
+          "#0e2429",
+          "#0f272d",
+          "#143238",
+          "#17373d",
+          "#1b4147",
+          "#24505a",
+          "#2f6470"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Silver Ink",
+        "canonical": "#cfd8d6",
+        "tonalRamp": [
+          "#5b7a82",
+          "#7e9391",
+          "#9db1af",
+          "#aebbb9",
+          "#cfd8d6",
+          "#e4ebe9",
+          "#f0f4f3",
+          "#f8faf9"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Quiet Silver",
+        "canonical": "#9db1af",
+        "tonalRamp": [
+          "#3d5255",
+          "#5b7a82",
+          "#7e9391",
+          "#8fa3a1",
+          "#9db1af",
+          "#b8c5c3",
+          "#cfd8d6",
+          "#e4ebe9"
+        ]
+      },
+      "verdigris": {
+        "role": "primary",
+        "displayName": "Verdigris",
+        "canonical": "#2e8f8a",
+        "tonalRamp": [
+          "#0d2a2a",
+          "#143f3e",
+          "#1c5a58",
+          "#2e8f8a",
+          "#4aa7a1",
+          "#6fc3bd",
+          "#a2dad6",
+          "#d3eeec"
+        ]
+      },
+      "verdigris-lt": {
+        "role": "primary",
+        "displayName": "Light Verdigris",
+        "canonical": "#6fc3bd",
+        "tonalRamp": [
+          "#143f3e",
+          "#1c5a58",
+          "#2e8f8a",
+          "#4aa7a1",
+          "#6fc3bd",
+          "#8fd0cb",
+          "#b5e1de",
+          "#d9f1ef"
+        ]
+      },
+      "hallmark-gold": {
+        "role": "secondary",
+        "displayName": "Hallmark Gold",
+        "canonical": "#c9a45c",
+        "tonalRamp": [
+          "#2e2412",
+          "#4d3d1d",
+          "#7a6230",
+          "#a3823f",
+          "#c9a45c",
+          "#d9bc83",
+          "#e8d4ab",
+          "#f4e8d2"
+        ]
+      },
+      "ember": {
+        "role": "tertiary",
+        "displayName": "Ember",
+        "canonical": "#e0897c",
+        "tonalRamp": [
+          "#3a1814",
+          "#5e2a23",
+          "#8c4036",
+          "#b85c50",
+          "#e0897c",
+          "#e9a89e",
+          "#f1c7c0",
+          "#f8e4e0"
+        ]
+      },
+      "track-off": {
+        "role": "neutral",
+        "displayName": "Switch Off Track",
+        "canonical": "#5b7a82",
+        "tonalRamp": [
+          "#2a3f44",
+          "#3d5558",
+          "#4a6a72",
+          "#5b7a82",
+          "#6b8d95",
+          "#8fa3a1",
+          "#aebbb9",
+          "#cfd8d6"
+        ]
+      },
+      "bar-ok-from": {
+        "role": "primary",
+        "displayName": "Bar Ruler Green",
+        "canonical": "#237a76",
+        "tonalRamp": [
+          "#0d2a2a",
+          "#143f3e",
+          "#1c5a58",
+          "#237a76",
+          "#2e8f8a",
+          "#4aa7a1",
+          "#6fc3bd",
+          "#a2dad6"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "verdict": {
+        "displayName": "Verdict",
+        "purpose": "The screen's answer in Bodoni Moda 54; digits roll in as an odometer. Sizes under 40 render as plain text; unit null for a bare count. Figures only."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "Secondary money figure (net worth) in Bodoni Moda 28."
+      },
+      "sheet-title": {
+        "displayName": "Sheet title",
+        "purpose": "Modal and sheet headings."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Wordmark row title, row labels, plate titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Verdict basis lines and explanatory copy."
+      },
+      "field": {
+        "displayName": "Field",
+        "purpose": "Text input content and long-form copy."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Label above a figure, sentence case."
+      },
+      "distance": {
+        "displayName": "Distance",
+        "purpose": "Signed distance from nisab at a bar's end, tabular figures."
+      },
+      "note": {
+        "displayName": "Note",
+        "purpose": "Row status, footnotes, hallmark text."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "SilverButton labels."
+      }
+    },
+    "shadows": [
+      {
+        "name": "plate",
+        "value": "shadowColor #000; shadowOpacity 0.5; shadowRadius 14; shadowOffset {0, 8}; elevation 4",
+        "purpose": "Raised plates and dialog plates: weight, not glow."
+      },
+      {
+        "name": "dock",
+        "value": "shadowColor #000; shadowOpacity 0.65; shadowRadius 18; shadowOffset {0, 12}; elevation 10",
+        "purpose": "The floating dock."
+      },
+      {
+        "name": "highlight",
+        "value": "1px top edge rgba(207,216,214,0.16)",
+        "purpose": "Inner top highlight on plates, bars and the dock."
+      },
+      {
+        "name": "hairline",
+        "value": "1px rgba(143,163,161,0.14) (plates, dock); rgba(143,163,161,0.25) (bars, icon buttons)",
+        "purpose": "Silver edge on every raised piece."
+      },
+      {
+        "name": "scrim",
+        "value": "rgba(4,12,15,0.72)",
+        "purpose": "Behind modals and sheets."
+      }
+    ],
+    "motion": [
+      {
+        "name": "duration-fast",
+        "value": "140ms",
+        "purpose": "Press feedback, toggles."
+      },
+      {
+        "name": "duration-base",
+        "value": "240ms",
+        "purpose": "Routine state change; seal stamp; dialog entry."
+      },
+      {
+        "name": "duration-slow",
+        "value": "400ms",
+        "purpose": "Sheets, list layout changes."
+      },
+      {
+        "name": "duration-focal",
+        "value": "700ms",
+        "purpose": "The one authored moment per screen: spine draw-in, bars measuring out (90ms stagger), digits rolling (35ms stagger)."
+      },
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Confident arrival."
+      },
+      {
+        "name": "ease-in",
+        "value": "cubic-bezier(0.4, 0, 1, 1)",
+        "purpose": "Exits, faster and simpler than entrances."
+      },
+      {
+        "name": "pressed-opacity",
+        "value": "0.6",
+        "purpose": "Pressed state for tappable rows, buttons, plates."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "useReducedMotion() shows final state, no roll, no draw, no stagger",
+        "purpose": "Every animation is gated."
+      }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Plate",
+      "kind": "card",
+      "refersTo": "plate",
+      "description": "A raised plate of blackened metal: tonal gradient, top highlight, silver hairline, offset shadow.",
+      "html": "<div class=\"ds-plate\"><div class=\"ds-plate-row\"><span class=\"ds-plate-label\">Net worth</span><span class=\"ds-plate-figure\">RM 4,210.00</span></div><div class=\"ds-plate-sub\">Assets <b>RM 6,210.00</b></div></div>",
+      "css": ".ds-plate { position: relative; background: linear-gradient(180deg, #143238, #0f272d); border-radius: 14px; border: 1px solid rgba(143,163,161,0.14); box-shadow: inset 0 1px 0 rgba(207,216,214,0.16), 0 8px 14px rgba(0,0,0,0.5); padding: 13px 16px; width: 280px; color: #9db1af; font-family: 'Manrope', sans-serif; } .ds-plate-row { display: flex; justify-content: space-between; align-items: baseline; } .ds-plate-label { font-weight: 500; font-size: 14px; line-height: 20px; } .ds-plate-figure { font-family: 'Bodoni Moda', Georgia, serif; font-size: 28px; line-height: 31px; color: #e4ebe9; font-variant-numeric: tabular-nums; } .ds-plate-sub { font-size: 13px; line-height: 18px; margin-top: 8px; } .ds-plate-sub b { font-weight: 500; color: #cfd8d6; }"
+    },
+    {
+      "name": "Verdict Figure",
+      "kind": "custom",
+      "refersTo": "verdict",
+      "description": "The screen's answer: small RM plus a Bodoni Moda 54 numeral, label above, hallmark seal and basis line below.",
+      "html": "<div class=\"ds-verdict\"><div class=\"ds-verdict-label\">Zakat due now</div><div class=\"ds-verdict-fig\"><span class=\"ds-verdict-rm\">RM</span><span>797.50</span></div><div class=\"ds-verdict-seal\"><span><span>Due 14 Dec</span></span></div><p class=\"ds-verdict-basis\">Gold, haul complete. 2.5% of RM 31,900.00, due 14 Dec 2026.</p></div>",
+      "css": ".ds-verdict { width: 300px; font-family: 'Manrope', sans-serif; } .ds-verdict-label { font-weight: 500; font-size: 14px; line-height: 20px; color: #9db1af; } .ds-verdict-fig { display: flex; align-items: flex-start; font-family: 'Bodoni Moda', Georgia, serif; font-size: 54px; line-height: 60px; color: #e4ebe9; font-variant-numeric: tabular-nums; } .ds-verdict-rm { font-size: 22px; line-height: 27px; color: #9db1af; margin: 8px 6px 0 0; } .ds-verdict-seal { margin-top: 8px; display: inline-block; border: 1px solid #c9a45c; border-radius: 6px; padding: 2px; } .ds-verdict-seal > span { display: block; border: 1px solid rgba(201,164,92,0.5); border-radius: 4px; padding: 2px 7px; } .ds-verdict-seal span span { font-weight: 600; font-size: 12px; line-height: 16px; color: #c9a45c; } .ds-verdict-basis { margin: 8px 0 0; font-size: 14px; line-height: 20px; color: #9db1af; }"
+    },
+    {
+      "name": "Measure Row",
+      "kind": "custom",
+      "refersTo": "plate",
+      "description": "An engraved bar measured from the ruler with a dashed nisab line and the signed distance at its end. The signature component.",
+      "html": "<div class=\"ds-measure\"><div class=\"ds-measure-head\"><span class=\"ds-measure-label\">Gold</span><span class=\"ds-measure-status\">Haul complete</span></div><div class=\"ds-measure-track\"><div class=\"ds-bar ds-bar-ok\"></div><span class=\"ds-measure-dist\">+RM 7,590.00</span><i class=\"ds-nisab\"></i></div></div>",
+      "css": ".ds-measure { position: relative; width: 280px; padding: 8px 0 8px 14px; border-left: 1px solid rgba(143,163,161,0.55); font-family: 'Manrope', sans-serif; } .ds-measure-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; } .ds-measure-label { font-weight: 600; font-size: 15px; line-height: 20px; color: #cfd8d6; } .ds-measure-status { font-size: 12px; line-height: 16px; color: #9db1af; } .ds-measure-track { position: relative; height: 14px; display: flex; align-items: center; gap: 8px; } .ds-bar { height: 14px; width: 150px; border-radius: 2px 7px 7px 2px; border: 1px solid rgba(143,163,161,0.25); box-shadow: inset 0 1px 0 rgba(207,216,214,0.16); background: repeating-linear-gradient(90deg, rgba(10,28,33,0.45) 0 1px, transparent 1px 6px), linear-gradient(90deg, #4a6a72, #6b8d95); } .ds-bar-ok { background: repeating-linear-gradient(90deg, rgba(10,28,33,0.45) 0 1px, transparent 1px 6px), linear-gradient(90deg, #237a76, #2e8f8a); } .ds-measure-dist { font-weight: 600; font-size: 13px; line-height: 18px; color: #6fc3bd; font-variant-numeric: tabular-nums; } .ds-nisab { position: absolute; top: -8px; bottom: -8px; left: 120px; border-left: 1px dashed rgba(111,195,189,0.6); }"
+    },
+    {
+      "name": "Hallmark Seal",
+      "kind": "chip",
+      "refersTo": "hallmark-seal",
+      "description": "The gold double-ruled stamp. Due or overdue only.",
+      "html": "<div class=\"ds-seal\"><span><span>Due 14 Dec</span></span></div>",
+      "css": ".ds-seal { display: inline-block; border: 1px solid #c9a45c; border-radius: 6px; padding: 2px; font-family: 'Manrope', sans-serif; } .ds-seal > span { display: block; border: 1px solid rgba(201,164,92,0.5); border-radius: 4px; padding: 2px 7px; } .ds-seal span span { font-weight: 600; font-size: 12px; line-height: 16px; color: #c9a45c; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action per screen or sheet: light verdigris fill, ground text.",
+      "html": "<button class=\"ds-btn-primary\">Open zakat tracker</button>",
+      "css": ".ds-btn-primary { min-height: 48px; padding: 0 20px; border-radius: 12px; border: 1px solid #6fc3bd; background: #6fc3bd; color: #0a1c21; font-family: 'Manrope', sans-serif; font-weight: 700; font-size: 15px; line-height: 20px; cursor: pointer; transition: opacity 140ms; } .ds-btn-primary:hover, .ds-btn-primary:active { opacity: 0.6; } .ds-btn-primary:focus-visible { outline: 2px solid #e4ebe9; outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.4; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Silver outline; a quieter action beside the primary.",
+      "html": "<button class=\"ds-btn-secondary\">Add an asset</button>",
+      "css": ".ds-btn-secondary { min-height: 48px; padding: 0 20px; border-radius: 12px; border: 1px solid #9db1af; background: transparent; color: #cfd8d6; font-family: 'Manrope', sans-serif; font-weight: 700; font-size: 15px; line-height: 20px; cursor: pointer; transition: opacity 140ms; } .ds-btn-secondary:hover, .ds-btn-secondary:active { opacity: 0.6; } .ds-btn-secondary:focus-visible { outline: 2px solid #6fc3bd; outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Recessed ground-colored field with a silver border that turns light verdigris on focus.",
+      "html": "<input class=\"ds-field\" placeholder=\"Amount\" />",
+      "css": ".ds-field { min-height: 48px; width: 260px; box-sizing: border-box; padding: 0 12px; border-radius: 12px; border: 1px solid #9db1af; background: #0a1c21; color: #cfd8d6; font-family: 'Manrope', sans-serif; font-size: 15px; line-height: 22px; outline: none; } .ds-field::placeholder { color: #8fa3a1; } .ds-field:focus, .ds-field:focus-visible { border-color: #6fc3bd; }"
+    },
+    {
+      "name": "Floating Dock",
+      "kind": "nav",
+      "refersTo": "dock",
+      "description": "An inset floating plate holding five outline icons; the active one sits in a verdigris-ringed well.",
+      "html": "<nav class=\"ds-dock\"><span class=\"ds-dock-item ds-dock-active\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 11l9-8 9 8\"/><path d=\"M5 10v10h14V10\"/></svg></span><span class=\"ds-dock-item\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"6\" width=\"18\" height=\"14\" rx=\"3\"/><path d=\"M3 10h18\"/></svg></span><span class=\"ds-dock-item\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4\"/></svg></span><span class=\"ds-dock-item\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 3h9l4 4v14H6z\"/><path d=\"M9 12h7M9 16h7\"/></svg></span><span class=\"ds-dock-item\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"10\" rx=\"2\"/><path d=\"M8 11V8a4 4 0 018 0v3\"/></svg></span></nav>",
+      "css": ".ds-dock { display: flex; align-items: center; justify-content: space-around; width: 300px; height: 64px; border-radius: 22px; background: linear-gradient(180deg, #17373d, #0f272d); border: 1px solid rgba(143,163,161,0.14); box-shadow: inset 0 1px 0 rgba(207,216,214,0.16), 0 12px 18px rgba(0,0,0,0.65); } .ds-dock-item { width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center; border: 1px solid transparent; color: #9db1af; cursor: pointer; transition: opacity 140ms; } .ds-dock-item:hover { opacity: 0.6; } .ds-dock-active { background: #0a1c21; border-color: #2e8f8a; color: #6fc3bd; }"
+    },
+    {
+      "name": "Header Icon Button",
+      "kind": "button",
+      "refersTo": "icon-button",
+      "description": "34px round plate button in a 44px hit area.",
+      "html": "<button class=\"ds-icon-btn\" aria-label=\"Reminders\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 17V11a6 6 0 0112 0v6l2 2H4z\"/><path d=\"M10 21a2 2 0 004 0\"/></svg></button>",
+      "css": ".ds-icon-btn { width: 34px; height: 34px; border-radius: 9999px; background: #0f272d; border: 1px solid rgba(143,163,161,0.25); color: #cfd8d6; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: opacity 140ms; } .ds-icon-btn:hover, .ds-icon-btn:active { opacity: 0.6; } .ds-icon-btn:focus-visible { outline: 2px solid #6fc3bd; outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Engraved Ruler",
+    "overview": "Wealth is metal. A native, dark-only phone app (iOS and Android share one language; userInterfaceStyle is dark and the root theme is always DarkTheme) set on a blackened-teal ground, in the register of Kelantan and Terengganu oxidised silverwork: quiet, precious, machined. One vertical hairline ruler runs down the left edge of every screen. Everything that can be measured is measured outward from it: each asset category is an engraved bar, a dashed verdigris line marks nisab across all of them, and the signed distance from nisab sits at each bar's end. The gold hallmark appears only where zakat is due or overdue.\n\nDepth is tonal. Plates are raised pieces of blackened metal: a vertical tonal gradient, a 1px inner top highlight, a 1px silver hairline, and a soft offset shadow that reads as weight, not glow. Composition is a verdict at the top, then spine-measured rows, then a few plates and a floating dock. It is a ledger set in silver, never a stack of identical cards or a row of stat tiles. Calm: no gamification, no alarm styling except a real overdue hallmark.",
+    "keyCharacteristics": [
+      "Spine at x=24, content inset 40: every screen shares one left axis.",
+      "The verdict (the answer, in Bodoni Moda) sits at the top in the same position on every screen.",
+      "Bars are engraved (stepped tick overlay, inner highlight), square at the ruler end, round at the free end.",
+      "Gold is a hallmark, not a color: one meaning, one place.",
+      "Sentence-case labels in Manrope; Bodoni Moda only for large figures.",
+      "Motion is ledger motion: decelerating, one authored moment per screen, never bouncy."
+    ],
+    "rules": [
+      {
+        "name": "The Hallmark Rule",
+        "body": "Gold (#c9a45c) means due or overdue and nothing else. No gold buttons, icons, borders, tints or decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The Mirror Rule",
+        "body": "Ink, ember, verdigris and stock tokens live in global.css @theme and are mirrored in constants/palette.ts; change both or neither. track-off and the bar ramps are palette-only.",
+        "section": "colors"
+      },
+      {
+        "name": "The Light Verdigris Rule",
+        "body": "On a dark surface, verdigris used for text or thin lines is verdigris-lt; verdigris is for fills and rings.",
+        "section": "colors"
+      },
+      {
+        "name": "The Figures-Only Bodoni Rule",
+        "body": "Bodoni Moda sets large figures only; the splash wordmark is Manrope 600 24. No heading, label, or button uses it.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Every number that can change or be compared uses fontVariant tabular-nums.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "Labels are sentence case at normal tracking; there are no tracked uppercase eyebrows or kickers. Text scales with the system (cap maxFontSizeMultiplier 1.3 on tight rows); only the figure is fixed, with an accessibilityLabel carrying the amount.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Axis Rule",
+        "body": "Content starts at 40, the spine sits at 24; nothing hangs left of the inset except the spine and the pushed-screen back control.",
+        "section": "layout"
+      },
+      {
+        "name": "The Verdict First Rule",
+        "body": "Each screen opens with its answer or total at the top, in the same slot, before any list.",
+        "section": "layout"
+      },
+      {
+        "name": "The Plates Not Stacks Rule",
+        "body": "Group content into measured rows or a few plates of different weight; do not repeat one card N times as the screen's structure.",
+        "section": "layout"
+      },
+      {
+        "name": "The No Nesting Rule",
+        "body": "Never nest plates. Content inside a plate sits directly on it; a recessed field uses ground, not another plate.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Tonal Depth Rule",
+        "body": "Depth comes from the plate gradient, highlight and hairline first; the shadow is weight underneath, never a halo.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do open every screen with a verdict or total at the content inset, then spine-measured rows or plates.",
+      "Do put numbers on one shared scale when comparing them, and show the signed distance from the threshold, not just the bar.",
+      "Do use palette / global.css tokens; use verdigris-lt for any verdigris text on dark.",
+      "Do show unknown as unknown (\"Nisab unavailable\", \"RM—\"); a missing nisab never reads as \"not reached\".",
+      "Do gate every animation on useReducedMotion() and keep it to duration tokens (140, 240, 400, 700ms) with easeOut (cubic-bezier(0.16, 1, 0.3, 1)).",
+      "Do give icon-only controls an accessibilityLabel and a 44px hit area; fire haptic.select() on toggles and haptic.success() on completed actions.",
+      "Do keep amounts hide-able: figures go through useFormatRM."
+    ],
+    "donts": [
+      "Don't use gold for anything but the due/overdue Seal.",
+      "Don't nest plates, stack identical cards as a screen's structure, or build a row of stat tiles.",
+      "Don't add glow, neon, colored shadows or blur as decoration; shadows are black and offset.",
+      "Don't set Bodoni Moda on labels, headings, buttons or body copy.",
+      "Don't use tracked uppercase eyebrows or kickers; labels are sentence case.",
+      "Don't convey a category or state by color alone: pair it with a label, status text or distance.",
+      "Don't use emoji, religious symbols or calligraphy as ornament.",
+      "Don't hand-roll header buttons, plates, bars or the dock; use the components/silver primitives.",
+      "Don't add bounce or spring overshoot; arrivals decelerate, exits are faster than entrances."
+    ]
+  }
+}

@@ -1,12 +1,17 @@
 import React, { useEffect } from "react";
+import { LinearGradient } from "expo-linear-gradient";
 import {
   Modal,
   View,
   Text,
-  TouchableOpacity,
   ScrollView,
+  StyleSheet,
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
+import Animated, { FadeIn, FadeInDown, useReducedMotion } from "react-native-reanimated";
+import { duration, easeOut, haptic } from "@/constants/motion";
+import { palette } from "@/constants/palette";
+import { SilverButton } from "@/components/silver/silver-button";
 
 interface ErrorModalProps {
   visible: boolean;
@@ -16,9 +21,14 @@ interface ErrorModalProps {
 
 export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
   const errorString = JSON.stringify(error, null, 2);
+  const reduceMotion = useReducedMotion();
+  const entering = reduceMotion
+    ? FadeIn.duration(duration.base).easing(easeOut)
+    : FadeInDown.duration(duration.base).easing(easeOut);
 
   useEffect(() => {
     if (!visible) return;
+    haptic.error();
     const timer = setTimeout(onClose, 10000);
     return () => clearTimeout(timer);
   }, [visible]);
@@ -30,46 +40,49 @@ export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
   return (
     <Modal transparent visible={visible} animationType="fade">
       {/* overlay */}
-      <View className="flex-1 bg-black/60 justify-center px-4">
-        {/* glass container */}
-        <View className="rounded-2xl bg-zinc-900/80 border border-white/10 backdrop-blur-xl p-4 shadow-2xl">
-          {/* header */}
-          <View className="mb-3">
-            <Text className="text-white text-lg font-semibold">
-              Something went wrong 🚨
-            </Text>
-            <Text className="text-zinc-400 text-xs mt-1">
-              An unexpected error occurred
-            </Text>
+      <View
+        style={{ backgroundColor: palette.scrim }}
+        className="flex-1 justify-center px-6"
+      >
+        <Animated.View entering={entering}>
+          <View style={{ borderRadius: 24, overflow: "hidden", backgroundColor: palette.plate }}>
+            <LinearGradient colors={[palette.plateHi, palette.ground]} style={StyleSheet.absoluteFill} />
+            <View className="p-6">
+              {/* header */}
+              <View className="mb-4">
+                <Text
+                  accessibilityRole="header"
+                  className="text-ink-bright text-[20px] leading-7 font-sans-semibold"
+                >
+                  Something went wrong
+                </Text>
+                <Text className="text-ink-soft text-[14px] leading-5 font-sans mt-1">
+                  An unexpected error occurred
+                </Text>
+              </View>
+
+              {/* error body */}
+              <ScrollView
+                className="max-h-60 rounded-2xl bg-ground-hi border border-verdigris-deep p-3"
+                showsVerticalScrollIndicator={false}
+              >
+                <Text className="text-ember text-[12px] leading-4 font-sans">
+                  {errorString}
+                </Text>
+              </ScrollView>
+
+              {/* actions */}
+              <View className="mt-6 gap-3">
+                <SilverButton label="Close" variant="primary" onPress={onClose} full />
+                <SilverButton label="Copy" variant="secondary" onPress={handleCopy} full />
+              </View>
+            </View>
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { borderRadius: 24, borderWidth: 1, borderColor: palette.hairline }]}
+            />
           </View>
-
-          {/* error body */}
-          <ScrollView
-            className="max-h-60 rounded-lg bg-black/40 border border-white/5 p-3"
-            showsVerticalScrollIndicator={false}
-          >
-            <Text className="text-red-300 text-xs font-mono">
-              {errorString}
-            </Text>
-          </ScrollView>
-
-          {/* actions */}
-          <View className="flex-row justify-end gap-2 mt-4">
-            <TouchableOpacity
-              onPress={handleCopy}
-              className="px-4 py-2 rounded-lg bg-red-500/90 active:bg-red-600"
-            >
-              <Text className="text-white font-medium text-sm">Copy</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={onClose}
-              className="px-4 py-2 rounded-lg bg-zinc-700/80 active:bg-zinc-600"
-            >
-              <Text className="text-white font-medium text-sm">Close</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );

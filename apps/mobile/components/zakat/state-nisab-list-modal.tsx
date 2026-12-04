@@ -1,6 +1,7 @@
+import { Sheet } from "@/components/silver/sheet";
+import { palette } from "@/constants/palette";
 import { MALAYSIA_STATES, MALAYSIA_STATE_LABELS, StateNisabRate } from "@/interface/nisab-state";
-import { Ionicons } from "@expo/vector-icons";
-import { ActivityIndicator, Modal, ScrollView, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Modal, ScrollView, Text, useWindowDimensions, View } from "react-native";
 
 interface StateNisabListModalProps {
   visible: boolean;
@@ -21,6 +22,7 @@ export function StateNisabListModal({
   rates,
   isLoading,
 }: StateNisabListModalProps) {
+  const { height } = useWindowDimensions();
   const rateByState = new Map((rates ?? []).map((r) => [r.state, r]));
 
   return (
@@ -30,42 +32,35 @@ export function StateNisabListModal({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <View className="flex-1 bg-black/60 justify-end">
-        <View className="h-[50%] rounded-t-3xl bg-slate-900 border-t border-slate-700 pt-5 pb-8 px-5">
-          <View className="flex-row items-center justify-between mb-1">
-            <Text className="text-white text-[17px] font-bold">
-              Nisab by State
-            </Text>
-            <TouchableOpacity onPress={onClose} hitSlop={10}>
-              <Ionicons name="close" size={22} color="#94a3b8" />
-            </TouchableOpacity>
-          </View>
-          <Text className="text-slate-400 text-[11px] mb-4">
+      <View
+        className="flex-1 justify-end"
+        style={{ backgroundColor: palette.scrim }}
+      >
+        <Sheet title="Nisab by state" onClose={onClose}>
+          <Text className="mb-4 font-sans text-[12px] leading-4 text-ink-soft">
             Live rates scraped from each state&apos;s zakat authority, with a
             Gemini-estimated fallback where scraping isn&apos;t available
           </Text>
 
           {isLoading ? (
-            <View className="py-10 items-center">
-              <ActivityIndicator color="#34d399" />
+            <View className="items-center py-10">
+              <ActivityIndicator color={palette.verdigrisLt} />
             </View>
           ) : (
-            <ScrollView showsVerticalScrollIndicator={false}>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: height * 0.55 }}>
               {MALAYSIA_STATES.map((stateKey) => {
                 const rate = rateByState.get(stateKey);
 
                 return (
-                  <View
-                    key={stateKey}
-                    className="mb-3 bg-white/[0.03] border border-white/10 rounded-xl px-4 py-3"
-                  >
+                  <View key={stateKey} className="border-b py-3.5"
+                    style={{ borderBottomColor: palette.hairlineSoft }}>
                     <View className="flex-row items-start justify-between">
                       <View className="flex-1 pr-3">
-                        <Text className="text-white text-[13px] font-semibold">
+                        <Text className="font-sans-semibold text-[15px] leading-5 text-ink">
                           {MALAYSIA_STATE_LABELS[stateKey]}
                         </Text>
                         {rate?.zakatAgency && (
-                          <Text className="text-slate-500 text-[10px] mt-0.5">
+                          <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft">
                             {rate.zakatAgency}
                           </Text>
                         )}
@@ -74,36 +69,35 @@ export function StateNisabListModal({
                       {rate ? (
                         <View className="items-end">
                           <Text
-                            className={`text-[15px] font-bold ${rate.isScraped ? "text-emerald-400" : "text-indigo-400"}`}
+                            className="font-sans-semibold text-[15px] leading-5 text-ink"
+                            style={{ fontVariant: ["tabular-nums"] }}
                           >
                             RM{rate.nisabRM.toLocaleString()}
                           </Text>
-                          <Text className="text-slate-500 text-[10px] mt-0.5">
+                          <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft">
                             {rate.isScraped ? "Checked" : "AI estimate ·"} {formatAsOf(rate.asOf)}
                           </Text>
                         </View>
                       ) : (
-                        <View className="items-end">
-                          <Text className="text-slate-500 text-[11px] font-semibold">
-                            Unavailable
-                          </Text>
-                        </View>
+                        <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+                          Unavailable
+                        </Text>
                       )}
                     </View>
 
                     {rate?.goldUrufWornGrams != null && (
-                      <Text className="text-slate-500 text-[10px] mt-2">
+                      <Text className="mt-2 font-sans text-[12px] leading-4 text-ink-soft">
                         Worn-jewelry (uruf) exemption: {rate.goldUrufWornGrams}g
                       </Text>
                     )}
                     {!rate && (
-                      <Text className="text-rose-400/80 text-[10px] mt-2">
+                      <Text className="mt-2 font-sans text-[12px] leading-4 text-ink-soft">
                         Not available yet — falling back to PPZ-MAIWP&apos;s
                         rate
                       </Text>
                     )}
                     {rate && !rate.isScraped && (
-                      <Text className="text-indigo-400/70 text-[10px] mt-2">
+                      <Text className="mt-2 font-sans text-[12px] leading-4 text-ink-soft">
                         No live scrape for this state — figure is Google
                         Gemini&apos;s web-search-grounded estimate, refreshed
                         monthly
@@ -114,7 +108,7 @@ export function StateNisabListModal({
               })}
             </ScrollView>
           )}
-        </View>
+        </Sheet>
       </View>
     </Modal>
   );

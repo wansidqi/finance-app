@@ -1,12 +1,21 @@
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
+import { HeroCard } from "@/components/silver/hero-card";
+import { Plate } from "@/components/silver/plate";
+import { ScreenFrame } from "@/components/silver/screen-frame";
+import { Seal } from "@/components/silver/seal";
+import { IconButton } from "@/components/silver/icon-button";
+import { SilverButton } from "@/components/silver/silver-button";
+import { duration, easeOut, haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { CONTENT_INSET, palette } from "@/constants/palette";
 import { ReminderInterface } from "@/interface/reminder";
 import { useDeleteReminder, useGetReminders } from "@/services/reminder";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
+import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import { AddReminderModal } from "./add-reminder-modal";
 import { NotificationTimingCard } from "./notification-timing-card";
 import { REMINDER_RECURRENCE_LABELS } from "./reminder-options";
@@ -18,7 +27,7 @@ import { REMINDER_RECURRENCE_LABELS } from "./reminder-options";
 // No separate "overdue" tab either — a recurring reminder is rolled forward
 // before it's ever read (so it never actually renders as overdue), and a
 // one-time reminder past its date is just as urgent as one due today, so
-// both land in "Due Today" (the card's own badge still says "Xd overdue").
+// both land in "Due Today" (the row's own seal still says "Overdue Xd").
 type Tab = "upcoming" | "due_today";
 
 const TABS: { key: Tab; label: string }[] = [
@@ -82,99 +91,125 @@ export function Reminders() {
     if (deletingId == null) return;
     try {
       await deleteReminder(deletingId);
+      haptic.success();
       setDeletingId(null);
     } catch (err: any) {
+      haptic.error();
       showError(err?.response?.data ?? { message: err?.message ?? "Failed to delete reminder" });
     }
   };
 
   const currentList = listForTab[tab];
+  const reduceMotion = useReducedMotion();
+
+  const nextDue = useMemo(() => {
+    const active = data.filter((r) => r.status === "ACTIVE");
+    if (active.length === 0) return null;
+    return active.reduce((a, b) =>
+      new Date(a.next_due_date).getTime() <= new Date(b.next_due_date).getTime() ? a : b,
+    );
+  }, [data]);
+  const nextDueDate = nextDue
+    ? new Date(nextDue.next_due_date).toLocaleDateString("en-MY", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : null;
+  const nextIsUrgent = !!nextDue && (nextDue.is_overdue || nextDue.is_due_today);
 
   return (
-    <View className="flex-1 bg-slate-950">
+    <ScreenFrame
+      title="Reminders"
+      onBack={() => router.back()}
+      dock={false}
+      right={<IconButton icon="add" label="Add reminder" onPress={openAdd} />}
+    >
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
 
-      <View className="flex-row items-center justify-between px-6 pt-20 pb-6">
-        <View className="flex-row items-center gap-3">
-          <TouchableOpacity
-            onPress={() => router.back()}
-            className="p-2 -ml-2 rounded-full active:bg-white/5"
-          >
-            <Ionicons name="chevron-back" size={22} color="#cbd5e1" />
-          </TouchableOpacity>
-          <Text className="text-[22px] font-bold text-white">Reminders</Text>
-        </View>
-        <TouchableOpacity
-          onPress={openAdd}
-          className="rounded-full bg-indigo-500 px-5 py-3 active:opacity-80"
-        >
-          <View className="flex-row items-center gap-1">
-            <Ionicons name="add" size={20} color="white" />
-            <Text className="text-white font-semibold text-[14px]">Add</Text>
-          </View>
-        </TouchableOpacity>
-      </View>
-
-      <View className="px-6">
-        {!isLoading && activeCount > 0 && (
-          <Text className="mb-4 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-            {activeCount} active {activeCount === 1 ? "reminder" : "reminders"}
-          </Text>
-        )}
-
-        <NotificationTimingCard />
-      </View>
-
       <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={{ height: 44 }}
-        className="mb-4 flex-none"
-        contentContainerStyle={{ paddingHorizontal: 24, gap: 8, alignItems: "center" }}
-      >
-        {TABS.map((t) => (
-          <TouchableOpacity
-            key={t.key}
-            onPress={() => setTab(t.key)}
-            className={`rounded-lg px-4 py-2 items-center ${
-              tab === t.key ? "bg-white/10 border border-white/20" : "bg-white/[0.035] border border-white/10"
-            }`}
-          >
-            <Text
-              className={`text-[12px] font-bold ${tab === t.key ? "text-white" : "text-slate-400"}`}
-            >
-              {t.label}
-              {counts[t.key] > 0 ? ` (${counts[t.key]})` : ""}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-
-      <ScrollView
-        className="px-6 flex-1"
-        contentContainerStyle={{ paddingBottom: 100 }}
+        contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
       >
+        {/* Headline: the next reminder due. */}
+        <HeroCard>
+          <Text className="font-sans-medium text-[14px] leading-5 text-ink">Next due</Text>
+          {isLoading ? null : nextDue ? (
+            <View className="mt-2 gap-3">
+              <Text className="font-sans-semibold text-[22px] leading-7 text-ink-bright" numberOfLines={1}>
+                {nextDue.name}
+              </Text>
+              {nextIsUrgent && <Seal label={nextDue.is_overdue ? "Overdue" : "Due today"} />}
+              <Text className="font-sans text-[14px] leading-5 text-ink">
+                {nextDueDate} · {activeCount} active {activeCount === 1 ? "reminder" : "reminders"}
+              </Text>
+            </View>
+          ) : (
+            <Text className="mt-2 font-sans text-[14px] leading-5 text-ink">Nothing is scheduled.</Text>
+          )}
+        </HeroCard>
+
+        <View className="mt-4">
+          <NotificationTimingCard />
+        </View>
+
+        <Text className="mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Your reminders</Text>
+
+        <View className="flex-row flex-wrap gap-2 pb-3 pt-3">
+          {TABS.map((t) => (
+            <TouchableOpacity
+              key={t.key}
+              onPress={() => {
+                if (t.key !== tab) haptic.select();
+                setTab(t.key);
+              }}
+              activeOpacity={PRESSED_OPACITY}
+              accessibilityRole="button"
+              accessibilityLabel={`${t.label}, ${counts[t.key]}`}
+              accessibilityState={{ selected: tab === t.key }}
+              className={`min-h-[44px] justify-center rounded-full border px-4 ${
+                tab === t.key ? "border-verdigris-lt bg-verdigris-deep" : "border-ink-soft"
+              }`}
+            >
+              <Text
+                maxFontSizeMultiplier={1.3}
+                className={`text-[14px] leading-5 ${
+                  tab === t.key ? "font-sans-semibold text-ink-bright" : "font-sans text-ink"
+                }`}
+              >
+                {t.label}
+                {counts[t.key] > 0 ? ` (${counts[t.key]})` : ""}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
         {!isLoading && currentList.length > 0 ? (
-          <View className="gap-3">
-            {currentList.map((reminder) => (
+          <Plate>
+            {currentList.map((reminder, index) => (
               <ReminderListItem
                 key={reminder.id}
+                index={index}
+                isLast={index === currentList.length - 1}
+                reduceMotion={reduceMotion}
                 reminder={reminder}
                 onPress={() => openEdit(reminder)}
                 onDelete={() => setDeletingId(reminder.id)}
               />
             ))}
-          </View>
+          </Plate>
         ) : (
           !isLoading && (
-            <View className="mt-20 items-center justify-center">
-              <Ionicons name="notifications-outline" size={48} color="#64748b" />
-              <Text className="mt-4 text-[16px] font-medium text-slate-400">Nothing here</Text>
-              <Text className="mt-1 text-[13px] text-slate-500">
-                {tab === "upcoming" ? "Add your first reminder to get started" : ""}
-              </Text>
-            </View>
+            <Plate>
+              <View className="items-start gap-4">
+                <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+                  {tab === "upcoming"
+                    ? "Reminders you add will appear here."
+                    : "Reminders that are due today or overdue will appear here."}
+                </Text>
+                <SilverButton label="Add a reminder" variant="secondary" onPress={openAdd} />
+              </View>
+            </Plate>
           )
         )}
       </ScrollView>
@@ -193,16 +228,22 @@ export function Reminders() {
         onConfirm={handleDelete}
         isLoading={isDeleting}
       />
-    </View>
+    </ScreenFrame>
   );
 }
 
 function ReminderListItem({
   reminder,
+  index,
+  isLast,
+  reduceMotion,
   onPress,
   onDelete,
 }: {
   reminder: ReminderInterface;
+  index: number;
+  isLast: boolean;
+  reduceMotion: boolean;
   onPress: () => void;
   onDelete: () => void;
 }) {
@@ -222,67 +263,69 @@ function ReminderListItem({
   const badgeLabel = isPaused
     ? "Paused"
     : isOverdue
-      ? `${Math.abs(days_until_due)}d overdue`
+      ? `Overdue ${Math.abs(days_until_due)}d`
       : isDueToday
         ? "Due today"
         : `in ${days_until_due}d`;
 
-  const badgeBg = isPaused
-    ? "bg-slate-500/20"
-    : isOverdue
-      ? "bg-red-500/20"
-      : isDueToday
-        ? "bg-indigo-500/20"
-        : "bg-white/10";
-  const badgeText = isPaused
-    ? "text-slate-300"
-    : isOverdue
-      ? "text-red-300"
-      : isDueToday
-        ? "text-indigo-300"
-        : "text-slate-300";
-
   return (
-    <View className={`bg-white/[0.035] border border-white/10 rounded-xl px-4 py-4 ${isPaused ? "opacity-60" : ""}`}>
-      <TouchableOpacity onPress={onPress} className="flex-row items-center justify-between active:opacity-70">
-        <View className="flex-1">
-          <View className="flex-row items-center gap-2 mb-1">
-            <View className={`rounded-full px-2.5 py-0.5 ${badgeBg}`}>
-              <Text className={`text-[10px] font-bold ${badgeText}`}>{badgeLabel}</Text>
-            </View>
-            {recurrence !== "daily" && notification_mode === "custom" && (
-              <View className="bg-white/10 rounded-full px-2.5 py-0.5">
-                <Text className="text-[10px] font-bold text-slate-300">Custom timing</Text>
-              </View>
-            )}
-          </View>
-          <Text className="text-[16px] font-semibold text-white mb-1">{name}</Text>
-          <Text className="text-[12px] text-slate-400">
-            {REMINDER_RECURRENCE_LABELS[recurrence]} · Due {dueLabel}
-          </Text>
-          {!!note && (
-            <Text className="text-[12px] text-slate-500 mt-1" numberOfLines={2}>
-              {note}
+    <Animated.View
+      entering={reduceMotion ? undefined : FadeIn.delay(index < 6 ? index * 40 : 0).duration(duration.base).easing(easeOut)}
+      layout={reduceMotion ? undefined : LinearTransition.duration(duration.base)}
+      className={`${index === 0 ? "pb-[14px]" : "py-[14px]"} ${isLast ? "pb-0" : ""} ${isPaused ? "opacity-60" : ""}`}
+      style={isLast ? undefined : { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
+    >
+      <TouchableOpacity
+        onPress={onPress}
+        activeOpacity={PRESSED_OPACITY}
+        accessibilityRole="button"
+        accessibilityLabel={`Edit reminder ${name}, ${badgeLabel}`}
+      >
+        <View className="flex-row items-start justify-between gap-3">
+          <Text className="flex-1 font-sans-semibold text-[15px] leading-5 text-ink">{name}</Text>
+          {isOverdue || isDueToday ? (
+            <Seal label={badgeLabel} delay={0} />
+          ) : (
+            <Text maxFontSizeMultiplier={1.3} className="font-sans text-[14px] leading-5 text-ink-soft">
+              {badgeLabel}
             </Text>
           )}
         </View>
+        <Text className="mt-1 font-sans text-[14px] leading-5 text-ink-soft">
+          {REMINDER_RECURRENCE_LABELS[recurrence]} · Due {dueLabel}
+          {recurrence !== "daily" && notification_mode === "custom" ? " · Custom timing" : ""}
+        </Text>
+        {!!note && (
+          <Text className="mt-1 font-sans text-[14px] leading-5 text-ink-soft" numberOfLines={2}>
+            {note}
+          </Text>
+        )}
       </TouchableOpacity>
 
-      <View className="mt-3 pt-3 border-t border-white/10 flex-row gap-2">
+      <View className="mt-1 flex-row items-center gap-6">
         <TouchableOpacity
           onPress={onPress}
-          className="flex-1 bg-white/5 border border-white/10 rounded-lg py-2.5 flex-row items-center justify-center gap-1"
+          accessibilityRole="button"
+          accessibilityLabel={`Edit ${name}`}
+          hitSlop={4}
+          activeOpacity={PRESSED_OPACITY}
+          className="min-h-11 flex-row items-center justify-center gap-1.5"
         >
-          <Ionicons name="pencil-outline" size={14} color="#cbd5e1" />
-          <Text className="text-center font-semibold text-slate-200 text-[12px]">Edit</Text>
+          <Ionicons name="pencil-outline" size={16} color={palette.gold} />
+          <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Edit</Text>
         </TouchableOpacity>
         <TouchableOpacity
           onPress={onDelete}
-          className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 items-center justify-center"
+          accessibilityRole="button"
+          accessibilityLabel={`Delete ${name}`}
+          hitSlop={4}
+          activeOpacity={PRESSED_OPACITY}
+          className="min-h-11 flex-row items-center justify-center gap-1.5"
         >
-          <Ionicons name="trash-outline" size={16} color="#f87171" />
+          <Ionicons name="trash-outline" size={16} color={palette.ember} />
+          <Text className="font-sans-semibold text-[14px] leading-5 text-ember">Delete</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </Animated.View>
   );
 }

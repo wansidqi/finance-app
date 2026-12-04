@@ -1,11 +1,29 @@
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { VaultDocumentInterface } from "@/interface/document-vault";
 import { useDeleteVaultDocument, useGetVaultDocuments, getVaultDocumentData } from "@/services/vault";
+import { duration, easeOut, haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { CONTENT_INSET, palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useMemo, useState } from "react";
-import { Alert, ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { HeroCard } from "@/components/silver/hero-card";
+import { IconButton } from "@/components/silver/icon-button";
+import { Plate } from "@/components/silver/plate";
+import { Seal } from "@/components/silver/seal";
+import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
+import { VerdictFigure } from "@/components/silver/verdict-figure";
+import { SilverButton } from "@/components/silver/silver-button";
+import {
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import { AddDocumentModal } from "./add-document-modal";
 import { EditDocumentModal } from "./edit-document-modal";
 import { DocumentPreviewModal } from "./preview-modal";
@@ -68,6 +86,8 @@ export function DocumentVault() {
   const [viewing, setViewing] = useState<{ uri: string; mimeType: string } | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+  const reduceMotion = useReducedMotion();
+  const layout = reduceMotion ? undefined : LinearTransition.duration(duration.base).easing(easeOut);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -137,6 +157,7 @@ export function DocumentVault() {
   };
 
   const toggleFolder = (folder: string) => {
+    haptic.select();
     setCollapsedFolders((prev) => {
       const next = new Set(prev);
       if (next.has(folder)) next.delete(folder);
@@ -147,116 +168,152 @@ export function DocumentVault() {
 
   const allFoldersCollapsed = groups.length > 0 && groups.every((g) => collapsedFolders.has(g.folder));
   const toggleAllFolders = () => {
+    haptic.select();
     setCollapsedFolders(allFoldersCollapsed ? new Set() : new Set(groups.map((g) => g.folder)));
   };
 
-  return (
-    <View className="flex-1 bg-slate-950">
-      <View className="flex-row items-center justify-between px-6 pt-20 pb-6">
-        <View>
-          <Text className="text-[13px] font-medium text-slate-500">Overview</Text>
-          <Text className="text-[30px] font-bold text-white mt-1 tracking-tight">
-            Document Vault
-          </Text>
-        </View>
-        <TouchableOpacity
-          onPress={() => setModalVisible(true)}
-          className="rounded-full bg-teal-500 px-5 py-3 active:opacity-80"
-        >
-          <View className="flex-row items-center gap-1">
-            <Ionicons name="add" size={20} color="white" />
-            <Text className="text-white font-semibold text-[14px]">Add</Text>
-          </View>
-        </TouchableOpacity>
-      </View>
+  const total = data.length;
+  const soonest = useMemo(() => {
+    let best: { doc: VaultDocumentInterface; days: number } | null = null;
+    for (const d of data) {
+      if (!d.expiry_date) continue;
+      const days = daysUntil(d.expiry_date);
+      if (days < 0) continue;
+      if (!best || days < best.days) best = { doc: d, days };
+    }
+    return best;
+  }, [data]);
+  const verdictLine = soonest
+    ? `${soonest.doc.name} expires ${soonest.days === 0 ? "today" : `in ${soonest.days} ${soonest.days === 1 ? "day" : "days"}`}.`
+    : total === 0
+      ? "Nothing stored yet."
+      : "None expiring.";
 
-      <View className="px-6 mb-4">
-        <View className="flex-row items-center gap-2 rounded-lg border border-white/10 bg-white/[0.035] px-3 py-2.5">
-          <Ionicons name="search" size={16} color="#64748b" />
+  return (
+    <ScreenFrame
+      title="Document vault"
+      right={<IconButton icon="add" label="Add document" onPress={() => setModalVisible(true)} />}
+    >
+      <ScrollView
+        className="flex-1"
+        contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <HeroCard>
+          <Text className="font-sans-medium text-[14px] leading-5 text-ink">Documents</Text>
+          <View className="mt-1">
+            <VerdictFigure unit={null} amount={String(total)} />
+          </View>
+          <Text className="mt-3 font-sans text-[14px] leading-5 text-ink" numberOfLines={2}>
+            {verdictLine}
+          </Text>
+        </HeroCard>
+
+        <View
+          className="mt-6 min-h-[48px] flex-row items-center gap-2 rounded-2xl border px-3.5"
+          style={{ borderColor: palette.hairline, backgroundColor: palette.plate }}
+        >
+          <Ionicons name="search" size={16} color={palette.inkSoft} />
           <TextInput
             value={query}
             onChangeText={setQuery}
             placeholder="Search by name or note"
-            placeholderTextColor="#64748b"
-            className="flex-1 text-[13px] text-white"
+            placeholderTextColor={palette.inkFaint}
+            accessibilityLabel="Search documents"
+            className="flex-1 font-sans text-[15px] leading-[22px] text-ink"
           />
           {query.length > 0 && (
-            <TouchableOpacity onPress={() => setQuery("")} hitSlop={8}>
-              <Ionicons name="close-circle" size={16} color="#64748b" />
+            <TouchableOpacity
+              onPress={() => setQuery("")}
+              hitSlop={12}
+              activeOpacity={PRESSED_OPACITY}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color={palette.inkSoft} />
             </TouchableOpacity>
           )}
         </View>
-      </View>
 
-      <ScrollView
-        className="px-6 flex-1"
-        contentContainerStyle={{ paddingBottom: 100 }}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-        {!isLoading && filtered.length > 0 ? (
-          <View className="gap-5">
-            {groups.length > 0 && (
-              <TouchableOpacity
-                onPress={toggleAllFolders}
-                className="self-end flex-row items-center gap-1.5 px-1 -mb-2"
-                hitSlop={8}
-              >
-                <Ionicons
-                  name={allFoldersCollapsed ? "chevron-expand-outline" : "chevron-collapse-outline"}
-                  size={13}
-                  color="#2dd4bf"
-                />
-                <Text className="text-[11px] font-semibold text-teal-400">
-                  {allFoldersCollapsed ? "Expand all" : "Collapse all"}
-                </Text>
-              </TouchableOpacity>
-            )}
+        {isLoading ? (
+          <View className="mt-16 items-center">
+            <ActivityIndicator color={palette.verdigrisLt} />
+          </View>
+        ) : filtered.length > 0 ? (
+          <View className="mt-6">
+            <View className="mb-3 flex-row items-center justify-between">
+              <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">
+                {query.trim() ? "Matches" : "Your documents"}
+              </Text>
+              {groups.length > 0 && (
+                <TouchableOpacity
+                  onPress={toggleAllFolders}
+                  accessibilityRole="button"
+                  accessibilityLabel={allFoldersCollapsed ? "Expand all folders" : "Collapse all folders"}
+                  className="min-h-[44px] justify-center"
+                  hitSlop={8}
+                  activeOpacity={PRESSED_OPACITY}
+                >
+                  <Text className="font-sans-semibold text-[14px] leading-[20px] text-verdigris-lt" maxFontSizeMultiplier={1.3}>
+                    {allFoldersCollapsed ? "Expand all" : "Collapse all"}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
 
             {groups.map((group) => {
               const isCollapsed = collapsedFolders.has(group.folder);
               return (
-                <View key={group.folder} className="gap-3">
-                  <TouchableOpacity
-                    onPress={() => toggleFolder(group.folder)}
-                    className="flex-row items-center gap-2 px-1"
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons
-                      name={isCollapsed ? "chevron-forward" : "chevron-down"}
-                      size={14}
-                      color="#64748b"
-                    />
-                    <Ionicons name="folder" size={14} color="#2dd4bf" />
-                    <Text className="text-[12px] font-bold text-teal-400 uppercase tracking-wider">
-                      {group.folder}
-                    </Text>
-                    <Text className="text-[11px] text-slate-500">
-                      {group.docs.length} {group.docs.length === 1 ? "document" : "documents"}
-                    </Text>
-                  </TouchableOpacity>
-                  {!isCollapsed &&
-                    group.docs.map((doc) => (
-                      <DocumentListItem
-                        key={doc.id}
-                        doc={doc}
-                        isBusy={busyId === doc.id}
-                        onPreview={() => handlePreview(doc)}
-                        onDownload={() => handleDownload(doc)}
-                        onEdit={() => setEditingDoc(doc)}
-                        onDelete={() => setDeletingId(doc.id)}
+                <Animated.View key={group.folder} layout={layout} className="mb-3">
+                  <Plate padded={false}>
+                    <TouchableOpacity
+                      onPress={() => toggleFolder(group.folder)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Folder ${group.folder}, ${group.docs.length} ${group.docs.length === 1 ? "document" : "documents"}`}
+                      className="min-h-[52px] flex-row items-center gap-2 px-[18px]"
+                      activeOpacity={PRESSED_OPACITY}
+                      accessibilityState={{ expanded: !isCollapsed }}
+                    >
+                      <Text className="font-sans-semibold text-[16px] leading-6 text-ink-bright">{group.folder}</Text>
+                      <Text className="flex-1 font-sans text-[12px] leading-[16px] text-ink-soft" maxFontSizeMultiplier={1.3}>
+                        {group.docs.length} {group.docs.length === 1 ? "document" : "documents"}
+                      </Text>
+                      <Ionicons
+                        name={isCollapsed ? "chevron-forward" : "chevron-down"}
+                        size={16}
+                        color={palette.gold}
                       />
-                    ))}
-                </View>
+                    </TouchableOpacity>
+                    {!isCollapsed && (
+                      <Animated.View
+                        entering={FadeIn.duration(duration.base)}
+                        exiting={FadeOut.duration(duration.fast)}
+                      >
+                        {group.docs.map((doc) => (
+                          <DocumentListItem
+                            key={doc.id}
+                            doc={doc}
+                            isBusy={busyId === doc.id}
+                            onPreview={() => handlePreview(doc)}
+                            onDownload={() => handleDownload(doc)}
+                            onEdit={() => setEditingDoc(doc)}
+                            onDelete={() => setDeletingId(doc.id)}
+                          />
+                        ))}
+                      </Animated.View>
+                    )}
+                  </Plate>
+                </Animated.View>
               );
             })}
 
             {ungrouped.length > 0 && (
-              <View className="gap-3">
+              <Plate padded={false}>
                 {groups.length > 0 && (
-                  <Text className="text-[12px] font-bold text-slate-500 uppercase tracking-wider px-1">
-                    Unfiled
-                  </Text>
+                  <View className="min-h-[52px] justify-center px-[18px]">
+                    <Text className="font-sans-semibold text-[16px] leading-6 text-ink-bright">Unfiled</Text>
+                  </View>
                 )}
                 {ungrouped.map((doc) => (
                   <DocumentListItem
@@ -269,21 +326,22 @@ export function DocumentVault() {
                     onDelete={() => setDeletingId(doc.id)}
                   />
                 ))}
-              </View>
+              </Plate>
             )}
           </View>
         ) : (
-          !isLoading && (
-            <View className="mt-20 items-center justify-center">
-              <Ionicons name="lock-closed-outline" size={48} color="#64748b" />
-              <Text className="mt-4 text-[16px] font-medium text-slate-400">
-                {query ? "No matches" : "No documents yet"}
-              </Text>
-              <Text className="mt-1 text-[13px] text-slate-500">
-                {query ? "" : "Add your IC, passport, or insurance policy to get started"}
-              </Text>
-            </View>
-          )
+          <Plate className="mt-6">
+            <Text className="font-sans text-[14px] leading-[20px] text-ink-soft">
+              {query
+                ? "No matches."
+                : "No documents yet. Your IC, passport or insurance policies will appear here, stored on this device."}
+            </Text>
+            {!query && (
+              <View className="mt-4">
+                <SilverButton label="Add a document" variant="secondary" onPress={() => setModalVisible(true)} />
+              </View>
+            )}
+          </Plate>
         )}
       </ScrollView>
 
@@ -306,8 +364,15 @@ export function DocumentVault() {
         mimeType={viewing?.mimeType ?? null}
         onClose={() => setViewing(null)}
       />
-    </View>
+    </ScreenFrame>
   );
+}
+
+function typeLabel(mime: string): string {
+  if (mime === "application/pdf") return "PDF";
+  if (mime.startsWith("image/")) return "Image";
+  if (mime === "text/html" || mime === "application/xhtml+xml") return "Web page";
+  return "File";
 }
 
 function DocumentListItem({
@@ -325,99 +390,96 @@ function DocumentListItem({
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const reduceMotion = useReducedMotion();
+  const layout = reduceMotion ? undefined : LinearTransition.duration(duration.base).easing(easeOut);
   const expiryDays = doc.expiry_date ? daysUntil(doc.expiry_date) : null;
   const isExpired = expiryDays !== null && expiryDays < 0;
   const isExpiringSoon = expiryDays !== null && expiryDays >= 0 && expiryDays <= 30;
 
   const expiryLabel = isExpired
     ? `Expired ${Math.abs(expiryDays!)}d ago`
-    : isExpiringSoon
-      ? expiryDays === 0
-        ? "Expires today"
-        : `Expires in ${expiryDays}d`
+    : expiryDays === 0
+      ? "Expires today"
       : expiryDays !== null
         ? `Expires in ${expiryDays}d`
         : null;
 
-  const expiryBg = isExpired ? "bg-red-500/20" : isExpiringSoon ? "bg-teal-500/20" : "bg-white/10";
-  const expiryText = isExpired ? "text-red-300" : isExpiringSoon ? "text-teal-300" : "text-slate-300";
+  const actionClass = "font-sans-semibold text-[14px] leading-[20px] text-verdigris-lt";
 
   return (
-    <View className="bg-white/[0.035] border border-white/10 rounded-xl px-4 py-4">
-      <View className="flex-row items-start gap-2">
-        <TouchableOpacity
-          onPress={onPreview}
-          disabled={isBusy}
-          className="flex-1 flex-row items-center gap-3 active:opacity-70"
-        >
-          <View className="h-10 w-10 rounded-full bg-teal-500/15 items-center justify-center">
-            <Ionicons
-              name={doc.mime_type.startsWith("image/") ? "image" : "document-text"}
-              size={18}
-              color="#2dd4bf"
-            />
-          </View>
-          <View className="flex-1">
-            {(doc.folder || expiryLabel) && (
-              <View className="flex-row items-center gap-2 mb-1 flex-wrap">
-                {doc.folder && (
-                  <View className="rounded-full px-2.5 py-0.5 bg-white/10">
-                    <Text className="text-[10px] font-bold text-slate-300">{doc.folder}</Text>
-                  </View>
-                )}
-                {expiryLabel && (
-                  <View className={`rounded-full px-2.5 py-0.5 ${expiryBg}`}>
-                    <Text className={`text-[10px] font-bold ${expiryText}`}>{expiryLabel}</Text>
-                  </View>
-                )}
-              </View>
-            )}
-            <Text className="text-[15px] font-semibold text-white" numberOfLines={1}>
-              {doc.name}
-            </Text>
-            <Text className="text-[11px] text-slate-500 mt-0.5">{formatSize(doc.size_bytes)}</Text>
-            {!!doc.note && (
-              <Text className="text-[12px] text-slate-500 mt-1" numberOfLines={2}>
-                {doc.note}
-              </Text>
-            )}
-          </View>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={onEdit}
-          disabled={isBusy}
-          hitSlop={8}
-          className="p-1.5 -mt-1 -mr-1"
-        >
-          <Ionicons name="pencil-outline" size={16} color="#cbd5e1" />
-        </TouchableOpacity>
+    <Animated.View
+      layout={layout}
+      className="border-t px-[18px] py-3.5"
+      style={{ borderTopColor: palette.hairlineSoft }}
+    >
+      <Text className="font-sans-semibold text-[15px] leading-[20px] text-ink" numberOfLines={1}>
+        {doc.name}
+      </Text>
+      <View className="mt-1 flex-row flex-wrap items-center gap-x-2 gap-y-1">
+        <Text className="font-sans text-[14px] leading-[20px] text-ink-soft" maxFontSizeMultiplier={1.3}>
+          {typeLabel(doc.mime_type)} · {formatSize(doc.size_bytes)}
+        </Text>
+        {expiryLabel && isExpiringSoon ? (
+          <Seal label={expiryLabel} delay={0} />
+        ) : expiryLabel ? (
+          <Text
+            className={`font-sans text-[14px] leading-[20px] ${isExpired ? "text-ember" : "text-verdigris-lt"}`}
+            maxFontSizeMultiplier={1.3}
+          >
+            {expiryLabel}
+          </Text>
+        ) : null}
       </View>
+      {!!doc.note && (
+        <Text className="mt-1 font-sans text-[14px] leading-[20px] text-ink-soft" numberOfLines={2}>
+          {doc.note}
+        </Text>
+      )}
 
-      <View className="mt-3 pt-3 border-t border-white/10 flex-row gap-2">
+      <View className="mt-1 flex-row items-center gap-5">
         <TouchableOpacity
           onPress={onPreview}
+          accessibilityRole="button"
+          accessibilityLabel={`Preview ${doc.name}`}
           disabled={isBusy}
-          className="flex-1 bg-teal-500/15 border border-teal-500/40 rounded-lg py-2.5 flex-row items-center justify-center gap-1.5"
+          activeOpacity={PRESSED_OPACITY}
+          className="min-h-[44px] justify-center"
         >
-          <Ionicons name="eye-outline" size={15} color="#2dd4bf" />
-          <Text className="text-center font-semibold text-teal-400 text-[12px]">Preview</Text>
+          <Text className={actionClass} maxFontSizeMultiplier={1.3}>Preview</Text>
         </TouchableOpacity>
         <TouchableOpacity
           onPress={onDownload}
+          accessibilityRole="button"
+          accessibilityLabel={`Download ${doc.name}`}
           disabled={isBusy}
-          className="flex-1 bg-white/5 border border-white/10 rounded-lg py-2.5 flex-row items-center justify-center gap-1.5"
+          activeOpacity={PRESSED_OPACITY}
+          className="min-h-[44px] justify-center"
         >
-          <Ionicons name="download-outline" size={15} color="#cbd5e1" />
-          <Text className="text-center font-semibold text-slate-200 text-[12px]">Download</Text>
+          <Text className={actionClass} maxFontSizeMultiplier={1.3}>Download</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={onEdit}
+          accessibilityRole="button"
+          accessibilityLabel={`Edit ${doc.name}`}
+          disabled={isBusy}
+          activeOpacity={PRESSED_OPACITY}
+          className="min-h-[44px] justify-center"
+        >
+          <Text className={actionClass} maxFontSizeMultiplier={1.3}>Edit</Text>
         </TouchableOpacity>
         <TouchableOpacity
           onPress={onDelete}
+          accessibilityRole="button"
+          accessibilityLabel={`Delete ${doc.name}`}
           disabled={isBusy}
-          className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 items-center justify-center"
+          activeOpacity={PRESSED_OPACITY}
+          className="ml-auto min-h-[44px] justify-center"
         >
-          <Ionicons name="trash-outline" size={16} color="#f87171" />
+          <Text className="font-sans-semibold text-[14px] leading-[20px] text-ember" maxFontSizeMultiplier={1.3}>
+            Delete
+          </Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </Animated.View>
   );
 }

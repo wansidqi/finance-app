@@ -2,19 +2,20 @@ import { calendarDateToIso, DateField, isoToCalendarDate } from "@/components/da
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
 import { useAddVaultDocument, useGetVaultDocuments } from "@/services/vault";
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import * as Sharing from "expo-sharing";
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
-import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { DocumentPreviewModal } from "./preview-modal";
+import { SilverButton } from "@/components/silver/silver-button";
+import { Sheet } from "@/components/silver/sheet";
+import { fieldClass, labelClass } from "@/components/silver/field-styles";
+import { Alert, Modal, ScrollView, Text, TextInput, TextInputProps, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
-// Matches the floating tab bar height in app/(tabs)/_layout.tsx, so the
-// sheet's bottom row of buttons doesn't sit underneath it.
-const TAB_BAR_BASE_HEIGHT = 52;
+import { DocumentPreviewModal } from "./preview-modal";
 
 const PREVIEWABLE_MIME_TYPES = new Set(["application/pdf", "text/html", "application/xhtml+xml"]);
 const isPreviewable = (mimeType: string) =>
@@ -49,11 +50,7 @@ export function AddDocumentModal({ visible, onClose }: Props) {
   const { mutateAsync: addDocument } = useAddVaultDocument();
   const { data: existingDocuments = [] } = useGetVaultDocuments();
   const { error, isVisible, hideError, showError } = useErrorModal();
-  const insets = useSafeAreaInsets();
-  // Tab-bar clearance is only needed when the keyboard is closed — otherwise
-  // it stacks on top of KeyboardAvoidingView's own padding, leaving a gap
-  // between the sheet and the keyboard.
-  const isKeyboardVisible = useKeyboardState((state) => state.isVisible);
+  const { height } = useWindowDimensions();
 
   const existingFolders = useMemo(() => {
     const names = existingDocuments.map((d) => d.folder).filter((f): f is string => !!f);
@@ -85,8 +82,10 @@ export function AddDocumentModal({ visible, onClose }: Props) {
         note: note.trim() || null,
         folder: folder.trim() || null,
       });
+      haptic.success();
       onClose();
     } catch (err: any) {
+      haptic.error();
       showError(err?.response?.data ?? { message: err?.message ?? "Failed to save document" });
     } finally {
       setIsSaving(false);
@@ -145,6 +144,7 @@ export function AddDocumentModal({ visible, onClose }: Props) {
     }
   };
 
+
   return (
     <Modal visible={visible} transparent animationType="slide">
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
@@ -155,64 +155,54 @@ export function AddDocumentModal({ visible, onClose }: Props) {
         onClose={() => setIsPreviewVisible(false)}
       />
       <KeyboardAvoidingView behavior="padding" className="flex-1">
-        <View className="flex-1 justify-end bg-black/50">
-          <View
-            className="rounded-t-3xl bg-linear-to-b from-slate-800 to-slate-900 pt-4 pb-4 max-h-[90%]"
-            style={{ marginBottom: isKeyboardVisible ? 0 : TAB_BAR_BASE_HEIGHT + insets.bottom }}
+        <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
+          <Sheet
+            title="Add Document"
+            subtitle="Store an identity, insurance, or warranty document"
+            onClose={onClose}
           >
-            <View className="flex-row items-center justify-between px-6 mb-4">
-              <View>
-                <Text className="text-[20px] font-bold text-white">Add Document</Text>
-                <Text className="text-[11px] text-slate-400 mt-0.5">
-                  Store an identity, insurance, or warranty document
-                </Text>
-              </View>
-              <TouchableOpacity onPress={onClose} className="p-2 rounded-full bg-slate-700/50">
-                <Ionicons name="close" size={20} color="#cbd5e1" />
-              </TouchableOpacity>
-            </View>
-
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 20 }}
-              className="px-6"
+              contentContainerStyle={{ paddingBottom: 4 }}
+              style={{ maxHeight: height * 0.66 }}
               keyboardShouldPersistTaps="handled"
             >
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
-                  Name
-                </Text>
-                <TextInput
+                <Text className={labelClass}>Name</Text>
+                <FieldInput
                   placeholder='e.g., "MyKad", "Takaful Policy #4821"'
                   value={name}
                   onChangeText={setName}
-                  placeholderTextColor="#64748b"
-                  className="rounded-lg border border-slate-600 px-3 py-3 text-[13px] text-white bg-slate-700/30"
                 />
               </View>
 
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Folder (optional)
                 </Text>
-                <TextInput
-                  placeholder='e.g., "IC", "Project A"'
-                  value={folder}
-                  onChangeText={setFolder}
-                  placeholderTextColor="#64748b"
-                  className="rounded-lg border border-slate-600 px-3 py-3 text-[13px] text-white bg-slate-700/30"
-                />
+                <FieldInput placeholder='e.g., "IC", "Project A"' value={folder} onChangeText={setFolder} />
                 {existingFolders.length > 0 && (
                   <View className="flex-row flex-wrap gap-2 mt-2">
                     {existingFolders.map((f) => (
                       <TouchableOpacity
+                        activeOpacity={PRESSED_OPACITY}
                         key={f}
-                        onPress={() => setFolder(f)}
-                        className={`rounded-full px-3 py-1 border ${
-                          folder === f ? "border-teal-500/50 bg-teal-500/15" : "border-white/10 bg-white/5"
+                        accessibilityRole="button"
+                        accessibilityLabel={`Use folder ${f}`}
+                        accessibilityState={{ selected: folder === f }}
+                        onPress={() => {
+                          haptic.select();
+                          setFolder(f);
+                        }}
+                        className={`rounded-full border px-4 min-h-[44px] justify-center ${
+                          folder === f ? "bg-verdigris-deep border-gold" : "border-verdigris-deep"
                         }`}
                       >
-                        <Text className={`text-[11px] font-semibold ${folder === f ? "text-teal-400" : "text-slate-400"}`}>
+                        <Text maxFontSizeMultiplier={1.3}
+                          className={`font-sans text-[14px] leading-[20px] ${
+                            folder === f ? "text-ink-bright" : "text-ink"
+                          }`}
+                        >
                           {f}
                         </Text>
                       </TouchableOpacity>
@@ -222,125 +212,164 @@ export function AddDocumentModal({ visible, onClose }: Props) {
               </View>
 
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Note (optional)
                 </Text>
-                <TextInput
-                  placeholder="Any extra detail"
-                  value={note}
-                  onChangeText={setNote}
-                  placeholderTextColor="#64748b"
-                  className="rounded-lg border border-slate-600 px-3 py-3 text-[13px] text-white bg-slate-700/30"
-                />
+                <FieldInput placeholder="Any extra detail" value={note} onChangeText={setNote} />
               </View>
 
               <View className="mb-6">
-                <View className="flex-row items-center justify-between mb-2">
-                  <Text className="text-[12px] font-bold text-slate-300 uppercase tracking-wider">
-                    Expiry Date
-                  </Text>
+                <View className="flex-row items-center justify-between mb-1">
+                  <Text className="font-sans-semibold text-[12px] leading-[16px] text-ink-soft">Expiry Date</Text>
                   <TouchableOpacity
+                    activeOpacity={PRESSED_OPACITY}
                     onPress={() => {
+                      haptic.select();
                       setHasExpiry(!hasExpiry);
                       if (!hasExpiry && !expiryDate) setExpiryDate(isoToCalendarDate(new Date().toISOString()));
                     }}
-                    className={`rounded-full px-3 py-1 ${hasExpiry ? "bg-teal-500/15 border border-teal-500/40" : "bg-white/5 border border-white/10"}`}
+                    accessibilityRole="switch"
+                    accessibilityLabel="Document has an expiry date"
+                    accessibilityState={{ checked: hasExpiry }}
+                    className="min-h-[44px] justify-center"
                   >
-                    <Text className={`text-[11px] font-bold ${hasExpiry ? "text-teal-400" : "text-slate-400"}`}>
-                      {hasExpiry ? "On" : "None"}
-                    </Text>
+                    <View
+                      className={`rounded-full border px-4 py-1 ${
+                        hasExpiry ? "bg-verdigris-deep border-gold" : "border-verdigris-deep"
+                      }`}
+                    >
+                      <Text maxFontSizeMultiplier={1.3}
+                        className={`font-sans-semibold text-[14px] leading-[20px] ${
+                          hasExpiry ? "text-ink-bright" : "text-ink"
+                        }`}
+                      >
+                        {hasExpiry ? "On" : "None"}
+                      </Text>
+                    </View>
                   </TouchableOpacity>
                 </View>
                 {hasExpiry && (
-                  <DateField value={expiryDate} onChange={setExpiryDate} accentColor="#2dd4bf" />
+                  <DateField value={expiryDate} onChange={setExpiryDate} accentColor={palette.verdigrisLt} />
                 )}
               </View>
 
               {pickedAsset ? (
                 <View className="mb-6">
-                  <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                  <Text className={labelClass}>
                     Selected File
                   </Text>
-                  <View className="rounded-lg border border-slate-600 bg-slate-700/30 px-3 py-3 flex-row items-center gap-3 mb-3">
-                    <View className="h-9 w-9 rounded-full bg-teal-500/15 items-center justify-center">
-                      <Ionicons
-                        name={pickedAsset.mimeType.startsWith("image/") ? "image" : "document-text"}
-                        size={16}
-                        color="#2dd4bf"
-                      />
-                    </View>
-                    <Text className="flex-1 text-[13px] text-white" numberOfLines={1}>
+                  <View className="rounded-2xl border border-verdigris-deep bg-ground-hi px-4 min-h-[52px] flex-row items-center gap-3 mb-3">
+                    <Ionicons
+                      name={pickedAsset.mimeType.startsWith("image/") ? "image-outline" : "document-text-outline"}
+                      size={18}
+                      color={palette.ink}
+                    />
+                    <Text className="flex-1 font-sans text-[15px] leading-[22px] text-ink" numberOfLines={1}>
                       {pickedAsset.fileName}
                     </Text>
-                    <TouchableOpacity onPress={() => setPickedAsset(null)} hitSlop={8}>
-                      <Ionicons name="close-circle" size={20} color="#64748b" />
+                    <TouchableOpacity
+                      activeOpacity={PRESSED_OPACITY}
+                      onPress={() => setPickedAsset(null)}
+                      hitSlop={12}
+                      accessibilityRole="button"
+                      accessibilityLabel="Remove file"
+                    >
+                      <Ionicons name="close-circle" size={22} color={palette.inkSoft} />
                     </TouchableOpacity>
                   </View>
                   <View className="flex-row gap-2">
                     {isPreviewable(pickedAsset.mimeType) && (
                       <TouchableOpacity
+                        activeOpacity={PRESSED_OPACITY}
                         onPress={() => setIsPreviewVisible(true)}
-                        className="flex-1 bg-teal-500/15 border border-teal-500/40 rounded-lg py-2.5 flex-row items-center justify-center gap-1.5"
+                        accessibilityRole="button"
+                        accessibilityLabel="Preview selected file"
+                        className="flex-1 min-h-[44px] rounded-2xl border border-verdigris-deep flex-row items-center justify-center gap-1.5"
                       >
-                        <Ionicons name="eye-outline" size={15} color="#2dd4bf" />
-                        <Text className="text-center font-semibold text-teal-400 text-[12px]">Preview</Text>
+                        <Ionicons name="eye-outline" size={16} color={palette.ink} />
+                        <Text className="font-sans-semibold text-[15px] leading-[20px] text-ink">Preview</Text>
                       </TouchableOpacity>
                     )}
                     <TouchableOpacity
+                      activeOpacity={PRESSED_OPACITY}
                       onPress={handleDownloadPicked}
-                      className="flex-1 bg-white/5 border border-white/10 rounded-lg py-2.5 flex-row items-center justify-center gap-1.5"
+                      accessibilityRole="button"
+                      accessibilityLabel="Download selected file"
+                      className="flex-1 min-h-[44px] rounded-2xl border border-verdigris-deep flex-row items-center justify-center gap-1.5"
                     >
-                      <Ionicons name="download-outline" size={15} color="#cbd5e1" />
-                      <Text className="text-center font-semibold text-slate-200 text-[12px]">Download</Text>
+                      <Ionicons name="download-outline" size={16} color={palette.ink} />
+                      <Text className="font-sans-semibold text-[15px] leading-[20px] text-ink">Download</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
               ) : (
                 <>
-                  <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
-                    Capture
-                  </Text>
+                  <Text className={labelClass}>Capture</Text>
                   <View className="flex-row gap-2 mb-6">
                     <TouchableOpacity
+                      activeOpacity={PRESSED_OPACITY}
                       onPress={handleTakePhoto}
-                      className="flex-1 flex-row items-center justify-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/30 py-2.5"
+                      accessibilityRole="button"
+                      accessibilityLabel="Take a photo"
+                      className="flex-1 flex-row items-center justify-center gap-1.5 min-h-[44px] rounded-2xl border border-verdigris-deep"
                     >
-                      <Ionicons name="camera-outline" size={16} color="#cbd5e1" />
-                      <Text className="text-[11px] font-semibold text-slate-200">Camera</Text>
+                      <Ionicons name="camera-outline" size={18} color={palette.ink} />
+                      <Text className="font-sans-semibold text-[15px] leading-[20px] text-ink">Camera</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
+                      activeOpacity={PRESSED_OPACITY}
                       onPress={handleChoosePhoto}
-                      className="flex-1 flex-row items-center justify-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/30 py-2.5"
+                      accessibilityRole="button"
+                      accessibilityLabel="Choose a photo"
+                      className="flex-1 flex-row items-center justify-center gap-1.5 min-h-[44px] rounded-2xl border border-verdigris-deep"
                     >
-                      <Ionicons name="image-outline" size={16} color="#cbd5e1" />
-                      <Text className="text-[11px] font-semibold text-slate-200">Photo</Text>
+                      <Ionicons name="image-outline" size={18} color={palette.ink} />
+                      <Text className="font-sans-semibold text-[15px] leading-[20px] text-ink">Photo</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
+                      activeOpacity={PRESSED_OPACITY}
                       onPress={handleChooseDocument}
-                      className="flex-1 flex-row items-center justify-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/30 py-2.5"
+                      accessibilityRole="button"
+                      accessibilityLabel="Choose a file"
+                      className="flex-1 flex-row items-center justify-center gap-1.5 min-h-[44px] rounded-2xl border border-verdigris-deep"
                     >
-                      <Ionicons name="document-attach-outline" size={16} color="#cbd5e1" />
-                      <Text className="text-[11px] font-semibold text-slate-200">File</Text>
+                      <Ionicons name="document-attach-outline" size={18} color={palette.ink} />
+                      <Text className="font-sans-semibold text-[15px] leading-[20px] text-ink">File</Text>
                     </TouchableOpacity>
                   </View>
                 </>
               )}
 
-              <TouchableOpacity
+              <SilverButton
+                label={isSaving ? "Saving..." : "Save Document"}
+                variant="primary"
+                full
                 onPress={handleSave}
                 disabled={!isComplete || isSaving}
-                className={`rounded-lg py-3 ${
-                  isComplete && !isSaving ? "bg-linear-to-r from-teal-500 to-teal-600" : "bg-slate-600/30 opacity-50"
-                }`}
-              >
-                <Text className="text-center font-semibold text-white text-[14px]">
-                  {isSaving ? "Saving..." : "Save Document"}
-                </Text>
-              </TouchableOpacity>
+              />
             </ScrollView>
-          </View>
+          </Sheet>
         </View>
       </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+function FieldInput(props: TextInputProps) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <TextInput
+      {...props}
+      onFocus={(e) => {
+        setFocused(true);
+        props.onFocus?.(e);
+      }}
+      onBlur={(e) => {
+        setFocused(false);
+        props.onBlur?.(e);
+      }}
+      placeholderTextColor={palette.inkFaint}
+      className={`${fieldClass.replace("border-verdigris-deep", focused ? "border-gold" : "border-verdigris-deep")}`}
+    />
   );
 }

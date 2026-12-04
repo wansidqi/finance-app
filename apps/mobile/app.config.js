@@ -10,9 +10,9 @@ module.exports = {
     slug: "zakat-tracker",
     version: "1.0.0",
     orientation: "portrait",
-    icon: "./assets/images/zakat.png",
+    icon: "./assets/images/silver-icon.png",
     scheme: IS_DEV ? "zakattrackerdev" : "zakattracker",
-    userInterfaceStyle: "automatic",
+    userInterfaceStyle: "dark",
     newArchEnabled: true,
     ios: {
       supportsTablet: true,
@@ -20,10 +20,9 @@ module.exports = {
     },
     android: {
       adaptiveIcon: {
-        backgroundColor: "#E6F4FE",
-        foregroundImage: "./assets/images/zakat.png",
-        backgroundImage: "./assets/images/zakat.png",
-        monochromeImage: "./assets/images/zakat.png",
+        backgroundColor: "#061a1e",
+        foregroundImage: "./assets/images/silver-adaptive-foreground.png",
+        monochromeImage: "./assets/images/silver-adaptive-monochrome.png",
       },
       edgeToEdgeEnabled: true,
       predictiveBackGestureEnabled: false,
@@ -31,27 +30,27 @@ module.exports = {
     },
     web: {
       output: "static",
-      favicon: "./assets/images/zakat.png",
+      favicon: "./assets/images/silver-icon.png",
     },
     plugins: [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          image: "./assets/images/zakat.png",
+          image: "./assets/images/silver-splash-mark.png",
           imageWidth: 200,
           resizeMode: "contain",
-          backgroundColor: "#1c274d",
+          backgroundColor: "#061a1e",
           dark: {
-            backgroundColor: "#1c274d",
+            backgroundColor: "#061a1e",
           },
         },
       ],
       [
         "expo-notifications",
         {
-          icon: "./assets/images/android-icon-monochrome.png",
-          color: "#10b981",
+          icon: "./assets/images/silver-notification.png",
+          color: "#2a9aa0",
         },
       ],
       "expo-background-task",

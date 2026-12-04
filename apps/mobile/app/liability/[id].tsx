@@ -3,6 +3,15 @@ import { calendarDateToIso, DateField, isoToCalendarDate, today } from "@/compon
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
+import { HeroCard } from "@/components/silver/hero-card";
+import { IconButton } from "@/components/silver/icon-button";
+import { MeasureList, MeasureRow } from "@/components/silver/measure";
+import { Plate } from "@/components/silver/plate";
+import { ScreenFrame } from "@/components/silver/screen-frame";
+import { SilverButton } from "@/components/silver/silver-button";
+import { VerdictFigure } from "@/components/silver/verdict-figure";
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { LiabilityInterface } from "@/interface/liability";
 import {
@@ -14,6 +23,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Animated,
   ScrollView,
   Text,
@@ -22,6 +32,7 @@ import {
   View,
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import Reanimated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
 const CATEGORIES = ["DEBT", "COMMITMENT"];
 
@@ -29,64 +40,121 @@ export default function LiabilityDetailPage() {
   const { id } = useLocalSearchParams();
   const router = useRouter();
   const { data: liability, isLoading } = useGetLiabilitiesById(id as string);
-  const { hideAmounts, setHideAmounts } = useFormatRM();
+  const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
 
   if (!id) return null;
 
+  const goBack = () => router.navigate("/(tabs)/liability");
+
   if (isLoading)
     return (
-      <View className="flex-1 bg-slate-950 items-center justify-center">
-        <Text className="text-slate-300">Loading...</Text>
-      </View>
+      <ScreenFrame title="Liability Details" onBack={goBack} dock={false}>
+        <View className="flex-1 items-center justify-center">
+          <ActivityIndicator color={palette.verdigrisLt} />
+        </View>
+      </ScreenFrame>
     );
 
   if (!liability)
     return (
-      <View className="flex-1 bg-slate-950 items-center justify-center">
-        <Text className="text-slate-300">Liability not found</Text>
-      </View>
+      <ScreenFrame title="Liability Details" onBack={goBack} dock={false}>
+        <View className="flex-1 items-center justify-center px-4">
+          <Text className="font-sans text-[15px] leading-[22px] text-ink-soft">
+            Liability not found
+          </Text>
+        </View>
+      </ScreenFrame>
     );
 
-  return (
-    <View className="flex-1 bg-slate-950">
-      <View className="flex-row items-center justify-between px-3 pt-20 pb-6">
-        <TouchableOpacity
-          onPress={() => router.navigate("/(tabs)/liability")}
-          className="p-2"
-        >
-          <Ionicons name="chevron-back" size={28} color="white" />
-        </TouchableOpacity>
-        <Text className="text-[18px] font-bold text-white flex-1 ml-2">
-          Liability Details
-        </Text>
-        <TouchableOpacity
-          onPress={() => setHideAmounts(!hideAmounts)}
-          className="p-2 rounded-full bg-white/5 active:opacity-70"
-        >
-          <Ionicons
-            name={hideAmounts ? "eye-off-outline" : "eye-outline"}
-            size={20}
-            color="#cbd5e1"
-          />
-        </TouchableOpacity>
-      </View>
+  const isCommitment = liability.category?.toString().toUpperCase() === "COMMITMENT";
+  const monthsLeft = liability.remaining_month;
 
+  return (
+    <ScreenFrame
+      title="Liability Details"
+      onBack={goBack}
+      dock={false}
+      right={
+        <IconButton
+          icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+          label={hideAmounts ? "Show amounts" : "Hide amounts"}
+          onPress={() => setHideAmounts(!hideAmounts)}
+        />
+      }
+    >
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <ScrollView
-          className="px-6"
-          contentContainerStyle={{ paddingBottom: 100 }}
+          contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
+          <HeroCard>
+            {!isCommitment ? (
+              <>
+                <Text className="font-sans-medium text-[14px] leading-5 text-ink">Total balance</Text>
+                <View className="mt-1">
+                  <VerdictFigure amount={formatRM(liability.total_balance ?? 0)} />
+                </View>
+                {monthsLeft !== undefined && (
+                  <Text
+                    className="mt-3 font-sans text-[14px] leading-5 text-ink"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {liability.name}, {monthsLeft} {monthsLeft === 1 ? "month" : "months"} left
+                  </Text>
+                )}
+              </>
+            ) : (
+              <>
+                <Text className="font-sans-medium text-[14px] leading-5 text-ink">Monthly commitment</Text>
+                <View className="mt-1">
+                  <VerdictFigure amount={formatRM(liability.monthly_payment ?? 0)} />
+                </View>
+                <Text
+                  className="mt-3 font-sans text-[14px] leading-5 text-ink"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {liability.name}, a commitment of {formatRM(liability.monthly_payment ?? 0)} a month
+                </Text>
+              </>
+            )}
+          </HeroCard>
           <LiabilityCard {...liability} />
         </ScrollView>
       </KeyboardAvoidingView>
-    </View>
+    </ScreenFrame>
+  );
+}
+
+const inputClass =
+  "min-h-[48px] rounded-xl border border-ink-soft bg-ground px-3 py-2 font-sans text-[16px] leading-[22px] text-ink";
+
+const ruleStyle = { borderTopWidth: 1, borderTopColor: palette.hairlineSoft } as const;
+
+// Focal moment: how much of the remaining balance one monthly payment covers,
+// shown as a bar that measures out once on mount and eases on change.
+function RepaymentBar({ balance, payment }: { balance: number; payment: number }) {
+  const { formatRM } = useFormatRM();
+  const ratio = balance > 0 ? Math.min(1, Math.max(0, payment / balance)) : 0;
+  const pct = Math.round(ratio * 100);
+
+  return (
+    <MeasureList max={1}>
+      <MeasureRow
+        label="Monthly payment"
+        amount={formatRM(payment, { decimals: true })}
+        status={`${pct}% of balance`}
+        value={ratio}
+        distance={`${pct}%`}
+        tone="plain"
+      />
+    </MeasureList>
   );
 }
 
 export function LiabilityCard(liability: LiabilityInterface) {
   const { formatRM } = useFormatRM();
+  const reduced = useReducedMotion();
   const {
     category,
     id,
@@ -141,6 +209,18 @@ export function LiabilityCard(liability: LiabilityInterface) {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  // Settled state: one plain line confirms what happened.
+  const [settledMsg, setSettledMsg] = useState<string | null>(null);
+  const settledOnce = (msg: string) => {
+    haptic.success();
+    setSettledMsg(msg);
+  };
+  useEffect(() => {
+    if (!settledMsg) return;
+    const t = setTimeout(() => setSettledMsg(null), 2500);
+    return () => clearTimeout(t);
+  }, [settledMsg]);
+
   useEffect(() => {
     Animated.timing(editAnimRef, {
       toValue: isEdit ? 1 : 0,
@@ -165,7 +245,9 @@ export function LiabilityCard(liability: LiabilityInterface) {
         },
       });
       setPaymentAmount(monthly_payment?.toString() || "");
+      settledOnce("Payment saved");
     } catch (error: any) {
+      haptic.error();
       showError(
         error?.response?.data ?? {
           message: error?.message ?? "Payment failed",
@@ -188,7 +270,9 @@ export function LiabilityCard(liability: LiabilityInterface) {
         },
       });
       setIsEdit(false);
+      settledOnce("Changes saved");
     } catch (error: any) {
+      haptic.error();
       const apiError = error?.response?.data ?? {
         message: error?.message ?? "Unknown error",
       };
@@ -200,10 +284,12 @@ export function LiabilityCard(liability: LiabilityInterface) {
     try {
       setIsDeleting(true);
       await deleteLiability();
+      haptic.success();
       setShowDeleteConfirm(false);
       // optionally navigate back after deletion
       // router.back();
     } catch (err: any) {
+      haptic.error();
       showError(
         err?.response?.data ?? { message: err?.message ?? "Delete failed" },
       );
@@ -212,9 +298,19 @@ export function LiabilityCard(liability: LiabilityInterface) {
     }
   };
 
+  const payDisabled = isPaying || !Number(paymentAmount);
+
+  const chip = (selected: boolean) =>
+    `min-h-[44px] flex-1 items-center justify-center rounded-full border px-4 ${
+      selected ? "border-verdigris-lt bg-verdigris-deep" : "border-ink-soft"
+    }`;
+  const chipText = (selected: boolean) =>
+    `text-center text-[14px] leading-5 ${
+      selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink"
+    }`;
+
   return (
     <Animated.View
-      className="rounded-3xl overflow-hidden shadow-lg"
       style={{
         opacity: editAnimRef.interpolate({
           inputRange: [0, 1],
@@ -232,294 +328,330 @@ export function LiabilityCard(liability: LiabilityInterface) {
         isLoading={isDeleting}
       />
 
-      <View
-        className={`${
-          isEdit ? "bg-slate-800" : "bg-slate-900"
-        } px-6 py-6 border border-white/10`}
-      >
-        {/* Category + Edit/Delete Buttons */}
-        <View className="flex-row items-center justify-between mb-4">
-          <BooleanRenderer
-            condition={isEdit}
-            editOn={
-              <View className="flex-1 flex-row gap-2">
-                {CATEGORIES.map((item) => (
-                  <TouchableOpacity
-                    key={item}
-                    onPress={() =>
-                      setEditLiability({
-                        ...editLiability,
-                        category: item as any,
-                      })
-                    }
-                    className={`flex-1 rounded-lg py-2 ${
-                      editLiability.category === item
-                        ? "bg-rose-500"
-                        : "bg-white/10"
-                    }`}
-                  >
-                    <Text
-                      className={`text-center text-[11px] font-bold capitalize ${
-                        editLiability.category === item
-                          ? "text-white"
-                          : "text-slate-300"
-                      }`}
-                    >
-                      {item}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            }
-            editOff={
-              <View className="flex-row items-center gap-2">
-                <View className="bg-rose-500/20 rounded-full px-3 py-1">
-                  <Text className="text-[11px] font-bold text-rose-400 capitalize">
-                    {category}
-                  </Text>
+      <View className="pt-6">
+        {settledMsg && (
+          <Reanimated.Text
+            entering={reduced ? undefined : FadeIn}
+            className="mb-3 font-sans text-[14px] leading-5 text-verdigris-lt"
+          >
+            {settledMsg}
+          </Reanimated.Text>
+        )}
+
+        <Plate>
+          {/* Category + Edit/Delete Buttons */}
+          <View className="flex-row items-center justify-between">
+            <BooleanRenderer
+              condition={isEdit}
+              editOn={
+                <View className="flex-1 flex-row gap-2">
+                  {CATEGORIES.map((item) => {
+                    const selected = editLiability.category === item;
+                    return (
+                      <TouchableOpacity
+                        key={item}
+                        activeOpacity={PRESSED_OPACITY}
+                        accessibilityRole="button"
+                        accessibilityLabel={item === "DEBT" ? "Debt" : "Commitment"}
+                        accessibilityState={{ selected }}
+                        onPress={() => {
+                          haptic.select();
+                          setEditLiability({
+                            ...editLiability,
+                            category: item as any,
+                          });
+                        }}
+                        className={chip(selected)}
+                      >
+                        <Text className={chipText(selected)}>{item === "DEBT" ? "Debt" : "Commitment"}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
-              </View>
-            }
-          />
+              }
+              editOff={
+                <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+                  {category?.toString().toUpperCase() === "COMMITMENT" ? "Commitment" : "Debt"}
+                </Text>
+              }
+            />
 
-          <View className="flex-row">
-            <TouchableOpacity
-              onPress={() => setIsEdit(!isEdit)}
-              className={`ml-3 p-2.5 rounded-full ${isEdit ? "bg-emerald-500/20" : "bg-white/10"}`}
-            >
-              <Ionicons
-                name={isEdit ? "checkmark" : "pencil"}
-                size={18}
-                color={isEdit ? "#34d399" : "#cbd5e1"}
-              />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setShowDeleteConfirm(true)}
-              className={`ml-3 p-2.5 rounded-full bg-white/10`}
-            >
-              <Ionicons name="trash-bin" size={18} color="#fb7185" />
-            </TouchableOpacity>
+            <View className="flex-row">
+              <TouchableOpacity
+                onPress={() => setIsEdit(!isEdit)}
+                hitSlop={4}
+                activeOpacity={PRESSED_OPACITY}
+                accessibilityRole="button"
+                accessibilityLabel={isEdit ? "Finish editing" : "Edit liability"}
+                className="ml-1 h-11 w-11 items-center justify-center"
+              >
+                <Ionicons name={isEdit ? "checkmark" : "pencil"} size={20} color={palette.gold} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setShowDeleteConfirm(true)}
+                hitSlop={4}
+                activeOpacity={PRESSED_OPACITY}
+                accessibilityRole="button"
+                accessibilityLabel="Delete liability"
+                className="ml-1 h-11 w-11 items-center justify-center"
+              >
+                <Ionicons name="trash-outline" size={20} color={palette.ember} />
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
 
-        {/* Name */}
-        <View className="mb-4">
-          <BooleanRenderer
-            condition={isEdit}
-            editOff={
-              <Text className="text-[18px] font-bold text-white">{name}</Text>
-            }
-            editOn={
+          {/* Name */}
+          <View className="mb-4 mt-1">
+            <BooleanRenderer
+              condition={isEdit}
+              editOff={
+                <Text className="font-sans-semibold text-[15px] leading-5 text-ink">{name}</Text>
+              }
+              editOn={
+                <View>
+                  <Text className="mb-1 font-sans-semibold text-[12px] leading-4 text-ink-soft">
+                    Name
+                  </Text>
+                  <TextInput
+                    value={editLiability.name || ""}
+                    onChangeText={(text) =>
+                      setEditLiability({ ...editLiability, name: text })
+                    }
+                    className={inputClass}
+                    selectionColor={palette.verdigrisLt}
+                  />
+                </View>
+              }
+            />
+          </View>
+
+          {/* Repayment progress (debt); the balance figure sits in the hero card */}
+          {!isCommitment && !isEdit && (
+            <View className="pb-2 pt-4" style={ruleStyle}>
+              <RepaymentBar balance={total_balance ?? 0} payment={monthly_payment ?? 0} />
+            </View>
+          )}
+
+          {/* Total balance (edit only; the figure sits in the hero card) */}
+          {!isCommitment && isEdit && (
+            <View className="mb-4">
+              <Text className="mb-1 font-sans-semibold text-[12px] leading-4 text-ink-soft">
+                Total balance (RM)
+              </Text>
               <TextInput
-                value={editLiability.name || ""}
-                onChangeText={(text) =>
-                  setEditLiability({ ...editLiability, name: text })
-                }
-                className="text-[18px] font-bold text-white bg-white/5 px-3 py-2 rounded-lg border border-white/10"
+                value={totalBalanceText}
+                onChangeText={setTotalBalanceText}
+                keyboardType="decimal-pad"
+                className={inputClass}
+                selectionColor={palette.verdigrisLt}
+                style={{ fontVariant: ["tabular-nums"] }}
               />
-            }
-          />
-        </View>
+            </View>
+          )}
 
-        {/* Total Balance & Monthly Payment */}
-        <View className="flex-row justify-between items-start mb-4 gap-2">
-          {!isCommitment && (
+          {/* Monthly payment, beside months left when viewing a debt. */}
+          <View className="flex-row pb-4 pt-4" style={ruleStyle}>
             <View className="flex-1">
-              <Text className="text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-                Total Balance
+              <Text className="mb-1 font-sans text-[14px] leading-5 text-ink-soft">
+                Monthly payment
               </Text>
               <BooleanRenderer
                 condition={isEdit}
                 editOff={
-                  <Text className="text-[16px] font-bold text-rose-400">
-                    {formatRM(total_balance ?? 0)}
+                  <Text
+                    className="font-sans-semibold text-[15px] leading-5 text-ink"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {formatRM(monthly_payment ?? 0)}
                   </Text>
                 }
                 editOn={
                   <TextInput
-                    value={totalBalanceText}
-                    onChangeText={setTotalBalanceText}
+                    value={monthlyPaymentText}
+                    onChangeText={setMonthlyPaymentText}
                     keyboardType="decimal-pad"
-                    className="text-[16px] font-bold text-rose-400 bg-white/5 px-3 py-2 rounded-lg border border-white/10"
+                    className={inputClass}
+                    selectionColor={palette.verdigrisLt}
+                    style={{ fontVariant: ["tabular-nums"] }}
                   />
                 }
               />
             </View>
-          )}
-          <View className="flex-1">
-            <Text className="text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-              Monthly Payment
-            </Text>
-            <BooleanRenderer
-              condition={isEdit}
-              editOff={
-                <Text
-                  className={`text-[16px] font-bold ${isCommitment ? "text-rose-400" : "text-slate-100"}`}
-                >
-                  {formatRM(monthly_payment ?? 0)}
-                </Text>
-              }
-              editOn={
-                <TextInput
-                  value={monthlyPaymentText}
-                  onChangeText={setMonthlyPaymentText}
-                  keyboardType="decimal-pad"
-                  className="text-[16px] font-bold text-slate-100 bg-white/5 px-3 py-2 rounded-lg border border-white/10"
-                />
-              }
-            />
-          </View>
-        </View>
-
-        {/* Remaining Months & Payment Commitment */}
-        {!isCommitment && remaining_month !== undefined && (
-          <View className="mb-4 gap-3">
-            <View className="bg-linear-to-r from-rose-500/15 to-rose-600/15 rounded-2xl px-4 py-3.5 flex-row items-center justify-between border border-rose-500/30">
-              <View className="flex-1">
-                <Text className="text-[10px] font-semibold text-rose-300 mb-1 uppercase tracking-widest">
-                  Payment Commitment
-                </Text>
-                <Text className="text-[20px] font-black text-rose-400">
-                  {remaining_month}
-                </Text>
-                <Text className="text-[11px] text-rose-300/80 mt-0.5">
-                  {remaining_month === 1 ? "Month Left" : "Months Left"}
-                </Text>
-              </View>
-              <View className="items-end">
-                <Ionicons name="calendar-outline" size={28} color="#f43f5e" />
-                <Text className="text-[10px] text-rose-300/70 mt-1">
-                  {Math.round((remaining_month ?? 0) / 12)} yr
-                  {(remaining_month ?? 0) > 12 ? "s" : ""}
-                </Text>
-              </View>
-            </View>
-          </View>
-        )}
-
-        {/* Payment Reminder (optional) */}
-        {(isEdit || reminder_due_date) && (
-        <View className="mb-4">
-          <BooleanRenderer
-            condition={isEdit}
-            editOff={
-              reminder_due_date ? (
-                <View className="flex-row items-center gap-2 bg-indigo-500/10 border border-indigo-500/30 rounded-lg px-3 py-2.5">
-                  <Ionicons name="notifications-outline" size={16} color="#818cf8" />
-                  <Text className="text-[12px] font-semibold text-indigo-300">
-                    Reminder due {new Date(reminder_due_date).toLocaleDateString("en-GB", {
-                      day: "2-digit",
-                      month: "short",
-                      year: "numeric",
-                    })}
-                    {reminder_status === "PAUSED" ? " (paused)" : ""}
+            {!isCommitment && !isEdit && remaining_month !== undefined && (
+              <>
+                <View style={{ width: 1, backgroundColor: palette.hairlineSoft, marginVertical: 2 }} />
+                <View className="flex-1 pl-4">
+                  <Text className="mb-1 font-sans text-[14px] leading-5 text-ink-soft">
+                    Payment commitment
+                  </Text>
+                  <Text
+                    className="font-sans-semibold text-[15px] leading-5 text-ink"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {remaining_month} {remaining_month === 1 ? "month left" : "months left"}
+                  </Text>
+                  <Text
+                    className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                    maxFontSizeMultiplier={1.3}
+                  >
+                    {Math.round((remaining_month ?? 0) / 12)} yr
+                    {(remaining_month ?? 0) > 12 ? "s" : ""}
                   </Text>
                 </View>
-              ) : null
-            }
-            editOn={
-              <>
-                <Text className="text-[10px] font-semibold text-slate-400 mb-2 uppercase tracking-wider">
-                  Payment Reminder
-                </Text>
-                <View className="flex-row gap-2 mb-2">
-                  {[
-                    { label: "No Reminder", value: false },
-                    { label: "Remind Me", value: true },
-                  ].map((opt) => (
-                    <TouchableOpacity
-                      key={opt.label}
-                      onPress={() => setReminderEnabled(opt.value)}
-                      className={`flex-1 rounded-lg py-2.5 items-center border-2 ${
-                        reminderEnabled === opt.value
-                          ? "border-indigo-500 bg-indigo-500/10"
-                          : "border-white/10 bg-white/5"
-                      }`}
-                    >
-                      <Text
-                        className={`font-bold text-[12px] ${
-                          reminderEnabled === opt.value ? "text-indigo-400" : "text-slate-300"
-                        }`}
-                      >
-                        {opt.label}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-                {reminderEnabled && (
-                  <DateField value={reminderDate} onChange={setReminderDate} accentColor="#6366f1" />
-                )}
               </>
-            }
-          />
-        </View>
-        )}
+            )}
+          </View>
 
-        {/* Make Payment */}
-        {!isEdit && !isCommitment && (
-          <>
-            <View className="mt-4">
-              <Text className="text-[10px] font-semibold text-slate-400 mb-2 uppercase tracking-wider">
-                Make Payment
+          {/* While editing, the commitment stays visible as its own row. */}
+          {!isCommitment && isEdit && remaining_month !== undefined && (
+            <View
+              className="flex-row items-baseline justify-between pb-4 pt-4"
+              style={ruleStyle}
+            >
+              <View>
+                <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+                  Payment commitment
+                </Text>
+                <Text
+                  className="mt-1 font-sans-semibold text-[15px] leading-5 text-ink"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {remaining_month} {remaining_month === 1 ? "month left" : "months left"}
+                </Text>
+              </View>
+              <Text
+                className="font-sans text-[12px] leading-4 text-ink-soft"
+                style={{ fontVariant: ["tabular-nums"] }}
+                maxFontSizeMultiplier={1.3}
+              >
+                {Math.round((remaining_month ?? 0) / 12)} yr
+                {(remaining_month ?? 0) > 12 ? "s" : ""}
               </Text>
-              <View className="flex-row gap-2.5">
+            </View>
+          )}
+
+          {/* Payment Reminder (optional) */}
+          {(isEdit || reminder_due_date) && (
+            <View className="pb-4 pt-4" style={ruleStyle}>
+              <BooleanRenderer
+                condition={isEdit}
+                editOff={
+                  reminder_due_date ? (
+                    <View className="flex-row items-center gap-2">
+                      <Ionicons name="notifications-outline" size={16} color={palette.gold} />
+                      <Text className="font-sans text-[14px] leading-5 text-ink">
+                        Reminder due {new Date(reminder_due_date).toLocaleDateString("en-GB", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                        {reminder_status === "PAUSED" ? " (paused)" : ""}
+                      </Text>
+                    </View>
+                  ) : null
+                }
+                editOn={
+                  <>
+                    <Text className="mb-2 font-sans-semibold text-[12px] leading-4 text-ink-soft">
+                      Payment reminder
+                    </Text>
+                    <View className="mb-2 flex-row gap-2">
+                      {[
+                        { label: "No Reminder", value: false },
+                        { label: "Remind Me", value: true },
+                      ].map((opt) => {
+                        const selected = reminderEnabled === opt.value;
+                        return (
+                          <TouchableOpacity
+                            key={opt.label}
+                            activeOpacity={PRESSED_OPACITY}
+                            accessibilityRole="button"
+                            accessibilityLabel={opt.label}
+                            accessibilityState={{ selected }}
+                            onPress={() => {
+                              haptic.select();
+                              setReminderEnabled(opt.value);
+                            }}
+                            className={chip(selected)}
+                          >
+                            <Text className={chipText(selected)}>{opt.label}</Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                    {reminderEnabled && (
+                      <DateField
+                        value={reminderDate}
+                        onChange={setReminderDate}
+                        accentColor={palette.verdigrisLt}
+                      />
+                    )}
+                  </>
+                }
+              />
+            </View>
+          )}
+
+          {/* Make Payment */}
+          {!isEdit && !isCommitment && (
+            <View className="pt-4" style={ruleStyle}>
+              <Text className="mb-3 font-sans-semibold text-[15px] leading-5 text-ink">
+                Make payment
+              </Text>
+              <View className="flex-row items-center gap-2">
                 <TextInput
                   value={paymentAmount}
                   onChangeText={setPaymentAmount}
                   placeholder="Amount (RM)"
-                  placeholderTextColor="#94a3b8"
+                  placeholderTextColor={palette.inkFaint}
                   keyboardType="decimal-pad"
                   editable={!isPaying}
-                  className="flex-1 border border-white/10 rounded-lg py-2 px-2.5 text-white bg-white/5 text-[12px]"
+                  selectionColor={palette.verdigrisLt}
+                  className={`flex-1 ${inputClass}`}
+                  style={{ fontVariant: ["tabular-nums"] }}
                 />
                 <TouchableOpacity
                   onPress={() => setPaymentAmount(monthly_payment?.toString() || "0")}
                   disabled={isPaying}
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 justify-center"
+                  activeOpacity={PRESSED_OPACITY}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reset payment amount"
+                  className="min-h-11 justify-center px-3"
                 >
-                  <Text className="text-[11px] font-bold text-slate-300">
+                  <Text className="font-sans-semibold text-[15px] leading-5 underline" style={{ color: palette.gold }}>
                     Reset
                   </Text>
                 </TouchableOpacity>
               </View>
-            </View>
 
-            <TouchableOpacity
-              onPress={() => handlePay(Number(paymentAmount))}
-              disabled={isPaying || !Number(paymentAmount)}
-              className={`mt-4 bg-rose-500 rounded-lg py-3 ${
-                isPaying || !Number(paymentAmount) ? "opacity-50" : ""
-              }`}
-            >
-              <Text className="text-center font-semibold text-white text-[13px]">
-                {isPaying ? "Paying..." : "Pay Now"}
-              </Text>
-            </TouchableOpacity>
-          </>
-        )}
-        {}
-        {isEdit && (
-          <View className="mt-5 flex-row gap-2.5">
-            <TouchableOpacity
-              onPress={() => {
-                setIsEdit(false);
-              }}
-              className="flex-1 bg-white/5 rounded-lg py-3"
-            >
-              <Text className="text-center font-semibold text-slate-200 text-[13px]">
-                Cancel
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={handleSave}
-              className="flex-1 bg-emerald-500 rounded-lg py-3"
-            >
-              <Text className="text-center font-semibold text-emerald-950 text-[13px]">
-                Save
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
+              <View className="mt-4">
+                <SilverButton
+                  label={isPaying ? "Paying..." : "Pay Now"}
+                  variant="primary"
+                  full
+                  disabled={payDisabled}
+                  onPress={() => handlePay(Number(paymentAmount))}
+                />
+              </View>
+            </View>
+          )}
+          {isEdit && (
+            <View className="flex-row gap-3 pt-4" style={ruleStyle}>
+              <View className="flex-1">
+                <SilverButton
+                  label="Cancel"
+                  variant="secondary"
+                  full
+                  onPress={() => setIsEdit(false)}
+                />
+              </View>
+              <View className="flex-1">
+                <SilverButton label="Save" variant="primary" full onPress={handleSave} />
+              </View>
+            </View>
+          )}
+        </Plate>
       </View>
     </Animated.View>
   );

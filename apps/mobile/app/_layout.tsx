@@ -1,8 +1,14 @@
 import {
   DarkTheme,
-  DefaultTheme,
   ThemeProvider,
 } from "@react-navigation/native";
+import { Sora_600SemiBold } from "@expo-google-fonts/sora/600SemiBold";
+import { PlusJakartaSans_400Regular } from "@expo-google-fonts/plus-jakarta-sans/400Regular";
+import { PlusJakartaSans_500Medium } from "@expo-google-fonts/plus-jakarta-sans/500Medium";
+import { PlusJakartaSans_600SemiBold } from "@expo-google-fonts/plus-jakarta-sans/600SemiBold";
+import { PlusJakartaSans_700Bold } from "@expo-google-fonts/plus-jakarta-sans/700Bold";
+import { palette } from "@/constants/palette";
+import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -16,7 +22,6 @@ import { PaymentReminderSync } from "@/components/reminders/reminder-sync";
 import { SplashScreen as AppSplashScreen } from "@/components/splash-screen";
 import { ZakatReminderSync } from "@/components/zakat/reminder-sync";
 import { StateNisabSync } from "@/components/zakat/state-nisab-sync";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import { registerBackupBackgroundTask } from "@/services/backup-background-task";
 import { registerReminderBackgroundTask } from "@/services/reminder-background-task";
 import { registerZakatBackgroundTask } from "@/services/zakat-background-task";
@@ -46,9 +51,15 @@ export const unstable_settings = {
 };
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
   const [queryClient] = useState(() => new QueryClient());
   const [isReady, setIsReady] = useState(false);
+  const [fontsLoaded, fontError] = useFonts({
+    Sora_600SemiBold,
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+  });
 
   useEffect(() => {
     // Android 12+ constrains the native OS splash to a small centered icon
@@ -85,16 +96,19 @@ export default function RootLayout() {
       <KeyboardProvider>
         <QueryClientProvider client={queryClient}>
           <ThemeProvider
-            value={colorScheme === "dark" ? DarkTheme : DefaultTheme}
+            value={{
+              ...DarkTheme,
+              colors: { ...DarkTheme.colors, background: palette.ground, card: palette.ground },
+            }}
           >
-            {isReady ? (
+            {isReady && (fontsLoaded || fontError) ? (
               <>
                 <ZakatReminderSync />
                 <StateNisabSync />
                 <PaymentReminderSync />
                 <BackupForegroundSync />
                 <PrivacySync />
-                <Stack>
+                <Stack screenOptions={{ contentStyle: { backgroundColor: palette.ground } }}>
                   <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                   <Stack.Screen
                     name="asset/[id]"
@@ -108,7 +122,7 @@ export default function RootLayout() {
                   <Stack.Screen name="reminders" options={{ headerShown: false }} />
                   <Stack.Screen name="tax-relief" options={{ headerShown: false }} />
                 </Stack>
-                <StatusBar style="auto" />
+                <StatusBar style="light" />
               </>
             ) : (
               <AppSplashScreen />

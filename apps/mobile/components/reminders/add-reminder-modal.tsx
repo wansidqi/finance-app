@@ -2,6 +2,11 @@ import { calendarDateToIso, DateField, isoToCalendarDate, today } from "@/compon
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
 import { TimeField } from "@/components/time-field";
+import { Sheet } from "@/components/silver/sheet";
+import { chipClass, chipTextClass, fieldClass, labelClass } from "@/components/silver/field-styles";
+import { SilverButton } from "@/components/silver/silver-button";
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { palette } from "@/constants/palette";
 import { ReminderInterface, ReminderRecurrence, ReminderTimingMode } from "@/interface/reminder";
 import {
   DEFAULT_REMINDER_HOUR,
@@ -9,17 +14,11 @@ import {
   DEFAULT_REMINDER_OFFSETS_DAYS,
 } from "@/local/reminder-notification-settings-service";
 import { useCreateReminder, useUpdateReminder } from "@/services/reminder";
-import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useState } from "react";
-import { Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { Modal, ScrollView, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DaysBeforeDueField, withDueDayIncluded } from "./days-before-due-picker";
 import { REMINDER_RECURRENCES, REMINDER_RECURRENCE_LABELS } from "./reminder-options";
-
-// Matches the floating tab bar height in app/(tabs)/_layout.tsx, so the
-// sheet's bottom row of buttons doesn't sit underneath it.
-const TAB_BAR_BASE_HEIGHT = 52;
 
 type Props = {
   visible: boolean;
@@ -44,7 +43,7 @@ export function AddReminderModal({ visible, onClose, reminder }: Props) {
   const { mutateAsync: createReminder, isPending: isCreating } = useCreateReminder();
   const { mutateAsync: updateReminder, isPending: isUpdating } = useUpdateReminder();
   const { error, isVisible, hideError, showError } = useErrorModal();
-  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
 
   useEffect(() => {
     if (!visible) return;
@@ -90,8 +89,10 @@ export function AddReminderModal({ visible, onClose, reminder }: Props) {
       } else {
         await createReminder(data);
       }
+      haptic.success();
       resetAndClose();
     } catch (err: any) {
+      haptic.error();
       showError(err?.response?.data ?? { message: err?.message ?? "Unknown error" });
     }
   };
@@ -100,80 +101,65 @@ export function AddReminderModal({ visible, onClose, reminder }: Props) {
   const isoPreview = dueDate ? calendarDateToIso(dueDate) : null;
   const isComplete = !!name.trim() && !!isoPreview;
 
+  const inputClass = fieldClass + " py-3";
+
   return (
     <Modal visible={visible} transparent animationType="slide">
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <KeyboardAvoidingView behavior="padding" className="flex-1">
-        <View className="flex-1 justify-end bg-black/50">
-          <View
-            className="rounded-t-3xl bg-linear-to-b from-slate-800 to-slate-900 pt-4 pb-4 max-h-[90%]"
+        <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
+          <Sheet
+            title={isEditing ? "Edit reminder" : "Add reminder"}
+            subtitle="Anything you want to be reminded about"
+            onClose={resetAndClose}
           >
-            <View className="flex-row items-center justify-between px-6 mb-4">
-              <View>
-                <Text className="text-[20px] font-bold text-white">
-                  {isEditing ? "Edit Reminder" : "Add Reminder"}
-                </Text>
-                <Text className="text-[11px] text-slate-400 mt-0.5">
-                  Anything you want to be reminded about
-                </Text>
-              </View>
-              <TouchableOpacity onPress={resetAndClose} className="p-2 rounded-full bg-slate-700/50">
-                <Ionicons name="close" size={20} color="#cbd5e1" />
-              </TouchableOpacity>
-            </View>
-
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 20 }}
-              className="px-6"
+              contentContainerStyle={{ paddingBottom: 4 }}
+              style={{ maxHeight: height * 0.66 }}
               keyboardShouldPersistTaps="handled"
             >
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
-                  Name
-                </Text>
+                <Text className={labelClass}>Name</Text>
                 <TextInput
                   placeholder="e.g., Rent, Service Car, Visit Clinic"
                   value={name}
                   onChangeText={setName}
-                  placeholderTextColor="#64748b"
-                  className="rounded-lg border border-slate-600 px-3 py-3 text-[13px] text-white bg-slate-700/30"
+                  placeholderTextColor={palette.inkFaint}
+                  className={inputClass}
                 />
               </View>
 
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
-                  Description (optional)
-                </Text>
+                <Text className={labelClass}>Description (optional)</Text>
                 <TextInput
                   placeholder="Shown here, and used as the notification's message instead of 'Due today.'"
                   value={note}
                   onChangeText={setNote}
-                  placeholderTextColor="#64748b"
+                  placeholderTextColor={palette.inkFaint}
                   multiline
-                  className="rounded-lg border border-slate-600 px-3 py-3 text-[13px] text-white bg-slate-700/30"
+                  className={inputClass}
                 />
               </View>
 
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
-                  Recurrence
-                </Text>
+                <Text className={labelClass}>Recurrence</Text>
                 <View className="flex-row flex-wrap gap-2">
                   {REMINDER_RECURRENCES.map((r) => (
                     <TouchableOpacity
+                      activeOpacity={PRESSED_OPACITY}
                       key={r}
-                      onPress={() => setRecurrence(r)}
-                      className={`rounded-lg px-3 py-2 border-2 ${
-                        recurrence === r
-                          ? "border-indigo-500 bg-indigo-500/10"
-                          : "border-slate-600 bg-slate-700/30"
-                      }`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Repeats ${REMINDER_RECURRENCE_LABELS[r]}`}
+                      accessibilityState={{ selected: recurrence === r }}
+                      onPress={() => {
+                        if (r !== recurrence) haptic.select();
+                        setRecurrence(r);
+                      }}
+                      className={chipClass(recurrence === r).replace("flex-1 ", "")}
                     >
-                      <Text
-                        className={`font-bold text-[12px] ${
-                          recurrence === r ? "text-indigo-400" : "text-slate-300"
-                        }`}
+                      <Text maxFontSizeMultiplier={1.3}
+                        className={chipTextClass(recurrence === r)}
                       >
                         {REMINDER_RECURRENCE_LABELS[r]}
                       </Text>
@@ -184,48 +170,43 @@ export function AddReminderModal({ visible, onClose, reminder }: Props) {
 
               {recurrence === "custom" && (
                 <View className="mb-4">
-                  <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
-                    Repeat every (days)
-                  </Text>
+                  <Text className={labelClass}>Repeat every (days)</Text>
                   <TextInput
                     placeholder="30"
                     keyboardType="number-pad"
                     value={intervalDays}
                     onChangeText={setIntervalDays}
-                    placeholderTextColor="#64748b"
-                    className="rounded-lg border border-slate-600 px-3 py-3 text-[13px] text-white bg-slate-700/30"
+                    placeholderTextColor={palette.inkFaint}
+                    className={inputClass}
                   />
                 </View>
               )}
 
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
-                  {isEditing ? "Next Due Date" : "Due Date"}
-                </Text>
-                <DateField value={dueDate} onChange={setDueDate} accentColor="#6366f1" />
+                <Text className={labelClass}>{isEditing ? "Next Due Date" : "Due Date"}</Text>
+                <DateField value={dueDate} onChange={setDueDate} accentColor={palette.verdigrisLt} />
               </View>
 
               <View className="mb-6">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
-                  Notification Timing
-                </Text>
+                <Text className={labelClass}>Notification timing</Text>
                 <View className="flex-row gap-2 mb-3">
                   {(["global", "custom"] as ReminderTimingMode[]).map((mode) => (
                     <TouchableOpacity
+                      activeOpacity={PRESSED_OPACITY}
                       key={mode}
-                      onPress={() => setTimingMode(mode)}
-                      className={`flex-1 rounded-lg py-2 items-center border-2 ${
-                        timingMode === mode
-                          ? "border-indigo-500 bg-indigo-500/10"
-                          : "border-slate-600 bg-slate-700/30"
-                      }`}
+                      accessibilityRole="button"
+                      accessibilityLabel={mode === "global" ? "Use global notification timing" : "Customize notification timing"}
+                      accessibilityState={{ selected: timingMode === mode }}
+                      onPress={() => {
+                        if (mode !== timingMode) haptic.select();
+                        setTimingMode(mode);
+                      }}
+                      className={chipClass(timingMode === mode)}
                     >
-                      <Text
-                        className={`text-[11px] font-bold ${
-                          timingMode === mode ? "text-indigo-400" : "text-slate-300"
-                        }`}
+                      <Text maxFontSizeMultiplier={1.3}
+                        className={chipTextClass(timingMode === mode)}
                       >
-                        {mode === "global" ? "Use Global Setting" : "Customize"}
+                        {mode === "global" ? "Use global setting" : "Customize"}
                       </Text>
                     </TouchableOpacity>
                   ))}
@@ -235,7 +216,7 @@ export function AddReminderModal({ visible, onClose, reminder }: Props) {
                   <>
                     {recurrence !== "daily" && (
                       <>
-                        <Text className="text-[10px] text-slate-400 mb-1.5 uppercase tracking-wider">
+                        <Text className="font-sans text-[14px] leading-5 text-ink-soft mb-2">
                           Notify this many days before due
                         </Text>
                         <View className="mb-3">
@@ -244,9 +225,7 @@ export function AddReminderModal({ visible, onClose, reminder }: Props) {
                       </>
                     )}
 
-                    <Text className="text-[10px] text-slate-400 mb-1 uppercase tracking-wider">
-                      Time
-                    </Text>
+                    <Text className="font-sans text-[14px] leading-5 text-ink-soft mb-2">Time</Text>
                     <TimeField
                       hour={hour}
                       minute={minute}
@@ -259,32 +238,17 @@ export function AddReminderModal({ visible, onClose, reminder }: Props) {
                 )}
               </View>
 
-              <View className="flex-row gap-3">
-                <TouchableOpacity
-                  onPress={resetAndClose}
-                  className="flex-1 rounded-lg bg-slate-700/50 py-3 border border-slate-600"
-                >
-                  <Text className="text-center font-semibold text-slate-200 text-[14px]">
-                    Cancel
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  disabled={!isComplete || isSaving}
+              <View className="gap-3">
+                <SilverButton
+                  label={isSaving ? "Saving..." : isEditing ? "Save changes" : "Add reminder"}
                   onPress={handleSave}
-                  className={`flex-1 rounded-lg py-3 ${
-                    isComplete && !isSaving
-                      ? "bg-linear-to-r from-indigo-500 to-indigo-600"
-                      : "bg-slate-600/30 opacity-50"
-                  }`}
-                >
-                  <Text className="text-center font-semibold text-white text-[14px]">
-                    {isSaving ? "Saving..." : isEditing ? "Save Changes" : "Add Reminder"}
-                  </Text>
-                </TouchableOpacity>
+                  disabled={!isComplete || isSaving}
+                  full
+                />
+                <SilverButton label="Cancel" variant="secondary" onPress={resetAndClose} full />
               </View>
             </ScrollView>
-          </View>
+          </Sheet>
         </View>
       </KeyboardAvoidingView>
     </Modal>

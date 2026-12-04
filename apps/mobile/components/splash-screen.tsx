@@ -1,144 +1,87 @@
-import { Image } from "expo-image";
-import React, { useEffect, useRef } from "react";
-import { Animated, Text, View } from "react-native";
+import { EngravedBar } from "@/components/silver/engraved-bar";
+import { Veins } from "@/components/silver/veins";
+import { duration, easeOut } from "@/constants/motion";
+import { palette } from "@/constants/palette";
+import { LinearGradient } from "expo-linear-gradient";
+import { useEffect } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withTiming,
+} from "react-native-reanimated";
+import Svg, { Line } from "react-native-svg";
 
-const splashImage = require("../assets/images/zakat-splash.jpeg");
+const BAR_W = 200;
+const BAR_H = 10;
+const NISAB_X = Math.round(BAR_W * 0.72);
 
+/**
+ * Launch screen, drawn in code: blackened ground, gold veins across
+ * the marbled ground, and the wordmark over an engraved bar measuring out to its
+ * nisab line. One fade-in and one measure-out, no loops.
+ */
 export function SplashScreen() {
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const scaleAnim = useRef(new Animated.Value(0.3)).current;
-  const slideAnim = useRef(new Animated.Value(50)).current;
-  const shimmerAnim = useRef(new Animated.Value(0)).current;
-  const dotAnim = [
-    useRef(new Animated.Value(0)).current,
-    useRef(new Animated.Value(0)).current,
-    useRef(new Animated.Value(0)).current,
-  ];
+  const reduced = useReducedMotion();
+  const opacity = useSharedValue(reduced ? 1 : 0);
+  const measure = useSharedValue(reduced ? 1 : 0);
+  const line = useSharedValue(reduced ? 1 : 0);
 
   useEffect(() => {
-    // Main entrance animation
-    Animated.parallel([
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 500,
-        useNativeDriver: true,
-      }),
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        friction: 8,
-        useNativeDriver: true,
-      }),
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 800,
-        useNativeDriver: true,
-      }),
-    ]).start();
+    if (reduced) return;
+    opacity.value = withTiming(1, { duration: duration.slow, easing: easeOut });
+    measure.value = withDelay(120, withTiming(1, { duration: duration.focal, easing: easeOut }));
+    line.value = withDelay(120 + duration.focal, withTiming(1, { duration: duration.base, easing: easeOut }));
+  }, [reduced, opacity, measure, line]);
 
-    // Shimmer effect loop
-    Animated.loop(
-      Animated.timing(shimmerAnim, {
-        toValue: 1,
-        duration: 2000,
-        useNativeDriver: false,
-      }),
-    ).start();
-
-    // Bouncing dots animation
-    const animateDot = (anim: Animated.Value, delay: number) => {
-      return Animated.sequence([
-        Animated.delay(delay),
-        Animated.loop(
-          Animated.sequence([
-            Animated.timing(anim, {
-              toValue: -12,
-              duration: 400,
-              useNativeDriver: true,
-            }),
-            Animated.timing(anim, {
-              toValue: 0,
-              duration: 400,
-              useNativeDriver: true,
-            }),
-          ]),
-        ),
-      ]);
-    };
-
-    dotAnim.forEach((anim, index) => {
-      animateDot(anim, index * 100).start();
-    });
-  }, []);
-
-  const shimmerOpacity = shimmerAnim.interpolate({
-    inputRange: [0, 0.5, 1],
-    outputRange: [0.4, 1, 0.4],
-  });
+  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  const clip = useAnimatedStyle(() => ({ width: BAR_W * measure.value }));
+  const lineStyle = useAnimatedStyle(() => ({ opacity: line.value }));
 
   return (
-    <View className="flex-1 bg-slate-950 overflow-hidden">
-      {/* Full-bleed background artwork */}
-      <Image
-        source={splashImage}
-        style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
-        contentFit="cover"
+    <View className="flex-1 items-center justify-center bg-ground">
+      <LinearGradient
+        colors={[palette.groundHi, palette.ground]}
+        style={[StyleSheet.absoluteFill, { height: "45%" }]}
       />
-
-      {/* Main Content — anchored low, in the artwork's open lower area */}
-      <Animated.View
-        style={{
-          opacity: fadeAnim,
-          transform: [{ scale: scaleAnim }, { translateY: slideAnim }],
-        }}
-        className="flex-1 items-center justify-end pb-28"
-      >
-        {/* Title */}
-        <Animated.View
-          style={{ opacity: shimmerOpacity }}
-          className="mb-1"
+      <Veins height={900} />
+      <Animated.View style={fade} className="items-center">
+        <Text
+          allowFontScaling={false}
+          className="font-sans-semibold text-[24px] leading-8 text-ink-bright"
         >
-          <Text className="text-[32px] font-black text-white text-center tracking-tight">Zakat</Text>
-        </Animated.View>
-        <Text className="text-[14px] font-semibold text-emerald-400 uppercase tracking-widest mb-12">
-          Wealth Tracker
+          Zakat Tracker
         </Text>
-
-        {/* Loading Dots */}
-        <View className="flex-row gap-3 mb-8 h-3">
-          {dotAnim.map((anim, index) => (
-            <Animated.View
-              key={index}
-              style={{
-                transform: [{ translateY: anim }],
-              }}
-              className="w-3 h-3 rounded-full bg-emerald-500"
-            />
-          ))}
-        </View>
-
-        {/* Loading Text */}
-        <Text className="text-[12px] text-slate-300 font-semibold uppercase tracking-widest">
-          Loading Your Dashboard
-        </Text>
-
-        {/* Progress Bar */}
-        <View className="mt-8 w-32 h-1.5 rounded-full bg-slate-700/80 overflow-hidden">
+        <View style={{ width: BAR_W, height: BAR_H, marginTop: 20 }}>
+          <Animated.View style={[{ height: BAR_H, overflow: "hidden" }, clip]}>
+            <EngravedBar width={BAR_W} height={BAR_H} tone="ok" />
+          </Animated.View>
           <Animated.View
-            style={{
-              width: shimmerAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: ["0%", "100%"],
-              }),
-            }}
-            className="h-full bg-linear-to-r from-emerald-500 to-teal-500 rounded-full"
-          />
+            pointerEvents="none"
+            style={[{ position: "absolute", left: NISAB_X, top: -6 }, lineStyle]}
+          >
+            <Svg width={2} height={BAR_H + 12}>
+              <Line
+                x1={1}
+                y1={0}
+                x2={1}
+                y2={BAR_H + 12}
+                stroke={palette.gold}
+                strokeWidth={1}
+                strokeDasharray="3 3"
+              />
+            </Svg>
+          </Animated.View>
         </View>
+        <Text
+          className="mt-5 font-sans text-[14px] leading-5 text-ink-soft"
+          maxFontSizeMultiplier={1.3}
+        >
+          Opening your records
+        </Text>
       </Animated.View>
-
-      {/* Version/Footer */}
-      <View className="absolute bottom-4 w-full items-center">
-        <Text className="text-[10px] text-slate-400">v1.0.0</Text>
-      </View>
     </View>
   );
 }

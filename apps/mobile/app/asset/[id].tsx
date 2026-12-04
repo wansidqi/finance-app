@@ -1,5 +1,14 @@
-import { CATEGORIES } from "@/components/asset/add-asset";
+import { CATEGORIES, CATEGORY_LABEL } from "@/components/asset/add-asset";
 import { BooleanRenderer } from "@/components/BooleanRenderer";
+import { categoryColor, CONTENT_INSET, palette } from "@/constants/palette";
+import { haptic } from "@/constants/motion";
+import { HeroCard } from "@/components/silver/hero-card";
+import { IconButton } from "@/components/silver/icon-button";
+import { MeasureList, MeasureRow } from "@/components/silver/measure";
+import { Plate } from "@/components/silver/plate";
+import { ScreenFrame } from "@/components/silver/screen-frame";
+import { SilverButton } from "@/components/silver/silver-button";
+import { VerdictFigure } from "@/components/silver/verdict-figure";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
@@ -12,11 +21,10 @@ import {
   useGetAssetsById,
   useUpdateAssetById,
 } from "@/services/asset";
-import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
-  Animated,
+  ActivityIndicator,
   ScrollView,
   Switch,
   Text,
@@ -26,62 +34,65 @@ import {
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
+const INPUT =
+  "min-h-[48px] rounded-xl border border-ink-soft bg-ground px-3 font-sans text-[15px] leading-[22px] text-ink focus:border-verdigris-lt";
+
 export default function AssetDetailPage() {
   const { id } = useLocalSearchParams();
   const router = useRouter();
   const { data: asset, isLoading } = useGetAssetsById(id as string);
-  const { hideAmounts, setHideAmounts } = useFormatRM();
+  const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
 
   if (!id) return null;
 
   if (isLoading)
     return (
-      <View className="flex-1 bg-slate-950 items-center justify-center">
-        <Text className="text-slate-300">Loading...</Text>
+      <View className="flex-1 items-center justify-center bg-ground">
+        <ActivityIndicator color={palette.verdigrisLt} />
       </View>
     );
 
   if (!asset)
     return (
-      <View className="flex-1 bg-slate-950 items-center justify-center">
-        <Text className="text-slate-300">Asset not found</Text>
+      <View className="flex-1 items-center justify-center bg-ground">
+        <Text className="font-sans text-[15px] leading-[22px] text-ink-soft">Asset not found</Text>
       </View>
     );
 
   return (
-    <View className="flex-1 bg-slate-950">
-      <View className="flex-row items-center justify-between px-3 pt-20 pb-6">
-        <TouchableOpacity
-          onPress={() => router.navigate("/(tabs)/asset")}
-          className="p-2"
-        >
-          <Ionicons name="chevron-back" size={28} color="white" />
-        </TouchableOpacity>
-        <Text className="text-[18px] font-bold text-white flex-1 ml-2">
-          Asset Details
-        </Text>
-        <TouchableOpacity
+    <ScreenFrame
+      title="Asset details"
+      onBack={() => router.navigate("/(tabs)/asset")}
+      dock={false}
+      right={
+        <IconButton
+          icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+          label={hideAmounts ? "Show amounts" : "Hide amounts"}
           onPress={() => setHideAmounts(!hideAmounts)}
-          className="p-2 rounded-full bg-white/5 active:opacity-70"
-        >
-          <Ionicons
-            name={hideAmounts ? "eye-off-outline" : "eye-outline"}
-            size={20}
-            color="#cbd5e1"
-          />
-        </TouchableOpacity>
-      </View>
+        />
+      }
+    >
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <ScrollView
-          className="px-6"
-          contentContainerStyle={{ paddingBottom: 100 }}
+          contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
+          {asset.price !== null && (
+            <HeroCard>
+              <Text className="font-sans-medium text-[14px] leading-5 text-ink">Current value</Text>
+              <View className="mt-1">
+                <VerdictFigure amount={formatRM(asset.price)} />
+              </View>
+              <Text className="mt-3 font-sans text-[14px] leading-5 text-ink" numberOfLines={1}>
+                {asset.name}
+              </Text>
+            </HeroCard>
+          )}
           <AssetCard {...asset} />
         </ScrollView>
       </KeyboardAvoidingView>
-    </View>
+    </ScreenFrame>
   );
 }
 
@@ -109,7 +120,6 @@ export function AssetCard(asset: AssetInterface) {
   const { data: allAssets } = useGetAssets();
 
   const [isEdit, setIsEdit] = useState(false);
-  const editAnimRef = useRef(new Animated.Value(0)).current;
 
   const [editAsset, setEditAsset] = useState<BaseAsset>({
     id,
@@ -166,14 +176,6 @@ export function AssetCard(asset: AssetInterface) {
       ? ((price - cost_basis) / cost_basis) * 100
       : null;
 
-  useEffect(() => {
-    Animated.timing(editAnimRef, {
-      toValue: isEdit ? 1 : 0,
-      duration: 200,
-      useNativeDriver: false,
-    }).start();
-  }, [isEdit]);
-
   const updateAsset = async () => {
     try {
       const parsedPlatformTotal = platformTotalText.trim()
@@ -192,10 +194,12 @@ export function AssetCard(asset: AssetInterface) {
       }
       await mutateAsync(payload);
       setIsEdit(false);
+      haptic.success();
     } catch (error: any) {
       const apiError = error?.response?.data ?? {
         message: error?.message ?? "Unknown error",
       };
+      haptic.error();
       showError(apiError);
     }
   };
@@ -205,6 +209,7 @@ export function AssetCard(asset: AssetInterface) {
       setIsDeleting(true);
       await deleteAsset();
       setShowDeleteConfirm(false);
+      haptic.success();
     } catch (error: any) {
       showError(
         error?.response?.data ?? { message: error?.message ?? "Delete failed" },
@@ -214,16 +219,35 @@ export function AssetCard(asset: AssetInterface) {
     }
   };
 
+  const resetEdit = () => {
+    setIsEdit(false);
+    setEditAsset({
+      id,
+      category,
+      name,
+      platform,
+      unit,
+      quantity,
+      price,
+      goal,
+      cost_basis,
+      note,
+      is_calculate,
+      platform_total,
+      use_live_gold_price,
+    });
+    setPriceText(price?.toString() ?? "");
+    setQuantityText(quantity?.toString() ?? "");
+    setCostBasisText(cost_basis?.toString() ?? "");
+    setGoalText(goal?.toString() ?? "");
+    setPlatformTotalText(platform_total?.toString() ?? "");
+  };
+
+  const chipClass = "rounded-full border px-3 py-1";
+  const chipStyle = { borderColor: palette.hairline };
+
   return (
-    <Animated.View
-      className="rounded-3xl overflow-hidden shadow-lg"
-      style={{
-        opacity: editAnimRef.interpolate({
-          inputRange: [0, 1],
-          outputRange: [1, 1],
-        }),
-      }}
-    >
+    <View className={asset.price !== null && !isEdit ? "pt-5" : "pt-2"}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <ConfirmDeleteModal
         title="Delete Asset"
@@ -234,482 +258,412 @@ export function AssetCard(asset: AssetInterface) {
         isLoading={isDeleting}
       />
 
-      <View
-        className={`${
-          isEdit ? "bg-slate-800" : "bg-slate-900"
-        } px-6 py-6 border border-white/10`}
-      >
-        {/* Category & Edit/Delete Buttons */}
-        <View className="flex-row items-center justify-between mb-4">
-          <BooleanRenderer
-            condition={isEdit}
-            editOn={
-              <View className="flex-1 flex-row gap-2">
+      {/* Category and state chips */}
+      {!isEdit && (
+        <View className="mb-5 flex-row flex-wrap items-center gap-2">
+          <View className={`${chipClass} flex-row items-center gap-1.5`} style={chipStyle}>
+            <View
+              style={{ backgroundColor: categoryColor(category), borderWidth: 1, borderColor: palette.hairline }}
+              className="h-3 w-3 rounded-full"
+            />
+            <Text className="font-sans-semibold text-[12px] leading-4 text-ink" maxFontSizeMultiplier={1.3}>
+              {CATEGORY_LABEL[category]}
+            </Text>
+          </View>
+          {platform && (
+            <View className={chipClass} style={chipStyle}>
+              <Text className="font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+                {platform}
+              </Text>
+            </View>
+          )}
+          {status && (
+            <View className={chipClass} style={chipStyle}>
+              <Text className="font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+                {status.charAt(0) + status.slice(1).toLowerCase()}
+              </Text>
+            </View>
+          )}
+          {!is_calculate && (
+            <View className={chipClass} style={chipStyle}>
+              <Text className="font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+                Excluded from Zakat
+              </Text>
+            </View>
+          )}
+          {platform_total !== null && (
+            <View className={chipClass} style={chipStyle}>
+              <Text className="font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+                Auto-tracked balance
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* Goal: the bar is the current value, the dashed line is the goal */}
+      {!isEdit && goal && goal > 0 && price !== null && (
+        <View className="mb-6">
+          <Text className="mb-3 font-sans-semibold text-[17px] leading-6 text-ink-bright">Goal progress</Text>
+          <Plate>
+            <MeasureList max={Math.max(price, goal) * 1.15} nisab={goal}>
+              <MeasureRow
+                label="Goal"
+                status={formatRM(goal)}
+                value={price}
+                amount={formatRM(price, { decimals: true })}
+                distance={`${Math.round(progress)}%`}
+                tone={progress >= 100 ? "ok" : "plain"}
+              />
+            </MeasureList>
+          </Plate>
+        </View>
+      )}
+
+      <Plate>
+        <View className="py-1">
+          {/* Category (edit) */}
+          {isEdit && (
+            <View className="mb-4">
+              <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">Category</Text>
+              <View className="flex-row flex-wrap gap-2">
                 {CATEGORIES.map((item) => (
                   <TouchableOpacity
                     key={item}
-                    onPress={() =>
-                      setEditAsset({ ...editAsset, category: item as any })
-                    }
-                    className={`flex-1 rounded-lg py-2 ${
+                    onPress={() => {
+                      haptic.select();
+                      setEditAsset({ ...editAsset, category: item as any });
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={CATEGORY_LABEL[item]}
+                    accessibilityState={{ selected: editAsset.category === item }}
+                    className={`min-h-[44px] justify-center rounded-full border px-4 ${
                       editAsset.category === item
-                        ? "bg-emerald-500"
-                        : "bg-white/10"
+                        ? "border-verdigris-lt bg-verdigris-deep"
+                        : "border-ink-soft"
                     }`}
                   >
                     <Text
-                      className={`text-center text-[11px] font-bold ${
+                      className={`text-center text-[14px] leading-5 ${
                         editAsset.category === item
-                          ? "text-white"
-                          : "text-slate-300"
+                          ? "font-sans-semibold text-ink-bright"
+                          : "font-sans-medium text-ink"
                       }`}
+                      maxFontSizeMultiplier={1.3}
                     >
-                      {item}
+                      {CATEGORY_LABEL[item]}
                     </Text>
                   </TouchableOpacity>
                 ))}
               </View>
-            }
-            editOff={
-              <View className="flex-1 flex-row items-center gap-2 flex-wrap pr-2">
-                <View className="bg-emerald-500/20 rounded-full px-3 py-1">
-                  <Text className="text-[11px] font-bold text-emerald-400">
-                    {category}
-                  </Text>
-                </View>
-                {platform && (
-                  <View className="bg-white/10 rounded-full px-3 py-1">
-                    <Text className="text-[10px] font-semibold text-slate-300">
-                      {platform}
-                    </Text>
-                  </View>
-                )}
-                {status && (
-                  <View className="bg-white/10 rounded-full px-3 py-1">
-                    <Text className="text-[10px] font-semibold text-slate-300">
-                      {status}
-                    </Text>
-                  </View>
-                )}
-                {!is_calculate && (
-                  <View className="bg-amber-500/20 rounded-full px-3 py-1">
-                    <Text className="text-[10px] font-semibold text-amber-400">
-                      Excluded from Zakat
-                    </Text>
-                  </View>
-                )}
-                {platform_total !== null && (
-                  <View className="bg-sky-500/20 rounded-full px-3 py-1">
-                    <Text className="text-[10px] font-semibold text-sky-400">
-                      Auto-tracked balance
-                    </Text>
-                  </View>
-                )}
-              </View>
-            }
-          />
+            </View>
+          )}
 
-          <View className="flex-row flex-shrink-0">
-            <TouchableOpacity
-              onPress={() => setIsEdit(!isEdit)}
-              className={`ml-3 p-2.5 rounded-full ${
-                isEdit ? "bg-rose-500/20" : "bg-white/10"
-              }`}
-            >
-              <Ionicons
-                name={isEdit ? "close" : "pencil"}
-                size={18}
-                color={isEdit ? "#fb7185" : "#cbd5e1"}
-              />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setShowDeleteConfirm(true)}
-              className={`ml-3 p-2.5 rounded-full ${
-                isEdit ? "bg-rose-500/20" : "bg-white/10"
-              }`}
-            >
-              <Ionicons name="trash-bin" size={18} color="#fb7185" />
-            </TouchableOpacity>
+          {/* Name */}
+          <View className="mb-3">
+            <BooleanRenderer
+              condition={isEdit}
+              editOff={<Text className="font-sans-semibold text-[15px] leading-5 text-ink">{name}</Text>}
+              editOn={
+                <>
+                  <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">Name</Text>
+                  <TextInput
+                    value={editAsset.name}
+                    onChangeText={(text) => setEditAsset({ ...editAsset, name: text })}
+                    placeholder="Asset name"
+                    placeholderTextColor={palette.inkFaint}
+                    className={INPUT}
+                  />
+                </>
+              }
+            />
           </View>
-        </View>
 
-        {/* Name */}
-        <View className="mb-3">
-          <BooleanRenderer
-            condition={isEdit}
-            editOff={
-              <Text className="text-[18px] font-bold text-white">{name}</Text>
-            }
-            editOn={
-              <TextInput
-                value={editAsset.name}
-                onChangeText={(text) =>
-                  setEditAsset({ ...editAsset, name: text })
-                }
-                placeholder="Asset Name"
-                placeholderTextColor="#94a3b8"
-                className="border border-white/10 rounded-lg py-2 px-2.5 text-white bg-white/5 text-[12px]"
-              />
-            }
-          />
-        </View>
-
-        {/* Platform */}
-        <View className="mb-3">
-          <Text className="text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-            Platform / Account
-          </Text>
-          <BooleanRenderer
-            condition={isEdit}
-            editOff={
-              <Text className="text-[13px] text-slate-200">
-                {platform || "Not set"}
-              </Text>
-            }
-            editOn={
-              <TextInput
-                value={editAsset.platform ?? ""}
-                onChangeText={(text) =>
-                  setEditAsset({ ...editAsset, platform: text || null })
-                }
-                placeholder="e.g., Maybank, Touch 'n Go, Luno"
-                placeholderTextColor="#94a3b8"
-                className="border border-white/10 rounded-lg py-2 px-2.5 text-white bg-white/5 text-[12px]"
-              />
-            }
-          />
-        </View>
-
-        {/* Display Value (Non-Edit Mode) */}
-        {!isEdit && price !== null && (
-          <View className="mb-4">
-            <Text className="text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-              Current Value
+          {/* Platform */}
+          <View className="mb-3">
+            <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">
+              Platform / account
             </Text>
-            <View className="flex-row items-baseline gap-2">
-              <Text className="text-[20px] font-bold text-emerald-400">
-                {formatRM(price)}
-              </Text>
+            <BooleanRenderer
+              condition={isEdit}
+              editOff={
+                <Text className="font-sans text-[14px] leading-5 text-ink">{platform || "Not set"}</Text>
+              }
+              editOn={
+                <TextInput
+                  value={editAsset.platform ?? ""}
+                  onChangeText={(text) => setEditAsset({ ...editAsset, platform: text || null })}
+                  placeholder="e.g., Maybank, Touch 'n Go, Luno"
+                  placeholderTextColor={palette.inkFaint}
+                  className={INPUT}
+                />
+              }
+            />
+          </View>
+
+          {/* Display details (non-edit mode) */}
+          {!isEdit && price !== null && (
+            <View className="mb-3 gap-1">
               {profitPercent !== null && (
                 <Text
-                  className={`text-[13px] font-semibold ${
-                    profitPercent >= 0 ? "text-emerald-400" : "text-rose-400"
-                  }`}
+                  className="font-sans-semibold text-[15px] leading-5 text-ink"
+                  style={{ fontVariant: ["tabular-nums"] }}
                 >
-                  {profitPercent >= 0 ? "+" : ""}
-                  {profitPercent.toFixed(1)}%
+                  {profitPercent >= 0 ? "+" : "−"}
+                  {Math.abs(profitPercent).toFixed(1)}% since cost
                 </Text>
               )}
-            </View>
-            {quantity !== null && (
-              <Text className="text-[12px] text-slate-400 mt-1">
-                {quantity} {unit}
-              </Text>
-            )}
-            {platform_total !== null && (
-              <Text className="text-[11px] text-sky-400 mt-1">
-                = {formatRM(platform_total)} platform total − other entries on{" "}
-                {platform}
-              </Text>
-            )}
-            {isGrouped && cost_basis && cost_basis > 0 && (
-              <Text className="text-[11px] text-slate-400 mt-1">
-                Profit % is shown combined on the platform card in the list
-              </Text>
-            )}
-            {note && (
-              <Text className="text-[12px] text-slate-400 mt-2 italic">
-                {note}
-              </Text>
-            )}
-          </View>
-        )}
-
-        {/* Edit Mode - Value, Quantity, Unit, Cost Basis */}
-        {isEdit && (
-          <View className="mb-4 gap-3">
-            <View>
-              <Text className="text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-                Current Value (RM)
-              </Text>
-              {platformTotalText.trim() !== "" ? (
-                <View className="border border-white/10 rounded-lg py-2 px-2.5 bg-white/5">
-                  <Text className="text-[12px] text-slate-400">
-                    Auto-computed from platform total below
-                  </Text>
-                </View>
-              ) : editAsset.use_live_gold_price ? (
-                <View className="border border-white/10 rounded-lg py-2 px-2.5 bg-white/5">
-                  <Text className="text-[12px] text-slate-400">
-                    Auto-computed from live gold price × weight
-                  </Text>
-                </View>
-              ) : (
-                <TextInput
-                  value={priceText}
-                  onChangeText={setPriceText}
-                  placeholder="0.00"
-                  placeholderTextColor="#94a3b8"
-                  keyboardType="decimal-pad"
-                  className="border border-white/10 rounded-lg py-2 px-2.5 text-white bg-white/5 text-[12px]"
-                />
+              {quantity !== null && (
+                <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+                  {quantity} {unit}
+                </Text>
               )}
-            </View>
-            <View className="flex-row gap-2">
-              <View className="flex-1">
-                <Text className="text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-                  Quantity (Optional)
+              {platform_total !== null && (
+                <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+                  = {formatRM(platform_total)} platform total {"−"} other entries on {platform}
                 </Text>
-                <TextInput
-                  value={quantityText}
-                  onChangeText={setQuantityText}
-                  placeholder="e.g., 15"
-                  placeholderTextColor="#94a3b8"
-                  keyboardType="decimal-pad"
-                  className="border border-white/10 rounded-lg py-2 px-2.5 text-white bg-white/5 text-[12px]"
-                />
-              </View>
-              <View className="flex-1">
-                <Text className="text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-                  Unit
+              )}
+              {isGrouped && cost_basis && cost_basis > 0 && (
+                <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+                  Profit % is shown combined on the platform in the list
                 </Text>
-                <TextInput
-                  value={editAsset.unit}
-                  onChangeText={(text) =>
-                    setEditAsset({ ...editAsset, unit: text })
-                  }
-                  placeholder="e.g., gram, BTC, shares"
-                  placeholderTextColor="#94a3b8"
-                  className="border border-white/10 rounded-lg py-2 px-2.5 text-white bg-white/5 text-[12px]"
-                />
-              </View>
+              )}
+              {note && <Text className="font-sans text-[14px] leading-5 text-ink-soft">{note}</Text>}
             </View>
+          )}
 
-            {editAsset.category === "GOLD" && (
-              <TouchableOpacity
-                onPress={() =>
-                  quantityText.trim() &&
-                  setEditAsset({
-                    ...editAsset,
-                    use_live_gold_price: !editAsset.use_live_gold_price,
-                    unit: !editAsset.use_live_gold_price
-                      ? "gram"
-                      : editAsset.unit,
-                  })
-                }
-                disabled={!quantityText.trim()}
-                className={`flex-row items-center justify-between rounded-lg border px-3 py-2.5 ${
-                  editAsset.use_live_gold_price
-                    ? "border-emerald-500 bg-emerald-500/10"
-                    : "border-white/10 bg-white/5"
-                } ${!quantityText.trim() ? "opacity-50" : ""}`}
-              >
-                <View className="flex-1 pr-3">
-                  <Text className="text-[12px] font-bold text-slate-200">
-                    Use Live Gold Price
+          {/* Edit mode: value, quantity, unit, cost basis */}
+          {isEdit && (
+            <View className="mb-4 gap-4">
+              <View>
+                <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">
+                  Current value (RM)
+                </Text>
+                {platformTotalText.trim() !== "" ? (
+                  <View className="rounded-xl border border-ink-soft bg-ground px-3 py-3">
+                    <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+                      Auto-computed from platform total below
+                    </Text>
+                  </View>
+                ) : editAsset.use_live_gold_price ? (
+                  <View className="rounded-xl border border-ink-soft bg-ground px-3 py-3">
+                    <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+                      Auto-computed from live gold price × weight
+                    </Text>
+                  </View>
+                ) : (
+                  <TextInput
+                    value={priceText}
+                    onChangeText={setPriceText}
+                    placeholder="0.00"
+                    placeholderTextColor={palette.inkFaint}
+                    keyboardType="decimal-pad"
+                    className={INPUT}
+                  />
+                )}
+              </View>
+              <View className="flex-row gap-2">
+                <View className="flex-1">
+                  <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">
+                    Quantity (optional)
                   </Text>
-                  <Text className="text-[10px] text-slate-400 mt-0.5">
-                    {quantityText.trim()
-                      ? "Value updates daily from Bank Negara Malaysia's gold price"
-                      : "Set a quantity (grams) above first"}
-                  </Text>
+                  <TextInput
+                    value={quantityText}
+                    onChangeText={setQuantityText}
+                    placeholder="e.g., 15"
+                    placeholderTextColor={palette.inkFaint}
+                    keyboardType="decimal-pad"
+                    className={INPUT}
+                  />
                 </View>
-                <Switch
-                  value={!!editAsset.use_live_gold_price}
-                  onValueChange={(val) =>
+                <View className="flex-1">
+                  <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">Unit</Text>
+                  <TextInput
+                    value={editAsset.unit}
+                    onChangeText={(text) => setEditAsset({ ...editAsset, unit: text })}
+                    placeholder="e.g., gram, BTC"
+                    placeholderTextColor={palette.inkFaint}
+                    className={INPUT}
+                  />
+                </View>
+              </View>
+
+              {editAsset.category === "GOLD" && (
+                <TouchableOpacity
+                  onPress={() =>
+                    quantityText.trim() &&
                     setEditAsset({
                       ...editAsset,
-                      use_live_gold_price: val,
-                      unit: val ? "gram" : editAsset.unit,
+                      use_live_gold_price: !editAsset.use_live_gold_price,
+                      unit: !editAsset.use_live_gold_price ? "gram" : editAsset.unit,
                     })
                   }
                   disabled={!quantityText.trim()}
-                  trackColor={{ false: "#334155", true: "#34d399" }}
-                  thumbColor="#ffffff"
-                />
-              </TouchableOpacity>
-            )}
+                  accessibilityRole="switch"
+                  accessibilityLabel="Use live gold price"
+                  accessibilityState={{ checked: !!editAsset.use_live_gold_price, disabled: !quantityText.trim() }}
+                  className={`min-h-[48px] flex-row items-center justify-between rounded-xl border bg-ground px-3 py-2.5 ${
+                    editAsset.use_live_gold_price ? "border-verdigris-lt" : "border-ink-soft"
+                  } ${!quantityText.trim() ? "opacity-50" : ""}`}
+                >
+                  <View className="flex-1 pr-3">
+                    <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Use live gold price</Text>
+                    <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft">
+                      {quantityText.trim()
+                        ? "Value updates daily from Bank Negara Malaysia's gold price"
+                        : "Set a quantity (grams) above first"}
+                    </Text>
+                  </View>
+                  <Switch
+                    value={!!editAsset.use_live_gold_price}
+                    onValueChange={(val) =>
+                      setEditAsset({
+                        ...editAsset,
+                        use_live_gold_price: val,
+                        unit: val ? "gram" : editAsset.unit,
+                      })
+                    }
+                    disabled={!quantityText.trim()}
+                    trackColor={{ false: palette.trackOff, true: palette.verdigris }}
+                    thumbColor={palette.ink}
+                  />
+                </TouchableOpacity>
+              )}
 
-            <View>
-              <Text className="text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-                Cost Basis (Optional)
-              </Text>
-              <TextInput
-                value={costBasisText}
-                onChangeText={setCostBasisText}
-                placeholder="How much you paid in total (RM)"
-                placeholderTextColor="#94a3b8"
-                keyboardType="decimal-pad"
-                className="border border-white/10 rounded-lg py-2 px-2.5 text-white bg-white/5 text-[12px]"
-              />
-              <Text className="text-[10px] text-slate-400 mt-1.5">
-                {isGrouped
-                  ? "This platform has other entries — profit % will show combined on the platform card instead of here."
-                  : "Used to calculate your profit % — leave empty to skip"}
-              </Text>
-            </View>
-            <View>
-              <Text className="text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-                Platform Total (Optional)
-              </Text>
-              <TextInput
-                value={platformTotalText}
-                onChangeText={setPlatformTotalText}
-                placeholder="e.g., 433 — this platform's real balance"
-                placeholderTextColor="#94a3b8"
-                keyboardType="decimal-pad"
-                editable={!!editAsset.platform}
-                className="border border-white/10 rounded-lg py-2 px-2.5 text-white bg-white/5 text-[12px]"
-              />
-              <Text className="text-[10px] text-slate-400 mt-1.5">
-                {editAsset.platform
-                  ? "Marks this as the platform's real total — value becomes this total minus your other entries on the same platform."
-                  : "Set a Platform above first"}
-              </Text>
-            </View>
-            <View>
-              <Text className="text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-                Note (Optional)
-              </Text>
-              <TextInput
-                value={editAsset.note ?? ""}
-                onChangeText={(text) =>
-                  setEditAsset({ ...editAsset, note: text || null })
-                }
-                placeholder="e.g., Holding for Ali, repay by Sept"
-                placeholderTextColor="#94a3b8"
-                multiline
-                numberOfLines={2}
-                className="border border-white/10 rounded-lg py-2 px-2.5 text-white bg-white/5 text-[12px]"
-                style={{ minHeight: 56, textAlignVertical: "top" }}
-              />
-            </View>
-          </View>
-        )}
-
-        {/* Goal Progress (if applicable) */}
-        {!isEdit && goal && goal > 0 && price !== null && (
-          <View className="mt-2 mb-4">
-            <View className="mb-2 flex-row justify-between">
-              <Text className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                GOAL PROGRESS
-              </Text>
-              <Text className="text-[11px] font-bold text-emerald-400">
-                {Math.round(progress)}%
-              </Text>
-            </View>
-            <View className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden">
-              <Animated.View
-                className="h-full rounded-full bg-linear-to-r from-emerald-500 to-emerald-400"
-                style={{ width: `${Math.min(progress, 100)}%` }}
-              />
-            </View>
-            <Text className="mt-2 text-[10px] text-slate-400">
-              {formatRM(price)} / {formatRM(goal)}
-            </Text>
-          </View>
-        )}
-
-        {/* Goal Edit Mode */}
-        {isEdit && (
-          <View className="mb-4">
-            <Text className="text-[10px] font-semibold text-slate-400 mb-2 uppercase tracking-wider">
-              GOAL AMOUNT (Optional)
-            </Text>
-            <TextInput
-              value={goalText}
-              onChangeText={setGoalText}
-              placeholder="Target amount"
-              placeholderTextColor="#94a3b8"
-              keyboardType="decimal-pad"
-              className="border border-white/10 rounded-lg py-2 px-2.5 text-white bg-white/5 text-[12px]"
-            />
-          </View>
-        )}
-
-        {/* Include in Zakat Calculation (Edit Mode) */}
-        {isEdit && (
-          <View className="mb-5 flex-row items-center justify-between rounded-lg border border-white/10 bg-white/5 px-3 py-3">
-            <View className="flex-1 pr-3">
-              <Text className="text-[12px] font-bold text-slate-200">
-                Include in Zakat Calculation
-              </Text>
-              <Text className="text-[10px] text-slate-400 mt-0.5">
-                Turn off if this is money you're holding for someone else
-              </Text>
-            </View>
-            <Switch
-              value={editAsset.is_calculate}
-              onValueChange={(value) =>
-                setEditAsset({ ...editAsset, is_calculate: value })
-              }
-              trackColor={{ false: "#334155", true: "#34d399" }}
-              thumbColor="#ffffff"
-            />
-          </View>
-        )}
-
-        {/* Timestamps */}
-        {!isEdit && (
-          <View className="mt-4 pt-4 border-t border-white/10">
-            <View className="flex-row justify-between items-center">
-              <Text className="text-[10px] text-slate-400">
-                Created: {new Date(asset.created_at).toLocaleDateString()}
-              </Text>
-              {asset.updated_at && (
-                <Text className="text-[10px] text-slate-400">
-                  Updated: {new Date(asset.updated_at).toLocaleDateString()}
+              <View>
+                <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">
+                  Cost basis (optional)
                 </Text>
+                <TextInput
+                  value={costBasisText}
+                  onChangeText={setCostBasisText}
+                  placeholder="How much you paid in total (RM)"
+                  placeholderTextColor={palette.inkFaint}
+                  keyboardType="decimal-pad"
+                  className={INPUT}
+                />
+                <Text className="mt-1.5 font-sans text-[12px] leading-4 text-ink-soft">
+                  {isGrouped
+                    ? "This platform has other entries, so profit % will show combined on the platform in the list instead of here."
+                    : "Used to calculate your profit %. Leave empty to skip."}
+                </Text>
+              </View>
+              <View>
+                <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">
+                  Platform total (optional)
+                </Text>
+                <TextInput
+                  value={platformTotalText}
+                  onChangeText={setPlatformTotalText}
+                  placeholder="e.g., 433, this platform's real balance"
+                  placeholderTextColor={palette.inkFaint}
+                  keyboardType="decimal-pad"
+                  editable={!!editAsset.platform}
+                  className={INPUT}
+                />
+                <Text className="mt-1.5 font-sans text-[12px] leading-4 text-ink-soft">
+                  {editAsset.platform
+                    ? "Marks this as the platform's real total. Value becomes this total minus your other entries on the same platform."
+                    : "Set a platform above first"}
+                </Text>
+              </View>
+              <View>
+                <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">
+                  Note (optional)
+                </Text>
+                <TextInput
+                  value={editAsset.note ?? ""}
+                  onChangeText={(text) => setEditAsset({ ...editAsset, note: text || null })}
+                  placeholder="e.g., Holding for Ali, repay by Sept"
+                  placeholderTextColor={palette.inkFaint}
+                  multiline
+                  numberOfLines={2}
+                  className={INPUT}
+                  style={{ minHeight: 56, textAlignVertical: "top" }}
+                />
+              </View>
+              <View>
+                <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">
+                  Goal amount (optional)
+                </Text>
+                <TextInput
+                  value={goalText}
+                  onChangeText={setGoalText}
+                  placeholder="Target amount"
+                  placeholderTextColor={palette.inkFaint}
+                  keyboardType="decimal-pad"
+                  className={INPUT}
+                />
+              </View>
+
+              {/* Include in zakat calculation */}
+              <View
+                className="flex-row items-center justify-between pt-4"
+                style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}
+              >
+                <View className="flex-1 pr-3">
+                  <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
+                    Include in zakat calculation
+                  </Text>
+                  <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft">
+                    Turn off if this is money you&apos;re holding for someone else
+                  </Text>
+                </View>
+                <Switch
+                  value={editAsset.is_calculate}
+                  onValueChange={(value) => setEditAsset({ ...editAsset, is_calculate: value })}
+                  trackColor={{ false: palette.trackOff, true: palette.verdigris }}
+                  thumbColor={palette.ink}
+                />
+              </View>
+            </View>
+          )}
+
+          {/* Timestamps */}
+          {!isEdit && (
+            <View className="mt-1 flex-row pt-3" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
+              <View className="flex-1">
+                <Text className="font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+                  Created
+                </Text>
+                <Text className="mt-0.5 font-sans-semibold text-[13px] leading-[18px] text-ink" style={{ fontVariant: ["tabular-nums"] }}>
+                  {new Date(asset.created_at).toLocaleDateString()}
+                </Text>
+              </View>
+              {asset.updated_at && (
+                <>
+                  <View style={{ width: 1, backgroundColor: palette.hairlineSoft, marginVertical: 2 }} />
+                  <View className="flex-1 pl-4">
+                    <Text className="font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+                      Updated
+                    </Text>
+                    <Text className="mt-0.5 font-sans-semibold text-[13px] leading-[18px] text-ink" style={{ fontVariant: ["tabular-nums"] }}>
+                      {new Date(asset.updated_at).toLocaleDateString()}
+                    </Text>
+                  </View>
+                </>
               )}
             </View>
-          </View>
-        )}
+          )}
 
-        {/* Edit Buttons */}
-        {isEdit && (
-          <View className="mt-5 flex-row gap-2.5">
-            <TouchableOpacity
-              onPress={() => {
-                setIsEdit(false);
-                setEditAsset({
-                  id,
-                  category,
-                  name,
-                  platform,
-                  unit,
-                  quantity,
-                  price,
-                  goal,
-                  cost_basis,
-                  note,
-                  is_calculate,
-                  platform_total,
-                  use_live_gold_price,
-                });
-                setPriceText(price?.toString() ?? "");
-                setQuantityText(quantity?.toString() ?? "");
-                setCostBasisText(cost_basis?.toString() ?? "");
-                setGoalText(goal?.toString() ?? "");
-                setPlatformTotalText(platform_total?.toString() ?? "");
-              }}
-              className="flex-1 bg-white/5 rounded-lg py-3"
-            >
-              <Text className="text-center font-semibold text-slate-200 text-[13px]">
-                Cancel
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={updateAsset}
-              className="flex-1 bg-emerald-500 rounded-lg py-3"
-            >
-              <Text className="text-center font-semibold text-emerald-950 text-[13px]">
-                Save
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      </View>
-    </Animated.View>
+          {/* Actions */}
+          {isEdit ? (
+            <View className="mt-4 gap-3">
+              <SilverButton label="Save" variant="primary" full onPress={updateAsset} />
+              <SilverButton label="Cancel" variant="secondary" full onPress={resetEdit} />
+            </View>
+          ) : (
+            <View className="mt-4 flex-row gap-3">
+              <View className="flex-1">
+                <SilverButton label="Edit" variant="primary" full onPress={() => setIsEdit(true)} />
+              </View>
+              <View className="flex-1">
+                <SilverButton label="Delete" variant="danger" full onPress={() => setShowDeleteConfirm(true)} />
+              </View>
+            </View>
+          )}
+        </View>
+      </Plate>
+    </View>
   );
 }

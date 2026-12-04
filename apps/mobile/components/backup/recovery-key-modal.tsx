@@ -1,8 +1,13 @@
+import { boxClass, fieldClass, labelClass } from "@/components/silver/field-styles";
+import { Sheet } from "@/components/silver/sheet";
+import { SilverButton } from "@/components/silver/silver-button";
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { palette } from "@/constants/palette";
 import { useEncryptionRecoveryKey, useImportRecoveryKey } from "@/services/backup-hooks";
-import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
-import { useState } from "react";
-import { Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Modal, ScrollView, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 type Props = {
   visible: boolean;
@@ -23,11 +28,21 @@ export function RecoveryKeyModal({ visible, onClose }: Props) {
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState(false);
 
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+    },
+    [],
+  );
+
   const handleCopy = async () => {
     if (!currentKey) return;
     await Clipboard.setStringAsync(currentKey);
+    haptic.select();
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopied(false), 2000);
   };
 
   const handleImport = async () => {
@@ -35,84 +50,91 @@ export function RecoveryKeyModal({ visible, onClose }: Props) {
     setImportSuccess(false);
     try {
       await importKey(importValue);
+      haptic.success();
       setImportValue("");
       setImportSuccess(true);
     } catch (err: any) {
+      haptic.error();
       setImportError(err?.message ?? "Invalid recovery key");
     }
   };
 
+  const canImport = !!importValue.trim() && !isPending;
+  const { height } = useWindowDimensions();
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View className="flex-1 bg-black/60 items-center justify-center px-6">
-        <View className="w-full rounded-2xl bg-slate-800 border border-slate-700 p-6 max-h-[85%]">
-          <View className="flex-row items-center justify-between mb-4">
-            <Text className="text-white text-[18px] font-bold">Encryption Recovery Key</Text>
-            <TouchableOpacity onPress={onClose} className="p-2 rounded-full bg-slate-700/50">
-              <Ionicons name="close" size={18} color="#cbd5e1" />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-            <Text className="text-slate-400 text-[12px] mb-4">
-              This key encrypts your backups on this device. It&apos;s never uploaded anywhere.
-              Save it somewhere safe — without it, an encrypted backup can&apos;t be restored on
-              a new device or after reinstalling.
-            </Text>
-
-            <Text className="text-[10px] font-bold text-slate-400 mb-2 uppercase tracking-wider">
-              This Device&apos;s Key
-            </Text>
-            <View className="bg-black/40 border border-white/10 rounded-lg p-3 mb-2">
-              <Text className="text-emerald-300 text-[11px] font-mono">
-                {currentKey ?? "No encryption key yet — enable encryption first."}
-              </Text>
-            </View>
-            {currentKey && (
-              <TouchableOpacity
-                onPress={handleCopy}
-                className="self-start bg-white/5 border border-white/10 rounded-lg px-3 py-2 mb-6"
-              >
-                <Text className="text-slate-200 text-[12px] font-semibold">
-                  {copied ? "Copied!" : "Copy to Clipboard"}
-                </Text>
-              </TouchableOpacity>
-            )}
-
-            <View className="h-px bg-white/10 mb-4" />
-
-            <Text className="text-[10px] font-bold text-slate-400 mb-2 uppercase tracking-wider">
-              Restore a Key (new device / reinstall)
-            </Text>
-            <TextInput
-              value={importValue}
-              onChangeText={setImportValue}
-              placeholder="64-character recovery key"
-              placeholderTextColor="#64748b"
-              autoCapitalize="none"
-              autoCorrect={false}
-              className="rounded-lg border border-slate-600 px-3 py-3 text-[12px] text-white bg-slate-700/30 font-mono mb-2"
-            />
-            {importError && (
-              <Text className="text-red-400 text-[11px] mb-2">{importError}</Text>
-            )}
-            {importSuccess && (
-              <Text className="text-emerald-400 text-[11px] mb-2">Recovery key imported.</Text>
-            )}
-            <TouchableOpacity
-              onPress={handleImport}
-              disabled={!importValue.trim() || isPending}
-              className={`rounded-lg py-3 ${
-                importValue.trim() && !isPending ? "bg-emerald-500" : "bg-slate-600/30 opacity-50"
-              }`}
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior="padding" className="flex-1">
+        <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
+          <Sheet title="Recovery key" onClose={onClose}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={{ maxHeight: height * 0.62 }}
             >
-              <Text className="text-center text-white font-semibold text-[13px]">
-                {isPending ? "Importing..." : "Import Key"}
+              <Text className="font-sans-bold text-ember text-[17px] leading-6 mb-1">
+                Save this key somewhere safe.
               </Text>
-            </TouchableOpacity>
-          </ScrollView>
+              <Text className="font-sans text-ink-soft text-[14px] leading-5 mb-4">
+                It encrypts your backups on this device and is never uploaded anywhere. Without
+                it, an encrypted backup can&apos;t be restored on a new device or after
+                reinstalling.
+              </Text>
+
+              <Text className={labelClass}>This device&apos;s key</Text>
+              <View className={`${boxClass} py-3`}>
+                <Text selectable className="flex-1 text-ink text-[13px] leading-5" style={{ fontFamily: "monospace" }}>
+                  {currentKey ?? "No encryption key yet — enable encryption first."}
+                </Text>
+              </View>
+              {currentKey && (
+                <TouchableOpacity
+                  onPress={handleCopy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy recovery key to clipboard"
+                  hitSlop={8}
+                  activeOpacity={PRESSED_OPACITY}
+                  className="self-start min-h-11 justify-center mb-2"
+                >
+                  <Text className="font-sans-semibold text-verdigris-lt text-[14px] leading-5">
+                    {copied ? "Copied" : "Copy to clipboard"}
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <View className="my-5 h-px" style={{ backgroundColor: palette.hairlineSoft }} />
+
+              <Text className={labelClass}>Restore a key (new device / reinstall)</Text>
+              <TextInput
+                value={importValue}
+                onChangeText={setImportValue}
+                placeholder="64-character recovery key"
+                placeholderTextColor={palette.inkFaint}
+                autoCapitalize="none"
+                autoCorrect={false}
+                className={`${fieldClass} text-[13px]`}
+                style={{ fontFamily: "monospace" }}
+              />
+              {importError && (
+                <Text className="font-sans text-ember text-[14px] leading-5 mt-2">{importError}</Text>
+              )}
+              {importSuccess && (
+                <Text className="font-sans text-verdigris-lt text-[14px] leading-5 mt-2">
+                  Recovery key imported.
+                </Text>
+              )}
+              <View className="mt-4">
+                <SilverButton
+                  label={isPending ? "Importing..." : "Import key"}
+                  onPress={handleImport}
+                  disabled={!canImport}
+                  full
+                />
+              </View>
+            </ScrollView>
+          </Sheet>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

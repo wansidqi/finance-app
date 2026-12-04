@@ -6,16 +6,16 @@ import { TaxReliefPicker } from "@/components/transactions/tax-relief-picker";
 import { TaxReliefCategoryKey } from "@/interface/tax-relief";
 import { TransactionInterface, TransactionType } from "@/interface/transaction";
 import { useCreateTransaction, useDeleteTransaction, useUpdateTransaction } from "@/services/transaction";
-import { Ionicons } from "@expo/vector-icons";
+import { boxClass, chipClass, chipTextClass, fieldClass, labelClass } from "@/components/silver/field-styles";
+import { Sheet } from "@/components/silver/sheet";
+import { SilverButton } from "@/components/silver/silver-button";
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { palette } from "@/constants/palette";
 import { useEffect, useState } from "react";
-import { Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { Modal, ScrollView, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { TRANSACTION_TYPE_LABELS, TRANSACTION_TYPES } from "./category";
-
-// Matches the floating tab bar height in app/(tabs)/_layout.tsx, so the
-// sheet's bottom row of buttons doesn't sit underneath it.
-const TAB_BAR_BASE_HEIGHT = 52;
 
 type Props = {
   visible: boolean;
@@ -42,6 +42,7 @@ export function AddTransactionModal({ visible, onClose, transaction }: Props) {
   const { mutateAsync: deleteTransaction } = useDeleteTransaction();
   const { error, isVisible, hideError, showError } = useErrorModal();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
 
   useEffect(() => {
     if (!visible) return;
@@ -109,8 +110,10 @@ export function AddTransactionModal({ visible, onClose, transaction }: Props) {
       } else {
         await createTransaction(data);
       }
+      haptic.success();
       onClose();
     } catch (err: any) {
+      haptic.error();
       showError(err?.response?.data ?? { message: err?.message ?? "Unknown error" });
     }
   };
@@ -133,24 +136,13 @@ export function AddTransactionModal({ visible, onClose, transaction }: Props) {
     <Modal visible={visible} transparent animationType="slide">
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <KeyboardAvoidingView behavior="padding" className="flex-1">
-        <View className="flex-1 justify-end bg-black/50" style={{ paddingTop: insets.top + 24 }}>
-          <View
-            className="rounded-t-3xl bg-linear-to-b from-slate-800 to-slate-900 pt-4 pb-4"
-            style={{ marginTop: "60%" }}
-          >
-            <View className="flex-row items-center justify-between px-6 mb-4">
-              <Text className="text-[20px] font-bold text-white">
-                {isEditing ? "Edit Transaction" : "Add Transaction"}
-              </Text>
-              <TouchableOpacity onPress={handleClose} className="p-2 rounded-full bg-slate-700/50">
-                <Ionicons name="close" size={20} color="#cbd5e1" />
-              </TouchableOpacity>
-            </View>
+        <View className="flex-1 justify-end" style={{ paddingTop: insets.top + 24, backgroundColor: palette.scrim }}>
+          <Sheet title={isEditing ? "Edit transaction" : "Add transaction"} onClose={handleClose}>
 
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 20 }}
-              className="px-6"
+              contentContainerStyle={{ paddingBottom: 8 }}
+              style={{ maxHeight: windowHeight * 0.68 }}
               keyboardShouldPersistTaps="handled"
             >
               {isEditing ? (
@@ -160,22 +152,21 @@ export function AddTransactionModal({ visible, onClose, transaction }: Props) {
               )}
 
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Type
                 </Text>
                 <View className="flex-row flex-wrap gap-2">
                   {TRANSACTION_TYPES.map((t) => (
-                    <TouchableOpacity
+                    <TouchableOpacity activeOpacity={PRESSED_OPACITY}
                       key={t}
-                      onPress={() => setType(t)}
-                      className={`rounded-lg px-3 py-2 border-2 ${
-                        type === t ? "border-sky-500 bg-sky-500/10" : "border-slate-600 bg-slate-700/30"
-                      }`}
+                      onPress={() => { haptic.select(); setType(t); }}
+                      accessibilityRole="button"
+                      accessibilityLabel={TRANSACTION_TYPE_LABELS[t]}
+                      accessibilityState={{ selected: type === t }}
+                      className={`${chipClass(type === t)} flex-none`}
                     >
                       <Text
-                        className={`font-bold text-[12px] ${
-                          type === t ? "text-sky-400" : "text-slate-300"
-                        }`}
+                        className={chipTextClass(type === t)}
                       >
                         {TRANSACTION_TYPE_LABELS[t]}
                       </Text>
@@ -185,52 +176,53 @@ export function AddTransactionModal({ visible, onClose, transaction }: Props) {
               </View>
 
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Amount (RM)
                 </Text>
-                <View className="flex-row items-center border border-slate-600 rounded-lg bg-slate-700/30 px-3 py-3">
-                  <Text className="mr-2 font-bold text-slate-300">RM</Text>
+                <View className={boxClass}>
+                  <Text className="mr-2 font-sans-semibold text-[15px] leading-[22px] text-ink-soft">RM</Text>
                   <TextInput
                     placeholder="0.00"
                     keyboardType="decimal-pad"
                     value={amount}
                     onChangeText={setAmount}
-                    placeholderTextColor="#64748b"
-                    className="flex-1 text-[13px] text-white"
+                    placeholderTextColor={palette.inkFaint}
+                    className="flex-1 font-sans text-[15px] leading-[22px] text-ink"
+                    style={{ fontVariant: ["tabular-nums"] }}
                   />
                 </View>
               </View>
 
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Date
                 </Text>
-                <DateField value={occurredDate} onChange={setOccurredDate} accentColor="#0ea5e9" />
+                <DateField value={occurredDate} onChange={setOccurredDate} accentColor={palette.gold} />
               </View>
 
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Description (optional)
                 </Text>
                 <TextInput
                   placeholder="e.g., Salary, Groceries"
                   value={description}
                   onChangeText={setDescription}
-                  placeholderTextColor="#64748b"
-                  className="rounded-lg border border-slate-600 px-3 py-3 text-[13px] text-white bg-slate-700/30"
+                  placeholderTextColor={palette.inkFaint}
+                  className={`${fieldClass} focus:border-gold`}
                 />
               </View>
 
               <View className="mb-6">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Note (optional)
                 </Text>
                 <TextInput
                   placeholder="Any extra detail"
                   value={note}
                   onChangeText={setNote}
-                  placeholderTextColor="#64748b"
-                  className="rounded-lg border border-slate-600 px-3 py-3 text-[13px] text-white bg-slate-700/30"
+                  placeholderTextColor={palette.inkFaint}
+                  className={`${fieldClass} focus:border-gold`}
                 />
               </View>
 
@@ -246,30 +238,18 @@ export function AddTransactionModal({ visible, onClose, transaction }: Props) {
                 />
               )}
 
-              <View className="flex-row gap-3">
-                <TouchableOpacity
-                  onPress={handleClose}
-                  className="flex-1 rounded-lg bg-slate-700/50 py-3 border border-slate-600"
-                >
-                  <Text className="text-center font-semibold text-slate-200 text-[14px]">Cancel</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
+              <View className="gap-3">
+                <SilverButton
+                  label={isSaving ? "Saving..." : isEditing ? "Save changes" : "Add transaction"}
+                  variant="primary"
+                  full
                   disabled={!isComplete || isSaving}
                   onPress={handleSave}
-                  className={`flex-1 rounded-lg py-3 ${
-                    isComplete && !isSaving
-                      ? "bg-linear-to-r from-sky-500 to-sky-600"
-                      : "bg-slate-600/30 opacity-50"
-                  }`}
-                >
-                  <Text className="text-center font-semibold text-white text-[14px]">
-                    {isSaving ? "Saving..." : isEditing ? "Save Changes" : "Add Transaction"}
-                  </Text>
-                </TouchableOpacity>
+                />
+                <SilverButton label="Cancel" variant="secondary" full onPress={handleClose} />
               </View>
             </ScrollView>
-          </View>
+          </Sheet>
         </View>
       </KeyboardAvoidingView>
     </Modal>

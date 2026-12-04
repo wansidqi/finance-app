@@ -1,107 +1,54 @@
-import { useEffect, useRef } from "react";
-import { Animated, View } from "react-native";
+import { palette } from "@/constants/palette";
+import { View } from "react-native";
 
-// Skeleton loader animation
-function AnimatedSkeleton() {
-  const shimmerAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(shimmerAnim, {
-          toValue: 1,
-          duration: 1500,
-          useNativeDriver: false,
-        }),
-        Animated.timing(shimmerAnim, {
-          toValue: 0,
-          duration: 1500,
-          useNativeDriver: false,
-        }),
-      ]),
-    );
-
-    loop.start();
-    return () => loop.stop();
-  }, [shimmerAnim]);
-
-  const opacity = shimmerAnim.interpolate({
-    inputRange: [0, 0.5, 1],
-    outputRange: [0.3, 0.7, 0.3],
-  });
-
-  return { opacity };
-}
-
-// Liability Card Skeleton
-export function LiabilityCardSkeleton() {
-  const { opacity } = AnimatedSkeleton();
-
+// Skeleton for the Liabilities screen, mirroring its layout: a hero-card
+// block, a section heading, then one grouped card of rows (label + bar).
+export function LiabilityCardSkeleton({ last = false }: { last?: boolean }) {
   return (
-    <Animated.View
-      style={{ opacity }}
-      className="mb-5 rounded-3xl overflow-hidden"
+    <View
+      className="py-3.5"
+      style={last ? undefined : { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
     >
-      <View className="bg-white/[0.035] px-6 py-6 border border-white/10">
-        {/* Header */}
-        <View className="flex-row items-center justify-between mb-4">
-          <View className="h-6 bg-white/10 rounded-full w-24" />
-        </View>
-
-        {/* Name */}
-        <View className="mb-4">
-          <View className="h-7 bg-white/10 rounded-md w-40" />
-        </View>
-
-        {/* Balance and Payment */}
-        <View className="flex-row justify-between items-start mb-4 gap-2">
-          <View className="flex-1">
-            <View className="h-3 bg-white/10 rounded-md mb-2" />
-            <View className="h-6 bg-white/10 rounded-md" />
-          </View>
-          <View className="flex-1">
-            <View className="h-3 bg-white/10 rounded-md mb-2" />
-            <View className="h-6 bg-white/10 rounded-md" />
-          </View>
-        </View>
-
-        {/* Commitment Card */}
-        <View className="mb-4 bg-white/5 rounded-2xl px-4 py-3.5 flex-row items-center justify-between border border-white/10">
-          <View className="flex-1">
-            <View className="h-3 bg-white/10 rounded-md mb-2 w-24" />
-            <View className="h-7 bg-white/10 rounded-md w-16" />
-          </View>
-          <View className="h-8 bg-white/10 rounded-md w-8" />
-        </View>
-
-        {/* Progress Bar */}
-        <View className="mb-4">
-          <View className="h-2 rounded-full bg-white/10" />
-        </View>
-
-        {/* Payment Section */}
-        <View className="mt-4">
-          <View className="h-3 bg-white/10 rounded-md mb-2 w-24" />
-          <View className="flex-row gap-2.5">
-            <View className="flex-1 h-10 bg-white/10 rounded-lg" />
-            <View className="h-10 bg-white/10 rounded-lg w-16" />
-          </View>
-        </View>
-
-        {/* Pay Button */}
-        <View className="mt-4 h-12 bg-white/10 rounded-lg" />
-      </View>
-    </Animated.View>
+      <View className="h-4 w-40 rounded-md bg-plate-hi" />
+      <View className="mt-3 h-2.5 w-3/4 rounded-full bg-plate-hi" />
+    </View>
   );
 }
 
-// Multiple liability skeletons container
+// Hero block + heading + grouped card of liability rows.
 export function LiabilitySkeletonLoader() {
   return (
-    <View className="px-6">
-      <LiabilityCardSkeleton />
-      <LiabilityCardSkeleton />
-      <LiabilityCardSkeleton />
+    <View>
+      <View
+        className="bg-plate"
+        style={{
+          borderRadius: 28,
+          paddingHorizontal: 22,
+          paddingVertical: 22,
+          borderWidth: 1,
+          borderColor: palette.hairlineSoft,
+        }}
+      >
+        <View className="h-3.5 w-24 rounded bg-plate-hi" />
+        <View className="mt-3 h-10 w-48 rounded-lg bg-plate-hi" />
+        <View className="mt-4 h-3.5 w-2/3 rounded bg-plate-hi" />
+      </View>
+
+      <View className="mb-3 mt-7 h-5 w-28 rounded bg-plate-hi" />
+      <View
+        className="bg-plate"
+        style={{
+          borderRadius: 20,
+          paddingHorizontal: 18,
+          paddingVertical: 4,
+          borderWidth: 1,
+          borderColor: palette.hairlineSoft,
+        }}
+      >
+        <LiabilityCardSkeleton />
+        <LiabilityCardSkeleton />
+        <LiabilityCardSkeleton last />
+      </View>
     </View>
   );
 }

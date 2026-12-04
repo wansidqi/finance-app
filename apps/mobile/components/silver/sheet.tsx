@@ -1,0 +1,85 @@
+import { palette } from "@/constants/palette";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+import { ReactNode } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+type Props = {
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  children: ReactNode;
+};
+
+/**
+ * The bottom sheet frame for every form and picker: rounded top, a teal
+ * gradient, a fine gold top edge, a grab handle and a title row with a close
+ * control. Render it inside the scrim's `flex-1 justify-end` view; it supplies
+ * its own horizontal padding and the bottom safe-area inset.
+ */
+export function Sheet({ title, subtitle, onClose, children }: Props) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      style={{
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        overflow: "hidden",
+        backgroundColor: palette.plate,
+      }}
+    >
+      <LinearGradient colors={[palette.plateHi, palette.ground]} style={StyleSheet.absoluteFill} />
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            borderTopLeftRadius: 28,
+            borderTopRightRadius: 28,
+            borderWidth: 1,
+            borderBottomWidth: 0,
+            borderColor: palette.hairline,
+          },
+        ]}
+      />
+      <View style={{ paddingHorizontal: 22, paddingTop: 10, paddingBottom: insets.bottom + 16 }}>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{
+            alignSelf: "center",
+            width: 40,
+            height: 4,
+            borderRadius: 2,
+            backgroundColor: palette.hairline,
+            marginBottom: 14,
+          }}
+        />
+        <View className="mb-4 flex-row items-start justify-between">
+          <View className="flex-1 pr-3">
+            <Text
+              accessibilityRole="header"
+              className="font-sans-semibold text-[20px] leading-7 text-ink-bright"
+            >
+              {title}
+            </Text>
+            {subtitle ? (
+              <Text className="mt-0.5 font-sans text-[14px] leading-5 text-ink-soft">{subtitle}</Text>
+            ) : null}
+          </View>
+          <Pressable
+            onPress={onClose}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+            className="h-11 w-11 items-center justify-center"
+          >
+            <Ionicons name="close" size={22} color={palette.ink} />
+          </Pressable>
+        </View>
+        {children}
+      </View>
+    </View>
+  );
+}

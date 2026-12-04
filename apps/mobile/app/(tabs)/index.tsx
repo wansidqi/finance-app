@@ -1,7 +1,18 @@
+import { HeroCard } from "@/components/silver/hero-card";
+import { IconButton } from "@/components/silver/icon-button";
+import { MeasureList, MeasureRow } from "@/components/silver/measure";
+import { Plate } from "@/components/silver/plate";
+import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
+import { Seal } from "@/components/silver/seal";
+import { SilverButton } from "@/components/silver/silver-button";
+import { VerdictFigure } from "@/components/silver/verdict-figure";
 import { NisabSourceBanner } from "@/components/zakat/nisab-source-banner";
 import { StateNisabListModal } from "@/components/zakat/state-nisab-list-modal";
+import { duration, PRESSED_OPACITY } from "@/constants/motion";
+import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { AssetCategory } from "@/interface/asset";
+import { ZakatTrackerDto } from "@/interface/zakat";
 import { useGetAssets } from "@/services/asset";
 import { useGetLiabilities } from "@/services/liability";
 import {
@@ -9,46 +20,64 @@ import {
   useGetAllStateNisabRates,
   useGetDetectedLocation,
 } from "@/services/state-location";
+import { useGetReliefSummary } from "@/services/tax-relief";
 import { useGetZakatCategories } from "@/services/zakat";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
-import {
-  ActivityIndicator,
-  ScrollView,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 
 const CATEGORY_ORDER: AssetCategory[] = ["CASH", "GOLD", "CRYPTO", "STOCK"];
 
+const CATEGORY_LABEL: Record<string, string> = {
+  CASH: "Cash",
+  GOLD: "Gold",
+  CRYPTO: "Crypto",
+  STOCK: "Stocks",
+};
+const labelOf = (c: string) => CATEGORY_LABEL[c] ?? c;
+
+function formatDate(iso: string | null | undefined, short = false): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString(
+    "en-GB",
+    short ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" },
+  );
+}
+
+const titleCase = (k: string) =>
+  k
+    .replace(/[_-]+/g, " ")
+    .replace(/w/g, (c) => c.toUpperCase());
+
+const isDue = (z: ZakatTrackerDto) => z.haul_status === "DUE" || z.haul_status === "OVERDUE";
+
 export default function DashboardScreen() {
   const router = useRouter();
+  const reduced = useReducedMotion();
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
   const { data: assets, isLoading: assetsLoading } = useGetAssets();
-  const { data: liabilities, isLoading: liabilitiesLoading } =
-    useGetLiabilities();
-  const { data: zakatCategories, isLoading: zakatLoading } =
-    useGetZakatCategories();
+  const { data: liabilities, isLoading: liabilitiesLoading } = useGetLiabilities();
+  const { data: zakatCategories, isLoading: zakatLoading } = useGetZakatCategories();
   const detectLocation = useDetectLocation();
   const { data: detectedLocation } = useGetDetectedLocation();
-  const { data: stateNisabRates, isLoading: isLoadingStateRates } =
-    useGetAllStateNisabRates();
+  const { data: stateNisabRates, isLoading: isLoadingStateRates } = useGetAllStateNisabRates();
   const [showStateList, setShowStateList] = useState(false);
+  const reliefYear = new Date().getFullYear();
+  const { data: relief = [] } = useGetReliefSummary(reliefYear);
+  const reliefClaimed = relief.reduce((sum, r) => sum + r.claimed, 0);
+  const reliefCap = relief.reduce((sum, r) => sum + r.cap, 0);
 
   const isLoading = assetsLoading || liabilitiesLoading || zakatLoading;
 
-  // Totals by category, counting only assets still marked "include in
-  // total" — assets held for someone else (toggled off) are excluded from
-  // net worth, not just from zakat.
+  // Totals by category, counting only assets still marked "include in total":
+  // assets held for someone else (toggled off) are excluded from net worth,
+  // not just from zakat.
   const categoryTotals = useMemo(() => {
-    const totals: Record<AssetCategory, number> = {
-      CASH: 0,
-      GOLD: 0,
-      CRYPTO: 0,
-      STOCK: 0,
-    };
+    const totals: Record<AssetCategory, number> = { CASH: 0, GOLD: 0, CRYPTO: 0, STOCK: 0 };
     for (const a of assets ?? []) {
       if (!a.is_calculate) continue;
       totals[a.category] = (totals[a.category] ?? 0) + (a.price ?? 0);
@@ -56,229 +85,270 @@ export default function DashboardScreen() {
     return totals;
   }, [assets]);
 
-  const excludedTotal = useMemo(() => {
-    return (assets ?? []).reduce(
-      (sum, a) => sum + (!a.is_calculate ? (a.price ?? 0) : 0),
-      0,
-    );
-  }, [assets]);
+  const excludedTotal = useMemo(
+    () => (assets ?? []).reduce((sum, a) => sum + (!a.is_calculate ? (a.price ?? 0) : 0), 0),
+    [assets],
+  );
 
-  const totalAssets = CATEGORY_ORDER.reduce(
-    (sum, c) => sum + categoryTotals[c],
-    0,
-  );
-  const totalLiabilities = (liabilities ?? []).reduce(
-    (sum, l) => sum + (l.total_balance ?? 0),
-    0,
-  );
+  const totalAssets = CATEGORY_ORDER.reduce((sum, c) => sum + categoryTotals[c], 0);
+  const totalLiabilities = (liabilities ?? []).reduce((sum, l) => sum + (l.total_balance ?? 0), 0);
   const netWorth = totalAssets - totalLiabilities;
-  const debtRatio = totalAssets > 0 ? (totalLiabilities / totalAssets) * 100 : 0;
-  const avgMonthlyCommitment = (liabilities ?? []).reduce(
-    (sum, l) => sum + (l.monthly_payment ?? 0),
-    0,
-  );
 
-  // Categories currently holding nisab, regardless of whether their haul
-  // year has completed — same "Total Zakatable" concept as the Zakat
-  // Tracker screen.
-  const totalZakatable = (zakatCategories ?? []).reduce(
-    (sum, z) => sum + (z.nisab_reached ? z.zakat_due : 0),
-    0,
-  );
+  // Only categories whose haul year has completed (DUE/OVERDUE): the amount
+  // genuinely owed right now.
+  const dueCats = (zakatCategories ?? []).filter(isDue);
+  const totalZakatDue = dueCats.reduce((sum, z) => sum + z.zakat_due, 0);
+  const dueBase = dueCats.reduce((sum, z) => sum + z.value, 0);
+  const earliestDue = (list: ZakatTrackerDto[]) =>
+    list
+      .map((z) => z.next_due_date)
+      .filter((d): d is string => !!d)
+      .sort()[0] ?? null;
 
-  // Only categories whose haul year has actually completed (DUE/OVERDUE) —
-  // the amount genuinely owed right now.
-  const totalZakatDue = (zakatCategories ?? []).reduce((sum, z) => {
-    if (z.haul_status === "DUE" || z.haul_status === "OVERDUE") {
-      return sum + z.zakat_due;
-    }
-    return sum;
-  }, 0);
+  const rawNisab = zakatCategories?.[0]?.nisab ?? null;
+  const nisab = rawNisab != null && rawNisab > 0 ? rawNisab : null;
+  // A category that has become due moves to the top, in place, and keeps its seal.
+  const rows = (zakatCategories ?? [])
+    .filter((z) => z.value > 0)
+    .sort((a, b) => Number(isDue(b)) - Number(isDue(a)) || b.value - a.value);
+  const pendingReached = rows.filter((z) => z.nisab_reached && z.haul_status === "PENDING");
+
+  // Verdict sentence: what the figure is made of, or why it is zero. Never
+  // claims "not reached" when nisab itself is unavailable.
+  let basis: string;
+  if (dueCats.length > 0) {
+    const date = formatDate(earliestDue(dueCats));
+    const hijri = dueCats.find((z) => z.next_due_date_hijri)?.next_due_date_hijri;
+    basis = `${dueCats.map((z) => labelOf(z.category)).join(" and ")}, haul complete. 2.5% of ${formatRM(
+      dueBase,
+      { decimals: true },
+    )}${date ? `, due ${date}` : ""}${hijri ? ` (${hijri})` : ""}.`;
+  } else if (nisab == null && rows.length > 0) {
+    basis = "Nisab is unavailable for your state right now.";
+  } else if (pendingReached.length > 0) {
+    const date = formatDate(earliestDue(pendingReached));
+    basis = `Nothing due yet. ${pendingReached.map((z) => labelOf(z.category)).join(" and ")} ${
+      pendingReached.length > 1 ? "are" : "is"
+    } in the haul year${date ? `, due ${date}` : ""}.`;
+  } else {
+    basis = "Nothing due. No category is at nisab yet.";
+  }
+  const dueUnknown = dueCats.length === 0 && nisab == null && rows.length > 0;
+  const nisabSource = zakatCategories?.[0]?.nisab_source;
+  const sourceText =
+    nisabSource?.kind === "state"
+      ? `${titleCase(nisabSource.state)} authority`
+      : nisabSource?.kind === "ai_fallback"
+        ? `${titleCase(nisabSource.state)}, AI-assisted estimate`
+        : nisabSource?.kind === "ppz_fallback"
+          ? "PPZ fallback"
+          : null;
+  const sealDate = formatDate(earliestDue(dueCats), true);
+  const sealLabel = dueCats.some((z) => z.haul_status === "OVERDUE")
+    ? "Overdue"
+    : `Due${sealDate ? ` ${sealDate}` : ""}`;
+
+  // One scale for every bar so the nisab line crosses them at the same x.
+  const max = Math.max(nisab ?? 0, ...rows.map((r) => Math.max(r.value, r.nisab ?? 0)), 1) * 1.15;
 
   if (isLoading) {
     return (
-      <View className="flex-1 items-center justify-center bg-slate-950">
-        <ActivityIndicator color="#34d399" />
+      <View className="flex-1 items-center justify-center bg-ground">
+        <ActivityIndicator color={palette.verdigrisLt} />
       </View>
     );
   }
 
-  return (
-    <View className="flex-1 bg-slate-950">
-      <View className="flex-row items-start justify-between px-6 pt-20 pb-6">
-        <View>
-          <Text className="text-[13px] font-medium text-slate-500">
-            Overview
-          </Text>
-          <Text className="text-[30px] font-bold text-white mt-1 tracking-tight">
-            My Wealth
-          </Text>
-        </View>
-        <View className="flex-row items-center gap-2">
-          <TouchableOpacity
-            onPress={() => setHideAmounts(!hideAmounts)}
-            className="p-2 rounded-full bg-white/5 active:opacity-70"
-          >
-            <Ionicons
-              name={hideAmounts ? "eye-off-outline" : "eye-outline"}
-              size={20}
-              color="#cbd5e1"
-            />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => router.push("/reminders")}
-            className="p-2 rounded-full bg-white/5 active:opacity-70"
-          >
-            <Ionicons name="notifications-outline" size={20} color="#cbd5e1" />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => router.push("/backup")}
-            className="p-2 rounded-full bg-white/5 active:opacity-70"
-          >
-            <Ionicons name="settings-outline" size={20} color="#cbd5e1" />
-          </TouchableOpacity>
-        </View>
-      </View>
+  const statusOf = (r: ZakatTrackerDto) => {
+    if (r.nisab == null || r.nisab <= 0) return "Nisab unavailable";
+    if (isDue(r)) return r.haul_status === "OVERDUE" ? "Overdue" : "Haul complete";
+    return r.nisab_reached ? "Reached, haul in progress" : "Not reached";
+  };
+  const distanceOf = (r: ZakatTrackerDto) => {
+    if (r.nisab == null || r.nisab <= 0) return null;
+    const diff = r.value - r.nisab;
+    return `${diff >= 0 ? "+" : "-"}${formatRM(Math.abs(diff), { decimals: true })}`;
+  };
 
+  return (
+    <ScreenFrame
+      title="Zakat Tracker"
+      right={
+        <>
+          <IconButton
+            icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+            label={hideAmounts ? "Show amounts" : "Hide amounts"}
+            onPress={() => setHideAmounts(!hideAmounts)}
+          />
+          <IconButton icon="notifications-outline" label="Reminders" onPress={() => router.push("/reminders")} />
+          <IconButton icon="settings-outline" label="Backup and settings" onPress={() => router.push("/backup")} />
+        </>
+      }
+    >
       <ScrollView
-        className="px-6"
-        contentContainerStyle={{ paddingBottom: 130 }}
+        contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Net Worth + at-a-glance stats, one hero card */}
-        <View className="mb-6 rounded-[28px] bg-white/[0.035] border border-white/10 px-6 pt-7 pb-6 overflow-hidden">
-          <View className="flex-row items-center justify-between mb-3">
-            <Text className="text-[11px] font-bold text-slate-500 uppercase tracking-[1.5px]">
-              Net Worth
-            </Text>
-            <View className="h-8 w-8 rounded-full bg-emerald-500/15 items-center justify-center">
-              <Ionicons name="trending-up" size={15} color="#34d399" />
-            </View>
+        {/* Headline: what is due, and when. */}
+        <HeroCard>
+          <Text className="font-sans-medium text-[14px] leading-5 text-ink">Zakat due now</Text>
+          <View className="mt-1">
+            <VerdictFigure amount={dueUnknown ? "RM—" : formatRM(totalZakatDue, { decimals: true })} />
           </View>
-          <Text className="text-[36px] font-extrabold text-white tracking-tight">
-            {formatRM(netWorth, { decimals: true })}
+          <View className="mt-3 gap-3">
+            {dueCats.length > 0 && <Seal label={sealLabel} />}
+            <Text className="font-sans text-[14px] leading-5 text-ink">{basis}</Text>
+          </View>
+        </HeroCard>
+
+        {/* Every category against the nisab threshold, in one grouped card. */}
+        <View className="mb-2 mt-7 flex-row items-baseline justify-between">
+          <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">Against nisab</Text>
+          <Text className="font-sans-semibold text-[13px] leading-5 text-verdigris-lt" style={{ fontVariant: ["tabular-nums"] }}>
+            {nisab != null ? formatRM(nisab, { decimals: true, alwaysShow: true }) : "Unavailable"}
           </Text>
+        </View>
+        {nisab != null && sourceText ? (
+          <Text className="mb-3 font-sans text-[12px] leading-4 text-ink-soft">{sourceText}</Text>
+        ) : null}
 
-          <View className="h-px bg-white/8 mt-6 mb-5" />
+        {nisab == null && rows.length > 0 ? (
+          <Text className="mb-3 font-sans text-[14px] leading-5 text-ink-soft">
+            Nisab isn&rsquo;t available for your state right now, so we can&rsquo;t say whether you&rsquo;ve
+            reached it. Your holdings are listed below.
+          </Text>
+        ) : null}
 
-          <View className="flex-row justify-between mb-4">
-            <HeroStat
-              label="Assets"
-              value={formatRM(totalAssets, { decimals: true })}
-              sub={
-                excludedTotal > 0
-                  ? `+${formatRM(excludedTotal, { decimals: true })} excluded`
-                  : undefined
-              }
-            />
-            <HeroStat
-              label="Debt"
-              value={formatRM(totalLiabilities, { decimals: true })}
-              align="right"
-            />
-          </View>
-          <View className="flex-row justify-between">
-            <HeroStat label="Debt ratio" value={`${debtRatio.toFixed(1)}%`} />
-            <HeroStat
-              label="Avg commitment"
-              value={formatRM(avgMonthlyCommitment, { decimals: true })}
-              align="right"
-            />
-          </View>
+        {rows.length === 0 ? (
+          <Plate>
+            <Text className="font-sans text-[15px] leading-[22px] text-ink-soft">
+              Add an asset to see how it measures against nisab.
+            </Text>
+            <View className="mt-3">
+              <SilverButton label="Add an asset" variant="secondary" onPress={() => router.push("/(tabs)/asset")} />
+            </View>
+          </Plate>
+        ) : (
+          <Plate>
+            <MeasureList max={max} nisab={nisab}>
+              {rows.map((r, i) => (
+                <Animated.View
+                  key={r.category}
+                  layout={reduced ? undefined : LinearTransition.duration(duration.slow)}
+                  entering={reduced || i > 5 ? undefined : FadeIn.delay(i * 60).duration(duration.base)}
+                >
+                  <MeasureRow
+                    label={labelOf(r.category)}
+                    status={statusOf(r)}
+                    value={r.value}
+                    amount={formatRM(r.value, { decimals: true })}
+                    distance={distanceOf(r)}
+                    tone={r.nisab_reached ? "ok" : "plain"}
+                    index={i}
+                  />
+                </Animated.View>
+              ))}
+            </MeasureList>
+            <Text
+              className="mt-2 font-sans text-[12px] leading-4 text-ink-faint"
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              The dashed gold line is nisab. The figure beside each bar is the distance from it.
+            </Text>
+          </Plate>
+        )}
+
+        <View className="mt-4">
+          <SilverButton
+            label="Open zakat tracker"
+            variant="primary"
+            full
+            onPress={() => router.push("/(tabs)/zakat-tracker")}
+          />
         </View>
 
-        {/* Nisab Status */}
-        <Section title="Nisab Status">
-          <View className="rounded-3xl bg-white/[0.035] border border-white/10 p-5">
-            <NisabSourceBanner
-              source={zakatCategories?.[0]?.nisab_source}
-              detectedLocation={detectedLocation ?? null}
-              onDetect={() => detectLocation.mutate()}
-              isDetecting={detectLocation.isPending}
-              onShowStateList={() => setShowStateList(true)}
-            />
-
-            <View className="h-px bg-white/8 my-4" />
-
-            <View className="gap-3">
-              <View className="flex-row justify-between items-center">
-                <Text className="text-[12px] text-slate-400">
-                  Nisab Threshold
-                </Text>
-                <Text className="text-[15px] font-bold text-white">
-                  {zakatCategories?.[0]?.nisab != null
-                    ? formatRM(zakatCategories[0].nisab, { decimals: true, alwaysShow: true })
-                    : "—"}
-                </Text>
-              </View>
-              <View className="flex-row justify-between items-center">
-                <Text className="text-[12px] text-slate-400">
-                  Total Zakatable
-                </Text>
-                <Text className="text-[15px] font-bold text-emerald-400">
-                  {formatRM(totalZakatable, { decimals: true })}
-                </Text>
-              </View>
-              <View className="flex-row justify-between items-center">
-                <Text className="text-[12px] text-slate-400">
-                  Total Zakat Due
-                </Text>
-                <Text className="text-[15px] font-bold text-white">
-                  {formatRM(totalZakatDue, { decimals: true })}
-                </Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              onPress={() => router.push("/(tabs)/zakat-tracker")}
-              activeOpacity={0.7}
-              className="mt-4 pt-4 border-t border-white/8 flex-row items-center justify-center gap-1"
-            >
-              <Text className="text-[12px] font-semibold text-emerald-400">
-                View Details
+        {/* Net worth: assets and debt side by side. */}
+        <Plate className="mt-7">
+          <Text className="font-sans-medium text-[14px] leading-5 text-ink-soft">Net worth</Text>
+          <View className="mt-1">
+            <VerdictFigure amount={formatRM(netWorth, { decimals: true })} size={32} />
+          </View>
+          <View className="mt-4 flex-row" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
+            <View className="flex-1 pt-3">
+              <Text className="font-sans text-[12px] leading-4 text-ink-soft">Assets</Text>
+              <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5 text-ink" style={{ fontVariant: ["tabular-nums"] }}>
+                {formatRM(totalAssets, { decimals: true })}
               </Text>
-              <Ionicons name="arrow-forward" size={14} color="#34d399" />
-            </TouchableOpacity>
+            </View>
+            <View style={{ width: 1, backgroundColor: palette.hairlineSoft, marginVertical: 8 }} />
+            <View className="flex-1 pl-4 pt-3">
+              <Text className="font-sans text-[12px] leading-4 text-ink-soft">Debt</Text>
+              <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5 text-ink" style={{ fontVariant: ["tabular-nums"] }}>
+                {formatRM(totalLiabilities, { decimals: true })}
+              </Text>
+            </View>
           </View>
-        </Section>
+          {excludedTotal > 0 && (
+            <Text className="mt-3 font-sans text-[12px] leading-4 text-ink-faint" style={{ fontVariant: ["tabular-nums"] }}>
+              {formatRM(excludedTotal, { decimals: true })} held for others is not counted.
+            </Text>
+          )}
+        </Plate>
 
-        {/* Quick Actions */}
-        <View className="mb-4">
-          <Text className="text-[13px] font-bold text-slate-300 mb-3 uppercase tracking-wide">
-            Quick Actions
-          </Text>
-          <View className="flex-row flex-wrap gap-3">
-            <QuickActionButton
-              icon="list-outline"
-              label="Transactions"
-              tint="#38bdf8"
-            />
-            <QuickActionButton
-              icon="wallet-outline"
-              label="Assets"
-              tint="#34d399"
-            />
-            <QuickActionButton
-              icon="card-outline"
-              label="Liabilities"
-              tint="#fb7185"
-            />
-            <QuickActionButton
-              icon="moon-outline"
-              label="Zakat"
-              tint="#fbbf24"
-            />
-            <QuickActionButton
-              icon="receipt-outline"
-              label="Tax Relief"
-              tint="#a78bfa"
-            />
-            <QuickActionButton
-              icon="lock-closed-outline"
-              label="Vault"
-              tint="#2dd4bf"
-            />
-          </View>
+        {/* Tax relief has no destination in the dock, so it keeps a card here. */}
+        <Pressable
+          onPress={() => router.push("/tax-relief")}
+          accessibilityRole="link"
+          accessibilityLabel={`Tax relief YA${reliefYear}`}
+          style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
+          className="mt-3"
+        >
+          <Plate>
+            <View className="flex-row items-center justify-between">
+              <Text className="font-sans-semibold text-[16px] leading-6 text-ink-bright">
+                Tax relief YA{reliefYear}
+              </Text>
+              <Ionicons name="chevron-forward" size={18} color={palette.gold} />
+            </View>
+            {reliefCap > 0 ? (
+              <>
+                <Text
+                  className="mt-1 font-sans text-[13px] leading-[18px] text-ink-soft"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  <Text className="font-sans-semibold text-ink">
+                    {formatRM(reliefClaimed, { decimals: true })}
+                  </Text>
+                  {" claimed of "}
+                  {formatRM(reliefCap, { decimals: true, alwaysShow: true })}
+                </Text>
+                <MeasureList max={reliefCap}>
+                  <MeasureRow
+                    label="Claimed"
+                    status="across all categories"
+                    value={reliefClaimed}
+                    distance={`${Math.round((reliefClaimed / reliefCap) * 100)}%`}
+                    tone={reliefClaimed > 0 ? "ok" : "plain"}
+                  />
+                </MeasureList>
+              </>
+            ) : (
+              <Text className="mt-1 font-sans text-[13px] leading-[18px] text-ink-soft">
+                Open to set your relief caps.
+              </Text>
+            )}
+          </Plate>
+        </Pressable>
+
+        {/* Where the nisab figure came from. */}
+        <View className="mt-6">
+          <NisabSourceBanner
+            source={zakatCategories?.[0]?.nisab_source}
+            detectedLocation={detectedLocation ?? null}
+            onDetect={() => detectLocation.mutate()}
+            isDetecting={detectLocation.isPending}
+            onShowStateList={() => setShowStateList(true)}
+          />
         </View>
       </ScrollView>
 
@@ -288,96 +358,6 @@ export default function DashboardScreen() {
         rates={stateNisabRates}
         isLoading={isLoadingStateRates}
       />
-    </View>
-  );
-}
-
-// Layout helpers
-function Section({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <View className="mb-5">
-      <Text className="text-[13px] font-bold text-slate-300 mb-3 uppercase tracking-wide">
-        {title}
-      </Text>
-      {children}
-    </View>
-  );
-}
-
-// Content components
-function HeroStat({
-  label,
-  value,
-  sub,
-  align = "left",
-}: {
-  label: string;
-  value: string;
-  sub?: string;
-  align?: "left" | "right";
-}) {
-  return (
-    <View style={{ alignItems: align === "right" ? "flex-end" : "flex-start" }}>
-      <Text className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">
-        {label}
-      </Text>
-      <Text className="text-[15px] font-bold text-white mt-0.5">
-        {value}
-      </Text>
-      {sub && (
-        <Text className="text-[9px] text-slate-500 mt-0.5">{sub}</Text>
-      )}
-    </View>
-  );
-}
-
-function QuickActionButton({
-  icon,
-  label,
-  tint,
-}: {
-  icon: any;
-  label: string;
-  tint: string;
-}) {
-  const router = useRouter();
-
-  const handlePress = () => {
-    if (label === "Transactions") {
-      router.push("/(tabs)/transactions");
-    } else if (label === "Assets") {
-      router.push("/(tabs)/asset");
-    } else if (label === "Liabilities") {
-      router.push("/(tabs)/liability");
-    } else if (label === "Zakat") {
-      router.push("/(tabs)/zakat-tracker");
-    } else if (label === "Tax Relief") {
-      router.push("/tax-relief");
-    } else if (label === "Vault") {
-      router.push("/(tabs)/document-vault");
-    }
-  };
-
-  return (
-    <TouchableOpacity
-      onPress={handlePress}
-      activeOpacity={0.7}
-      style={{ flexBasis: "31%" }}
-      className="items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.035] py-3.5"
-    >
-      <Ionicons name={icon} size={18} color={tint} />
-      <Text
-        className="text-[10px] font-semibold text-slate-300 text-center"
-        numberOfLines={2}
-      >
-        {label}
-      </Text>
-    </TouchableOpacity>
+    </ScreenFrame>
   );
 }

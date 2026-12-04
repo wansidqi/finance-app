@@ -1,7 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { useState } from "react";
-import { Modal, Platform, Text, TouchableOpacity, View } from "react-native";
+import { palette } from "@/constants/palette";
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { Modal, Platform, Pressable, Text, View } from "react-native";
+import { boxClass } from "@/components/silver/field-styles";
+import { Sheet } from "@/components/silver/sheet";
+import { SilverButton } from "@/components/silver/silver-button";
 
 /** Reads an ISO timestamp's UTC calendar day into a local noon Date, so the
  * native picker displays the same day regardless of device timezone. */
@@ -35,8 +40,9 @@ type Props = {
 };
 
 /** Tappable field that opens the platform's native calendar picker. */
-export function DateField({ value, onChange, minimumDate, maximumDate, accentColor = "#f59e0b" }: Props) {
+export function DateField({ value, onChange, minimumDate, maximumDate, accentColor = palette.gold }: Props) {
   const [iosPickerVisible, setIosPickerVisible] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [draftDate, setDraftDate] = useState<Date>(value ?? today());
 
   const openPicker = () => {
@@ -48,6 +54,7 @@ export function DateField({ value, onChange, minimumDate, maximumDate, accentCol
         minimumDate,
         maximumDate,
         onChange: (event, selected) => {
+          setFocused(false);
           if (event.type === "set" && selected) onChange(selected);
         },
       });
@@ -59,34 +66,57 @@ export function DateField({ value, onChange, minimumDate, maximumDate, accentCol
 
   return (
     <>
-      <TouchableOpacity
-        onPress={openPicker}
-        activeOpacity={0.7}
-        className="flex-row items-center justify-between rounded-lg border border-slate-600 bg-slate-700/30 px-3 py-3"
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Choose date, ${formatDisplay(value)}`}
+        onPress={() => {
+          haptic.select();
+          setFocused(true);
+          openPicker();
+        }}
+        style={({ pressed }) => ({
+          opacity: pressed ? PRESSED_OPACITY : 1,
+          borderColor: focused || iosPickerVisible ? palette.gold : palette.verdigrisDeep,
+        })}
+        className={`${boxClass} justify-between`}
       >
         <View className="flex-row items-center gap-2.5">
           <Ionicons name="calendar-outline" size={17} color={accentColor} />
-          <Text className={value ? "text-white text-[13px] font-medium" : "text-slate-500 text-[13px]"}>
+          <Text className={value ? "text-ink text-[15px] leading-5 font-sans" : "text-ink-soft text-[15px] leading-5 font-sans"}>
             {formatDisplay(value)}
           </Text>
         </View>
-        <Ionicons name="chevron-down" size={15} color="#64748b" />
-      </TouchableOpacity>
+        <Ionicons name="chevron-down" size={15} color={palette.inkSoft} />
+      </Pressable>
 
       {Platform.OS === "ios" && (
         <Modal
           visible={iosPickerVisible}
           transparent
           animationType="fade"
-          onRequestClose={() => setIosPickerVisible(false)}
+          onRequestClose={() => {
+            setIosPickerVisible(false);
+            setFocused(false);
+          }}
         >
-          <View className="flex-1 bg-black/60 items-center justify-center px-6">
-            <View className="w-full rounded-2xl bg-slate-800 border border-slate-700 p-4">
+          <View
+            style={{ backgroundColor: palette.scrim }}
+            className="flex-1 justify-end"
+          >
+            <Sheet
+              title="Choose date"
+              onClose={() => {
+                setIosPickerVisible(false);
+                setFocused(false);
+              }}
+            >
+            <View>
               <DateTimePicker
                 value={draftDate}
                 mode="date"
                 display="inline"
                 themeVariant="dark"
+                accentColor={palette.gold}
                 minimumDate={minimumDate}
                 maximumDate={maximumDate}
                 onChange={(_event, selected) => {
@@ -94,24 +124,31 @@ export function DateField({ value, onChange, minimumDate, maximumDate, accentCol
                 }}
               />
               <View className="flex-row gap-3 mt-3">
-                <TouchableOpacity
-                  onPress={() => setIosPickerVisible(false)}
-                  className="flex-1 bg-slate-600/40 rounded-lg py-3"
-                >
-                  <Text className="text-center text-slate-200 font-semibold text-[13px]">Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => {
-                    onChange(draftDate);
-                    setIosPickerVisible(false);
-                  }}
-                  style={{ backgroundColor: accentColor }}
-                  className="flex-1 rounded-lg py-3"
-                >
-                  <Text className="text-center text-white font-semibold text-[13px]">Done</Text>
-                </TouchableOpacity>
+                <View className="flex-1">
+                  <SilverButton
+                    label="Cancel"
+                    variant="text"
+                    onPress={() => {
+                      setIosPickerVisible(false);
+                      setFocused(false);
+                    }}
+                    full
+                  />
+                </View>
+                <View className="flex-1">
+                  <SilverButton
+                    label="Done"
+                    onPress={() => {
+                      onChange(draftDate);
+                      setIosPickerVisible(false);
+                      setFocused(false);
+                    }}
+                    full
+                  />
+                </View>
               </View>
             </View>
+            </Sheet>
           </View>
         </Modal>
       )}

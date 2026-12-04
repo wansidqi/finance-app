@@ -1,7 +1,9 @@
 import { calendarDateToIso, DateField, isoToCalendarDate, today } from "@/components/date-field";
-import { Ionicons } from "@expo/vector-icons";
+import { Sheet } from "@/components/silver/sheet";
+import { SilverButton } from "@/components/silver/silver-button";
+import { palette } from "@/constants/palette";
 import { useEffect, useState } from "react";
-import { Modal, Text, TouchableOpacity, View } from "react-native";
+import { Modal, View } from "react-native";
 
 interface EditPaidDateModalProps {
   visible: boolean;
@@ -35,50 +37,34 @@ export function EditPaidDateModal({
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
+      animationType="slide"
       onRequestClose={onCancel}
     >
-      <View className="flex-1 bg-black/60 items-center justify-center px-6">
-        <View className="w-full rounded-2xl bg-slate-800 border border-slate-700 p-6">
-          <View className="items-center mb-4">
-            <View className="bg-emerald-500/20 rounded-full p-3 mb-3">
-              <Ionicons name="calendar" size={26} color="#10b981" />
-            </View>
-            <Text className="text-white text-[16px] font-bold mb-1">
-              {category} — Last Paid Date
-            </Text>
-            <Text className="text-slate-300 text-[12px] text-center">
-              Record when zakat was actually paid, even if it was a while
-              ago. This resets the haul cycle from this date.
-            </Text>
-          </View>
+      <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
+        <Sheet
+          title={`${category} — last paid date`}
+          subtitle="Record when zakat was actually paid, even if it was a while ago. This resets the haul cycle from this date."
+          onClose={onCancel}
+        >
+          <DateField value={date} onChange={setDate} accentColor={palette.verdigrisLt} maximumDate={today()} />
 
-          <View className="mt-2">
-            <DateField value={date} onChange={setDate} accentColor="#10b981" maximumDate={today()} />
-          </View>
-
-          <View className="flex-row gap-3 mt-5">
-            <TouchableOpacity
-              onPress={onCancel}
+          <View className="mt-6 gap-3">
+            <SilverButton
+              label={isLoading ? "Saving..." : "Save"}
+              variant="primary"
+              full
               disabled={isLoading}
-              className="flex-1 bg-slate-600/40 rounded-lg py-3"
-            >
-              <Text className="text-center text-slate-200 font-semibold text-[13px]">
-                Cancel
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
               onPress={handleConfirm}
+            />
+            <SilverButton
+              label="Cancel"
+              variant="secondary"
+              full
               disabled={isLoading}
-              className="flex-1 bg-emerald-500 rounded-lg py-3"
-            >
-              <Text className="text-center text-white font-semibold text-[13px]">
-                {isLoading ? "Saving..." : "Save"}
-              </Text>
-            </TouchableOpacity>
+              onPress={onCancel}
+            />
           </View>
-        </View>
+        </Sheet>
       </View>
     </Modal>
   );

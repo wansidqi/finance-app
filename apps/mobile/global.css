@@ -1,2 +1,39 @@
 @import 'tailwindcss';
 @import 'uniwind';
+
+/* Kintsugi Teal. Deep marbled teal ground, tonal teal plates, luminous aqua for
+   state, and gold "veins" as the one signature line. Copper marks warnings.
+   Token names are kept from the previous world so every screen inherits the
+   change. Mirror any change in constants/palette.ts. */
+@theme {
+  --color-ground: #061a1e;
+  --color-ground-hi: #0b2d33;
+  --color-plate: #0c2a30;
+  --color-plate-hi: #123b43;
+  /* Ink roles. Figures are ink-bright; labels ink-soft; notes ink-faint. */
+  --color-ink-bright: #eaf4f2;
+  --color-ink: #d3e4e2;
+  --color-ink-soft: #a3c2c0;
+  --color-ink-faint: #8fb0ae;
+  /* State. Teal text on dark is always verdigris-lt (aqua, AA). */
+  --color-verdigris: #2a9aa0;
+  --color-verdigris-lt: #5fd0c8;
+  --color-verdigris-deep: #14666b;
+  /* Gold: veins, hairlines and the due seal. */
+  --color-gold: #e0a94a;
+  /* Destructive and error only (warm copper). */
+  --color-ember: #ee9a6e;
+  /* Data categories (assets): never colour alone. */
+  --color-cash: #2a9aa0;
+  --color-gold-asset: #e0a94a;
+  --color-crypto: #5fd0c8;
+  --color-stock: #d08650;
+
+  /* React Native can't synthesize weights from custom fonts, so each weight
+     is its own family name (loaded in app/_layout.tsx). */
+  --font-display: Sora_600SemiBold;
+  --font-sans: PlusJakartaSans_400Regular;
+  --font-sans-medium: PlusJakartaSans_500Medium;
+  --font-sans-semibold: PlusJakartaSans_600SemiBold;
+  --font-sans-bold: PlusJakartaSans_700Bold;
+}

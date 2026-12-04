@@ -1,6 +1,9 @@
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ReceiptAttachmentInterface } from "@/interface/receipt";
 import { getReceiptData, useAddReceipt, useDeleteReceipt, useGetReceiptsByTransaction } from "@/services/receipt";
+import { PRESSED_OPACITY } from "@/constants/motion";
+import { palette } from "@/constants/palette";
+import { labelClass } from "@/components/silver/field-styles";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths } from "expo-file-system";
@@ -141,80 +144,87 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId, hideUpl
 
   return (
     <View className="mb-6">
-      <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
-        Receipts
-      </Text>
+      <Text className={labelClass}>Receipts</Text>
 
       {!hideUploadButtons && (
         <View className="flex-row gap-2 mb-3">
-          <TouchableOpacity
+          <TouchableOpacity activeOpacity={PRESSED_OPACITY}
             onPress={handleTakePhoto}
+            accessibilityRole="button"
+            accessibilityLabel="Take photo with camera"
             disabled={isBusy}
-            className="flex-1 flex-row items-center justify-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/30 py-2.5"
+            className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
           >
-            <Ionicons name="camera-outline" size={16} color="#cbd5e1" />
-            <Text className="text-[11px] font-semibold text-slate-200">Camera</Text>
+            <Ionicons name="camera-outline" size={18} color={palette.gold} />
+            <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Camera</Text>
           </TouchableOpacity>
-          <TouchableOpacity
+          <TouchableOpacity activeOpacity={PRESSED_OPACITY}
             onPress={handleChoosePhoto}
+            accessibilityRole="button"
+            accessibilityLabel="Choose photo"
             disabled={isBusy}
-            className="flex-1 flex-row items-center justify-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/30 py-2.5"
+            className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
           >
-            <Ionicons name="image-outline" size={16} color="#cbd5e1" />
-            <Text className="text-[11px] font-semibold text-slate-200">Photo</Text>
+            <Ionicons name="image-outline" size={18} color={palette.gold} />
+            <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Photo</Text>
           </TouchableOpacity>
-          <TouchableOpacity
+          <TouchableOpacity activeOpacity={PRESSED_OPACITY}
             onPress={handleChooseDocument}
+            accessibilityRole="button"
+            accessibilityLabel="Choose file"
             disabled={isBusy}
-            className="flex-1 flex-row items-center justify-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/30 py-2.5"
+            className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
           >
-            <Ionicons name="document-attach-outline" size={16} color="#cbd5e1" />
-            <Text className="text-[11px] font-semibold text-slate-200">File</Text>
+            <Ionicons name="document-attach-outline" size={18} color={palette.gold} />
+            <Text className="font-sans-semibold text-[14px] leading-5 text-ink">File</Text>
           </TouchableOpacity>
         </View>
       )}
 
       {isAdding && (
         <View className="flex-row items-center gap-2 mb-2">
-          <ActivityIndicator size="small" color="#38bdf8" />
-          <Text className="text-[11px] text-slate-400">Attaching...</Text>
+          <ActivityIndicator size="small" color={palette.verdigrisLt} />
+          <Text className="font-sans text-[12px] leading-4 text-ink-soft">Attaching...</Text>
         </View>
       )}
 
       {isLoading ? (
-        <ActivityIndicator size="small" color="#38bdf8" />
+        <ActivityIndicator size="small" color={palette.verdigrisLt} />
       ) : receipts.length === 0 ? (
-        <Text className="text-[11px] text-slate-500">No receipts attached yet.</Text>
+        <Text className="font-sans text-[12px] leading-4 text-ink-soft">No receipts attached yet.</Text>
       ) : (
-        <View className="gap-2">
+        <View>
           {receipts.map((receipt) => (
             <View
               key={receipt.id}
-              className="flex-row items-center justify-between rounded-lg border border-slate-600 bg-slate-700/20 px-3 py-2.5"
+              className="flex-row items-center justify-between py-2"
+              style={{ borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
             >
-              <TouchableOpacity
+              <TouchableOpacity activeOpacity={PRESSED_OPACITY}
                 onPress={() => handleOpen(receipt)}
+                accessibilityRole="button"
+                accessibilityLabel={`Open receipt ${receipt.file_name}`}
                 disabled={isOpeningId === receipt.id}
-                className="flex-1 flex-row items-center gap-2.5 pr-2"
+                className="min-h-11 flex-1 flex-row items-center gap-2.5 pr-2"
               >
                 {isOpeningId === receipt.id ? (
-                  <ActivityIndicator size="small" color="#38bdf8" />
+                  <ActivityIndicator size="small" color={palette.verdigrisLt} />
                 ) : (
                   <Ionicons
                     name={receipt.mime_type.startsWith("image/") ? "image" : "document-text"}
                     size={18}
-                    color="#38bdf8"
+                    color={palette.verdigrisLt}
                   />
                 )}
                 <View className="flex-1">
-                  <Text className="text-[12px] font-medium text-slate-200" numberOfLines={1}>
+                  <Text className="font-sans-semibold text-[14px] leading-5 text-ink" numberOfLines={1}>
                     {receipt.file_name}
                   </Text>
-                  <Text className="text-[10px] text-slate-500">{formatSize(receipt.size_bytes)}</Text>
+                  <Text className="font-sans text-[12px] leading-4 text-ink-soft">{formatSize(receipt.size_bytes)}</Text>
                 </View>
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => setDeletingId(receipt.id)} className="p-1.5">
-                <Ionicons name="trash-outline" size={16} color="#f87171" />
+              <TouchableOpacity activeOpacity={PRESSED_OPACITY} onPress={() => setDeletingId(receipt.id)} hitSlop={4} accessibilityRole="button" accessibilityLabel={`Delete receipt ${receipt.file_name}`} className="h-11 w-11 items-center justify-center">
+                <Ionicons name="trash-outline" size={18} color={palette.ember} />
               </TouchableOpacity>
             </View>
           ))}
@@ -222,12 +232,14 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId, hideUpl
       )}
 
       <Modal visible={!!viewing} transparent animationType="fade" onRequestClose={() => setViewing(null)}>
-        <View className="flex-1 bg-black/95">
-          <TouchableOpacity
+        <View className="flex-1 bg-ground">
+          <TouchableOpacity activeOpacity={PRESSED_OPACITY}
             onPress={() => setViewing(null)}
-            className="absolute top-14 right-6 z-10 p-2.5 rounded-full bg-white/10"
+            accessibilityRole="button"
+            accessibilityLabel="Close receipt"
+            className="absolute top-14 right-4 z-10 h-11 w-11 items-center justify-center"
           >
-            <Ionicons name="close" size={22} color="white" />
+            <Ionicons name="close" size={24} color={palette.inkBright} />
           </TouchableOpacity>
           <ScrollView
             className="flex-1"

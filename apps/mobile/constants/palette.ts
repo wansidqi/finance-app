@@ -1,0 +1,64 @@
+// JS-side mirror of the tokens in global.css, for places that need raw values
+// (icons, gradients, SVG, animated styles, StatusBar). Keep the two in sync.
+// World: Kintsugi Teal (marbled teal with gold veins).
+export const palette = {
+  ground: "#061a1e",
+  groundHi: "#0b2d33",
+  plate: "#0c2a30",
+  plateHi: "#123b43",
+  inkBright: "#eaf4f2",
+  ink: "#d3e4e2",
+  inkSoft: "#a3c2c0",
+  inkFaint: "#8fb0ae",
+  verdigris: "#2a9aa0",
+  verdigrisLt: "#5fd0c8",
+  verdigrisDeep: "#14666b",
+  gold: "#e0a94a",
+  goldDeep: "#b8832f",
+  copper: "#b5652f",
+  ember: "#ee9a6e",
+  cash: "#2a9aa0",
+  goldAsset: "#e0a94a",
+  crypto: "#5fd0c8",
+  stock: "#d08650",
+  /** Switch off-track and other control fills that must hold 3:1 on ground and plates. */
+  trackOff: "#4f7f86",
+  /** Engraved bar ramps (>= 3:1 against ground). */
+  barPlainFrom: "#3f7f86",
+  barPlainTo: "#6fb0b4",
+  barOkFrom: "#1f8494",
+  /** 1px silver hairlines and top highlights on plates (low alpha). */
+  hairline: "rgba(224,169,74,0.30)",
+  hairlineSoft: "rgba(224,169,74,0.16)",
+  highlight: "rgba(255,236,200,0.14)",
+  scrim: "rgba(2,12,14,0.74)",
+} as const;
+
+/** Data color for an asset category; falls back to inkSoft for unknown ones. */
+export function categoryColor(category: string): string {
+  switch (category) {
+    case "CASH":
+      return palette.cash;
+    case "GOLD":
+      return palette.goldAsset;
+    case "CRYPTO":
+      return palette.crypto;
+    case "STOCK":
+      return palette.stock;
+    default:
+      return palette.inkSoft;
+  }
+}
+
+/** Font family names (loaded in app/_layout.tsx). */
+export const fonts = {
+  display: "Sora_600SemiBold",
+  regular: "PlusJakartaSans_400Regular",
+  medium: "PlusJakartaSans_500Medium",
+  semibold: "PlusJakartaSans_600SemiBold",
+  bold: "PlusJakartaSans_700Bold",
+} as const;
+
+/** Content inset from the left edge: screen margin; content and header share it. */
+export const SPINE_X = 24;
+export const CONTENT_INSET = 20;

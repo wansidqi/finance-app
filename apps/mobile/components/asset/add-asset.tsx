@@ -1,5 +1,10 @@
+import { fieldClass, hintClass, labelClass } from "@/components/silver/field-styles";
+import { Sheet } from "@/components/silver/sheet";
+import { SilverButton } from "@/components/silver/silver-button";
 import { useCreateAsset, useGetAssets, useUpdateAsset } from "@/services/asset";
 import { Ionicons } from "@expo/vector-icons";
+import { palette } from "@/constants/palette";
+import { haptic } from "@/constants/motion";
 import { useEffect, useState } from "react";
 import {
   Modal,
@@ -8,16 +13,12 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
-
-// Matches the floating tab bar height in app/(tabs)/_layout.tsx, so the
-// sheet's bottom row of buttons doesn't sit underneath it.
-const TAB_BAR_BASE_HEIGHT = 52;
 
 type Props = {
   visible: boolean;
@@ -30,6 +31,13 @@ type Props = {
 };
 
 export const CATEGORIES = ["CASH", "GOLD", "CRYPTO", "STOCK"] as const;
+
+export const CATEGORY_LABEL: Record<(typeof CATEGORIES)[number], string> = {
+  CASH: "Cash",
+  GOLD: "Gold",
+  CRYPTO: "Crypto",
+  STOCK: "Stocks",
+};
 
 export function AddAssetModal({
   visible,
@@ -116,6 +124,7 @@ export function AddAssetModal({
 
     try {
       await createAsset(data);
+      haptic.success();
       if (linkAssetId && platform) {
         await updateAsset({ id: linkAssetId, platform });
       }
@@ -125,6 +134,7 @@ export function AddAssetModal({
         message: error?.message ?? "Unknown error",
       };
 
+      haptic.error();
       showError(apiError);
     }
   };
@@ -134,44 +144,23 @@ export function AddAssetModal({
     (!platformTotal && !value && !useLiveGoldPrice) ||
     (!!platformTotal && !platform) ||
     (useLiveGoldPrice && !quantity);
-  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
 
   return (
     <Modal visible={visible} transparent animationType="slide">
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <KeyboardAvoidingView behavior="padding" className="flex-1">
-        <View className="flex-1 justify-end bg-black/50">
-          <View
-            className="rounded-t-3xl bg-linear-to-b from-slate-800 to-slate-900 pt-4 pb-4 max-h-[90%]"
-            style={{ marginBottom: TAB_BAR_BASE_HEIGHT + insets.bottom }}
-          >
-            {/* Header */}
-            <View className="flex-row items-center justify-between px-6 mb-4">
-              <View>
-                <Text className="text-[20px] font-bold text-white">
-                  New Asset
-                </Text>
-                <Text className="text-[11px] text-slate-400 mt-0.5">
-                  Add a new investment to track
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={onClose}
-                className="p-2 rounded-full bg-slate-700/50"
-              >
-                <Ionicons name="close" size={20} color="#cbd5e1" />
-              </TouchableOpacity>
-            </View>
-
+        <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
+          <Sheet title="New Asset" subtitle="Add a new investment to track" onClose={onClose}>
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 10 }}
-              className="px-6"
+              contentContainerStyle={{ paddingBottom: 4 }}
+              style={{ maxHeight: height * 0.66 }}
               keyboardShouldPersistTaps="handled"
             >
               {/* Category Selector */}
               <View className="mb-4">
-                <Text className="text-[12px] font-bold text-slate-300 mb-3 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Asset Category
                 </Text>
 
@@ -179,11 +168,17 @@ export function AddAssetModal({
                   {CATEGORIES.map((item) => (
                     <TouchableOpacity
                       key={item}
-                      onPress={() => setCategory(item)}
-                      className={`flex-1 rounded-lg py-2.5 border-2 ${
+                      onPress={() => {
+                        haptic.select();
+                        setCategory(item);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={CATEGORY_LABEL[item]}
+                      accessibilityState={{ selected: category === item }}
+                      className={`min-h-[60px] flex-1 justify-center rounded-2xl border py-2 ${
                         category === item
-                          ? "border-emerald-500 bg-emerald-500/10"
-                          : "border-slate-600 bg-slate-700/30"
+                          ? "border-gold bg-verdigris-deep"
+                          : "border-verdigris-deep"
                       }`}
                     >
                       <View className="items-center">
@@ -198,16 +193,17 @@ export function AddAssetModal({
                                   : "trending-up"
                           }
                           size={20}
-                          color={category === item ? "#10b981" : "#94a3b8"}
+                          color={category === item ? palette.inkBright : palette.ink}
                         />
                         <Text
-                          className={`text-[11px] font-bold mt-1.5 ${
+                          className={`text-[12px] leading-4 mt-1.5 ${
                             category === item
-                              ? "text-emerald-400"
-                              : "text-slate-300"
+                              ? "font-sans-semibold text-ink-bright"
+                              : "font-sans-medium text-ink"
                           }`}
+                          maxFontSizeMultiplier={1.3}
                         >
-                          {item}
+                          {CATEGORY_LABEL[item]}
                         </Text>
                       </View>
                     </TouchableOpacity>
@@ -217,31 +213,31 @@ export function AddAssetModal({
 
               {/* Asset Name */}
               <View className="mb-3">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Asset Name
                 </Text>
                 <TextInput
                   placeholder="e.g., Apple Stock, Bitcoin"
                   value={name}
                   onChangeText={setName}
-                  placeholderTextColor="#64748b"
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-[13px] text-white bg-slate-700/30"
+                  placeholderTextColor={palette.inkFaint}
+                  className={fieldClass}
                 />
               </View>
 
               {/* Platform */}
               <View className="mb-3">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Platform / Account
                 </Text>
                 <TextInput
                   placeholder="e.g., Maybank, Touch 'n Go, Luno"
                   value={platform}
                   onChangeText={setPlatform}
-                  placeholderTextColor="#64748b"
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-[13px] text-white bg-slate-700/30"
+                  placeholderTextColor={palette.inkFaint}
+                  className={fieldClass}
                 />
-                <Text className="text-[10px] text-slate-400 mt-1.5">
+                <Text className={hintClass}>
                   Where this asset is held — used to break down zakat
                   withdrawals per platform
                 </Text>
@@ -250,7 +246,7 @@ export function AddAssetModal({
               {/* Gold weight + live pricing */}
               {category === "GOLD" && (
                 <View className="mb-3">
-                  <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                  <Text className={labelClass}>
                     Weight (grams)
                   </Text>
                   <TextInput
@@ -258,23 +254,24 @@ export function AddAssetModal({
                     keyboardType="decimal-pad"
                     value={quantity}
                     onChangeText={setQuantity}
-                    placeholderTextColor="#64748b"
-                    className="rounded-lg border border-slate-600 px-3 py-2 text-[13px] text-white bg-slate-700/30"
+                    placeholderTextColor={palette.inkFaint}
+                    className={fieldClass}
                   />
                   <TouchableOpacity
                     onPress={() => quantity && setUseLiveGoldPrice((prev) => !prev)}
                     disabled={!quantity}
-                    className={`mt-3 flex-row items-center justify-between rounded-lg border px-3 py-2.5 ${
-                      useLiveGoldPrice
-                        ? "border-emerald-500 bg-emerald-500/10"
-                        : "border-slate-600 bg-slate-700/20"
+                    accessibilityRole="switch"
+                    accessibilityLabel="Use live gold price"
+                    accessibilityState={{ checked: useLiveGoldPrice, disabled: !quantity }}
+                    className={`mt-3 min-h-[48px] flex-row items-center justify-between rounded-2xl border bg-ground-hi px-4 py-3 ${
+                      useLiveGoldPrice ? "border-gold" : "border-verdigris-deep"
                     } ${!quantity ? "opacity-50" : ""}`}
                   >
                     <View className="flex-1 pr-3">
-                      <Text className="text-[12px] font-bold text-slate-200">
+                      <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
                         Use Live Gold Price
                       </Text>
-                      <Text className="text-[10px] text-slate-400 mt-0.5">
+                      <Text className="font-sans text-[14px] leading-5 text-ink-soft mt-0.5">
                         {quantity
                           ? "Value updates daily from Bank Negara Malaysia's gold price — no need to update it yourself"
                           : "Enter weight above first"}
@@ -284,8 +281,8 @@ export function AddAssetModal({
                       value={useLiveGoldPrice}
                       onValueChange={setUseLiveGoldPrice}
                       disabled={!quantity}
-                      trackColor={{ false: "#475569", true: "#10b981" }}
-                      thumbColor="#ffffff"
+                      trackColor={{ false: palette.trackOff, true: palette.verdigris }}
+                      thumbColor={palette.ink}
                     />
                   </TouchableOpacity>
                 </View>
@@ -293,18 +290,18 @@ export function AddAssetModal({
 
               {/* Current Value */}
               <View className="mb-3">
-                <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                <Text className={labelClass}>
                   Current Value (RM)
                 </Text>
                 {platformTotal ? (
-                  <View className="rounded-lg border border-slate-700 px-3 py-2 bg-slate-800/40">
-                    <Text className="text-[13px] text-slate-400">
+                  <View className="rounded-2xl border border-verdigris-deep bg-ground-hi px-4 py-3.5">
+                    <Text className="font-sans text-[14px] leading-5 text-ink-soft">
                       Auto-computed from platform total below
                     </Text>
                   </View>
                 ) : useLiveGoldPrice ? (
-                  <View className="rounded-lg border border-slate-700 px-3 py-2 bg-slate-800/40">
-                    <Text className="text-[13px] text-slate-400">
+                  <View className="rounded-2xl border border-verdigris-deep bg-ground-hi px-4 py-3.5">
+                    <Text className="font-sans text-[14px] leading-5 text-ink-soft">
                       Auto-computed from live gold price × weight
                     </Text>
                   </View>
@@ -314,8 +311,8 @@ export function AddAssetModal({
                     keyboardType="decimal-pad"
                     value={value}
                     onChangeText={setValue}
-                    placeholderTextColor="#64748b"
-                    className="rounded-lg border border-slate-600 px-3 py-2 text-[13px] text-white bg-slate-700/30"
+                    placeholderTextColor={palette.inkFaint}
+                    className={fieldClass}
                   />
                 )}
               </View>
@@ -323,15 +320,18 @@ export function AddAssetModal({
               {/* Advanced details toggle */}
               <TouchableOpacity
                 onPress={() => setShowDetails((prev) => !prev)}
-                className="mb-4 flex-row items-center justify-between rounded-lg border border-slate-600 bg-slate-700/20 px-3 py-2.5"
+                accessibilityRole="button"
+                accessibilityLabel="Add more details"
+                accessibilityState={{ expanded: showDetails }}
+                className="mb-4 min-h-[48px] flex-row items-center justify-between rounded-2xl border border-verdigris-deep px-4"
               >
-                <Text className="text-[12px] font-bold text-slate-300">
+                <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
                   Add more details
                 </Text>
                 <Ionicons
                   name={showDetails ? "chevron-up" : "chevron-down"}
                   size={16}
-                  color="#94a3b8"
+                  color={palette.inkSoft}
                 />
               </TouchableOpacity>
 
@@ -343,7 +343,7 @@ export function AddAssetModal({
                   {category !== "GOLD" && (
                     <View className="mb-3 flex-row gap-3">
                       <View className="flex-1">
-                        <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                        <Text className={labelClass}>
                           Quantity (Optional)
                         </Text>
                         <TextInput
@@ -351,20 +351,20 @@ export function AddAssetModal({
                           keyboardType="decimal-pad"
                           value={quantity}
                           onChangeText={setQuantity}
-                          placeholderTextColor="#64748b"
-                          className="rounded-lg border border-slate-600 px-3 py-2 text-[13px] text-white bg-slate-700/30"
+                          placeholderTextColor={palette.inkFaint}
+                          className={fieldClass}
                         />
                       </View>
                       <View className="flex-1">
-                        <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                        <Text className={labelClass}>
                           Unit
                         </Text>
                         <TextInput
                           placeholder="e.g., gram, BTC, shares"
                           value={unit}
                           onChangeText={setUnit}
-                          placeholderTextColor="#64748b"
-                          className="rounded-lg border border-slate-600 px-3 py-2 text-[13px] text-white bg-slate-700/30"
+                          placeholderTextColor={palette.inkFaint}
+                          className={fieldClass}
                         />
                       </View>
                     </View>
@@ -372,7 +372,7 @@ export function AddAssetModal({
 
                   {/* Cost Basis */}
                   <View className="mb-4">
-                    <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                    <Text className={labelClass}>
                       Cost Basis (Optional)
                     </Text>
                     <TextInput
@@ -380,10 +380,10 @@ export function AddAssetModal({
                       keyboardType="decimal-pad"
                       value={costBasis}
                       onChangeText={setCostBasis}
-                      placeholderTextColor="#64748b"
-                      className="rounded-lg border border-slate-600 px-3 py-2 text-[13px] text-white bg-slate-700/30"
+                      placeholderTextColor={palette.inkFaint}
+                      className={fieldClass}
                     />
-                    <Text className="text-[10px] text-slate-400 mt-1.5">
+                    <Text className={hintClass}>
                       {willBeGrouped
                         ? "This platform already has other entries — profit % will show combined on the platform card instead of here."
                         : "Used to calculate your profit % — leave empty to skip"}
@@ -392,7 +392,7 @@ export function AddAssetModal({
 
                   {/* Goal (Optional) */}
                   <View className="mb-4">
-                    <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                    <Text className={labelClass}>
                       Goal Amount (Optional)
                     </Text>
                     <TextInput
@@ -400,17 +400,17 @@ export function AddAssetModal({
                       keyboardType="decimal-pad"
                       value={goal}
                       onChangeText={setGoal}
-                      placeholderTextColor="#64748b"
-                      className="rounded-lg border border-slate-600 px-3 py-2 text-[13px] text-white bg-slate-700/30"
+                      placeholderTextColor={palette.inkFaint}
+                      className={fieldClass}
                     />
-                    <Text className="text-[10px] text-slate-400 mt-1.5">
-                      Leave empty if you don't have a specific goal
+                    <Text className={hintClass}>
+                      Leave empty if you don&apos;t have a specific goal
                     </Text>
                   </View>
 
                   {/* Note */}
                   <View className="mb-4">
-                    <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                    <Text className={labelClass}>
                       Note (Optional)
                     </Text>
                     <TextInput
@@ -419,15 +419,15 @@ export function AddAssetModal({
                       onChangeText={setNote}
                       multiline
                       numberOfLines={2}
-                      placeholderTextColor="#64748b"
-                      className="rounded-lg border border-slate-600 px-3 py-2 text-[13px] text-white bg-slate-700/30"
+                      placeholderTextColor={palette.inkFaint}
+                      className={fieldClass}
                       style={{ minHeight: 56, textAlignVertical: "top" }}
                     />
                   </View>
 
                   {/* Platform Total (auto-computed balance) */}
                   <View className="mb-4">
-                    <Text className="text-[12px] font-bold text-slate-300 mb-2 uppercase tracking-wider">
+                    <Text className={labelClass}>
                       Platform Total (Optional)
                     </Text>
                     <TextInput
@@ -435,13 +435,13 @@ export function AddAssetModal({
                       keyboardType="decimal-pad"
                       value={platformTotal}
                       onChangeText={setPlatformTotal}
-                      placeholderTextColor="#64748b"
+                      placeholderTextColor={palette.inkFaint}
                       editable={!!platform}
-                      className={`rounded-lg border border-slate-600 px-3 py-2 text-[13px] text-white bg-slate-700/30 ${
+                      className={`${fieldClass} ${
                         !platform ? "opacity-50" : ""
                       }`}
                     />
-                    <Text className="text-[10px] text-slate-400 mt-1.5">
+                    <Text className={hintClass}>
                       {platform
                         ? "Marks this as Platform's real total — its value becomes this total minus your other entries on the same platform. Use it for a balance that moves on its own, like interest."
                         : "Set a Platform above first"}
@@ -449,53 +449,39 @@ export function AddAssetModal({
                   </View>
 
                   {/* Include in Zakat calculation */}
-                  <View className="mb-5 flex-row items-center justify-between rounded-lg border border-slate-600 bg-slate-700/30 px-3 py-3">
+                  <View className="mb-5 flex-row items-center justify-between rounded-2xl border border-verdigris-deep bg-ground-hi px-4 py-3.5">
                     <View className="flex-1 pr-3">
-                      <Text className="text-[12px] font-bold text-slate-200">
+                      <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
                         Include in Zakat Calculation
                       </Text>
-                      <Text className="text-[10px] text-slate-400 mt-0.5">
-                        Turn off if this is money you're holding for someone
+                      <Text className="font-sans text-[14px] leading-5 text-ink-soft mt-0.5">
+                        Turn off if this is money you&apos;re holding for someone
                         else
                       </Text>
                     </View>
                     <Switch
                       value={isCalculate}
                       onValueChange={setIsCalculate}
-                      trackColor={{ false: "#475569", true: "#10b981" }}
-                      thumbColor="#ffffff"
+                      trackColor={{ false: palette.trackOff, true: palette.verdigris }}
+                      thumbColor={palette.ink}
                     />
                   </View>
                 </>
               )}
 
               {/* Actions */}
-              <View className="flex-row gap-3">
-                <TouchableOpacity
-                  onPress={onClose}
-                  className="flex-1 rounded-lg bg-slate-700/50 py-3 border border-slate-600"
-                >
-                  <Text className="text-center font-semibold text-slate-200 text-[14px]">
-                    Cancel
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
+              <View className="gap-3">
+                <SilverButton
+                  label="Create Asset"
+                  variant="primary"
+                  full
                   disabled={disabled}
                   onPress={handleSave}
-                  className={`flex-1 rounded-lg py-3 ${
-                    disabled
-                      ? "bg-slate-600/30 opacity-50"
-                      : "bg-linear-to-r from-emerald-500 to-emerald-600 shadow-lg"
-                  }`}
-                >
-                  <Text className="text-center font-semibold text-white text-[14px]">
-                    Create Asset
-                  </Text>
-                </TouchableOpacity>
+                />
+                <SilverButton label="Cancel" variant="secondary" full onPress={onClose} />
               </View>
             </ScrollView>
-          </View>
+          </Sheet>
         </View>
       </KeyboardAvoidingView>
     </Modal>

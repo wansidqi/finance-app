@@ -1,16 +1,28 @@
+import { HeroCard } from "@/components/silver/hero-card";
+import { IconButton } from "@/components/silver/icon-button";
+import { MeasureList, MeasureRow } from "@/components/silver/measure";
+import { Plate } from "@/components/silver/plate";
+import { ScreenFrame } from "@/components/silver/screen-frame";
+import { Seal } from "@/components/silver/seal";
+import { SilverButton } from "@/components/silver/silver-button";
+import { VerdictFigure } from "@/components/silver/verdict-figure";
+import { duration, haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { ZakatTrackerDto } from "@/interface/zakat";
 import { useGetZakatCategories, useUpdateZakatTracker } from "@/services/zakat";
 import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
+import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import { EditPaidDateModal } from "./edit-paid-date-modal";
 import {
   ActivityIndicator,
   LayoutAnimation,
   Platform,
+  Pressable,
   ScrollView,
   Text,
-  TouchableOpacity,
   UIManager,
   View,
 } from "react-native";
@@ -22,15 +34,7 @@ if (
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-// Same palette + labels as the Dashboard's Nisab Status section, keyed by
-// AssetCategory so the progress bar reads as the same concept in both places.
-const CATEGORY_COLORS: Record<string, string> = {
-  CASH: "#34d399",
-  GOLD: "#fbbf24",
-  CRYPTO: "#a78bfa",
-  STOCK: "#38bdf8",
-};
-
+// Labels match the Dashboard's nisab section, keyed by AssetCategory.
 const CATEGORY_LABELS: Record<string, string> = {
   CASH: "Cash & Savings",
   GOLD: "Gold",
@@ -38,44 +42,88 @@ const CATEGORY_LABELS: Record<string, string> = {
   STOCK: "Stock",
 };
 
+// Hijri year in days, matching addHijriYear in local/hijri.ts.
+const HAUL_DAYS = 354;
+
+const haulDays = (c: ZakatTrackerDto): number | null => {
+  if (!c.haul_start_date) return null;
+  const ms = Date.now() - new Date(c.haul_start_date).getTime();
+  return Math.max(0, Math.floor(ms / 86400000));
+};
+
+const isDueCat = (c: ZakatTrackerDto) =>
+  c.haul_status === "DUE" || c.haul_status === "OVERDUE";
+
 export function ZakatTrackerScreen() {
+  const router = useRouter();
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
   const { data: zakatData, isLoading, isError } = useGetZakatCategories();
   const updateTracker = useUpdateZakatTracker();
+  const reducedMotion = useReducedMotion();
   const [expandedCategory, setExpandedCategory] = useState<string | null>(
     null,
   );
   const [editingCategory, setEditingCategory] =
     useState<ZakatTrackerDto | null>(null);
+  const [paidNote, setPaidNote] = useState<string | null>(null);
 
   /* ===========================
      Helpers
   ============================ */
 
+  const confirmPaid = (category: string, iso: string) => {
+    haptic.success();
+    const when = new Date(iso).toLocaleDateString("en-MY", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    setPaidNote(
+      `${CATEGORY_LABELS[category] ?? category} zakat marked as paid on ${when}.`,
+    );
+  };
+
   // "Pay Zakat Now" pays as of today directly — no manual date entry needed.
   // The pencil icon on "Last Paid Date" remains for backdating/correcting it.
   const payNow = (category: ZakatTrackerDto) => {
-    updateTracker.mutate({
-      category: category.category,
-      status: "ACTIVE",
-      last_paid_date: new Date().toISOString(),
-    });
+    const iso = new Date().toISOString();
+    updateTracker.mutate(
+      {
+        category: category.category,
+        status: "ACTIVE",
+        last_paid_date: iso,
+      },
+      {
+        onSuccess: () => confirmPaid(category.category, iso),
+        onError: () => haptic.error(),
+      },
+    );
   };
 
   const savePaidDate = (isoDate: string) => {
     if (!editingCategory) return;
+    const paidCategory = editingCategory.category;
     updateTracker.mutate(
       {
-        category: editingCategory.category,
+        category: paidCategory,
         status: "ACTIVE",
         last_paid_date: isoDate,
       },
-      { onSuccess: () => setEditingCategory(null) },
+      {
+        onSuccess: () => {
+          confirmPaid(paidCategory, isoDate);
+          setEditingCategory(null);
+        },
+        onError: () => haptic.error(),
+      },
     );
   };
 
   const toggleExpand = (id: string) => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    haptic.select();
+    if (!reducedMotion) {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    }
     setExpandedCategory(expandedCategory === id ? null : id);
   };
 
@@ -91,18 +139,14 @@ export function ZakatTrackerScreen() {
   const formatNisab = (nisab: number | null) =>
     nisab != null ? formatRM(nisab, { alwaysShow: true }) : "—";
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "PENDING":
-        return "#94a3b8";
-      case "DUE":
-        return "#fbbf24";
-      case "OVERDUE":
-        return "#fb7185";
-      default:
-        return "#94a3b8";
-    }
-  };
+  const formatDay = (iso: string | null) =>
+    iso
+      ? new Date(iso).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        })
+      : null;
 
   /* ===========================
      Calculations
@@ -129,258 +173,292 @@ export function ZakatTrackerScreen() {
     }, 0);
   }, [zakatData]);
 
+  // Due categories first; otherwise the data's own order.
+  const ordered = useMemo(
+    () => [...(zakatData ?? [])].sort((a, b) => Number(isDueCat(b)) - Number(isDueCat(a))),
+    [zakatData],
+  );
+
   /* ===========================
      UI
   ============================ */
 
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)");
+  };
+
   if (isLoading) {
     return (
-      <View className="flex-1 items-center justify-center bg-slate-950">
-        <ActivityIndicator color="#34d399" />
+      <View className="flex-1 items-center justify-center bg-ground">
+        <ActivityIndicator color={palette.verdigrisLt} />
       </View>
     );
   }
 
   if (isError || !zakatData) {
     return (
-      <View className="flex-1 items-center justify-center bg-slate-950 px-6">
-        <Text className="text-slate-300 text-center">
+      <View className="flex-1 items-center justify-center bg-ground px-6">
+        <Text className="text-center font-sans text-[15px] leading-[22px] text-ink-soft">
           Couldn&apos;t load your zakat categories.
         </Text>
       </View>
     );
   }
 
-  return (
-    <View className="flex-1 bg-slate-950">
-      {/* Header */}
-      <View className="flex-row items-start justify-between px-6 pt-20 pb-6">
-        <View>
-          <Text className="text-[13px] font-medium text-slate-500">Islamic Finance</Text>
-          <Text className="text-[30px] font-bold text-white mt-1 tracking-tight">
-            Zakat Tracker
-          </Text>
-        </View>
-        <TouchableOpacity
-          onPress={() => setHideAmounts(!hideAmounts)}
-          className="p-2 rounded-full bg-white/5 active:opacity-70"
-        >
-          <Ionicons
-            name={hideAmounts ? "eye-off-outline" : "eye-outline"}
-            size={20}
-            color="#cbd5e1"
-          />
-        </TouchableOpacity>
-      </View>
+  const anyNisabKnown = zakatData.some((c) => c.nisab != null && c.nisab > 0);
+  const dueCats = zakatData.filter(isDueCat);
+  const sealDate = formatDay(
+    dueCats
+      .map((c) => c.next_due_date)
+      .filter((d): d is string => !!d)
+      .sort()[0] ?? null,
+  );
+  const sealLabel = dueCats.some((c) => c.haul_status === "OVERDUE")
+    ? "Overdue"
+    : `Due${sealDate ? ` ${sealDate}` : ""}`;
 
+  const statusOf = (c: ZakatTrackerDto) => {
+    if (isDueCat(c)) return c.haul_status === "OVERDUE" ? "Overdue" : "Haul complete";
+    if (c.nisab_reached === false) return "Nisab not reached";
+    if (c.nisab == null || c.nisab <= 0 || c.nisab_reached === null) {
+      return c.haul_start_date ? "Haul in progress, nisab unavailable" : "Nisab unavailable";
+    }
+    return c.haul_start_date ? "Haul in progress" : "Haul not started";
+  };
+  const distanceOf = (c: ZakatTrackerDto, days: number | null) => {
+    if (isDueCat(c)) {
+      const d = formatDay(c.next_due_date);
+      return d ? `Due ${d}` : null;
+    }
+    return days != null ? `Day ${Math.min(days, HAUL_DAYS)} of ${HAUL_DAYS}` : null;
+  };
+
+  return (
+    <ScreenFrame
+      title="Zakat Tracker"
+      onBack={goBack}
+      dock={false}
+      right={
+        <IconButton
+          icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+          label={hideAmounts ? "Show amounts" : "Hide amounts"}
+          onPress={() => setHideAmounts(!hideAmounts)}
+        />
+      }
+    >
       <ScrollView
-        className="px-6"
-        contentContainerStyle={{ paddingBottom: 140 }}
+        contentContainerStyle={{
+          paddingHorizontal: CONTENT_INSET,
+          paddingTop: 8,
+          paddingBottom: 40,
+        }}
         showsVerticalScrollIndicator={false}
       >
-        {/* ================= TOTALS ================= */}
-        <View className="mb-6 rounded-[24px] bg-white/[0.035] border border-white/10 px-5 py-5">
-          <Text className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-            Total Zakat Due
+        <HeroCard>
+          <Text className="font-sans-medium text-[14px] leading-5 text-ink">
+            Total zakat due
           </Text>
-          <Text className="text-[28px] font-extrabold text-white mt-1">
-            {formatRM(totalZakatDue, { decimals: true })}
-          </Text>
-          <Text className="text-[11px] text-slate-500 mt-1">
-            Calculated at 2.5% of eligible assets
-          </Text>
+          <View className="mt-1">
+            <VerdictFigure
+              amount={
+                anyNisabKnown
+                  ? formatRM(totalZakatDue, { decimals: true })
+                  : "RM—"
+              }
+            />
+          </View>
+          <View className="mt-3 gap-3">
+            {dueCats.length > 0 && <Seal label={sealLabel} />}
+            <Text className="font-sans text-[14px] leading-5 text-ink">
+              {anyNisabKnown
+                ? "Calculated at 2.5% of eligible assets"
+                : "Nisab is unavailable for your state right now."}
+            </Text>
+          </View>
+        </HeroCard>
 
-          <View className="h-px bg-white/8 mt-5 mb-4" />
+        {paidNote && (
+          <Animated.Text
+            entering={FadeIn.duration(duration.base)}
+            className="mt-4 font-sans text-[14px] leading-5 text-verdigris-lt"
+          >
+            {paidNote}
+          </Animated.Text>
+        )}
 
-          <View className="flex-row items-center justify-between">
-            <View className="flex-1 pr-3">
-              <Text className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                Total Zakatable
+        <Text className="mb-3 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">
+          Haul progress
+        </Text>
+        <Plate>
+          <MeasureList max={HAUL_DAYS}>
+            {ordered.map((c, i) => {
+              const expanded = expandedCategory === c.category;
+              const label = CATEGORY_LABELS[c.category] ?? c.category;
+              const breakdown = c.platform_breakdown ?? [];
+              const platformMax = Math.max(...breakdown.map((p) => p.value), 1);
+              const days = haulDays(c);
+              return (
+                <Animated.View
+                  key={c.category}
+                  layout={reducedMotion ? undefined : LinearTransition.duration(duration.slow)}
+                  className={i < ordered.length - 1 ? "border-b" : undefined}
+                  style={{ borderBottomColor: palette.hairlineSoft }}
+                >
+                  <Pressable
+                    onPress={() => toggleExpand(c.category)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${expanded ? "Hide" : "Show"} ${label} haul details`}
+                    accessibilityState={{ expanded }}
+                    style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
+                  >
+                    <MeasureRow
+                      label={label}
+                      status={statusOf(c)}
+                      value={isDueCat(c) ? HAUL_DAYS : (days ?? 0)}
+                      amount={formatRM(c.value, { decimals: true })}
+                      distance={distanceOf(c, days)}
+                      tone={c.nisab_reached ? "ok" : "plain"}
+                      index={i}
+                    />
+                  </Pressable>
+
+                  {expanded && (
+                    <View
+                      className="mb-3 mt-1 rounded-2xl px-3.5 py-3"
+                      style={{ backgroundColor: "rgba(6,26,30,0.5)" }}
+                    >
+                      <DetailRow label="Zakat payable" value={formatRM(c.zakat_due)} strong />
+                      <DetailRow label="Nisab" value={formatNisab(c.nisab)} />
+                      <DetailRow
+                        label="Nisab reached"
+                        value={c.nisab_reached === null ? "Unknown" : c.nisab_reached ? "Yes" : "No"}
+                      />
+                      <DetailRow
+                        label="Haul start"
+                        value={c.haul_start_date ? (formatDay(c.haul_start_date) ?? "—") : "Not started"}
+                      />
+                      <DetailRow
+                        label="Due date"
+                        value={c.next_due_date ? (formatDay(c.next_due_date) ?? "—") : "Awaiting nisab"}
+                      />
+                      <DetailRow label="Due date (Hijri)" value={c.next_due_date_hijri ?? "—"} />
+                      <DetailRow
+                        label="Last paid"
+                        value={
+                          c.last_paid_date
+                            ? formatWithHijri(c.last_paid_date, c.last_paid_date_hijri)
+                            : "Never"
+                        }
+                        onEdit={c.nisab_reached ? () => setEditingCategory(c) : undefined}
+                      />
+                      {breakdown.length > 0 && (
+                        <View
+                          className="mt-2 pt-2"
+                          style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}
+                        >
+                          <Text
+                            className="mb-1 font-sans-medium text-[12px] leading-4 text-ink-soft"
+                            maxFontSizeMultiplier={1.3}
+                          >
+                            By platform
+                          </Text>
+                          {breakdown.map((p) => (
+                            <View key={p.platform} className="py-1.5">
+                              <View className="flex-row items-baseline justify-between">
+                                <Text
+                                  className="font-sans text-[12px] leading-4 text-ink-soft"
+                                  maxFontSizeMultiplier={1.3}
+                                >
+                                  {p.platform}
+                                </Text>
+                                <Text
+                                  className="font-sans-medium text-[12px] leading-4 text-ink"
+                                  maxFontSizeMultiplier={1.3}
+                                  style={{ fontVariant: ["tabular-nums"] }}
+                                >
+                                  {formatRM(p.value)}
+                                </Text>
+                              </View>
+                              <View
+                                className="mt-1 h-1 rounded-full"
+                                style={{ backgroundColor: palette.hairlineSoft }}
+                              >
+                                <View
+                                  className="h-1 rounded-full"
+                                  style={{
+                                    width: `${Math.max(2, Math.min(100, (p.value / platformMax) * 100))}%`,
+                                    backgroundColor: palette.verdigris,
+                                  }}
+                                />
+                              </View>
+                            </View>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  )}
+                </Animated.View>
+              );
+            })}
+          </MeasureList>
+          <Text className="mt-2 font-sans text-[12px] leading-4 text-ink-faint">
+            Each bar is the days elapsed in that category&apos;s haul year.
+          </Text>
+        </Plate>
+
+        <Plate className="mt-3">
+          <View className="flex-row items-center justify-between gap-3">
+            <View className="flex-1">
+              <Text className="font-sans-semibold text-[16px] leading-6 text-ink-bright">
+                Total zakatable
               </Text>
-              <Text className="text-[10px] text-slate-500 mt-1">
-                Across categories that have reached nisab, even before
-                their haul year is complete
+              <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft">
+                Categories at nisab, even before their haul year is complete
               </Text>
             </View>
-            <Text className="text-[20px] font-extrabold text-emerald-400">
+            <Text
+              className="font-sans-semibold text-[16px] leading-6 text-ink-bright"
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
               {formatRM(totalZakatable, { decimals: true })}
             </Text>
           </View>
-        </View>
+        </Plate>
 
-        {/* ================= ZAKAT CARDS ================= */}
-        {zakatData.map((category) => {
-          const cardStatus = category.haul_status;
-          const nisabPercent =
-            category.nisab != null && category.nisab > 0
-              ? (category.value / category.nisab) * 100
-              : 0;
-          // Cap the *displayed* percentage below 100 unless nisab is
-          // actually reached — otherwise e.g. 99.6% rounds to "100%" via
-          // toFixed(0) and falsely reads as reached. No upper cap once
-          // reached — holdings well past nisab just show their real percentage.
-          const displayPercent = category.nisab_reached
-            ? nisabPercent
-            : Math.min(nisabPercent, 99);
-
-          return (
-            <View
-              key={category.category}
-              className="mb-4 rounded-2xl bg-white/[0.035] border border-white/10 px-5 py-4"
-              style={{
-                shadowColor:
-                  cardStatus === "DUE" || cardStatus === "OVERDUE"
-                    ? getStatusColor(cardStatus)
-                    : "transparent",
-                shadowOpacity: 0.12,
-                shadowRadius: 12,
-              }}
-            >
-              {/* Header */}
-              <TouchableOpacity
-                activeOpacity={0.7}
-                onPress={() => toggleExpand(category.category)}
-              >
-                <View className="flex-row justify-between items-center mb-2.5">
-                  <Text className="text-[15px] font-semibold text-white">
-                    {CATEGORY_LABELS[category.category] ?? category.category}
-                  </Text>
-
-                  <View className="flex-row items-center gap-2">
-                    <View
-                      className="rounded-full px-2.5 py-1"
-                      style={{
-                        backgroundColor: `${getStatusColor(cardStatus)}20`,
-                      }}
-                    >
-                      <Text
-                        className="text-[10px] font-bold uppercase tracking-wide"
-                        style={{ color: getStatusColor(cardStatus) }}
-                      >
-                        {cardStatus}
-                      </Text>
-                    </View>
-
-                    <Ionicons
-                      name={
-                        expandedCategory === category.category
-                          ? "chevron-up"
-                          : "chevron-down"
-                      }
-                      size={16}
-                      color="#94a3b8"
-                    />
-                  </View>
-                </View>
-
-                <View className="flex-row justify-between items-center mb-2">
-                  <Text className="text-[11px] text-slate-500">
-                    {formatRM(category.value)} / {formatNisab(category.nisab)}
-                  </Text>
-                  <Text className="text-[11px] font-semibold text-slate-400">
-                    {displayPercent.toFixed(0)}%
-                  </Text>
-                </View>
-
-                <View className="h-1.5 rounded-full bg-white/8 overflow-hidden">
-                  <View
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${Math.min(nisabPercent, 100)}%`,
-                      backgroundColor:
-                        CATEGORY_COLORS[category.category] ?? "#34d399",
-                    }}
-                  />
-                </View>
-              </TouchableOpacity>
-
-              {/* ================= EXPANDED ================= */}
-              {expandedCategory === category.category && (
-                <View className="mt-5 gap-3">
-                  {/* Info cards */}
-                  <View className="flex-row gap-3">
-                    <InfoCard
-                      label="ZAKAT PAYABLE"
-                      value={formatRM(category.zakat_due)}
-                      highlight
-                    />
-                    <InfoCard
-                      label="NISAB"
-                      value={formatNisab(category.nisab)}
-                    />
-                  </View>
-
-                  <DetailRow
-                    label="Nisab Reached"
-                    value={
-                      category.nisab_reached === null
-                        ? "UNKNOWN"
-                        : category.nisab_reached
-                          ? "YES"
-                          : "NO"
-                    }
-                    success={category.nisab_reached ?? undefined}
-                  />
-
-                  <DetailRow
-                    label="Last Paid Date"
-                    value={
-                      category.last_paid_date
-                        ? formatWithHijri(
-                            category.last_paid_date,
-                            category.last_paid_date_hijri,
-                          )
-                        : "Never"
-                    }
-                    onEdit={
-                      category.nisab_reached
-                        ? () => setEditingCategory(category)
-                        : undefined
-                    }
-                  />
-
-                  <DetailRow
-                    label="Next Due Date"
-                    value={
-                      category.next_due_date
-                        ? formatWithHijri(
-                            category.next_due_date,
-                            category.next_due_date_hijri,
-                          )
-                        : "Awaiting nisab"
-                    }
-                  />
-
-                  {(cardStatus === "DUE" || cardStatus === "OVERDUE") && (
-                    <TouchableOpacity
-                      onPress={() => payNow(category)}
-                      disabled={updateTracker.isPending}
-                      className="mt-4 bg-emerald-500 rounded-xl py-4"
-                    >
-                      <Text className="text-center text-emerald-950 font-bold tracking-wide">
-                        Pay Zakat Now
-                      </Text>
-                      <Text className="text-center text-[11px] text-emerald-950/70 mt-0.5">
-                        Fulfill your obligation
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              )}
-            </View>
-          );
-        })}
+        {dueCats.length > 0 && (
+          <View className="mt-4 gap-3">
+            {dueCats.map((c, i) => (
+              <SilverButton
+                key={`pay-${c.category}`}
+                label={
+                  dueCats.length > 1
+                    ? `Pay ${CATEGORY_LABELS[c.category] ?? c.category} zakat now`
+                    : "Pay zakat now"
+                }
+                variant={i === 0 ? "primary" : "secondary"}
+                full
+                disabled={updateTracker.isPending}
+                onPress={() => payNow(c)}
+              />
+            ))}
+          </View>
+        )}
       </ScrollView>
 
       <EditPaidDateModal
         visible={!!editingCategory}
-        category={editingCategory?.category ?? ""}
+        category={
+          editingCategory
+            ? (CATEGORY_LABELS[editingCategory.category] ?? editingCategory.category)
+            : ""
+        }
         initialDate={editingCategory?.last_paid_date ?? null}
         onCancel={() => setEditingCategory(null)}
         onConfirm={savePaidDate}
         isLoading={updateTracker.isPending}
       />
-    </View>
+    </ScreenFrame>
   );
 }
 
@@ -388,63 +466,40 @@ export function ZakatTrackerScreen() {
    Small Components
 =========================== */
 
-function InfoCard({
-  label,
-  value,
-  highlight,
-}: {
-  label: string;
-  value: string;
-  highlight?: boolean;
-}) {
-  return (
-    <View className="flex-1 bg-white/[0.03] rounded-xl px-4 py-3">
-      <Text className="text-[10px] text-slate-400 tracking-wider">
-        {label}
-      </Text>
-      <Text
-        className={`text-[16px] font-bold mt-1 ${
-          highlight ? "text-emerald-400" : "text-white"
-        }`}
-      >
-        {value}
-      </Text>
-    </View>
-  );
-}
-
 function DetailRow({
   label,
   value,
-  success,
+  strong,
   onEdit,
 }: {
   label: string;
   value: string;
-  success?: boolean;
+  strong?: boolean;
   onEdit?: () => void;
 }) {
   return (
-    <View className="bg-white/[0.03] rounded-xl px-4 py-3 flex-row justify-between items-start gap-3">
-      <Text className="text-[11px] text-slate-300 pt-0.5">
-        {label}
-      </Text>
-      <View className="flex-1 flex-row justify-end items-start gap-2">
+    <View className="flex-row items-start justify-between gap-3 py-1.5">
+      <Text className="font-sans text-[14px] leading-5 text-ink-soft">{label}</Text>
+      <View className="flex-1 flex-row items-start justify-end gap-2">
         <Text
-          className={`text-[12px] font-semibold text-right flex-1 ${
-            success === undefined
-              ? "text-white"
-              : success
-              ? "text-emerald-400"
-              : "text-rose-400"
+          className={`flex-1 text-right text-[14px] leading-5 text-ink ${
+            strong ? "font-sans-bold" : "font-sans-semibold"
           }`}
+          style={{ fontVariant: ["tabular-nums"] }}
         >
           {value}
         </Text>
         {onEdit && (
-          <TouchableOpacity onPress={onEdit} hitSlop={8}>
-            <Ionicons name="pencil" size={13} color="#94a3b8" />
-          </TouchableOpacity>
+          <Pressable
+            onPress={onEdit}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${label}`}
+            style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
+            className="-my-3 -mr-3 h-11 w-11 items-center justify-center"
+          >
+            <Ionicons name="pencil" size={16} color={palette.gold} />
+          </Pressable>
         )}
       </View>
     </View>

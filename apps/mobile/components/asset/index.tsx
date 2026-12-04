@@ -1,25 +1,38 @@
 import { AddAssetModal } from "@/components/asset/add-asset";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
+import { HeroCard } from "@/components/silver/hero-card";
+import { IconButton } from "@/components/silver/icon-button";
+import { MeasureList, MeasureRow } from "@/components/silver/measure";
+import { Plate } from "@/components/silver/plate";
+import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
+import { SilverButton } from "@/components/silver/silver-button";
+import { VerdictFigure } from "@/components/silver/verdict-figure";
+import { duration, easeOut, haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { categoryColor, CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { AssetCategory, AssetInterface } from "@/interface/asset";
-import {
-  useCreateAsset,
-  useGetAssets,
-  useUpdateAsset,
-} from "@/services/asset";
+import { useCreateAsset, useGetAssets, useUpdateAsset } from "@/services/asset";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   Modal,
+  Pressable,
   ScrollView,
   Switch,
   Text,
   TextInput,
+  TextStyle,
   TouchableOpacity,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { AssetSkeletonLoader } from "./skeleton-loader";
 
 type PlatformGroup = {
@@ -41,23 +54,113 @@ type CategorySection = {
   items: DisplayItem[];
 };
 
-const CATEGORY_ICON: Record<AssetCategory, keyof typeof Ionicons.glyphMap> = {
-  CASH: "cash",
-  GOLD: "diamond",
-  CRYPTO: "logo-bitcoin",
-  STOCK: "trending-up",
+const CATEGORY_DIST_ORDER: AssetCategory[] = ["CASH", "GOLD", "CRYPTO", "STOCK"];
+// Category data colour (palette) + label; colour is always paired with text.
+const CATEGORY_DIST_META: Record<AssetCategory, { label: string; color: string }> = {
+  CASH: { label: "Cash & Savings", color: categoryColor("CASH") },
+  GOLD: { label: "Gold", color: categoryColor("GOLD") },
+  CRYPTO: { label: "Crypto", color: categoryColor("CRYPTO") },
+  STOCK: { label: "Stocks", color: categoryColor("STOCK") },
 };
 
-const CATEGORY_DIST_ORDER: AssetCategory[] = ["CASH", "GOLD", "CRYPTO", "STOCK"];
-const CATEGORY_DIST_META: Record<AssetCategory, { label: string; color: string }> = {
-  CASH: { label: "Cash & Savings", color: "#34d399" },
-  GOLD: { label: "Gold", color: "#fbbf24" },
-  CRYPTO: { label: "Crypto", color: "#a78bfa" },
-  STOCK: { label: "Stock", color: "#38bdf8" },
-};
+const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
+const RULE = { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft } as const;
+const BAR_H = 12;
+
+// One pill split bar: segments per category, measured out once on mount
+// (and again if the split changes).
+function DistributionBar({ percents }: { percents: Record<AssetCategory, number> }) {
+  const reduced = useReducedMotion();
+  const progress = useSharedValue(reduced ? 1 : 0);
+  const signature = CATEGORY_DIST_ORDER.map((c) => percents[c].toFixed(1)).join("|");
+
+  useEffect(() => {
+    if (reduced) {
+      progress.value = 1;
+      return;
+    }
+    progress.value = 0;
+    progress.value = withTiming(1, { duration: duration.focal, easing: easeOut });
+  }, [signature, reduced, progress]);
+
+  const visible = CATEGORY_DIST_ORDER.filter((c) => percents[c] > 0);
+
+  return (
+    <View
+      style={{
+        height: BAR_H,
+        borderRadius: BAR_H / 2,
+        overflow: "hidden",
+        backgroundColor: palette.plateHi,
+      }}
+      accessible
+      accessibilityLabel={visible
+        .map((c) => `${CATEGORY_DIST_META[c].label} ${percents[c].toFixed(1)} percent`)
+        .join(", ")}
+    >
+      <View style={{ flexDirection: "row", height: BAR_H }}>
+        {visible.map((category, index) => (
+          <DistributionSegment
+            key={category}
+            percent={percents[category]}
+            color={CATEGORY_DIST_META[category].color}
+            progress={progress}
+            gap={index < visible.length - 1}
+          />
+        ))}
+      </View>
+      <View
+        pointerEvents="none"
+        style={{ position: "absolute", top: 0, left: 0, right: 0, height: 1, backgroundColor: palette.highlight }}
+      />
+      <View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          borderRadius: BAR_H / 2,
+          borderWidth: 1,
+          borderColor: palette.hairline,
+        }}
+      />
+    </View>
+  );
+}
+
+function DistributionSegment({
+  percent,
+  color,
+  progress,
+  gap,
+}: {
+  percent: number;
+  color: string;
+  progress: { value: number };
+  gap: boolean;
+}) {
+  const style = useAnimatedStyle(() => ({
+    width: `${percent * progress.value}%`,
+  }));
+  return (
+    <Animated.View
+      style={[
+        style,
+        {
+          backgroundColor: color,
+          height: BAR_H,
+          borderRightWidth: gap ? 2 : 0,
+          borderRightColor: palette.ground,
+        },
+      ]}
+    />
+  );
+}
 
 // Groups a set of assets (already scoped to one category) into platform
-// groups (e.g. "TNG eWallet") and standalone cards for assets with no
+// groups (e.g. "TNG eWallet") and standalone entries for assets with no
 // shared platform, sorted biggest total first.
 function groupByPlatform(assets: AssetInterface[]): DisplayItem[] {
   const platformMap = new Map<string, AssetInterface[]>();
@@ -98,9 +201,7 @@ function groupByPlatform(assets: AssetInterface[]): DisplayItem[] {
         }
       }
       const profitPercent =
-        costBasisSum > 0
-          ? ((priceForCostBasisSum - costBasisSum) / costBasisSum) * 100
-          : null;
+        costBasisSum > 0 ? ((priceForCostBasisSum - costBasisSum) / costBasisSum) * 100 : null;
 
       return {
         type: "group",
@@ -126,9 +227,7 @@ export function Asset() {
   const [modalPlatform, setModalPlatform] = useState<string | undefined>();
   const [modalLinkId, setModalLinkId] = useState<number | undefined>();
   const [balanceGroup, setBalanceGroup] = useState<PlatformGroup | null>(null);
-  const [collapsedCategories, setCollapsedCategories] = useState<Set<AssetCategory>>(
-    new Set(),
-  );
+  const [collapsedCategories, setCollapsedCategories] = useState<Set<AssetCategory>>(new Set());
   const router = useRouter();
   const { mutate: updateAsset } = useUpdateAsset();
 
@@ -149,10 +248,7 @@ export function Asset() {
 
     const result: CategorySection[] = Array.from(categoryMap.entries()).map(
       ([category, categoryAssets]) => {
-        const total = categoryAssets.reduce(
-          (sum, a) => sum + (a.price ?? 0),
-          0,
-        );
+        const total = categoryAssets.reduce((sum, a) => sum + (a.price ?? 0), 0);
         const zakatableTotal = categoryAssets.reduce(
           (sum, a) => sum + (a.is_calculate ? (a.price ?? 0) : 0),
           0,
@@ -178,17 +274,28 @@ export function Asset() {
     return totals;
   }, [sections]);
 
+  const distPercent = (category: AssetCategory) =>
+    totalZakatable > 0 ? (categoryZakatableTotals[category] / totalZakatable) * 100 : 0;
+
   const categoryEntryCounts = useMemo(() => {
     const counts: Record<AssetCategory, number> = { CASH: 0, GOLD: 0, CRYPTO: 0, STOCK: 0 };
     for (const a of assets ?? []) counts[a.category] = (counts[a.category] ?? 0) + 1;
     return counts;
   }, [assets]);
 
+  // One scale for every holding bar, so lengths compare across platforms.
+  const maxHolding = useMemo(
+    () => Math.max(...(assets ?? []).map((a) => a.price ?? 0), 1) * 1.15,
+    [assets],
+  );
+
   const toggleCalculate = (asset: AssetInterface) => {
+    haptic.select();
     updateAsset({ id: asset.id, is_calculate: !asset.is_calculate });
   };
 
   const toggleCategory = (category: AssetCategory) => {
+    haptic.select();
     setCollapsedCategories((prev) => {
       const next = new Set(prev);
       if (next.has(category)) next.delete(category);
@@ -211,209 +318,169 @@ export function Asset() {
       params: { id: String(assetId) },
     });
 
+  const showHero = !isLoading && sections.length > 0;
+
   return (
-    <View className="flex-1 bg-slate-950">
-      <View className="flex-row items-center justify-between px-6 pt-20 pb-6">
-        <View>
-          <Text className="text-[13px] font-medium text-slate-500">
-            Overview
-          </Text>
-          <Text className="text-[30px] font-bold text-white mt-1 tracking-tight">
-            My Assets
-          </Text>
-        </View>
-        <View className="flex-row items-center gap-2">
-          <TouchableOpacity
+    <ScreenFrame
+      title="My assets"
+      right={
+        <>
+          <IconButton
+            icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+            label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
-            className="p-2 rounded-full bg-white/5 active:opacity-70"
-          >
-            <Ionicons
-              name={hideAmounts ? "eye-off-outline" : "eye-outline"}
-              size={20}
-              color="#cbd5e1"
-            />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => openAddModal()}
-            className="rounded-full bg-emerald-500 px-5 py-3 active:opacity-80"
-          >
-            <View className="flex-row items-center gap-1">
-              <Ionicons name="add" size={20} color="#022c22" />
-              <Text className="text-emerald-950 font-semibold text-[14px]">
-                Add
-              </Text>
-            </View>
-          </TouchableOpacity>
-        </View>
-      </View>
-      <View className="flex-1 bg-slate-950">
-        <ScrollView
-          className="px-6 flex-1"
-          contentContainerStyle={{ paddingBottom: 100 }}
-          showsVerticalScrollIndicator={false}
-        >
-          {isLoading ? (
-            <AssetSkeletonLoader />
-          ) : sections.length > 0 ? (
-            <>
-              <View className="mb-6 rounded-[28px] bg-white/[0.035] border border-white/10 px-6 pt-7 pb-6 overflow-hidden">
-                <View className="flex-row items-center justify-between mb-3">
-                  <Text className="text-[11px] font-bold text-slate-500 uppercase tracking-[1.5px]">
-                    Total Assets
-                  </Text>
-                  <View className="h-8 w-8 rounded-full bg-emerald-500/15 items-center justify-center">
-                    <Ionicons name="wallet" size={15} color="#34d399" />
-                  </View>
+          />
+          <IconButton icon="add" label="Add asset" onPress={() => openAddModal()} />
+        </>
+      }
+    >
+      <ScrollView
+        contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}
+        showsVerticalScrollIndicator={false}
+      >
+        {isLoading ? (
+          <AssetSkeletonLoader />
+        ) : sections.length > 0 ? (
+          <View>
+            {showHero && (
+              <HeroCard>
+                <Text className="font-sans-medium text-[14px] leading-5 text-ink">Total assets</Text>
+                <View className="mt-1">
+                  <VerdictFigure amount={formatRM(totalZakatable, { decimals: true })} />
                 </View>
-                <Text className="text-[36px] font-extrabold text-white tracking-tight">
-                  {formatRM(totalZakatable, { decimals: true })}
+                <Text className="mt-3 font-sans text-[14px] leading-5 text-ink" style={TABULAR}>
+                  {totalExcluded > 0
+                    ? `${formatRM(totalExcluded, { decimals: true })} held for others is not counted.`
+                    : "Everything you hold is counted."}
                 </Text>
-                {totalExcluded > 0 && (
-                  <Text className="text-[11px] text-slate-500 mt-1">
-                    +{formatRM(totalExcluded, { decimals: true })} excluded
-                  </Text>
-                )}
+              </HeroCard>
+            )}
 
-                <View className="h-px bg-white/8 mt-6 mb-5" />
+            <Text className="mb-3 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Distribution</Text>
+            <Plate>
+              <DistributionBar
+                percents={{
+                  CASH: distPercent("CASH"),
+                  GOLD: distPercent("GOLD"),
+                  CRYPTO: distPercent("CRYPTO"),
+                  STOCK: distPercent("STOCK"),
+                }}
+              />
 
-                {/* Asset Distribution — moved here from the Dashboard */}
-                <View>
-                  <Text className="text-[11px] font-bold text-slate-500 uppercase tracking-[1.5px] mb-4">
-                    Asset Distribution
-                  </Text>
-                  <View className="flex-row h-2 rounded-full overflow-hidden bg-white/8">
-                    {CATEGORY_DIST_ORDER.map((category, index) => {
-                      const percent =
-                        totalZakatable > 0
-                          ? (categoryZakatableTotals[category] / totalZakatable) * 100
-                          : 0;
-                      if (percent <= 0) return null;
-                      return (
-                        <View
-                          key={category}
-                          style={{
-                            width: `${percent}%`,
-                            backgroundColor: CATEGORY_DIST_META[category].color,
-                            marginRight: index < CATEGORY_DIST_ORDER.length - 1 ? 2 : 0,
-                          }}
-                        />
-                      );
-                    })}
-                  </View>
-
-                  <View className="flex-row flex-wrap mt-5">
-                    {CATEGORY_DIST_ORDER.map((category) => {
-                      const meta = CATEGORY_DIST_META[category];
-                      const value = categoryZakatableTotals[category];
-                      const percent =
-                        totalZakatable > 0 ? (value / totalZakatable) * 100 : 0;
-                      return (
-                        <View key={category} style={{ width: "50%" }} className="pr-2 mb-4">
-                          <View className="flex-row items-center gap-2 mb-1">
-                            <View
-                              style={{ backgroundColor: meta.color }}
-                              className="h-2 w-2 rounded-full"
-                            />
-                            <Text className="text-[11px] text-slate-400">
-                              {meta.label} ({categoryEntryCounts[category]})
-                            </Text>
-                          </View>
-                          <Text className="text-[14px] font-bold text-white">
-                            {formatRM(value, { decimals: true })}
-                          </Text>
-                          <Text className="text-[10px] text-slate-500 mt-0.5">
-                            {percent.toFixed(1)}%
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                </View>
-              </View>
-
-              <Section title="Holdings">
-                <View className="gap-4">
-                  {sections.length > 1 && (
-                    <TouchableOpacity
-                      onPress={toggleAllCategories}
-                      className="self-end flex-row items-center gap-1.5 px-1 -mb-2"
-                      hitSlop={8}
+              <View className="mt-2">
+                {CATEGORY_DIST_ORDER.map((category, index) => {
+                  const meta = CATEGORY_DIST_META[category];
+                  const value = categoryZakatableTotals[category];
+                  const percent = totalZakatable > 0 ? (value / totalZakatable) * 100 : 0;
+                  return (
+                    <View
+                      key={category}
+                      className="flex-row items-center py-2.5"
+                      style={index < CATEGORY_DIST_ORDER.length - 1 ? RULE : undefined}
                     >
-                      <Ionicons
-                        name={
-                          allCategoriesCollapsed
-                            ? "chevron-expand-outline"
-                            : "chevron-collapse-outline"
-                        }
-                        size={13}
-                        color="#34d399"
+                      <View
+                        style={{ backgroundColor: meta.color, borderWidth: 1, borderColor: palette.hairline }}
+                        className="mr-3 h-3 w-3 rounded-full"
                       />
-                      <Text className="text-[11px] font-semibold text-emerald-400">
-                        {allCategoriesCollapsed ? "Expand all" : "Collapse all"}
+                      <Text className="flex-1 font-sans text-[14px] leading-5 text-ink">
+                        {meta.label} ({categoryEntryCounts[category]})
                       </Text>
-                    </TouchableOpacity>
-                  )}
-                  {sections.map((section) => {
-                    const categoryColor = CATEGORY_DIST_META[section.category].color;
-                    const isCollapsed = collapsedCategories.has(section.category);
-                    return (
-                      <View key={section.category} className="gap-2.5">
-                        <CategorySectionHeader
-                          section={section}
-                          isCollapsed={isCollapsed}
-                          onToggle={() => toggleCategory(section.category)}
-                        />
-                        {!isCollapsed && (
-                          <View className="gap-3">
-                            {section.items.map((item) =>
-                              item.type === "group" ? (
-                                <PlatformGroupCard
-                                  key={`group-${item.group.platform}`}
-                                  group={item.group}
-                                  color={categoryColor}
-                                  onToggle={toggleCalculate}
-                                  onPressEntry={goToDetail}
-                                  onAdd={() => openAddModal(item.group.platform)}
-                                  onUpdateBalance={
-                                    item.group.entries.length > 1
-                                      ? () => setBalanceGroup(item.group)
-                                      : undefined
-                                  }
-                                />
-                              ) : (
-                                <StandaloneAssetCard
-                                  key={`single-${item.asset.id}`}
-                                  asset={item.asset}
-                                  color={categoryColor}
-                                  onToggle={() => toggleCalculate(item.asset)}
-                                  onPress={() => goToDetail(item.asset.id)}
-                                  onAdd={() =>
-                                    openAddModal(item.asset.name, item.asset.id)
-                                  }
-                                />
-                              ),
-                            )}
-                          </View>
-                        )}
-                      </View>
-                    );
-                  })}
-                </View>
-              </Section>
-            </>
-          ) : (
-            <View className="mt-20 items-center justify-center">
-              <Ionicons name="wallet-outline" size={48} color="#64748b" />
-              <Text className="mt-4 text-[16px] font-medium text-slate-400">
-                No assets yet
-              </Text>
-              <Text className="mt-1 text-[13px] text-slate-500">
-                Add your first asset to get started
-              </Text>
+                      <Text className="font-sans text-[14px] leading-5 text-ink" style={TABULAR}>
+                        {formatRM(value, { decimals: true })}
+                      </Text>
+                      <Text
+                        className="w-14 text-right font-sans text-[12px] leading-4 text-ink-soft"
+                        style={TABULAR}
+                        maxFontSizeMultiplier={1.3}
+                      >
+                        {percent.toFixed(1)}%
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </Plate>
+
+            <View className="mb-2 mt-7 flex-row items-center justify-between">
+              <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">Holdings</Text>
+              {sections.length > 1 && (
+                <TouchableOpacity
+                  onPress={toggleAllCategories}
+                  accessibilityRole="button"
+                  accessibilityLabel={allCategoriesCollapsed ? "Expand all categories" : "Collapse all categories"}
+                  className="min-h-11 flex-row items-center justify-center gap-1.5"
+                  hitSlop={8}
+                >
+                  <Ionicons
+                    name={allCategoriesCollapsed ? "chevron-expand-outline" : "chevron-collapse-outline"}
+                    size={15}
+                    color={palette.gold}
+                  />
+                  <Text className="font-sans-semibold text-[14px] leading-5 text-ink underline">
+                    {allCategoriesCollapsed ? "Expand all" : "Collapse all"}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
-          )}
-        </ScrollView>
-      </View>
+            {sections.map((section) => {
+              const isCollapsed = collapsedCategories.has(section.category);
+              return (
+                <Plate key={section.category} className="mb-3" padded={false}>
+                  <View style={{ paddingHorizontal: 18 }}>
+                    <CategorySectionHeader
+                      section={section}
+                      isCollapsed={isCollapsed}
+                      onToggle={() => toggleCategory(section.category)}
+                    />
+                    {!isCollapsed && (
+                      <View>
+                        {section.items.map((item, index) => {
+                          const last = index === section.items.length - 1;
+                          return item.type === "group" ? (
+                            <PlatformGroupBlock
+                              key={`group-${item.group.platform}`}
+                              group={item.group}
+                              max={maxHolding}
+                              totalZakatable={totalZakatable}
+                              onToggle={toggleCalculate}
+                              onPressEntry={goToDetail}
+                              onAdd={() => openAddModal(item.group.platform)}
+                              onUpdateBalance={
+                                item.group.entries.length > 1 ? () => setBalanceGroup(item.group) : undefined
+                              }
+                              last={last}
+                            />
+                          ) : (
+                            <View key={`single-${item.asset.id}`} style={last ? undefined : RULE}>
+                              <AssetRow
+                                asset={item.asset}
+                                max={maxHolding}
+                                totalZakatable={totalZakatable}
+                                onToggle={() => toggleCalculate(item.asset)}
+                                onPress={() => goToDetail(item.asset.id)}
+                                onAdd={() => openAddModal(item.asset.name, item.asset.id)}
+                              />
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
+                  </View>
+                </Plate>
+              );
+            })}
+          </View>
+        ) : (
+          <Plate>
+            <Text className="font-sans text-[15px] leading-[22px] text-ink-soft">
+              Cash, gold, crypto and stock you add will appear here.
+            </Text>
+            <View className="mt-3">
+              <SilverButton label="Add an asset" variant="secondary" onPress={() => openAddModal()} />
+            </View>
+          </Plate>
+        )}
+      </ScrollView>
 
       <AddAssetModal
         visible={modalVisible}
@@ -427,18 +494,7 @@ export function Asset() {
         group={balanceGroup}
         onClose={() => setBalanceGroup(null)}
       />
-    </View>
-  );
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <View className="mb-5">
-      <Text className="text-[13px] font-bold text-slate-300 mb-3 uppercase tracking-wide">
-        {title}
-      </Text>
-      {children}
-    </View>
+    </ScreenFrame>
   );
 }
 
@@ -498,53 +554,38 @@ function UpdateBalanceModal({
   return (
     <Modal visible={visible} transparent animationType="fade">
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
-      <View className="flex-1 items-center justify-center bg-black/60 px-6">
-        <View className="w-full rounded-2xl bg-slate-900 border border-white/10 p-5">
-          <Text className="text-[16px] font-bold text-white mb-1">
-            Update {group.platform} Balance
-          </Text>
-          <Text className="text-[11px] text-slate-400 mb-4">
-            Enter this platform's real total (e.g., what the app shows
-            today). The difference from your other entries here is tracked
-            automatically — no need to edit them by hand.
-          </Text>
-          <TextInput
-            value={totalInput}
-            onChangeText={setTotalInput}
-            keyboardType="decimal-pad"
-            placeholder="0.00"
-            placeholderTextColor="#64748b"
-            autoFocus
-            className="rounded-lg border border-white/10 px-3 py-2 text-[14px] text-white bg-white/5 mb-4"
-          />
-          <View className="flex-row gap-2.5">
-            <TouchableOpacity
-              onPress={onClose}
-              className="flex-1 rounded-lg bg-white/5 py-2.5 border border-white/10"
-            >
-              <Text className="text-center font-semibold text-slate-200 text-[13px]">
-                Cancel
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              disabled={isSaving || !totalInput}
-              onPress={handleSave}
-              className={`flex-1 rounded-lg py-2.5 ${
-                isSaving || !totalInput
-                  ? "bg-white/5 opacity-50"
-                  : "bg-emerald-500"
-              }`}
-            >
-              <Text
-                className={`text-center font-semibold text-[13px] ${
-                  isSaving || !totalInput ? "text-slate-400" : "text-emerald-950"
-                }`}
-              >
-                {isSaving ? "Saving..." : "Save"}
-              </Text>
-            </TouchableOpacity>
+      <View className="flex-1 items-center justify-center px-6" style={{ backgroundColor: palette.scrim }}>
+        <Plate padded={false} radius={14} className="w-full">
+          <View className="p-6">
+            <Text className="mb-1 font-sans-semibold text-[17px] leading-6 text-ink-bright">
+              Update {group.platform} balance
+            </Text>
+            <Text className="mb-4 font-sans text-[14px] leading-5 text-ink-soft">
+              Enter this platform&apos;s real total (e.g., what the app shows today). The difference from your
+              other entries here is tracked automatically, so there is no need to edit them by hand.
+            </Text>
+            <TextInput
+              value={totalInput}
+              onChangeText={setTotalInput}
+              keyboardType="decimal-pad"
+              placeholder="0.00"
+              placeholderTextColor={palette.inkFaint}
+              autoFocus
+              className="mb-4 min-h-[48px] rounded-xl border border-ink-soft bg-ground px-3 font-sans text-[15px] leading-[22px] text-ink focus:border-verdigris-lt"
+              style={TABULAR}
+            />
+            <View className="gap-3">
+              <SilverButton
+                label={isSaving ? "Saving..." : "Save"}
+                variant="primary"
+                full
+                disabled={isSaving || !totalInput}
+                onPress={handleSave}
+              />
+              <SilverButton label="Cancel" variant="secondary" full onPress={onClose} />
+            </View>
           </View>
-        </View>
+        </Plate>
       </View>
     </Modal>
   );
@@ -566,35 +607,31 @@ function CategorySectionHeader({
   return (
     <TouchableOpacity
       onPress={onToggle}
-      activeOpacity={0.7}
-      className="flex-row items-center justify-between px-1"
+      activeOpacity={PRESSED_OPACITY}
+      accessibilityRole="button"
+      accessibilityLabel={`${meta.label}, ${isCollapsed ? "collapsed" : "expanded"}`}
+      accessibilityState={{ expanded: !isCollapsed }}
+      className="min-h-14 flex-row items-center justify-between py-3.5"
+      style={isCollapsed ? undefined : RULE}
     >
       <View className="flex-row items-center gap-2">
-        <Ionicons
-          name={isCollapsed ? "chevron-forward" : "chevron-down"}
-          size={14}
-          color="#64748b"
+        <Ionicons name={isCollapsed ? "chevron-forward" : "chevron-down"} size={16} color={palette.gold} />
+        <View
+          style={{ backgroundColor: meta.color, borderWidth: 1, borderColor: palette.hairline }}
+          className="h-3 w-3 rounded-full"
         />
-        <View className="p-1.5 rounded-full" style={{ backgroundColor: `${meta.color}26` }}>
-          <Ionicons
-            name={CATEGORY_ICON[section.category]}
-            size={14}
-            color={meta.color}
-          />
-        </View>
-        <Text
-          className="text-[13px] font-bold uppercase tracking-wider"
-          style={{ color: meta.color }}
-        >
-          {section.category}
-        </Text>
+        <Text className="font-sans-semibold text-[15px] leading-5 text-ink">{meta.label}</Text>
       </View>
       <View className="items-end">
-        <Text className="text-[14px] font-bold text-white">
+        <Text className="font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
           {formatRM(section.zakatableTotal)}
         </Text>
         {hasExcluded && (
-          <Text className="text-[10px] font-semibold text-slate-500">
+          <Text
+            className="font-sans text-[12px] leading-4 text-ink-soft"
+            style={TABULAR}
+            maxFontSizeMultiplier={1.3}
+          >
             +{formatRM(section.total - section.zakatableTotal)} excluded
           </Text>
         )}
@@ -603,270 +640,192 @@ function CategorySectionHeader({
   );
 }
 
-function PlatformGroupCard({
+function PlatformGroupBlock({
   group,
-  color,
+  max,
+  totalZakatable,
   onToggle,
   onPressEntry,
   onAdd,
   onUpdateBalance,
+  last,
 }: {
   group: PlatformGroup;
-  color: string;
+  max: number;
+  totalZakatable: number;
   onToggle: (asset: AssetInterface) => void;
   onPressEntry: (id: number) => void;
   onAdd: () => void;
   onUpdateBalance?: () => void;
+  last?: boolean;
 }) {
   const { formatRM } = useFormatRM();
   const hasExcluded = group.zakatableTotal !== group.walletTotal;
 
   return (
-    <View
-      className="rounded-2xl bg-white/[0.035] overflow-hidden"
-      style={{
-        borderWidth: 1,
-        borderColor: `${color}33`,
-        borderLeftWidth: 3,
-        borderLeftColor: color,
-      }}
-    >
+    <View style={last ? undefined : RULE}>
       {/* Group header */}
-      <View className="px-4 py-3 bg-white/5 border-b border-white/10">
-        <View className="flex-row items-center justify-between">
-          <View className="flex-1 pr-2">
-            <Text className="text-[14px] font-bold text-white">
-              {group.platform}
-            </Text>
-            <Text className="text-[10px] text-slate-400 mt-0.5">
-              {group.entries.length}{" "}
-              {group.entries.length > 1 ? "entries" : "entry"}
-            </Text>
-          </View>
-          {onUpdateBalance && (
-            <TouchableOpacity
-              onPress={onUpdateBalance}
-              hitSlop={8}
-              className="p-1.5 mr-2 rounded-full bg-white/10"
-            >
-              <Ionicons name="sync" size={16} color="#38bdf8" />
-            </TouchableOpacity>
-          )}
+      <View className="flex-row items-center justify-between pt-3.5">
+        <View className="flex-1 pr-2">
+          <Text className="font-sans-semibold text-[15px] leading-5 text-ink">{group.platform}</Text>
+          <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+            {group.entries.length} {group.entries.length > 1 ? "entries" : "entry"}
+          </Text>
+        </View>
+        {onUpdateBalance && (
           <TouchableOpacity
-            onPress={onAdd}
+            onPress={onUpdateBalance}
             hitSlop={8}
-            className="p-1.5 mr-2 rounded-full bg-white/10"
+            accessibilityRole="button"
+            accessibilityLabel={`Update ${group.platform} balance`}
+            className="h-11 w-11 items-center justify-center"
           >
-            <Ionicons name="add" size={16} color={color} />
+            <Ionicons name="sync" size={18} color={palette.ink} />
           </TouchableOpacity>
-          <View className="items-end">
-            <View className="flex-row items-baseline gap-1.5">
-              <Text className="text-[16px] font-bold" style={{ color }}>
-                {formatRM(group.zakatableTotal)}
-              </Text>
-              {group.profitPercent !== null && (
-                <Text
-                  className={`text-[11px] font-semibold ${
-                    group.profitPercent >= 0
-                      ? "text-emerald-400"
-                      : "text-rose-400"
-                  }`}
-                >
-                  {group.profitPercent >= 0 ? "+" : ""}
-                  {group.profitPercent.toFixed(1)}%
-                </Text>
-              )}
-            </View>
-            {hasExcluded && (
-              <Text className="text-[10px] font-semibold text-slate-500 mt-0.5">
-                +{formatRM(group.walletTotal - group.zakatableTotal)} excluded
-              </Text>
-            )}
-          </View>
+        )}
+        <TouchableOpacity
+          onPress={onAdd}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={`Add entry to ${group.platform}`}
+          className="h-11 w-11 items-center justify-center"
+        >
+          <Ionicons name="add" size={20} color={palette.ink} />
+        </TouchableOpacity>
+        <View className="items-end">
+          <Text className="font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
+            {formatRM(group.zakatableTotal)}
+          </Text>
+          {group.profitPercent !== null && (
+            <Text className="font-sans text-[12px] leading-4 text-ink-soft" style={TABULAR} maxFontSizeMultiplier={1.3}>
+              {group.profitPercent >= 0 ? "+" : "−"}
+              {Math.abs(group.profitPercent).toFixed(1)}%
+            </Text>
+          )}
+          {hasExcluded && (
+            <Text className="font-sans text-[12px] leading-4 text-ink-soft" style={TABULAR} maxFontSizeMultiplier={1.3}>
+              +{formatRM(group.walletTotal - group.zakatableTotal)} excluded
+            </Text>
+          )}
         </View>
       </View>
 
       {/* Entries */}
-      <View>
-        {group.entries.map((asset, idx) => (
-          <AssetRow
-            key={asset.id}
-            asset={asset}
-            color={color}
-            isLast={idx === group.entries.length - 1}
-            onToggle={() => onToggle(asset)}
-            onPress={() => onPressEntry(asset.id)}
-            showProfit={group.entries.length <= 1}
-          />
-        ))}
-      </View>
-    </View>
-  );
-}
-
-function StandaloneAssetCard({
-  asset,
-  color,
-  onToggle,
-  onPress,
-  onAdd,
-}: {
-  asset: AssetInterface;
-  color: string;
-  onToggle: () => void;
-  onPress: () => void;
-  onAdd: () => void;
-}) {
-  return (
-    <View
-      className="rounded-2xl bg-white/[0.035] overflow-hidden"
-      style={{
-        borderWidth: 1,
-        borderColor: `${color}33`,
-        borderLeftWidth: 3,
-        borderLeftColor: color,
-      }}
-    >
-      <AssetRow
-        asset={asset}
-        color={color}
-        isLast
-        onToggle={onToggle}
-        onPress={onPress}
-        onAdd={onAdd}
-      />
+      {group.entries.map((asset) => (
+        <AssetRow
+          key={asset.id}
+          asset={asset}
+          max={max}
+          totalZakatable={totalZakatable}
+          onToggle={() => onToggle(asset)}
+          onPress={() => onPressEntry(asset.id)}
+          showProfit={group.entries.length <= 1}
+        />
+      ))}
     </View>
   );
 }
 
 function AssetRow({
   asset,
-  color,
-  isLast,
+  max,
+  totalZakatable,
   onToggle,
   onPress,
   onAdd,
   showProfit = true,
 }: {
   asset: AssetInterface;
-  color: string;
-  isLast: boolean;
+  max: number;
+  totalZakatable: number;
   onToggle: () => void;
   onPress: () => void;
   onAdd?: () => void;
-  // False when this row lives in a multi-entry platform group — profit
+  // False when this row lives in a multi-entry platform group: profit
   // is shown once, aggregated, on the group header instead.
   showProfit?: boolean;
 }) {
   const { formatRM } = useFormatRM();
-  const {
-    name,
-    quantity,
-    price,
-    unit,
-    note,
-    cost_basis,
-    is_calculate,
-    platform_total,
-    goal,
-  } = asset;
+  const { name, quantity, price, unit, note, cost_basis, is_calculate, platform_total, goal } = asset;
 
   const profitPercent =
     showProfit && cost_basis && cost_basis > 0 && price !== null
       ? ((price - cost_basis) / cost_basis) * 100
       : null;
 
-  const goalPercent =
-    goal && goal > 0 && price !== null ? (price / goal) * 100 : null;
+  const goalPercent = goal && goal > 0 && price !== null ? (price / goal) * 100 : null;
+
+  const share = is_calculate && price !== null && totalZakatable > 0 ? (price / totalZakatable) * 100 : null;
+
+  const caption = [
+    quantity !== null ? `${quantity} ${unit}` : null,
+    profitPercent !== null ? `${profitPercent >= 0 ? "+" : "−"}${Math.abs(profitPercent).toFixed(1)}%` : null,
+    platform_total !== null ? "Auto-tracked" : null,
+    note || null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
-    <View
-      className={`px-4 py-3 ${
-        !isLast ? "border-b border-white/8" : ""
-      } ${!is_calculate ? "opacity-60" : ""}`}
-    >
-      <View className="flex-row items-center">
-        <TouchableOpacity
+    <View className="pb-1.5 pt-1.5" style={!is_calculate ? { opacity: 0.7 } : undefined}>
+      <MeasureList max={max}>
+        <Pressable
           onPress={onPress}
-          activeOpacity={0.7}
-          className="flex-1 flex-row items-center justify-between pr-3"
+          accessibilityRole="button"
+          accessibilityLabel={`${name}, ${price !== null ? formatRM(price) : "no value"}`}
+          style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
         >
-          <View className="flex-1 pr-2">
-            {quantity !== null && (
-              <Text className="text-[10px] text-slate-400 mb-1">
-                {quantity} {unit}
-              </Text>
-            )}
-            <View className="flex-row items-center gap-1">
-              <Text className="text-[13px] font-semibold text-white">
-                {name}
-              </Text>
-              {platform_total !== null && (
-                <Ionicons name="sync" size={11} color="#38bdf8" />
-              )}
-            </View>
-            {note && (
-              <Text
-                className="text-[10px] text-slate-400 mt-0.5 italic"
-                numberOfLines={1}
-              >
-                {note}
-              </Text>
-            )}
-          </View>
-          <View className="items-end">
-            <Text className="text-[14px] font-bold" style={{ color }}>
-              {price !== null ? formatRM(price) : "N/A"}
-            </Text>
-            {profitPercent !== null && (
-              <Text
-                className={`text-[10px] font-semibold mt-0.5 ${
-                  profitPercent >= 0 ? "text-emerald-400" : "text-rose-400"
-                }`}
-              >
-                {profitPercent >= 0 ? "+" : ""}
-                {profitPercent.toFixed(1)}%
-              </Text>
-            )}
-          </View>
-        </TouchableOpacity>
+          <MeasureRow
+            label={name}
+            status={price !== null ? formatRM(price) : "N/A"}
+            value={price ?? 0}
+            distance={share !== null ? `${share.toFixed(1)}%` : is_calculate ? null : "Excluded"}
+            tone={is_calculate ? "ok" : "plain"}
+          />
+        </Pressable>
+      </MeasureList>
 
+      <View className="min-h-11 flex-row items-center">
+        <Text
+          className="flex-1 pr-2 font-sans text-[12px] leading-4 text-ink-soft"
+          style={TABULAR}
+          numberOfLines={1}
+          maxFontSizeMultiplier={1.3}
+        >
+          {caption}
+        </Text>
         {onAdd && (
           <TouchableOpacity
             onPress={onAdd}
             hitSlop={8}
-            className="p-1.5 mr-3 rounded-full bg-white/10"
+            accessibilityRole="button"
+            accessibilityLabel={`Add entry linked to ${name}`}
+            className="mr-1 h-11 w-11 items-center justify-center"
           >
-            <Ionicons name="add" size={16} color={color} />
+            <Ionicons name="add" size={20} color={palette.ink} />
           </TouchableOpacity>
         )}
-
         <Switch
           key={`${asset.id}-${is_calculate}`}
           value={is_calculate}
           onValueChange={onToggle}
-          trackColor={{ false: "#334155", true: color }}
-          thumbColor="#ffffff"
+          accessibilityLabel={`Count ${name} in total`}
+          trackColor={{ false: palette.trackOff, true: palette.verdigris }}
+          thumbColor={palette.ink}
         />
       </View>
 
       {goalPercent !== null && (
-        <View className="mt-2.5">
-          <View className="flex-row justify-between mb-1">
-            <Text className="text-[9px] font-semibold text-slate-400 uppercase tracking-wider">
-              Goal {formatRM(goal!)}
-            </Text>
-            <Text className="text-[9px] font-bold text-emerald-400">
-              {Math.round(goalPercent)}%
-            </Text>
-          </View>
-          <View className="h-1 rounded-full bg-white/10 overflow-hidden">
-            <View
-              className="h-full rounded-full bg-emerald-500"
-              style={{ width: `${Math.min(goalPercent, 100)}%` }}
-            />
-          </View>
-        </View>
+        <MeasureList max={Math.max(price ?? 0, goal!) * 1.15} nisab={goal}>
+          <MeasureRow
+            label="Goal"
+            status={formatRM(goal!)}
+            value={price ?? 0}
+            amount={formatRM(price ?? 0)}
+            distance={`${Math.round(goalPercent)}%`}
+            tone={goalPercent >= 100 ? "ok" : "plain"}
+          />
+        </MeasureList>
       )}
     </View>
   );

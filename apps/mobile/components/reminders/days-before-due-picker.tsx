@@ -1,3 +1,8 @@
+import { Sheet } from "@/components/silver/sheet";
+import { boxClass, chipClass, chipTextClass } from "@/components/silver/field-styles";
+import { SilverButton } from "@/components/silver/silver-button";
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
 import { Modal, Text, TouchableOpacity, View } from "react-native";
@@ -25,6 +30,7 @@ type PickerProps = {
 function DaysBeforeDuePicker({ value, onChange }: PickerProps) {
   const toggle = (day: number) => {
     if (day === 0) return;
+    haptic.select();
     const next = value.includes(day) ? value.filter((d) => d !== day) : [...value, day];
     onChange(next.sort((a, b) => b - a));
   };
@@ -39,11 +45,15 @@ function DaysBeforeDuePicker({ value, onChange }: PickerProps) {
             key={day}
             onPress={() => toggle(day)}
             disabled={locked}
-            className={`rounded-lg px-3.5 py-2 border ${
-              selected ? "bg-indigo-500/15 border-indigo-500/50" : "bg-white/[0.035] border-white/10"
-            }`}
+            accessibilityRole="button"
+            accessibilityLabel={day === 0 ? "Notify on the due day" : `Notify ${day} days before due`}
+            accessibilityState={{ selected, disabled: locked }}
+            activeOpacity={PRESSED_OPACITY}
+            className={chipClass(selected).replace("flex-1 ", "")}
           >
-            <Text className={`text-[12px] font-bold ${selected ? "text-indigo-300" : "text-slate-400"}`}>
+            <Text maxFontSizeMultiplier={1.3}
+              className={chipTextClass(selected)}
+            >
               {day === 0 ? "Due day" : `${day}d`}
             </Text>
           </TouchableOpacity>
@@ -65,41 +75,31 @@ export function DaysBeforeDueField({ value, onChange }: PickerProps) {
     <>
       <TouchableOpacity
         onPress={() => setModalVisible(true)}
-        className="flex-row items-center justify-between rounded-lg border border-slate-600 bg-slate-700/30 px-3 py-2.5"
+        accessibilityRole="button"
+        accessibilityLabel={`Days before due: ${describeDaysBeforeDue(value)}`}
+        activeOpacity={PRESSED_OPACITY}
+        className={`${boxClass} justify-between`}
       >
-        <Text className="text-white text-[13px] flex-1 mr-2" numberOfLines={1}>
+        <Text className="font-sans text-ink text-[15px] leading-[22px] flex-1 mr-2" numberOfLines={1}>
           {describeDaysBeforeDue(value)}
         </Text>
-        <Ionicons name="chevron-down" size={16} color="#94a3b8" />
+        <Ionicons name="chevron-down" size={16} color={palette.gold} />
       </TouchableOpacity>
 
       <Modal
         visible={modalVisible}
         transparent
-        animationType="fade"
+        animationType="slide"
         onRequestClose={() => setModalVisible(false)}
       >
-        <View className="flex-1 bg-black/60 items-center justify-center px-6">
-          <View className="w-full rounded-2xl bg-slate-800 border border-slate-700 p-6">
-            <View className="flex-row items-center justify-between mb-4">
-              <Text className="text-white text-[16px] font-bold">Notify Before Due</Text>
-              <TouchableOpacity
-                onPress={() => setModalVisible(false)}
-                className="p-2 rounded-full bg-slate-700/50"
-              >
-                <Ionicons name="close" size={18} color="#cbd5e1" />
-              </TouchableOpacity>
-            </View>
-
+        <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
+          <Sheet title="Notify before due" onClose={() => setModalVisible(false)}>
             <DaysBeforeDuePicker value={value} onChange={onChange} />
 
-            <TouchableOpacity
-              onPress={() => setModalVisible(false)}
-              className="mt-5 bg-indigo-500 rounded-lg py-3"
-            >
-              <Text className="text-center text-white font-semibold text-[13px]">Done</Text>
-            </TouchableOpacity>
-          </View>
+            <View className="mt-6">
+              <SilverButton label="Done" onPress={() => setModalVisible(false)} full />
+            </View>
+          </Sheet>
         </View>
       </Modal>
     </>

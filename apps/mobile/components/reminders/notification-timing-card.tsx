@@ -1,3 +1,8 @@
+import { Plate } from "@/components/silver/plate";
+import { SilverButton } from "@/components/silver/silver-button";
+import { chipClass, chipTextClass } from "@/components/silver/field-styles";
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { palette } from "@/constants/palette";
 import { TimeField } from "@/components/time-field";
 import { ReminderNotificationMode } from "@/interface/reminder";
 import {
@@ -51,49 +56,55 @@ export function NotificationTimingCard() {
 
     if (draft.mode === "default") {
       await save({ mode: "default", offsetsDays: [], hour: 0, minute: 0 });
+      haptic.success();
       setDraft(null);
       return;
     }
 
     await save({ mode: "custom", offsetsDays: draft.offsets, hour: draft.hour, minute: draft.minute });
+    haptic.success();
     setDraft(null);
   };
 
   if (!settings) return null;
 
   return (
-    <View className="mb-4 rounded-3xl bg-linear-to-br from-indigo-500/25 via-indigo-600/10 to-transparent border border-indigo-500/20 px-6 pt-6 pb-5 overflow-hidden">
-      <View className="flex-row items-center justify-between mb-2">
-        <Text className="text-[15px] font-bold text-white">Notification Timing</Text>
+    <Plate>
+      <View
+        className="flex-row items-center justify-between pb-3"
+        style={{ borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
+      >
+        <Text className="font-sans-semibold text-[16px] leading-6 text-ink-bright">Notification timing</Text>
         {!draft && (
-          <TouchableOpacity onPress={startEditing}>
-            <Text className="text-indigo-400 text-[13px] font-semibold">Edit</Text>
+          <TouchableOpacity onPress={startEditing} accessibilityRole="button" accessibilityLabel="Edit notification timing" hitSlop={12} activeOpacity={PRESSED_OPACITY} className="min-h-11 justify-center">
+            <Text className="font-sans-semibold text-[14px] leading-5 text-gold">Edit</Text>
           </TouchableOpacity>
         )}
       </View>
 
       {!draft ? (
-        <Text className="text-[13px] text-slate-300 leading-5">
-          {settings.mode === "default" ? "Default — " : "Custom — "}
+        <Text className="mt-3 font-sans text-[14px] leading-5 text-ink-soft">
+          {settings.mode === "default" ? "Default: " : "Custom: "}
           {describeOffsets(settings.offsets_days)} at {formatTime(settings.hour, settings.minute)}
         </Text>
       ) : (
-        <View className="mt-2">
+        <View className="mt-3">
           <View className="flex-row gap-2 mb-3">
             {(["default", "custom"] as ReminderNotificationMode[]).map((mode) => (
               <TouchableOpacity
                 key={mode}
-                onPress={() => setDraft({ ...draft, mode })}
-                className={`flex-1 rounded-lg py-2 items-center border-2 ${
-                  draft.mode === mode
-                    ? "border-indigo-500 bg-indigo-500/10"
-                    : "border-slate-600 bg-slate-700/30"
-                }`}
+                accessibilityRole="button"
+                accessibilityLabel={mode === "default" ? "Default timing" : "Custom timing"}
+                accessibilityState={{ selected: draft.mode === mode }}
+                onPress={() => {
+                  if (mode !== draft.mode) haptic.select();
+                  setDraft({ ...draft, mode });
+                }}
+                activeOpacity={PRESSED_OPACITY}
+                className={chipClass(draft.mode === mode)}
               >
-                <Text
-                  className={`text-[11px] font-bold ${
-                    draft.mode === mode ? "text-indigo-400" : "text-slate-300"
-                  }`}
+                <Text maxFontSizeMultiplier={1.3}
+                  className={chipTextClass(draft.mode === mode)}
                 >
                   {mode === "default" ? "Default (7/3/1/0 @ 9:00 AM)" : "Custom"}
                 </Text>
@@ -103,7 +114,7 @@ export function NotificationTimingCard() {
 
           {draft.mode === "custom" && (
             <>
-              <Text className="text-[10px] text-slate-400 mb-1.5 uppercase tracking-wider">
+              <Text className="font-sans text-[14px] leading-5 text-ink-soft mb-2">
                 Notify this many days before due
               </Text>
               <View className="mb-3">
@@ -113,9 +124,7 @@ export function NotificationTimingCard() {
                 />
               </View>
 
-              <Text className="text-[10px] text-slate-400 mb-1 uppercase tracking-wider">
-                Time
-              </Text>
+              <Text className="font-sans text-[14px] leading-5 text-ink-soft mb-2">Time</Text>
               <View className="mb-3">
                 <TimeField
                   hour={draft.hour}
@@ -126,26 +135,12 @@ export function NotificationTimingCard() {
             </>
           )}
 
-          <View className="flex-row gap-3">
-            <TouchableOpacity
-              onPress={() => setDraft(null)}
-              disabled={isPending}
-              className="flex-1 bg-slate-700/50 border border-slate-600 rounded-lg py-2.5"
-            >
-              <Text className="text-center text-slate-200 font-semibold text-[12px]">Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={handleSave}
-              disabled={isPending}
-              className="flex-1 bg-indigo-500 rounded-lg py-2.5"
-            >
-              <Text className="text-center text-white font-semibold text-[12px]">
-                {isPending ? "Saving..." : "Save"}
-              </Text>
-            </TouchableOpacity>
+          <View className="gap-3">
+            <SilverButton label={isPending ? "Saving..." : "Save"} onPress={handleSave} disabled={isPending} full />
+            <SilverButton label="Cancel" variant="secondary" onPress={() => setDraft(null)} disabled={isPending} full />
           </View>
         </View>
       )}
-    </View>
+    </Plate>
   );
 }

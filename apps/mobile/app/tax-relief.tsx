@@ -1,3 +1,12 @@
+import { HeroCard } from "@/components/silver/hero-card";
+import { IconButton } from "@/components/silver/icon-button";
+import { Plate } from "@/components/silver/plate";
+import { ScreenFrame } from "@/components/silver/screen-frame";
+import { SilverButton } from "@/components/silver/silver-button";
+import { VerdictFigure } from "@/components/silver/verdict-figure";
+import { MeasureList, MeasureRow } from "@/components/silver/measure";
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { TAX_RELIEF_CATEGORY_LABELS, TaxReliefCategoryKey } from "@/interface/tax-relief";
 import { shouldRunScheduledCheck } from "@/local/lhdn-relief-sync-service";
@@ -66,6 +75,7 @@ export default function TaxReliefScreen() {
   };
 
   const toggleDiffSelected = (key: TaxReliefCategoryKey) => {
+    haptic.select();
     setSelectedDiffs((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
@@ -76,6 +86,7 @@ export default function TaxReliefScreen() {
 
   const handleApplySelectedDiffs = async () => {
     await applyLhdnDiffs(Array.from(selectedDiffs));
+    haptic.success();
     setShowSyncModal(false);
   };
 
@@ -97,6 +108,7 @@ export default function TaxReliefScreen() {
     const amount = Number(capInput);
     if (!amount || amount <= 0) return;
     await updateCap({ categoryKey: editingCategory, capAmount: amount });
+    haptic.success();
     setEditingCategory(null);
   };
 
@@ -139,264 +151,304 @@ export default function TaxReliefScreen() {
     }
   };
 
+  const inputClass =
+    "min-h-[48px] rounded-xl border border-ink-soft bg-ground px-3 font-sans text-[15px] leading-[22px] text-ink focus:border-verdigris-lt";
+  const rule = { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft } as const;
+
   return (
-    <View className="flex-1 bg-slate-950">
-      <View className="flex-row items-center justify-between px-3 pt-20 pb-6">
-        <TouchableOpacity onPress={() => router.back()} className="p-2">
-          <Ionicons name="chevron-back" size={28} color="white" />
-        </TouchableOpacity>
-        <Text className="text-[18px] font-bold text-white flex-1 ml-2">Tax Relief</Text>
-        <TouchableOpacity
+    <ScreenFrame
+      title="Tax relief"
+      onBack={() => router.back()}
+      dock={false}
+      right={
+        <IconButton
+          icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+          label={hideAmounts ? "Show amounts" : "Hide amounts"}
           onPress={() => setHideAmounts(!hideAmounts)}
-          className="p-2 rounded-full bg-white/5 active:opacity-70"
-        >
-          <Ionicons
-            name={hideAmounts ? "eye-off-outline" : "eye-outline"}
-            size={20}
-            color="#cbd5e1"
-          />
-        </TouchableOpacity>
-      </View>
-
-      <View className="flex-row items-center justify-center gap-6 mb-4">
-        <TouchableOpacity onPress={() => setYear((y) => y - 1)} className="p-2 rounded-full bg-white/5">
-          <Ionicons name="chevron-back" size={18} color="#cbd5e1" />
-        </TouchableOpacity>
-        <Text className="text-[16px] font-bold text-white">YA{year}</Text>
-        <TouchableOpacity onPress={() => setYear((y) => y + 1)} className="p-2 rounded-full bg-white/5">
-          <Ionicons name="chevron-forward" size={18} color="#cbd5e1" />
-        </TouchableOpacity>
-      </View>
-
-      <ScrollView className="px-6" contentContainerStyle={{ paddingBottom: 100 }} showsVerticalScrollIndicator={false}>
-        <View className="rounded-3xl overflow-hidden border border-white/10 bg-slate-900 px-6 py-6 mb-6">
-          <Text className="text-[11px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
-            Total Claimed
-          </Text>
-          <Text className="text-[26px] font-black text-sky-400">
-            {formatRM(totalClaimed, { decimals: true })}
-          </Text>
-          <Text className="text-[12px] text-slate-500 mt-1">
+        />
+      }
+    >
+      <ScrollView
+        contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Headline: total claimed against all caps. */}
+        <HeroCard>
+          <Text className="font-sans-medium text-[14px] leading-5 text-ink">Total claimed</Text>
+          <View className="mt-1">
+            <VerdictFigure amount={formatRM(totalClaimed, { decimals: true })} />
+          </View>
+          <Text
+            className="mt-3 font-sans text-[14px] leading-5 text-ink"
+            style={{ fontVariant: ["tabular-nums"] }}
+          >
             of {formatRM(totalCap, { decimals: true })} across all categories
           </Text>
+        </HeroCard>
+
+        {/* Year, export and LHDN check, grouped in one card. */}
+        <Plate className="mt-6">
+        <View className="flex-row items-center justify-between pb-3" style={rule}>
+          <TouchableOpacity
+            activeOpacity={PRESSED_OPACITY}
+            onPress={() => setYear((y) => y - 1)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Previous year"
+            className="h-11 w-11 items-center justify-center"
+          >
+            <Ionicons name="chevron-back" size={20} color={palette.gold} />
+          </TouchableOpacity>
+          <Text className="flex-1 text-center font-sans-semibold text-[17px] leading-6 text-ink-bright" style={{ fontVariant: ["tabular-nums"] }}>
+            YA{year}
+          </Text>
+          <TouchableOpacity
+            activeOpacity={PRESSED_OPACITY}
+            onPress={() => setYear((y) => y + 1)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Next year"
+            className="h-11 w-11 items-center justify-center"
+          >
+            <Ionicons name="chevron-forward" size={20} color={palette.gold} />
+          </TouchableOpacity>
         </View>
 
-        <TouchableOpacity
-          onPress={handleExport}
-          disabled={isExporting}
-          className="flex-row items-center justify-center gap-2 rounded-xl border border-slate-600 bg-slate-800/50 py-3 mb-4 active:opacity-70"
-        >
-          <Ionicons name="share-outline" size={16} color="#38bdf8" />
-          <Text className="text-[13px] font-semibold text-sky-400">
-            {isExporting ? "Preparing export..." : "Export Evidence (CSV)"}
-          </Text>
-        </TouchableOpacity>
+        <View className="pt-4">
+          <SilverButton
+            label={isExporting ? "Preparing export..." : "Export evidence (CSV)"}
+            variant="secondary"
+            full
+            disabled={isExporting}
+            onPress={handleExport}
+          />
 
-        {lastError ? (
+          {lastError ? (
+            <TouchableOpacity
+              activeOpacity={PRESSED_OPACITY}
+              onPress={() => runLhdnSync()}
+              disabled={isSyncing}
+              accessibilityRole="button"
+              accessibilityLabel="Retry LHDN check"
+              className="min-h-11 flex-row items-center gap-2 py-2"
+              style={rule}
+            >
+              <Ionicons name="cloud-offline-outline" size={18} color={palette.ember} />
+              <Text className="flex-1 font-sans text-[14px] leading-5 text-ember">
+                Couldn&apos;t check LHDN ({lastError}). Tap to retry.
+              </Text>
+            </TouchableOpacity>
+          ) : pendingDiffs.length > 0 ? (
+            <TouchableOpacity
+              activeOpacity={PRESSED_OPACITY}
+              onPress={openSyncModal}
+              accessibilityRole="button"
+              accessibilityLabel="Review LHDN relief updates"
+              className="min-h-11 flex-row items-center gap-2 py-2"
+              style={rule}
+            >
+              <Ionicons name="alert-circle-outline" size={18} color={palette.verdigrisLt} />
+              <Text className="flex-1 font-sans text-[14px] leading-5 text-ink">
+                LHDN may have updated {pendingDiffs.length}{" "}
+                {pendingDiffs.length === 1 ? "relief category" : "relief categories"}. Tap to review.
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={palette.gold} />
+            </TouchableOpacity>
+          ) : unmatched.length > 0 ? (
+            <TouchableOpacity
+              activeOpacity={PRESSED_OPACITY}
+              onPress={openSyncModal}
+              accessibilityRole="button"
+              accessibilityLabel="Review unverified relief categories"
+              className="min-h-11 flex-row items-center gap-2 py-2"
+              style={rule}
+            >
+              <Ionicons name="help-circle-outline" size={18} color={palette.inkSoft} />
+              <Text className="flex-1 font-sans text-[14px] leading-5 text-ink">
+                Couldn&apos;t verify {unmatched.length} relief {unmatched.length === 1 ? "category" : "categories"} on
+                LHDN&apos;s page. Tap to review.
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={palette.inkSoft} />
+            </TouchableOpacity>
+          ) : null}
+
           <TouchableOpacity
+            activeOpacity={PRESSED_OPACITY}
             onPress={() => runLhdnSync()}
             disabled={isSyncing}
-            className="flex-row items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 mb-3 active:opacity-70"
+            accessibilityRole="button"
+            accessibilityLabel="Check LHDN for relief updates"
+            className="mb-2 mt-1 min-h-11 flex-row items-center gap-2"
           >
-            <Ionicons name="cloud-offline-outline" size={18} color="#f87171" />
-            <Text className="flex-1 text-[12px] font-semibold text-red-300">
-              Couldn&apos;t check LHDN ({lastError}) — tap to retry
+            <Ionicons name="cloud-download-outline" size={16} color={palette.gold} />
+            <Text className="flex-1 font-sans text-[14px] leading-5 text-ink-soft">
+              {isSyncing
+                ? "Checking hasil.gov.my..."
+                : syncState?.lastCheckedAt
+                  ? `Last checked LHDN ${new Date(syncState.lastCheckedAt).toLocaleDateString("en-MY")} · Check now`
+                  : "Check LHDN for relief updates"}
             </Text>
           </TouchableOpacity>
-        ) : pendingDiffs.length > 0 ? (
-          <TouchableOpacity
-            onPress={openSyncModal}
-            className="flex-row items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 mb-3 active:opacity-70"
-          >
-            <Ionicons name="alert-circle-outline" size={18} color="#fbbf24" />
-            <Text className="flex-1 text-[12px] font-semibold text-amber-300">
-              LHDN may have updated {pendingDiffs.length}{" "}
-              {pendingDiffs.length === 1 ? "relief category" : "relief categories"} — tap to review
-            </Text>
-            <Ionicons name="chevron-forward" size={16} color="#fbbf24" />
-          </TouchableOpacity>
-        ) : unmatched.length > 0 ? (
-          <TouchableOpacity
-            onPress={openSyncModal}
-            className="flex-row items-center gap-2 rounded-xl border border-slate-600 bg-slate-800/40 px-4 py-3 mb-3 active:opacity-70"
-          >
-            <Ionicons name="help-circle-outline" size={18} color="#94a3b8" />
-            <Text className="flex-1 text-[12px] font-semibold text-slate-300">
-              Couldn&apos;t verify {unmatched.length} relief {unmatched.length === 1 ? "category" : "categories"} on
-              LHDN&apos;s page — tap to review
-            </Text>
-            <Ionicons name="chevron-forward" size={16} color="#94a3b8" />
-          </TouchableOpacity>
-        ) : null}
-
-        <TouchableOpacity
-          onPress={() => runLhdnSync()}
-          disabled={isSyncing}
-          className="flex-row items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/30 py-2.5 mb-6 active:opacity-70"
-        >
-          <Ionicons name="cloud-download-outline" size={14} color="#94a3b8" />
-          <Text className="text-[11px] font-semibold text-slate-400">
-            {isSyncing
-              ? "Checking hasil.gov.my..."
-              : syncState?.lastCheckedAt
-                ? `Last checked LHDN ${new Date(syncState.lastCheckedAt).toLocaleDateString("en-MY")} · Check now`
-                : "Check LHDN for relief updates"}
-          </Text>
-        </TouchableOpacity>
+        </View>
+        </Plate>
 
         {!isLoading && (
-          <View className="gap-3">
-            {summary.map((s) => (
-              <TouchableOpacity
-                key={s.category_key}
-                onPress={() => openEditCap(s.category_key, s.cap)}
-                className="rounded-2xl border border-white/10 bg-white/[0.035] px-5 py-4 active:opacity-80"
-              >
-                <View className="flex-row items-center justify-between mb-2">
-                  <Text className="text-[13px] font-semibold text-white flex-1 pr-2">{s.label}</Text>
+          <>
+            <Text className="mb-1 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Relief categories</Text>
+            <Text className="mb-3 font-sans text-[12px] leading-4 text-ink-faint" maxFontSizeMultiplier={1.3}>
+              Each bar is what you claimed. The dashed line is that category&apos;s cap. Tap one to edit its cap.
+            </Text>
+            <Plate>
+              {summary.map((s, i) => (
+                <TouchableOpacity
+                  key={s.category_key}
+                  activeOpacity={PRESSED_OPACITY}
+                  onPress={() => openEditCap(s.category_key, s.cap)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit cap for ${s.label}`}
+                  className="py-1"
+                  style={i === summary.length - 1 ? undefined : rule}
+                >
+                  <MeasureList max={Math.max(s.cap, s.claimed, 1) * 1.15} nisab={s.cap}>
+                    <MeasureRow
+                      label={s.label.length > 26 ? `${s.label.slice(0, 25).trimEnd()}…` : s.label}
+                      status={`Cap ${formatRM(s.cap, { decimals: true })}`}
+                      value={s.claimed}
+                      amount={formatRM(s.claimed, { decimals: true })}
+                      distance={
+                        s.over_cap
+                          ? `${formatRM(s.claimed - s.cap, { decimals: true })} over`
+                          : `${formatRM(s.remaining, { decimals: true })} left`
+                      }
+                      tone={s.over_cap ? "plain" : "ok"}
+                      index={i}
+                    />
+                  </MeasureList>
                   {s.over_cap && (
-                    <View className="bg-red-500/20 rounded-full px-2.5 py-1">
-                      <Text className="text-[10px] font-bold text-red-400 uppercase">Over Cap</Text>
-                    </View>
+                    <Text
+                      className="pb-1 font-sans-semibold text-[12px] leading-4 text-ember"
+                      maxFontSizeMultiplier={1.3}
+                    >
+                      Over cap
+                    </Text>
                   )}
-                </View>
-                <View className="flex-row justify-between items-center mb-2">
-                  <Text className="text-[11px] text-slate-500">
-                    {formatRM(s.claimed, { decimals: true })} /{" "}
-                    {formatRM(s.cap, { decimals: true })}
-                  </Text>
-                  <Text className="text-[11px] font-semibold text-slate-400">
-                    {formatRM(s.remaining, { decimals: true })} left
-                  </Text>
-                </View>
-                <View className="h-1.5 rounded-full bg-white/8 overflow-hidden">
-                  <View
-                    className={`h-full rounded-full ${s.over_cap ? "bg-red-500" : "bg-sky-500"}`}
-                    style={{ width: `${Math.min((s.claimed / s.cap) * 100, 100)}%` }}
-                  />
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
+                </TouchableOpacity>
+              ))}
+            </Plate>
+          </>
         )}
       </ScrollView>
 
       <Modal visible={editingCategory != null} transparent animationType="fade" onRequestClose={() => setEditingCategory(null)}>
-        <View className="flex-1 bg-black/60 items-center justify-center px-6">
-          <View className="w-full rounded-2xl bg-slate-800 border border-slate-700 p-6">
-            <Text className="text-white text-[15px] font-bold mb-1">Edit Cap</Text>
-            <Text className="text-slate-400 text-[11px] mb-4">
-              LHDN revises relief caps yearly — adjust this if YA{year}&apos;s published amount differs.
-            </Text>
-            <TextInput
-              keyboardType="decimal-pad"
-              value={capInput}
-              onChangeText={setCapInput}
-              placeholderTextColor="#64748b"
-              className="rounded-lg border border-slate-600 px-3 py-3 text-[13px] text-white bg-slate-700/30 mb-4"
-            />
-            <View className="flex-row gap-3">
-              <TouchableOpacity
-                onPress={() => setEditingCategory(null)}
-                className="flex-1 bg-slate-600/40 rounded-lg py-3"
-              >
-                <Text className="text-center text-slate-200 font-semibold text-[13px]">Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleSaveCap}
-                disabled={isSavingCap}
-                className="flex-1 bg-sky-500 rounded-lg py-3"
-              >
-                <Text className="text-center text-white font-semibold text-[13px]">
-                  {isSavingCap ? "Saving..." : "Save"}
-                </Text>
-              </TouchableOpacity>
+        <View className="flex-1 items-center justify-center px-6" style={{ backgroundColor: palette.scrim }}>
+          <Plate padded={false} className="w-full">
+            <View className="p-6">
+              <Text className="mb-1 font-sans-semibold text-[17px] leading-6 text-ink-bright">Edit cap</Text>
+              <Text className="mb-4 font-sans text-[14px] leading-5 text-ink-soft">
+                LHDN revises relief caps yearly. Adjust this if YA{year}&apos;s published amount differs.
+              </Text>
+              <TextInput
+                keyboardType="decimal-pad"
+                value={capInput}
+                onChangeText={setCapInput}
+                placeholderTextColor={palette.inkFaint}
+                className={`${inputClass} mb-4`}
+                style={{ fontVariant: ["tabular-nums"] }}
+              />
+              <View className="gap-3">
+                <SilverButton
+                  label={isSavingCap ? "Saving..." : "Save"}
+                  variant="primary"
+                  full
+                  disabled={isSavingCap}
+                  onPress={handleSaveCap}
+                />
+                <SilverButton label="Cancel" variant="secondary" full onPress={() => setEditingCategory(null)} />
+              </View>
             </View>
-          </View>
+          </Plate>
         </View>
       </Modal>
 
       <Modal visible={showSyncModal} transparent animationType="fade" onRequestClose={() => setShowSyncModal(false)}>
-        <View className="flex-1 bg-black/60 items-center justify-center px-6">
-          <View className="w-full rounded-2xl bg-slate-800 border border-slate-700 p-6">
-            <Text className="text-white text-[15px] font-bold mb-1">LHDN Relief Check</Text>
-            <Text className="text-slate-400 text-[11px] mb-4">
-              Scraped from hasil.gov.my — review each before applying. This changes YA{year}&apos;s caps.
-            </Text>
-            <ScrollView style={{ maxHeight: 320 }} className="mb-4">
-              {pendingDiffs.length > 0 && (
-                <View className="gap-2 mb-4">
-                  {pendingDiffs.map((d) => {
-                    const selected = selectedDiffs.has(d.category_key);
-                    return (
-                      <TouchableOpacity
-                        key={d.category_key}
-                        onPress={() => toggleDiffSelected(d.category_key)}
-                        className={`flex-row items-center gap-3 rounded-xl border px-4 py-3 ${
-                          selected ? "border-sky-500 bg-sky-500/10" : "border-slate-600 bg-slate-700/30"
-                        }`}
-                      >
-                        <Ionicons
-                          name={selected ? "checkbox" : "square-outline"}
-                          size={18}
-                          color={selected ? "#38bdf8" : "#64748b"}
-                        />
-                        <View className="flex-1">
-                          <Text className="text-[12px] font-semibold text-white">
-                            {TAX_RELIEF_CATEGORY_LABELS[d.category_key]}
-                          </Text>
-                          <Text className="text-[11px] text-slate-400 mt-0.5">
-                            {formatRM(d.current_cap, { decimals: true })} →{" "}
-                            {formatRM(d.scraped_amount, { decimals: true })}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              )}
-
-              {unmatched.length > 0 && (
-                <View>
-                  <Text className="text-[11px] font-semibold text-slate-400 mb-2 uppercase tracking-wider">
-                    Couldn&apos;t verify on LHDN&apos;s page
-                  </Text>
-                  <View className="gap-1.5">
-                    {unmatched.map((key) => (
-                      <Text key={key} className="text-[11px] text-slate-500">
-                        • {TAX_RELIEF_CATEGORY_LABELS[key]}
-                      </Text>
-                    ))}
+        <View className="flex-1 items-center justify-center px-6" style={{ backgroundColor: palette.scrim }}>
+          <Plate padded={false} className="w-full">
+            <View className="p-6">
+              <Text className="mb-1 font-sans-semibold text-[17px] leading-6 text-ink-bright">LHDN relief check</Text>
+              <Text className="mb-4 font-sans text-[14px] leading-5 text-ink-soft">
+                Scraped from hasil.gov.my. Review each before applying. This changes YA{year}&apos;s caps.
+              </Text>
+              <ScrollView style={{ maxHeight: 320 }} className="mb-4">
+                {pendingDiffs.length > 0 && (
+                  <View className="mb-4">
+                    {pendingDiffs.map((d) => {
+                      const selected = selectedDiffs.has(d.category_key);
+                      return (
+                        <TouchableOpacity
+                          activeOpacity={PRESSED_OPACITY}
+                          key={d.category_key}
+                          onPress={() => toggleDiffSelected(d.category_key)}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: selected }}
+                          className="min-h-11 flex-row items-center gap-3 py-3"
+                          style={rule}
+                        >
+                          <Ionicons
+                            name={selected ? "checkbox" : "square-outline"}
+                            size={20}
+                            color={selected ? palette.verdigrisLt : palette.inkSoft}
+                          />
+                          <View className="flex-1">
+                            <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
+                              {TAX_RELIEF_CATEGORY_LABELS[d.category_key]}
+                            </Text>
+                            <Text className="mt-0.5 font-sans text-[14px] leading-5 text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
+                              {formatRM(d.current_cap, { decimals: true })} →{" "}
+                              {formatRM(d.scraped_amount, { decimals: true })}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
                   </View>
-                  <Text className="text-[10px] text-slate-600 mt-2">
-                    LHDN&apos;s page wording may have changed for these — caps above weren&apos;t touched.
-                  </Text>
+                )}
+
+                {unmatched.length > 0 && (
+                  <View>
+                    <Text className="mb-2 font-sans-semibold text-[14px] leading-5 text-ink">
+                      Couldn&apos;t verify on LHDN&apos;s page
+                    </Text>
+                    <View className="gap-1.5">
+                      {unmatched.map((key) => (
+                        <Text key={key} className="font-sans text-[14px] leading-5 text-ink-soft">
+                          • {TAX_RELIEF_CATEGORY_LABELS[key]}
+                        </Text>
+                      ))}
+                    </View>
+                    <Text className="mt-2 font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+                      LHDN&apos;s page wording may have changed for these. Caps above weren&apos;t touched.
+                    </Text>
+                  </View>
+                )}
+              </ScrollView>
+              {pendingDiffs.length > 0 ? (
+                <View className="gap-3">
+                  <SilverButton
+                    label={isApplyingDiffs ? "Applying..." : `Apply (${selectedDiffs.size})`}
+                    variant="primary"
+                    full
+                    disabled={isApplyingDiffs || selectedDiffs.size === 0}
+                    onPress={handleApplySelectedDiffs}
+                  />
+                  <SilverButton label="Dismiss all" variant="secondary" full onPress={handleDismissDiffs} />
                 </View>
+              ) : (
+                <SilverButton label="Close" variant="secondary" full onPress={() => setShowSyncModal(false)} />
               )}
-            </ScrollView>
-            {pendingDiffs.length > 0 ? (
-              <View className="flex-row gap-3">
-                <TouchableOpacity onPress={handleDismissDiffs} className="flex-1 bg-slate-600/40 rounded-lg py-3">
-                  <Text className="text-center text-slate-200 font-semibold text-[13px]">Dismiss All</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={handleApplySelectedDiffs}
-                  disabled={isApplyingDiffs || selectedDiffs.size === 0}
-                  className="flex-1 bg-sky-500 rounded-lg py-3"
-                >
-                  <Text className="text-center text-white font-semibold text-[13px]">
-                    {isApplyingDiffs ? "Applying..." : `Apply (${selectedDiffs.size})`}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <TouchableOpacity onPress={() => setShowSyncModal(false)} className="bg-slate-600/40 rounded-lg py-3">
-                <Text className="text-center text-slate-200 font-semibold text-[13px]">Close</Text>
-              </TouchableOpacity>
-            )}
-          </View>
+            </View>
+          </Plate>
         </View>
       </Modal>
-    </View>
+    </ScreenFrame>
   );
 }

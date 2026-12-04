@@ -1,127 +1,19 @@
-import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
-import { View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-const ACCENT = "#34d399";
-const INACTIVE = "#64748b";
+import { Dock } from "@/components/silver/dock";
 
 export default function TabLayout() {
-  const insets = useSafeAreaInsets();
-  const barHeight = 52 + insets.bottom;
-
   return (
-    <Tabs
-      screenOptions={{
-        headerShown: false,
-        tabBarShowLabel: false,
+    <Tabs tabBar={(props) => <Dock {...props} />} screenOptions={{ headerShown: false }}>
+      <Tabs.Screen name="index" options={{ title: "Home" }} />
+      <Tabs.Screen name="asset" options={{ title: "Assets" }} />
+      <Tabs.Screen name="transactions" options={{ title: "Transactions" }} />
+      <Tabs.Screen name="liability" options={{ title: "Liabilities" }} />
+      <Tabs.Screen name="document-vault" options={{ title: "Vault" }} />
 
-        tabBarStyle: {
-          position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: 0,
-          height: barHeight,
-          paddingTop: 10,
-          paddingBottom: insets.bottom,
-          backgroundColor: "#020617",
-          borderTopWidth: 1,
-          borderTopColor: "rgba(255, 255, 255, 0.08)",
-          elevation: 0,
-        },
-
-        tabBarItemStyle: {
-          height: 42,
-          justifyContent: "center",
-          alignItems: "center",
-        },
-      }}
-    >
-      <Tabs.Screen
-        name="index"
-        options={{
-          tabBarIcon: ({ focused }) => (
-            <TabIcon
-              icon="stats-chart-outline"
-              activeIcon="stats-chart"
-              focused={focused}
-            />
-          ),
-        }}
-      />
-
-      <Tabs.Screen
-        name="asset"
-        options={{
-          tabBarIcon: ({ focused }) => (
-            <TabIcon icon="wallet-outline" activeIcon="wallet" focused={focused} />
-          ),
-        }}
-      />
-
-      <Tabs.Screen
-        name="transactions"
-        options={{
-          tabBarIcon: ({ focused }) => (
-            <TabIcon icon="receipt-outline" activeIcon="receipt" focused={focused} />
-          ),
-        }}
-      />
-
-      <Tabs.Screen
-        name="liability"
-        options={{
-          tabBarIcon: ({ focused }) => (
-            <TabIcon icon="card-outline" activeIcon="card" focused={focused} />
-          ),
-        }}
-      />
-
-      <Tabs.Screen
-        name="document-vault"
-        options={{
-          tabBarIcon: ({ focused }) => (
-            <TabIcon
-              icon="lock-closed-outline"
-              activeIcon="lock-closed"
-              focused={focused}
-            />
-          ),
-        }}
-      />
-
-      {/* Reachable via the Dashboard's Nisab Status "View Details" link and
-          the Quick Actions "Zakat" button — hidden here to keep the tab bar
-          lean. href: null removes it from the bar without removing the route. */}
+      {/* Reached from the Home zakat section; not in the dock. href: null
+          removes it from the tab bar, not the route. */}
       <Tabs.Screen name="zakat-tracker" options={{ href: null }} />
-
     </Tabs>
-  );
-}
-
-function TabIcon({
-  icon,
-  activeIcon,
-  focused,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  activeIcon: keyof typeof Ionicons.glyphMap;
-  focused: boolean;
-}) {
-  return (
-    <View
-      style={{
-        alignItems: "center",
-        justifyContent: "center",
-        width: 60,
-        height: 42,
-      }}
-    >
-      <Ionicons
-        name={focused ? activeIcon : icon}
-        size={24}
-        color={focused ? ACCENT : INACTIVE}
-      />
-    </View>
   );
 }
