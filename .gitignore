@@ -2,3 +2,6 @@
 .DS_Store
 Thumbs.db
 .idea/
+
+# local release APKs (mobile/scripts/build-apk.ps1)
+/releases/
