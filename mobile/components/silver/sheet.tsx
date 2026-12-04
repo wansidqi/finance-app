@@ -10,6 +10,8 @@ type Props = {
   subtitle?: string;
   onClose: () => void;
   children: ReactNode;
+  /** Pinned under the content (primary action), so it never scrolls away. */
+  footer?: ReactNode;
 };
 
 /**
@@ -18,7 +20,7 @@ type Props = {
  * control. Render it inside the scrim's `flex-1 justify-end` view; it supplies
  * its own horizontal padding and the bottom safe-area inset.
  */
-export function Sheet({ title, subtitle, onClose, children }: Props) {
+export function Sheet({ title, subtitle, onClose, children, footer }: Props) {
   const insets = useSafeAreaInsets();
   return (
     <View
@@ -79,6 +81,11 @@ export function Sheet({ title, subtitle, onClose, children }: Props) {
           </Pressable>
         </View>
         {children}
+        {footer ? (
+          <View className="pt-3" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft, marginTop: 8 }}>
+            {footer}
+          </View>
+        ) : null}
       </View>
     </View>
   );

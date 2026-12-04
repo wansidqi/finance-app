@@ -1,6 +1,8 @@
+import { AmountField } from "@/components/silver/amount-field";
 import { fieldClass, hintClass, labelClass } from "@/components/silver/field-styles";
 import { Sheet } from "@/components/silver/sheet";
 import { SilverButton } from "@/components/silver/silver-button";
+import { SwitchRow } from "@/components/silver/switch-row";
 import { useCreateAsset, useGetAssets, useUpdateAsset } from "@/services/asset";
 import { Ionicons } from "@expo/vector-icons";
 import { palette } from "@/constants/palette";
@@ -9,7 +11,6 @@ import { useEffect, useState } from "react";
 import {
   Modal,
   ScrollView,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -37,6 +38,13 @@ export const CATEGORY_LABEL: Record<(typeof CATEGORIES)[number], string> = {
   GOLD: "Gold",
   CRYPTO: "Crypto",
   STOCK: "Stocks",
+};
+
+const CATEGORY_ICON: Record<(typeof CATEGORIES)[number], keyof typeof Ionicons.glyphMap> = {
+  CASH: "cash",
+  GOLD: "diamond",
+  CRYPTO: "logo-bitcoin",
+  STOCK: "trending-up",
 };
 
 export function AddAssetModal({
@@ -146,188 +154,155 @@ export function AddAssetModal({
     (useLiveGoldPrice && !quantity);
   const { height } = useWindowDimensions();
 
+  const derivedValueNote = platformTotal
+    ? "Worked out from the platform total under More details"
+    : useLiveGoldPrice
+      ? "Worked out from today's gold price × your weight"
+      : undefined;
+
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
-          <Sheet title="New Asset" subtitle="Add a new investment to track" onClose={onClose}>
+          <Sheet
+            title="New asset"
+            subtitle="What you hold, and what it's worth today"
+            onClose={onClose}
+            footer={
+              <SilverButton
+                label="Create asset"
+                variant="primary"
+                full
+                disabled={disabled}
+                onPress={handleSave}
+              />
+            }
+          >
             <ScrollView
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: 4 }}
-              style={{ maxHeight: height * 0.66 }}
+              style={{ maxHeight: height * 0.56 }}
               keyboardShouldPersistTaps="handled"
             >
-              {/* Category Selector */}
-              <View className="mb-4">
-                <Text className={labelClass}>
-                  Asset Category
-                </Text>
-
-                <View className="flex-row gap-2.5">
-                  {CATEGORIES.map((item) => (
-                    <TouchableOpacity
-                      key={item}
-                      onPress={() => {
-                        haptic.select();
-                        setCategory(item);
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={CATEGORY_LABEL[item]}
-                      accessibilityState={{ selected: category === item }}
-                      className={`min-h-[60px] flex-1 justify-center rounded-2xl border py-2 ${
-                        category === item
-                          ? "border-gold bg-verdigris-deep"
-                          : "border-verdigris-deep"
-                      }`}
-                    >
-                      <View className="items-center">
+              {/* Category: four equal choices in one row */}
+              <View className="mb-5">
+                <Text className={labelClass}>Category</Text>
+                <View className="flex-row gap-2">
+                  {CATEGORIES.map((item) => {
+                    const selected = category === item;
+                    return (
+                      <TouchableOpacity
+                        key={item}
+                        onPress={() => {
+                          haptic.select();
+                          setCategory(item);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={CATEGORY_LABEL[item]}
+                        accessibilityState={{ selected }}
+                        className={`min-h-[64px] flex-1 items-center justify-center rounded-2xl border py-2 ${
+                          selected
+                            ? "border-verdigris-lt bg-verdigris-deep"
+                            : "border-verdigris-deep"
+                        }`}
+                      >
                         <Ionicons
-                          name={
-                            item === "CASH"
-                              ? "cash"
-                              : item === "GOLD"
-                                ? "diamond"
-                                : item === "CRYPTO"
-                                  ? "logo-bitcoin"
-                                  : "trending-up"
-                          }
+                          name={CATEGORY_ICON[item]}
                           size={20}
-                          color={category === item ? palette.inkBright : palette.ink}
+                          color={selected ? palette.verdigrisLt : palette.inkSoft}
                         />
                         <Text
-                          className={`text-[12px] leading-4 mt-1.5 ${
-                            category === item
-                              ? "font-sans-semibold text-ink-bright"
-                              : "font-sans-medium text-ink"
+                          className={`mt-1.5 text-[12px] leading-4 ${
+                            selected ? "font-sans-semibold text-ink-bright" : "font-sans-medium text-ink"
                           }`}
                           maxFontSizeMultiplier={1.3}
                         >
                           {CATEGORY_LABEL[item]}
                         </Text>
-                      </View>
-                    </TouchableOpacity>
-                  ))}
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
 
-              {/* Asset Name */}
-              <View className="mb-3">
-                <Text className={labelClass}>
-                  Asset Name
-                </Text>
+              {/* The essentials: name, then value */}
+              <View className="mb-4">
+                <Text className={labelClass}>Name</Text>
                 <TextInput
-                  placeholder="e.g., Apple Stock, Bitcoin"
+                  placeholder="e.g., Apple stock, Bitcoin"
                   value={name}
                   onChangeText={setName}
                   placeholderTextColor={palette.inkFaint}
+                  selectionColor={palette.verdigrisLt}
                   className={fieldClass}
                 />
               </View>
 
-              {/* Platform */}
-              <View className="mb-3">
-                <Text className={labelClass}>
-                  Platform / Account
-                </Text>
+              {category === "GOLD" && (
+                <View className="mb-4 gap-3">
+                  <View>
+                    <Text className={labelClass}>Weight (grams)</Text>
+                    <TextInput
+                      placeholder="e.g., 42"
+                      keyboardType="decimal-pad"
+                      value={quantity}
+                      onChangeText={setQuantity}
+                      placeholderTextColor={palette.inkFaint}
+                      selectionColor={palette.verdigrisLt}
+                      className={fieldClass}
+                    />
+                  </View>
+                  <SwitchRow
+                    title="Use live gold price"
+                    description={
+                      quantity
+                        ? "Updates daily from Bank Negara Malaysia, so you never edit it yourself"
+                        : "Enter the weight first"
+                    }
+                    value={useLiveGoldPrice}
+                    onValueChange={setUseLiveGoldPrice}
+                    disabled={!quantity}
+                  />
+                </View>
+              )}
+
+              <View className="mb-4">
+                <AmountField
+                  label="Current value"
+                  value={value}
+                  onChangeText={setValue}
+                  derivedNote={derivedValueNote}
+                />
+              </View>
+
+              <View className="mb-5">
+                <Text className={labelClass}>Platform or account</Text>
                 <TextInput
                   placeholder="e.g., Maybank, Touch 'n Go, Luno"
                   value={platform}
                   onChangeText={setPlatform}
                   placeholderTextColor={palette.inkFaint}
+                  selectionColor={palette.verdigrisLt}
                   className={fieldClass}
                 />
-                <Text className={hintClass}>
-                  Where this asset is held — used to break down zakat
-                  withdrawals per platform
-                </Text>
+                <Text className={hintClass}>Optional. Lets zakat withdrawals be split by platform.</Text>
               </View>
 
-              {/* Gold weight + live pricing */}
-              {category === "GOLD" && (
-                <View className="mb-3">
-                  <Text className={labelClass}>
-                    Weight (grams)
-                  </Text>
-                  <TextInput
-                    placeholder="e.g., 42"
-                    keyboardType="decimal-pad"
-                    value={quantity}
-                    onChangeText={setQuantity}
-                    placeholderTextColor={palette.inkFaint}
-                    className={fieldClass}
-                  />
-                  <TouchableOpacity
-                    onPress={() => quantity && setUseLiveGoldPrice((prev) => !prev)}
-                    disabled={!quantity}
-                    accessibilityRole="switch"
-                    accessibilityLabel="Use live gold price"
-                    accessibilityState={{ checked: useLiveGoldPrice, disabled: !quantity }}
-                    className={`mt-3 min-h-[48px] flex-row items-center justify-between rounded-2xl border bg-ground-hi px-4 py-3 ${
-                      useLiveGoldPrice ? "border-gold" : "border-verdigris-deep"
-                    } ${!quantity ? "opacity-50" : ""}`}
-                  >
-                    <View className="flex-1 pr-3">
-                      <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
-                        Use Live Gold Price
-                      </Text>
-                      <Text className="font-sans text-[14px] leading-5 text-ink-soft mt-0.5">
-                        {quantity
-                          ? "Value updates daily from Bank Negara Malaysia's gold price — no need to update it yourself"
-                          : "Enter weight above first"}
-                      </Text>
-                    </View>
-                    <Switch
-                      value={useLiveGoldPrice}
-                      onValueChange={setUseLiveGoldPrice}
-                      disabled={!quantity}
-                      trackColor={{ false: palette.trackOff, true: palette.verdigris }}
-                      thumbColor={palette.ink}
-                    />
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {/* Current Value */}
-              <View className="mb-3">
-                <Text className={labelClass}>
-                  Current Value (RM)
-                </Text>
-                {platformTotal ? (
-                  <View className="rounded-2xl border border-verdigris-deep bg-ground-hi px-4 py-3.5">
-                    <Text className="font-sans text-[14px] leading-5 text-ink-soft">
-                      Auto-computed from platform total below
-                    </Text>
-                  </View>
-                ) : useLiveGoldPrice ? (
-                  <View className="rounded-2xl border border-verdigris-deep bg-ground-hi px-4 py-3.5">
-                    <Text className="font-sans text-[14px] leading-5 text-ink-soft">
-                      Auto-computed from live gold price × weight
-                    </Text>
-                  </View>
-                ) : (
-                  <TextInput
-                    placeholder="0.00"
-                    keyboardType="decimal-pad"
-                    value={value}
-                    onChangeText={setValue}
-                    placeholderTextColor={palette.inkFaint}
-                    className={fieldClass}
-                  />
-                )}
-              </View>
-
-              {/* Advanced details toggle */}
+              {/* Everything else, one tap away */}
               <TouchableOpacity
                 onPress={() => setShowDetails((prev) => !prev)}
                 accessibilityRole="button"
-                accessibilityLabel="Add more details"
+                accessibilityLabel="More details"
                 accessibilityState={{ expanded: showDetails }}
-                className="mb-4 min-h-[48px] flex-row items-center justify-between rounded-2xl border border-verdigris-deep px-4"
+                className="min-h-[56px] flex-row items-center justify-between rounded-2xl border border-verdigris-deep px-4 py-2"
               >
-                <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
-                  Add more details
-                </Text>
+                <View className="flex-1 pr-3">
+                  <Text className="font-sans-semibold text-[14px] leading-5 text-ink">More details</Text>
+                  <Text className="font-sans text-[12px] leading-4 text-ink-soft">
+                    Cost basis, goal, note, zakat
+                  </Text>
+                </View>
                 <Ionicons
                   name={showDetails ? "chevron-up" : "chevron-down"}
                   size={16}
@@ -336,83 +311,72 @@ export function AddAssetModal({
               </TouchableOpacity>
 
               {showDetails && (
-                <>
-                  {/* Quantity & Unit (optional context) — gold has its own
-                      dedicated Weight field above instead, so it's not
-                      duplicated here. */}
+                <View className="mt-4 gap-4">
+                  {/* Gold has its own Weight field above, so Quantity/Unit
+                      would duplicate it. */}
                   {category !== "GOLD" && (
-                    <View className="mb-3 flex-row gap-3">
+                    <View className="flex-row gap-3">
                       <View className="flex-1">
-                        <Text className={labelClass}>
-                          Quantity (Optional)
-                        </Text>
+                        <Text className={labelClass}>Quantity</Text>
                         <TextInput
                           placeholder="e.g., 15"
                           keyboardType="decimal-pad"
                           value={quantity}
                           onChangeText={setQuantity}
                           placeholderTextColor={palette.inkFaint}
+                          selectionColor={palette.verdigrisLt}
                           className={fieldClass}
                         />
                       </View>
                       <View className="flex-1">
-                        <Text className={labelClass}>
-                          Unit
-                        </Text>
+                        <Text className={labelClass}>Unit</Text>
                         <TextInput
-                          placeholder="e.g., gram, BTC, shares"
+                          placeholder="e.g., shares"
                           value={unit}
                           onChangeText={setUnit}
                           placeholderTextColor={palette.inkFaint}
+                          selectionColor={palette.verdigrisLt}
                           className={fieldClass}
                         />
                       </View>
                     </View>
                   )}
 
-                  {/* Cost Basis */}
-                  <View className="mb-4">
-                    <Text className={labelClass}>
-                      Cost Basis (Optional)
-                    </Text>
-                    <TextInput
-                      placeholder="How much you paid in total (RM)"
-                      keyboardType="decimal-pad"
-                      value={costBasis}
-                      onChangeText={setCostBasis}
-                      placeholderTextColor={palette.inkFaint}
-                      className={fieldClass}
-                    />
-                    <Text className={hintClass}>
-                      {willBeGrouped
-                        ? "This platform already has other entries — profit % will show combined on the platform card instead of here."
-                        : "Used to calculate your profit % — leave empty to skip"}
-                    </Text>
-                  </View>
+                  <AmountField
+                    label="Cost basis"
+                    value={costBasis}
+                    onChangeText={setCostBasis}
+                    placeholder="Total you paid"
+                    hint={
+                      willBeGrouped
+                        ? "This platform already has other entries, so profit % shows combined on the platform card."
+                        : "Used to work out your profit %. Leave empty to skip."
+                    }
+                  />
 
-                  {/* Goal (Optional) */}
-                  <View className="mb-4">
-                    <Text className={labelClass}>
-                      Goal Amount (Optional)
-                    </Text>
-                    <TextInput
-                      placeholder="Target amount to reach"
-                      keyboardType="decimal-pad"
-                      value={goal}
-                      onChangeText={setGoal}
-                      placeholderTextColor={palette.inkFaint}
-                      className={fieldClass}
-                    />
-                    <Text className={hintClass}>
-                      Leave empty if you don&apos;t have a specific goal
-                    </Text>
-                  </View>
+                  <AmountField
+                    label="Goal"
+                    value={goal}
+                    onChangeText={setGoal}
+                    placeholder="Target amount"
+                    hint="Leave empty if there's no target."
+                  />
 
-                  {/* Note */}
-                  <View className="mb-4">
-                    <Text className={labelClass}>
-                      Note (Optional)
-                    </Text>
+                  <AmountField
+                    label="Platform total"
+                    value={platformTotal}
+                    onChangeText={setPlatformTotal}
+                    placeholder="Real balance on the platform"
+                    editable={!!platform}
+                    hint={
+                      platform
+                        ? "This entry's value becomes this total minus your other entries here. Use it for a balance that moves on its own, like interest."
+                        : "Set a platform first."
+                    }
+                  />
+
+                  <View>
+                    <Text className={labelClass}>Note</Text>
                     <TextInput
                       placeholder="e.g., Holding for Ali, repay by Sept"
                       value={note}
@@ -420,66 +384,20 @@ export function AddAssetModal({
                       multiline
                       numberOfLines={2}
                       placeholderTextColor={palette.inkFaint}
+                      selectionColor={palette.verdigrisLt}
                       className={fieldClass}
                       style={{ minHeight: 56, textAlignVertical: "top" }}
                     />
                   </View>
 
-                  {/* Platform Total (auto-computed balance) */}
-                  <View className="mb-4">
-                    <Text className={labelClass}>
-                      Platform Total (Optional)
-                    </Text>
-                    <TextInput
-                      placeholder="e.g., 433 — TNG eWallet's real balance"
-                      keyboardType="decimal-pad"
-                      value={platformTotal}
-                      onChangeText={setPlatformTotal}
-                      placeholderTextColor={palette.inkFaint}
-                      editable={!!platform}
-                      className={`${fieldClass} ${
-                        !platform ? "opacity-50" : ""
-                      }`}
-                    />
-                    <Text className={hintClass}>
-                      {platform
-                        ? "Marks this as Platform's real total — its value becomes this total minus your other entries on the same platform. Use it for a balance that moves on its own, like interest."
-                        : "Set a Platform above first"}
-                    </Text>
-                  </View>
-
-                  {/* Include in Zakat calculation */}
-                  <View className="mb-5 flex-row items-center justify-between rounded-2xl border border-verdigris-deep bg-ground-hi px-4 py-3.5">
-                    <View className="flex-1 pr-3">
-                      <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
-                        Include in Zakat Calculation
-                      </Text>
-                      <Text className="font-sans text-[14px] leading-5 text-ink-soft mt-0.5">
-                        Turn off if this is money you&apos;re holding for someone
-                        else
-                      </Text>
-                    </View>
-                    <Switch
-                      value={isCalculate}
-                      onValueChange={setIsCalculate}
-                      trackColor={{ false: palette.trackOff, true: palette.verdigris }}
-                      thumbColor={palette.ink}
-                    />
-                  </View>
-                </>
+                  <SwitchRow
+                    title="Include in zakat"
+                    description="Turn off if this is money you're holding for someone else"
+                    value={isCalculate}
+                    onValueChange={setIsCalculate}
+                  />
+                </View>
               )}
-
-              {/* Actions */}
-              <View className="gap-3">
-                <SilverButton
-                  label="Create Asset"
-                  variant="primary"
-                  full
-                  disabled={disabled}
-                  onPress={handleSave}
-                />
-                <SilverButton label="Cancel" variant="secondary" full onPress={onClose} />
-              </View>
             </ScrollView>
           </Sheet>
         </View>

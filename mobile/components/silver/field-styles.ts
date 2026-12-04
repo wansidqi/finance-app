@@ -1,7 +1,8 @@
 /**
  * Shared class strings for form controls, so every sheet and modal reads the
- * same: rounded-2xl teal-outlined fields on a raised teal ground, gold for the
- * selected state. Use with `className`.
+ * same: rounded-2xl teal-outlined fields on a raised teal ground, light
+ * verdigris for the selected state (gold is reserved for due/overdue).
+ * Use with `className`.
  */
 
 /** Field label, above a control. */
@@ -18,7 +19,7 @@ export const boxClass =
 /** Pill chip / segmented option. Pair with chipTextClass. */
 export const chipClass = (selected: boolean) =>
   `min-h-[44px] flex-1 items-center justify-center rounded-full border px-4 ${
-    selected ? "border-gold bg-verdigris-deep" : "border-verdigris-deep"
+    selected ? "border-verdigris-lt bg-verdigris-deep" : "border-verdigris-deep"
   }`;
 
 export const chipTextClass = (selected: boolean) =>

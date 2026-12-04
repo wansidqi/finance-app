@@ -1,14 +1,9 @@
 import { calendarDateToIso, DateField, today } from "@/components/date-field";
-import {
-  boxClass,
-  chipClass,
-  chipTextClass,
-  fieldClass,
-  hintClass,
-  labelClass,
-} from "@/components/silver/field-styles";
+import { AmountField } from "@/components/silver/amount-field";
+import { fieldClass, labelClass } from "@/components/silver/field-styles";
 import { Sheet } from "@/components/silver/sheet";
 import { SilverButton } from "@/components/silver/silver-button";
+import { SwitchRow } from "@/components/silver/switch-row";
 import { haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { useCreateLiability } from "@/services/liability";
@@ -32,6 +27,11 @@ type Props = {
   onSave: (item: any) => void;
 };
 
+const KINDS = [
+  { value: "Debt", title: "Debt", description: "Has an end date, like a loan or card" },
+  { value: "Commitment", title: "Commitment", description: "Open-ended, like rent or takaful" },
+] as const;
+
 export function AddDebtModal({ visible, onClose, onSave }: Props) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState<"Debt" | "Commitment">("Debt");
@@ -41,6 +41,15 @@ export function AddDebtModal({ visible, onClose, onSave }: Props) {
   const [reminderDate, setReminderDate] = useState<Date>(today());
   const { mutateAsync } = useCreateLiability();
   const { error, isVisible, hideError, showError } = useErrorModal();
+
+  const reset = () => {
+    setName("");
+    setCategory("Debt");
+    setTotalBalance("");
+    setMonthlyPayment("");
+    setReminderEnabled(false);
+    setReminderDate(today());
+  };
 
   const handleSave = async () => {
     const data = {
@@ -55,6 +64,8 @@ export function AddDebtModal({ visible, onClose, onSave }: Props) {
       await mutateAsync(data);
       haptic.success();
       onClose();
+      // Clear only after a successful save, so a failed save keeps what was typed.
+      reset();
     } catch (error: any) {
       haptic.error();
       const apiError = error?.response?.data ?? {
@@ -62,169 +73,114 @@ export function AddDebtModal({ visible, onClose, onSave }: Props) {
       };
       showError(apiError);
     }
-
-    setName("");
-    setCategory("Debt");
-    setTotalBalance("");
-    setMonthlyPayment("");
-    setReminderEnabled(false);
-    setReminderDate(today());
   };
 
   const isComplete = name && (category === "Commitment" || totalBalance);
   const { height } = useWindowDimensions();
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
           <Sheet
             title="Add debt or commitment"
-            subtitle="Manage your financial obligations"
+            subtitle="What you owe, and what you pay each month"
             onClose={onClose}
+            footer={
+              <SilverButton
+                label="Add obligation"
+                variant="primary"
+                full
+                disabled={!isComplete}
+                onPress={handleSave}
+              />
+            }
           >
-                <ScrollView
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={{ paddingBottom: 4 }}
-                  style={{ maxHeight: height * 0.62 }}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  {/* Name Input */}
-                  <View className="mb-4">
-                    <Text className={labelClass}>Name</Text>
-                    <TextInput
-                      placeholder="e.g., Car Loan, Credit Card"
-                      value={name}
-                      onChangeText={setName}
-                      placeholderTextColor={palette.inkFaint}
-                      selectionColor={palette.verdigrisLt}
-                      className={fieldClass}
-                    />
-                  </View>
-
-                  {/* Category toggle */}
-                  <View className="mb-4">
-                    <Text className={labelClass}>Category</Text>
-                    <View className="flex-row gap-2">
-                      {["Debt", "Commitment"].map((type) => (
-                        <TouchableOpacity
-                          key={type}
-                          activeOpacity={PRESSED_OPACITY}
-                          onPress={() => {
-                            haptic.select();
-                            setCategory(type as any);
-                          }}
-                          accessibilityRole="button"
-                          accessibilityLabel={type}
-                          accessibilityState={{ selected: category === type }}
-                          className={chipClass(category === type)}
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 4 }}
+              style={{ maxHeight: height * 0.58 }}
+              keyboardShouldPersistTaps="handled"
+            >
+              {/* Kind first: it decides which fields follow. Each option says what it means. */}
+              <View className="mb-5">
+                <Text className={labelClass}>Type</Text>
+                <View className="flex-row gap-2">
+                  {KINDS.map((kind) => {
+                    const selected = category === kind.value;
+                    return (
+                      <TouchableOpacity
+                        key={kind.value}
+                        activeOpacity={PRESSED_OPACITY}
+                        onPress={() => {
+                          haptic.select();
+                          setCategory(kind.value);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${kind.title}. ${kind.description}`}
+                        accessibilityState={{ selected }}
+                        className={`min-h-[72px] flex-1 justify-center rounded-2xl border px-3.5 py-2.5 ${
+                          selected ? "border-verdigris-lt bg-verdigris-deep" : "border-verdigris-deep"
+                        }`}
+                      >
+                        <Text
+                          className={`text-[15px] leading-5 ${
+                            selected ? "font-sans-semibold text-ink-bright" : "font-sans-medium text-ink"
+                          }`}
                         >
-                          <Text className={chipTextClass(category === type)}>{type}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  </View>
-
-                  {category === "Debt" && (
-                    <View className="mb-4">
-                      <Text className={labelClass}>Total balance (RM)</Text>
-                      <View className={boxClass}>
-                        <Text className="mr-2 font-sans text-[16px] leading-[22px] text-ink-soft">
-                          RM
+                          {kind.title}
                         </Text>
-                        <TextInput
-                          placeholder="0.00"
-                          keyboardType="decimal-pad"
-                          value={totalBalance}
-                          onChangeText={setTotalBalance}
-                          placeholderTextColor={palette.inkFaint}
-                          selectionColor={palette.verdigrisLt}
-                          className="flex-1 font-sans text-[16px] leading-[22px] text-ink"
-                          style={{ fontVariant: ["tabular-nums"] }}
-                        />
-                      </View>
-                    </View>
-                  )}
-
-                  {/* Monthly Payment Input */}
-                  <View className="mb-4">
-                    <Text className={labelClass}>Monthly payment (RM)</Text>
-                    <View className={boxClass}>
-                      <Text className="mr-2 font-sans text-[16px] leading-[22px] text-ink-soft">
-                        RM
-                      </Text>
-                      <TextInput
-                        placeholder="0.00"
-                        keyboardType="decimal-pad"
-                        value={monthlyPayment}
-                        onChangeText={setMonthlyPayment}
-                        placeholderTextColor={palette.inkFaint}
-                        selectionColor={palette.verdigrisLt}
-                        className="flex-1 font-sans text-[16px] leading-[22px] text-ink"
-                        style={{ fontVariant: ["tabular-nums"] }}
-                      />
-                    </View>
-                  </View>
-
-                  {/* Payment Reminder (optional) */}
-                  <View className="mb-4">
-                    <Text className={labelClass}>Payment reminder (optional)</Text>
-                    <View className="flex-row gap-2">
-                      {[
-                        { label: "No Reminder", value: false },
-                        { label: "Remind Me", value: true },
-                      ].map((opt) => (
-                        <TouchableOpacity
-                          key={opt.label}
-                          activeOpacity={PRESSED_OPACITY}
-                          onPress={() => {
-                            haptic.select();
-                            setReminderEnabled(opt.value);
-                          }}
-                          accessibilityRole="button"
-                          accessibilityLabel={opt.label}
-                          accessibilityState={{ selected: reminderEnabled === opt.value }}
-                          className={chipClass(reminderEnabled === opt.value)}
+                        <Text
+                          className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft"
+                          maxFontSizeMultiplier={1.3}
                         >
-                          <Text className={chipTextClass(reminderEnabled === opt.value)}>{opt.label}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                    {reminderEnabled && (
-                      <View className="mt-3">
-                        <Text className={labelClass}>Due date</Text>
-                        <DateField
-                          value={reminderDate}
-                          onChange={setReminderDate}
-                          accentColor={palette.verdigrisLt}
-                        />
-                      </View>
-                    )}
-                  </View>
+                          {kind.description}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
 
-                  {/* Info */}
-                  <Text
-                    className={`mb-6 ${hintClass}`}
-                    maxFontSizeMultiplier={1.3}
-                  >
-                    {category === "Debt"
-                      ? "Debt obligations with a specific end date"
-                      : "Open-ended commitments with flexible terms"}
-                  </Text>
+              <View className="mb-4">
+                <Text className={labelClass}>Name</Text>
+                <TextInput
+                  placeholder="e.g., Car loan, Credit card"
+                  value={name}
+                  onChangeText={setName}
+                  placeholderTextColor={palette.inkFaint}
+                  selectionColor={palette.verdigrisLt}
+                  className={fieldClass}
+                />
+              </View>
 
-                  {/* Actions */}
-                  <View className="gap-3">
-                    <SilverButton
-                      label="Add Obligation"
-                      variant="primary"
-                      full
-                      disabled={!isComplete}
-                      onPress={handleSave}
-                    />
-                    <SilverButton label="Cancel" variant="secondary" full onPress={onClose} />
-                  </View>
-                </ScrollView>
+              {category === "Debt" && (
+                <View className="mb-4">
+                  <AmountField label="Total balance" value={totalBalance} onChangeText={setTotalBalance} />
+                </View>
+              )}
+
+              <View className="mb-5">
+                <AmountField label="Monthly payment" value={monthlyPayment} onChangeText={setMonthlyPayment} />
+              </View>
+
+              <SwitchRow
+                title="Payment reminder"
+                description="Be reminded when a payment is due"
+                value={reminderEnabled}
+                onValueChange={(v) => {
+                  haptic.select();
+                  setReminderEnabled(v);
+                }}
+              />
+              {reminderEnabled && (
+                <View className="mt-3">
+                  <Text className={labelClass}>Due date</Text>
+                  <DateField value={reminderDate} onChange={setReminderDate} accentColor={palette.verdigrisLt} />
+                </View>
+              )}
+            </ScrollView>
           </Sheet>
         </View>
       </KeyboardAvoidingView>
