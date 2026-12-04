@@ -15,8 +15,6 @@ import { EngravedBar } from "./engraved-bar";
 type Ctx = { width: number; max: number };
 const MeasureCtx = createContext<Ctx>({ width: 0, max: 1 });
 
-const DISTANCE_W = 112;
-
 /**
  * Wraps a group of MeasureRows on one shared scale and draws the dashed nisab
  * line across all of them, so the threshold lines up from row to row.
@@ -104,7 +102,6 @@ export function MeasureRow({ label, status, value, amount, distance, tone = "pla
   const { width, max } = useContext(MeasureCtx);
   const reduced = useReducedMotion();
   const barW = width > 0 && max > 0 ? Math.max(0, Math.min(width, width * (value / max))) : 0;
-  const fits = barW + 8 + DISTANCE_W <= width;
 
   const progress = useSharedValue(reduced ? 1 : 0);
   useEffect(() => {
@@ -118,25 +115,36 @@ export function MeasureRow({ label, status, value, amount, distance, tone = "pla
   const a11y = [label, status, amount, distance ? `${distance} from the threshold` : null]
     .filter(Boolean)
     .join(", ");
-  // When the distance cannot sit at the bar's end it joins the status text.
-  const statusText = distance && !fits ? `${status} · ${distance}` : status;
 
   return (
     <View className="py-2" accessible accessibilityLabel={a11y}>
-      <View className="mb-1.5 flex-row items-baseline justify-between">
-        <View className="flex-row items-baseline gap-2">
-          <Text className="shrink font-sans-semibold text-[15px] leading-5 text-ink" numberOfLines={1}>{label}</Text>
-          <Text className="font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
-            {statusText}
-          </Text>
-        </View>
+      {/* Line 1: name left, held amount right. Neither can push the other off. */}
+      <View className="flex-row items-baseline justify-between gap-3">
+        <Text className="min-w-0 flex-1 font-sans-semibold text-[15px] leading-5 text-ink" numberOfLines={1}>
+          {label}
+        </Text>
         {amount ? (
           <Text
-            className="font-sans-semibold text-[14px] leading-5 text-ink"
+            className="shrink-0 font-sans-semibold text-[14px] leading-5 text-ink"
             style={{ fontVariant: ["tabular-nums"] }}
             maxFontSizeMultiplier={1.3}
           >
             {amount}
+          </Text>
+        ) : null}
+      </View>
+      {/* Line 2: state left (wraps if long), distance right. Never drawn over the bar. */}
+      <View className="mb-2 mt-0.5 flex-row items-start justify-between gap-3">
+        <Text className="min-w-0 flex-1 font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+          {status}
+        </Text>
+        {distance ? (
+          <Text
+            className="shrink-0 font-sans-semibold text-[12px] leading-4"
+            style={{ color: distanceColor, fontVariant: ["tabular-nums"] }}
+            maxFontSizeMultiplier={1.3}
+          >
+            {distance}
           </Text>
         ) : null}
       </View>
@@ -145,21 +153,6 @@ export function MeasureRow({ label, status, value, amount, distance, tone = "pla
         <Animated.View style={[{ height: 10, overflow: "hidden", borderRadius: 5 }, clip]}>
           {barW > 0 && <EngravedBar width={barW} height={10} tone={tone} />}
         </Animated.View>
-        {distance && fits ? (
-          <Text
-            className="font-sans-semibold text-[13px] leading-[18px]"
-            style={{
-              position: "absolute",
-              left: barW + 8,
-              top: -5,
-              color: distanceColor,
-              fontVariant: ["tabular-nums"],
-            }}
-            maxFontSizeMultiplier={1.3}
-          >
-            {distance}
-          </Text>
-        ) : null}
       </View>
     </View>
   );

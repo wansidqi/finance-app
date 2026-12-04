@@ -3,7 +3,7 @@ import { StyleSheet, View } from "react-native";
 import Svg, { Defs, Ellipse, Path, RadialGradient, Stop } from "react-native-svg";
 
 type Props = {
-  /** Height of the marbled area from the top of the screen. */
+  /** Limit the marbled area to this height from the top. Omit to cover the whole screen. */
   height?: number;
   /** 0..1 multiplier for vein strength. Keep low behind dense content. */
   strength?: number;
@@ -28,21 +28,36 @@ const FINE = [
   "M250 100 C 262 124, 258 146, 276 160",
   "M120 100 C 150 84, 150 62, 176 56",
   "M96 240 C 90 262, 96 284, 86 304",
+  // Lower half, so the cracks run the length of the screen.
+  "M250 450 C 272 480, 262 508, 290 530",
+  "M300 560 C 280 580, 284 604, 262 622",
+  "M40 520 C 62 540, 58 566, 84 580",
+  "M180 640 C 160 660, 164 690, 140 706",
+  "M110 760 C 132 774, 130 796, 156 806",
+  "M300 700 C 322 716, 318 744, 344 758",
+];
+// Second set of main veins in the lower half of the screen (viewBox y 440-900).
+const LOWER = [
+  "M-10 470 C 50 500, 90 470, 140 520 S 220 560, 262 600 S 330 660, 372 640",
+  "M140 520 C 120 570, 150 610, 120 660 S 70 730, 96 790 S 130 850, 120 910",
+  "M262 600 C 290 650, 276 700, 310 740 S 350 800, 340 860",
+  "M-10 700 C 30 690, 60 720, 96 700",
 ];
 
 /**
  * The kintsugi ground: soft marbled teal light and a few thin gold veins.
  * Purely decorative; hidden from assistive tech. Sits behind all content.
  */
-export function Veins({ height = 440, strength = 1 }: Props) {
+export function Veins({ height, strength = 1 }: Props) {
+  // Default: cover the whole screen, not just the top strip.
   return (
     <View
       pointerEvents="none"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[StyleSheet.absoluteFill, { bottom: undefined, height }]}
+      style={height != null ? [StyleSheet.absoluteFill, { bottom: undefined, height }] : StyleSheet.absoluteFill}
     >
-      <Svg width="100%" height="100%" viewBox="0 0 360 440" preserveAspectRatio="xMidYMin slice">
+      <Svg width="100%" height="100%" viewBox="0 0 360 900" preserveAspectRatio="xMidYMin slice">
         <Defs>
           <RadialGradient id="marbleA" cx="50%" cy="50%" r="50%">
             <Stop offset="0" stopColor={palette.verdigrisLt} stopOpacity={0.22 * strength} />
@@ -55,7 +70,9 @@ export function Veins({ height = 440, strength = 1 }: Props) {
         </Defs>
         <Ellipse cx={250} cy={60} rx={190} ry={140} fill="url(#marbleA)" />
         <Ellipse cx={60} cy={250} rx={170} ry={150} fill="url(#marbleB)" />
-        {MAIN.map((d, i) => (
+        <Ellipse cx={290} cy={620} rx={170} ry={150} fill="url(#marbleA)" />
+        <Ellipse cx={40} cy={800} rx={170} ry={150} fill="url(#marbleB)" />
+        {[...MAIN, ...LOWER].map((d, i) => (
           <Path
             key={`m${i}`}
             d={d}
