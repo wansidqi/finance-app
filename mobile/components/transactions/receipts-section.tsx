@@ -28,13 +28,9 @@ type Props = {
   // state calls onRequireTransactionId to create it on the fly.
   transactionId: number | null;
   onRequireTransactionId?: () => Promise<number>;
-  // Editing an already-saved transaction shows existing receipts (view/delete)
-  // but not the Camera/Photo/File buttons — new attachments only happen
-  // while creating a transaction, per product decision.
-  hideUploadButtons?: boolean;
 };
 
-export function ReceiptsSection({ transactionId, onRequireTransactionId, hideUploadButtons = false }: Props) {
+export function ReceiptsSection({ transactionId, onRequireTransactionId }: Props) {
   const { data: receipts = [], isLoading } = useGetReceiptsByTransaction(transactionId);
   const { mutateAsync: addReceipt, isPending: isAdding } = useAddReceipt();
   const { mutateAsync: deleteReceipt, isPending: isDeleting } = useDeleteReceipt(transactionId ?? 0);
@@ -146,40 +142,38 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId, hideUpl
     <View className="mb-6">
       <Text className={labelClass}>Receipts</Text>
 
-      {!hideUploadButtons && (
-        <View className="flex-row gap-2 mb-3">
-          <TouchableOpacity activeOpacity={PRESSED_OPACITY}
-            onPress={handleTakePhoto}
-            accessibilityRole="button"
-            accessibilityLabel="Take photo with camera"
-            disabled={isBusy}
-            className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
-          >
-            <Ionicons name="camera-outline" size={18} color={palette.gold} />
-            <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Camera</Text>
-          </TouchableOpacity>
-          <TouchableOpacity activeOpacity={PRESSED_OPACITY}
-            onPress={handleChoosePhoto}
-            accessibilityRole="button"
-            accessibilityLabel="Choose photo"
-            disabled={isBusy}
-            className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
-          >
-            <Ionicons name="image-outline" size={18} color={palette.gold} />
-            <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Photo</Text>
-          </TouchableOpacity>
-          <TouchableOpacity activeOpacity={PRESSED_OPACITY}
-            onPress={handleChooseDocument}
-            accessibilityRole="button"
-            accessibilityLabel="Choose file"
-            disabled={isBusy}
-            className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
-          >
-            <Ionicons name="document-attach-outline" size={18} color={palette.gold} />
-            <Text className="font-sans-semibold text-[14px] leading-5 text-ink">File</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+      <View className="flex-row gap-2 mb-3">
+        <TouchableOpacity activeOpacity={PRESSED_OPACITY}
+          onPress={handleTakePhoto}
+          accessibilityRole="button"
+          accessibilityLabel="Take photo with camera"
+          disabled={isBusy}
+          className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
+        >
+          <Ionicons name="camera-outline" size={18} color={palette.gold} />
+          <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Camera</Text>
+        </TouchableOpacity>
+        <TouchableOpacity activeOpacity={PRESSED_OPACITY}
+          onPress={handleChoosePhoto}
+          accessibilityRole="button"
+          accessibilityLabel="Choose photo"
+          disabled={isBusy}
+          className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
+        >
+          <Ionicons name="image-outline" size={18} color={palette.gold} />
+          <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Photo</Text>
+        </TouchableOpacity>
+        <TouchableOpacity activeOpacity={PRESSED_OPACITY}
+          onPress={handleChooseDocument}
+          accessibilityRole="button"
+          accessibilityLabel="Choose file"
+          disabled={isBusy}
+          className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
+        >
+          <Ionicons name="document-attach-outline" size={18} color={palette.gold} />
+          <Text className="font-sans-semibold text-[14px] leading-5 text-ink">File</Text>
+        </TouchableOpacity>
+      </View>
 
       {isAdding && (
         <View className="flex-row items-center gap-2 mb-2">

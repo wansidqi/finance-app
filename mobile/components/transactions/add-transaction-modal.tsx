@@ -6,13 +6,14 @@ import { TaxReliefPicker } from "@/components/transactions/tax-relief-picker";
 import { TaxReliefCategoryKey } from "@/interface/tax-relief";
 import { TransactionInterface, TransactionType } from "@/interface/transaction";
 import { useCreateTransaction, useDeleteTransaction, useUpdateTransaction } from "@/services/transaction";
-import { boxClass, chipClass, chipTextClass, fieldClass, labelClass } from "@/components/silver/field-styles";
+import { boxClass, fieldClass, labelClass } from "@/components/silver/field-styles";
+import { Dropdown } from "@/components/silver/dropdown";
 import { Sheet } from "@/components/silver/sheet";
 import { SilverButton } from "@/components/silver/silver-button";
-import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { useEffect, useState } from "react";
-import { Modal, ScrollView, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { Modal, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { TRANSACTION_TYPE_LABELS, TRANSACTION_TYPES } from "./category";
@@ -146,34 +147,18 @@ export function AddTransactionModal({ visible, onClose, transaction }: Props) {
               keyboardShouldPersistTaps="handled"
             >
               {isEditing ? (
-                <ReceiptsSection transactionId={transaction.id} hideUploadButtons />
+                <ReceiptsSection transactionId={transaction.id} />
               ) : (
                 <ReceiptsSection transactionId={draftTransactionId} onRequireTransactionId={ensureDraftTransaction} />
               )}
 
-              <View className="mb-4">
-                <Text className={labelClass}>
-                  Type
-                </Text>
-                <View className="flex-row flex-wrap gap-2">
-                  {TRANSACTION_TYPES.map((t) => (
-                    <TouchableOpacity activeOpacity={PRESSED_OPACITY}
-                      key={t}
-                      onPress={() => { haptic.select(); setType(t); }}
-                      accessibilityRole="button"
-                      accessibilityLabel={TRANSACTION_TYPE_LABELS[t]}
-                      accessibilityState={{ selected: type === t }}
-                      className={`${chipClass(type === t)} flex-none`}
-                    >
-                      <Text
-                        className={chipTextClass(type === t)}
-                      >
-                        {TRANSACTION_TYPE_LABELS[t]}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
+              <Dropdown
+                label="Category"
+                value={type}
+                options={TRANSACTION_TYPES.map((t) => ({ value: t, label: TRANSACTION_TYPE_LABELS[t] }))}
+                onChange={setType}
+                resetKey={visible}
+              />
 
               <View className="mb-4">
                 <Text className={labelClass}>
@@ -228,6 +213,7 @@ export function AddTransactionModal({ visible, onClose, transaction }: Props) {
 
               {type === "expense" && (
                 <TaxReliefPicker
+                  resetKey={visible}
                   categoryKey={taxReliefCategory}
                   assessmentYear={assessmentYear}
                   onChangeCategory={(key) => {
