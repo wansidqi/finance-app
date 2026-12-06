@@ -1,7 +1,6 @@
 import { AddAssetModal } from "@/components/asset/add-asset";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
-import { HeroCard } from "@/components/silver/hero-card";
 import { SeedButton } from "@/components/dev/seed-button";
 import { IconButton } from "@/components/silver/icon-button";
 import { MeasureList, MeasureRow } from "@/components/silver/measure";
@@ -14,11 +13,15 @@ import { categoryColor, CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { AssetCategory, AssetInterface } from "@/interface/asset";
 import { useCreateAsset, useGetAssets, useUpdateAsset } from "@/services/asset";
+import { useGetLiabilities } from "@/services/liability";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
+  LayoutChangeEvent,
   Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Pressable,
   ScrollView,
   Switch,
@@ -67,6 +70,7 @@ const CATEGORY_DIST_META: Record<AssetCategory, { label: string; color: string }
 const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
 const RULE = { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft } as const;
 const BAR_H = 12;
+const HERO_PAGES = ["Net worth", "Total assets"];
 
 // One pill split bar: segments per category, measured out once on mount
 // (and again if the split changes).
@@ -224,6 +228,9 @@ function groupByPlatform(assets: AssetInterface[]): DisplayItem[] {
 export function Asset() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
   const { data: assets, isLoading } = useGetAssets();
+  const { data: liabilities } = useGetLiabilities();
+  const [heroW, setHeroW] = useState(0);
+  const [heroPage, setHeroPage] = useState(0);
   const [modalVisible, setModalVisible] = useState(false);
   const [modalPlatform, setModalPlatform] = useState<string | undefined>();
   const [modalLinkId, setModalLinkId] = useState<number | undefined>();
@@ -268,6 +275,8 @@ export function Asset() {
 
   const totalZakatable = sections.reduce((sum, s) => sum + s.zakatableTotal, 0);
   const totalExcluded = sections.reduce((sum, s) => sum + (s.total - s.zakatableTotal), 0);
+  const totalLiabilities = (liabilities ?? []).reduce((sum, l) => sum + (l.total_balance ?? 0), 0);
+  const netWorth = totalZakatable - totalLiabilities;
 
   const categoryZakatableTotals = useMemo(() => {
     const totals: Record<AssetCategory, number> = { CASH: 0, GOLD: 0, CRYPTO: 0, STOCK: 0 };
@@ -323,7 +332,7 @@ export function Asset() {
 
   return (
     <ScreenFrame
-      title="My assets"
+      title="Home"
       right={
         <>
           <IconButton
@@ -345,17 +354,66 @@ export function Asset() {
         ) : sections.length > 0 ? (
           <View>
             {showHero && (
-              <HeroCard>
-                <Text className="font-sans-medium text-[14px] leading-5 text-ink">Total assets</Text>
-                <View className="mt-1">
-                  <VerdictFigure amount={formatRM(totalZakatable, { decimals: true })} />
+              <Plate>
+                <View className="mb-1 flex-row items-center justify-between">
+                  <Text className="font-sans-medium text-[14px] leading-5 text-ink-soft">
+                    {HERO_PAGES[heroPage]}
+                  </Text>
+                  <View className="flex-row items-center gap-1.5" accessibilityElementsHidden>
+                    {HERO_PAGES.map((name, i) => (
+                      <View
+                        key={name}
+                        style={{
+                          height: 6,
+                          width: i === heroPage ? 18 : 6,
+                          borderRadius: 3,
+                          backgroundColor: i === heroPage ? palette.gold : palette.hairline,
+                        }}
+                      />
+                    ))}
+                  </View>
                 </View>
-                <Text className="mt-3 font-sans text-[14px] leading-5 text-ink" style={TABULAR}>
-                  {totalExcluded > 0
-                    ? `${formatRM(totalExcluded, { decimals: true })} held for others is not counted.`
-                    : "Everything you hold is counted."}
-                </Text>
-              </HeroCard>
+                <View onLayout={(e: LayoutChangeEvent) => setHeroW(e.nativeEvent.layout.width)}>
+                  {heroW > 0 && (
+                    <ScrollView
+                      horizontal
+                      pagingEnabled
+                      showsHorizontalScrollIndicator={false}
+                      onMomentumScrollEnd={(e: NativeSyntheticEvent<NativeScrollEvent>) =>
+                        setHeroPage(Math.round(e.nativeEvent.contentOffset.x / heroW))
+                      }
+                      accessibilityLabel="Net worth and total assets. Swipe for more."
+                    >
+                      <View style={{ width: heroW }}>
+                        <VerdictFigure amount={formatRM(netWorth, { decimals: true })} size={32} />
+                        <View className="mt-4 flex-row" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
+                          <View className="flex-1 pt-3">
+                            <Text className="font-sans text-[12px] leading-4 text-ink-soft">Assets</Text>
+                            <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
+                              {formatRM(totalZakatable, { decimals: true })}
+                            </Text>
+                          </View>
+                          <View style={{ width: 1, backgroundColor: palette.hairlineSoft, marginVertical: 8 }} />
+                          <View className="flex-1 pl-4 pt-3">
+                            <Text className="font-sans text-[12px] leading-4 text-ink-soft">Debt</Text>
+                            <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
+                              {formatRM(totalLiabilities, { decimals: true })}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+                      <View style={{ width: heroW }}>
+                        <VerdictFigure amount={formatRM(totalZakatable, { decimals: true })} size={32} />
+                        <Text className="mt-3 font-sans text-[12px] leading-4 text-ink-faint" style={TABULAR}>
+                          {totalExcluded > 0
+                            ? `${formatRM(totalExcluded, { decimals: true })} held for others is not counted.`
+                            : "Everything you hold is counted."}
+                        </Text>
+                      </View>
+                    </ScrollView>
+                  )}
+                </View>
+              </Plate>
             )}
 
             <Text className="mb-3 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Distribution</Text>

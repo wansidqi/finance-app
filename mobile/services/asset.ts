@@ -88,7 +88,7 @@ export const useDeleteAsset = (id: any) => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["assets"] });
       queryClient.invalidateQueries({ queryKey: ["zakat-categories"] });
-      router.push("/(tabs)/asset");
+      router.push("/(tabs)");
     },
   });
 };

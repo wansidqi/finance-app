@@ -12,7 +12,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 type Meta = { label: string; icon: keyof typeof Ionicons.glyphMap; iconFocused: keyof typeof Ionicons.glyphMap };
 const META: Record<string, Meta> = {
   index: { label: "Home", icon: "home-outline", iconFocused: "home" },
-  asset: { label: "Assets", icon: "wallet-outline", iconFocused: "wallet" },
   transactions: { label: "Activity", icon: "swap-horizontal-outline", iconFocused: "swap-horizontal" },
   liability: { label: "Commitment", icon: "card-outline", iconFocused: "card" },
 };

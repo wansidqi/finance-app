@@ -62,7 +62,7 @@ export default function AssetDetailPage() {
   return (
     <ScreenFrame
       title="Asset details"
-      onBack={() => router.navigate("/(tabs)/asset")}
+      onBack={() => router.navigate("/(tabs)")}
       dock={false}
       right={
         <IconButton

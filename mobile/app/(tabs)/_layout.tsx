@@ -6,7 +6,6 @@ export default function TabLayout() {
   return (
     <Tabs tabBar={(props) => <Dock {...props} />} screenOptions={{ headerShown: false }}>
       <Tabs.Screen name="index" options={{ title: "Home" }} />
-      <Tabs.Screen name="asset" options={{ title: "Assets" }} />
       <Tabs.Screen name="transactions" options={{ title: "Transactions" }} />
       <Tabs.Screen name="liability" options={{ title: "Liabilities" }} />
 
