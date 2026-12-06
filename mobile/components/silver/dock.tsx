@@ -1,3 +1,4 @@
+import { MoreSheet } from "@/components/silver/more-sheet";
 import { QuickAdd } from "@/components/silver/quick-add";
 import { duration, easeOut, haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
@@ -46,6 +47,7 @@ const ADD_SIZE = 56;
 export function Dock({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const [addVisible, setAddVisible] = useState(false);
+  const [moreVisible, setMoreVisible] = useState(false);
   const reduce = useReducedMotion();
   const addScale = useSharedValue(1);
   const addStyle = useAnimatedStyle(() => ({ transform: [{ scale: addScale.value }] }));
@@ -55,6 +57,31 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
 
   const left = routes.slice(0, 2);
   const right = routes.slice(2);
+
+  const renderMore = () => (
+    <Pressable
+      key="more"
+      accessibilityRole="button"
+      accessibilityLabel="More"
+      onPress={() => {
+        haptic.select();
+        setMoreVisible(true);
+      }}
+      style={({ pressed }) => ({
+        flex: 1,
+        height: BAR_HEIGHT,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 3,
+        opacity: pressed ? PRESSED_OPACITY : 1,
+      })}
+    >
+      <Ionicons name="grid-outline" size={22} color={palette.inkSoft} />
+      <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ fontSize: 11, lineHeight: 14, color: palette.inkSoft }}>
+        More...
+      </Text>
+    </Pressable>
+  );
 
   const renderTab = (route: (typeof routes)[number]) => {
     const meta = META[route.name];
@@ -158,10 +185,12 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
           </View>
 
           {right.map(renderTab)}
+          {renderMore()}
         </View>
       </View>
 
       <QuickAdd visible={addVisible} onClose={() => setAddVisible(false)} />
+      <MoreSheet visible={moreVisible} onClose={() => setMoreVisible(false)} />
     </>
   );
 }

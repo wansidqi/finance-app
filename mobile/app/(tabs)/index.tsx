@@ -180,9 +180,6 @@ export default function DashboardScreen() {
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
-          <IconButton icon="notifications-outline" label="Reminders" onPress={() => router.push("/reminders")} />
-          <IconButton icon="lock-closed-outline" label="Document vault" onPress={() => router.push("/document-vault")} />
-          <IconButton icon="settings-outline" label="Backup and settings" onPress={() => router.push("/backup")} />
         </>
       }
     >

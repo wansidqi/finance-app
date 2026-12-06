@@ -1,0 +1,87 @@
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { palette } from "@/constants/palette";
+import { Ionicons } from "@expo/vector-icons";
+import { useRouter, type Href } from "expo-router";
+import { Modal, Pressable, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+type Item = { label: string; hint: string; icon: keyof typeof Ionicons.glyphMap; href: Href };
+
+const ITEMS: Item[] = [
+  { label: "Zakat Tracker", hint: "Nisab, haul and what is due", icon: "moon-outline", href: "/(tabs)/zakat-tracker" },
+  { label: "Reminders", hint: "Payments and zakat dates", icon: "notifications-outline", href: "/reminders" },
+  { label: "Document vault", hint: "Receipts and private documents", icon: "lock-closed-outline", href: "/document-vault" },
+  { label: "Tax relief", hint: "LHDN relief tracking", icon: "receipt-outline", href: "/tax-relief" },
+  { label: "Backup and settings", hint: "Encrypted backup and preferences", icon: "settings-outline", href: "/backup" },
+];
+
+/** Bottom sheet listing every feature that has no tab of its own. */
+export function MoreSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable
+        accessibilityLabel="Close menu"
+        onPress={onClose}
+        style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" }}
+      >
+        {/* Inner Pressable swallows taps so only the backdrop closes the sheet. */}
+        <Pressable
+          style={{
+            backgroundColor: palette.plate,
+            borderTopLeftRadius: 24,
+            borderTopRightRadius: 24,
+            paddingTop: 10,
+            paddingHorizontal: 16,
+            paddingBottom: insets.bottom + 16,
+          }}
+        >
+          <View
+            style={{ alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: palette.hairlineSoft, marginBottom: 14 }}
+          />
+          <Text style={{ fontSize: 18, fontWeight: "600", color: palette.inkBright, marginBottom: 6, paddingHorizontal: 4 }}>More</Text>
+          {ITEMS.map((item) => (
+            <Pressable
+              key={item.label}
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
+              onPress={() => {
+                haptic.select();
+                onClose();
+                router.push(item.href);
+              }}
+              style={({ pressed }) => ({
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 14,
+                paddingVertical: 12,
+                paddingHorizontal: 4,
+                opacity: pressed ? PRESSED_OPACITY : 1,
+              })}
+            >
+              <View
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 12,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: palette.ground,
+                }}
+              >
+                <Ionicons name={item.icon} size={20} color={palette.verdigrisLt} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 15, fontWeight: "500", color: palette.inkBright }}>{item.label}</Text>
+                <Text style={{ fontSize: 12, color: palette.inkSoft, marginTop: 1 }}>{item.hint}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={palette.inkSoft} />
+            </Pressable>
+          ))}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
