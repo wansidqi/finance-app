@@ -17,7 +17,7 @@ import {
   useGetAllStateNisabRates,
   useGetDetectedLocation,
 } from "@/services/state-location";
-import { useGetZakatCategories, useUpdateZakatTracker } from "@/services/zakat";
+import { useGetZakatCategories, useSetHaulStart, useUpdateZakatTracker } from "@/services/zakat";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
@@ -82,6 +82,7 @@ export function ZakatTrackerScreen() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
   const { data: zakatData, isLoading, isError } = useGetZakatCategories();
   const updateTracker = useUpdateZakatTracker();
+  const setHaulStart = useSetHaulStart();
   const detectLocation = useDetectLocation();
   const { data: detectedLocation } = useGetDetectedLocation();
   const { data: stateNisabRates, isLoading: isLoadingStateRates } = useGetAllStateNisabRates();
@@ -92,8 +93,7 @@ export function ZakatTrackerScreen() {
   const [expandedCategory, setExpandedCategory] = useState<string | null>(
     null,
   );
-  const [editingCategory, setEditingCategory] =
-    useState<ZakatTrackerDto | null>(null);
+  const [editingHaul, setEditingHaul] = useState<ZakatTrackerDto | null>(null);
   const [paidNote, setPaidNote] = useState<string | null>(null);
 
   /* ===========================
@@ -129,19 +129,15 @@ export function ZakatTrackerScreen() {
     );
   };
 
-  const savePaidDate = (isoDate: string) => {
-    if (!editingCategory) return;
-    const paidCategory = editingCategory.category;
-    updateTracker.mutate(
-      {
-        category: paidCategory,
-        status: "ACTIVE",
-        last_paid_date: isoDate,
-      },
+  const saveHaulStart = (isoDate: string) => {
+    if (!editingHaul) return;
+    const cat = editingHaul.category;
+    setHaulStart.mutate(
+      { category: cat, isoDate },
       {
         onSuccess: () => {
-          confirmPaid(paidCategory, isoDate);
-          setEditingCategory(null);
+          haptic.success();
+          setEditingHaul(null);
         },
         onError: () => haptic.error(),
       },
@@ -154,15 +150,6 @@ export function ZakatTrackerScreen() {
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     }
     setExpandedCategory(expandedCategory === id ? null : id);
-  };
-
-  const formatWithHijri = (isoDate: string, hijri: string | null) => {
-    const gregorian = new Date(isoDate).toLocaleDateString("en-MY", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    });
-    return hijri ? `${gregorian} • ${hijri}` : gregorian;
   };
 
   const formatNisab = (nisab: number | null) =>
@@ -340,21 +327,13 @@ export function ZakatTrackerScreen() {
                 <DetailRow
                   label="Haul start"
                   value={c.haul_start_date ? (formatDay(c.haul_start_date) ?? "—") : "Not started"}
+                  onEdit={c.nisab_reached ? () => setEditingHaul(c) : undefined}
                 />
                 <DetailRow
                   label="Due date"
                   value={c.next_due_date ? (formatDay(c.next_due_date) ?? "—") : "Awaiting nisab"}
                 />
                 <DetailRow label="Due date (Hijri)" value={c.next_due_date_hijri ?? "—"} />
-                <DetailRow
-                  label="Last paid"
-                  value={
-                    c.last_paid_date
-                      ? formatWithHijri(c.last_paid_date, c.last_paid_date_hijri)
-                      : "Never"
-                  }
-                  onEdit={c.nisab_reached ? () => setEditingCategory(c) : undefined}
-                />
                 {breakdown.length > 0 && (
                   <View
                     className="mt-2 pt-2"
@@ -562,16 +541,16 @@ export function ZakatTrackerScreen() {
       />
 
       <EditPaidDateModal
-        visible={!!editingCategory}
+        visible={!!editingHaul}
         category={
-          editingCategory
-            ? (CATEGORY_LABELS[editingCategory.category] ?? editingCategory.category)
-            : ""
+          editingHaul ? (CATEGORY_LABELS[editingHaul.category] ?? editingHaul.category) : ""
         }
-        initialDate={editingCategory?.last_paid_date ?? null}
-        onCancel={() => setEditingCategory(null)}
-        onConfirm={savePaidDate}
-        isLoading={updateTracker.isPending}
+        initialDate={editingHaul?.haul_start_date ?? null}
+        titleSuffix="haul start"
+        subtitle="When did you first hold nisab? The haul year and due date are counted from this date. Paying zakat starts a new haul from the payment date."
+        onCancel={() => setEditingHaul(null)}
+        onConfirm={saveHaulStart}
+        isLoading={setHaulStart.isPending}
       />
     </ScreenFrame>
   );

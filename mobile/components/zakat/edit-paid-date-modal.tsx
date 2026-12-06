@@ -12,6 +12,9 @@ interface EditPaidDateModalProps {
   onCancel: () => void;
   onConfirm: (isoDate: string) => void;
   isLoading?: boolean;
+  /** Sheet title after the category name. Defaults to the last-paid wording. */
+  titleSuffix?: string;
+  subtitle?: string;
 }
 
 export function EditPaidDateModal({
@@ -21,6 +24,8 @@ export function EditPaidDateModal({
   onCancel,
   onConfirm,
   isLoading = false,
+  titleSuffix = "last paid date",
+  subtitle = "Record when zakat was actually paid, even if it was a while ago. This resets the haul cycle from this date.",
 }: EditPaidDateModalProps) {
   const [date, setDate] = useState<Date>(today());
 
@@ -42,8 +47,8 @@ export function EditPaidDateModal({
     >
       <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
         <Sheet
-          title={`${category} — last paid date`}
-          subtitle="Record when zakat was actually paid, even if it was a while ago. This resets the haul cycle from this date."
+          title={`${category} — ${titleSuffix}`}
+          subtitle={subtitle}
           onClose={onCancel}
         >
           <DateField value={date} onChange={setDate} accentColor={palette.verdigrisLt} maximumDate={today()} />

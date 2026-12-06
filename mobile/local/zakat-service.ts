@@ -110,6 +110,17 @@ async function updateHaulStartDate(category: string, haulStart: Date | null): Pr
   );
 }
 
+/** Creates an empty tracker row for a category if it has none, and returns it. */
+async function ensureTrackerRow(category: string): Promise<ZakatTrackerRow | null> {
+  const db = await getDb();
+  await db.runAsync(
+    `INSERT OR IGNORE INTO zakat_tracker (user_id, category, last_paid_date, haul_start_date, status, created_at, updated_at)
+     VALUES (NULL, ?, NULL, NULL, 'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+    category,
+  );
+  return db.getFirstAsync<ZakatTrackerRow>("SELECT * FROM zakat_tracker WHERE category = ?", category);
+}
+
 export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
   const assets = await getAllAssets();
 
@@ -172,7 +183,14 @@ export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
       platform_breakdown: platformBreakdown,
     };
 
-    const tracker = trackerMap.get(category);
+    let tracker = trackerMap.get(category);
+    if (!tracker && nisabReached === true) {
+      // First time this category holds nisab: it has no tracker row yet, and
+      // without one the haul logic below never runs, so the haul would never
+      // start. Create the row (no start date yet); computeHaulStatus then sees
+      // "nisab held, no haul start" and anchors the new haul to today.
+      tracker = (await ensureTrackerRow(category)) ?? undefined;
+    }
     if (tracker) {
       dto.id = tracker.id;
       dto.user_id = tracker.user_id;
@@ -226,6 +244,16 @@ export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
   }
 
   return dtos;
+}
+
+/**
+ * Sets only the haul start date (when the user first held nisab), leaving the
+ * last-paid date alone. Creates the tracker row if the category has none yet.
+ */
+export async function setHaulStart(category: string, isoDate: string): Promise<void> {
+  const key = category.toUpperCase();
+  await ensureTrackerRow(key);
+  await updateHaulStartDate(key, new Date(isoDate));
 }
 
 export async function upsertTracker(req: UpdateZakatTrackerRequest): Promise<void> {
