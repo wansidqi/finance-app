@@ -2,7 +2,8 @@ import { haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter, type Href } from "expo-router";
-import { Modal, Pressable, Text, View } from "react-native";
+import { useEffect, useRef } from "react";
+import { Animated, Modal, PanResponder, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type Item = { label: string; hint: string; icon: keyof typeof Ionicons.glyphMap; href: Href };
@@ -19,6 +20,32 @@ const ITEMS: Item[] = [
 export function MoreSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const translateY = useRef(new Animated.Value(0)).current;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (visible) translateY.setValue(0);
+  }, [visible, translateY]);
+
+  // Drag the top of the sheet (handle + title) down to dismiss.
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, g) => g.dy > 4 && Math.abs(g.dy) > Math.abs(g.dx),
+      onPanResponderMove: (_, g) => translateY.setValue(Math.max(0, g.dy)),
+      onPanResponderRelease: (_, g) => {
+        if (g.dy > 90 || g.vy > 0.8) {
+          onCloseRef.current();
+        } else {
+          Animated.spring(translateY, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(translateY, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
+      },
+    }),
+  ).current;
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -28,7 +55,7 @@ export function MoreSheet({ visible, onClose }: { visible: boolean; onClose: () 
         style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" }}
       >
         {/* Inner Pressable swallows taps so only the backdrop closes the sheet. */}
-        <Pressable
+        <Animated.View
           style={{
             backgroundColor: palette.plate,
             borderTopLeftRadius: 24,
@@ -36,12 +63,15 @@ export function MoreSheet({ visible, onClose }: { visible: boolean; onClose: () 
             paddingTop: 10,
             paddingHorizontal: 16,
             paddingBottom: insets.bottom + 16,
+            transform: [{ translateY }],
           }}
         >
-          <View
-            style={{ alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: palette.hairlineSoft, marginBottom: 14 }}
-          />
-          <Text style={{ fontSize: 18, fontWeight: "600", color: palette.inkBright, marginBottom: 6, paddingHorizontal: 4 }}>More</Text>
+          <View {...panResponder.panHandlers} accessibilityLabel="Drag down to close">
+            <View
+              style={{ alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: palette.hairlineSoft, marginBottom: 14 }}
+            />
+            <Text style={{ fontSize: 18, fontWeight: "600", color: palette.inkBright, marginBottom: 6, paddingHorizontal: 4 }}>More</Text>
+          </View>
           {ITEMS.map((item) => (
             <Pressable
               key={item.label}
@@ -80,7 +110,7 @@ export function MoreSheet({ visible, onClose }: { visible: boolean; onClose: () 
               <Ionicons name="chevron-forward" size={18} color={palette.inkSoft} />
             </Pressable>
           ))}
-        </Pressable>
+        </Animated.View>
       </Pressable>
     </Modal>
   );
