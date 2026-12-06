@@ -10,7 +10,13 @@ import { CURRENT_SCHEMA_VERSION, DB_NAME, checkpointWal, closeDb, getDb } from "
 import Constants from "expo-constants";
 import { Directory, File, Paths } from "expo-file-system";
 import * as SQLite from "expo-sqlite";
-import { decryptBytes, encryptBytesAsync, generateIv, getOrCreateEncryptionKey } from "./backup-encryption";
+import {
+  decryptBytes,
+  encryptBytesAsync,
+  generateIv,
+  getOrCreateEncryptionKey,
+  parseRecoveryKey,
+} from "./backup-encryption";
 import { formatBackupFilename, parseBackupFilename, selectStaleBackups } from "./backup-naming";
 import {
   deleteBackupFile,
@@ -168,12 +174,22 @@ export async function pruneRetention(): Promise<void> {
   }
 }
 
-/** Lists this environment's Drive backups only — a dev build never shows/restores preview/production backups sharing the same Drive appDataFolder, or vice versa. */
-export async function listAvailableBackups(): Promise<DriveBackupFile[]> {
+/** True only in the development build — gates the cross-environment restore tools. */
+export const CAN_RESTORE_OTHER_ENVIRONMENTS = IS_DEV_BUILD;
+
+/**
+ * Lists this environment's Drive backups only — a dev build never shows/restores preview/production backups sharing the same Drive appDataFolder, or vice versa.
+ * Exception: a development build may pass `includeOtherEnvironments` to also see
+ * preview/production backups (the flag is ignored in every other build).
+ */
+export async function listAvailableBackups(
+  includeOtherEnvironments = false,
+): Promise<DriveBackupFile[]> {
+  const showAll = includeOtherEnvironments && CAN_RESTORE_OTHER_ENVIRONMENTS;
   const driveFiles = await listBackupFiles();
   return driveFiles.filter((f) => {
     const parsed = parseBackupFilename(f.filename);
-    return parsed != null && parsed.isDev === IS_DEV_BUILD;
+    return parsed != null && (showAll || parsed.isDev === IS_DEV_BUILD);
   });
 }
 
@@ -185,7 +201,10 @@ export async function listAvailableBackups(): Promise<DriveBackupFile[]> {
  * backup fails integrity validation or needs a newer app version than is
  * currently installed.
  */
-export async function restoreFromBackup(driveFileId: string): Promise<void> {
+export async function restoreFromBackup(
+  driveFileId: string,
+  options: { recoveryKeyHex?: string } = {},
+): Promise<void> {
   ensureDir(SCRATCH_DIR);
 
   const downloadTarget = new File(SCRATCH_DIR, `restore-download-${Date.now()}`);
@@ -202,10 +221,26 @@ export async function restoreFromBackup(driveFileId: string): Promise<void> {
     const parsed = parseBackupFilename(matchedFilename);
     const encrypted = parsed?.encrypted ?? false;
 
+    // Cross-environment restore (dev build restoring a preview/production
+    // backup) is dev-only, and decrypts with a one-off key that is never
+    // saved, so this install's own backup key stays untouched.
+    const isOtherEnvironment = parsed != null && parsed.isDev !== IS_DEV_BUILD;
+    if (isOtherEnvironment && !CAN_RESTORE_OTHER_ENVIRONMENTS) {
+      throw new Error("This backup belongs to a different app environment and can't be restored here.");
+    }
+    if (isOtherEnvironment && encrypted && !options.recoveryKeyHex) {
+      throw new Error("Enter the recovery key from the app that created this backup.");
+    }
+
     const rawBytes = await downloaded.bytes();
-    const plainBytes = encrypted
-      ? decryptBytes(rawBytes, await getOrCreateEncryptionKey())
-      : rawBytes;
+    let plainBytes = rawBytes;
+    if (encrypted) {
+      const key =
+        isOtherEnvironment && options.recoveryKeyHex
+          ? parseRecoveryKey(options.recoveryKeyHex)
+          : await getOrCreateEncryptionKey();
+      plainBytes = decryptBytes(rawBytes, key);
+    }
 
     decryptedFile = new File(SCRATCH_DIR, `restore-decrypted-${Date.now()}.sqlite`);
     deleteQuietly(decryptedFile);

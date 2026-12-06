@@ -87,6 +87,15 @@ export async function getEncryptionRecoveryKey(): Promise<string | null> {
   return SecureStore.getItemAsync(SECURE_STORE_KEY);
 }
 
+/** Validates a hex recovery key and returns it as raw key bytes, without persisting it anywhere. */
+export function parseRecoveryKey(hexKey: string): Uint8Array {
+  const trimmed = hexKey.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(trimmed)) {
+    throw new Error("Recovery key must be a 64-character hex string");
+  }
+  return aesjs.utils.hex.toBytes(trimmed);
+}
+
 /** Restores a previously-exported recovery key — needed to restore an encrypted backup on a different device, or after reinstalling. */
 export async function importEncryptionRecoveryKey(hexKey: string): Promise<void> {
   const trimmed = hexKey.trim().toLowerCase();

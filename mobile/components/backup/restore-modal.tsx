@@ -2,12 +2,15 @@ import { Sheet } from "@/components/silver/sheet";
 import { SilverButton } from "@/components/silver/silver-button";
 import { haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
+import { fieldClass, labelClass } from "@/components/silver/field-styles";
 import { DriveBackupFile } from "@/interface/backup";
+import { CAN_RESTORE_OTHER_ENVIRONMENTS } from "@/services/backup";
 import { useAvailableBackups, useRestoreBackup } from "@/services/backup-hooks";
+import { parseBackupFilename } from "@/services/backup-naming";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, Modal, ScrollView, Text, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Modal, ScrollView, Switch, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 
 type Props = {
   visible: boolean;
@@ -31,7 +34,9 @@ function formatDate(iso: string): string {
 }
 
 export function RestoreModal({ visible, onClose }: Props) {
-  const { data = [], isLoading, refetch, isRefetching } = useAvailableBackups(visible);
+  // Dev builds only: also list preview/production backups from the shared Drive folder.
+  const [includeOther, setIncludeOther] = useState(false);
+  const { data = [], isLoading, refetch, isRefetching } = useAvailableBackups(visible, includeOther);
   const { mutateAsync: restore, isPending } = useRestoreBackup();
   const router = useRouter();
   const { height } = useWindowDimensions();
@@ -39,12 +44,21 @@ export function RestoreModal({ visible, onClose }: Props) {
   const [selected, setSelected] = useState<DriveBackupFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restored, setRestored] = useState(false);
+  const [recoveryKey, setRecoveryKey] = useState("");
+
+  const selectedInfo = selected ? parseBackupFilename(selected.filename) : null;
+  // A preview/production backup restored into dev must be decrypted with that app's own key.
+  const needsForeignKey =
+    CAN_RESTORE_OTHER_ENVIRONMENTS && selectedInfo != null && !selectedInfo.isDev && selectedInfo.encrypted;
 
   const handleRestore = async () => {
     if (!selected) return;
     setError(null);
     try {
-      await restore(selected.driveFileId);
+      await restore({
+        driveFileId: selected.driveFileId,
+        recoveryKeyHex: needsForeignKey ? recoveryKey : undefined,
+      });
       haptic.success();
       setRestored(true);
     } catch (err: any) {
@@ -56,6 +70,7 @@ export function RestoreModal({ visible, onClose }: Props) {
   const handleDone = () => {
     setSelected(null);
     setRestored(false);
+    setRecoveryKey("");
     onClose();
     router.replace("/(tabs)");
   };
@@ -85,12 +100,32 @@ export function RestoreModal({ visible, onClose }: Props) {
                 </Text>
                 <Text className="font-sans-semibold text-ink text-[15px] leading-[22px] mb-2">
                   {formatDate(selected.createdAt)} · {formatSize(selected.sizeBytes)}
+                  {selectedInfo && !selectedInfo.isDev && CAN_RESTORE_OTHER_ENVIRONMENTS ? " · preview/production" : ""}
                 </Text>
                 <Text className="font-sans text-ink-soft text-[14px] leading-5">
                   This replaces your current financial data with the selected backup. A safety
                   copy of your current data is created on-device first.
                 </Text>
               </View>
+
+              {needsForeignKey && (
+                <View className="mb-4">
+                  <Text className={labelClass}>Recovery key of the app that made this backup</Text>
+                  <TextInput
+                    value={recoveryKey}
+                    onChangeText={setRecoveryKey}
+                    placeholder="64-character recovery key"
+                    placeholderTextColor={palette.inkFaint}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    className={`${fieldClass} text-[13px]`}
+                    style={{ fontFamily: "monospace" }}
+                  />
+                  <Text className="font-sans text-ink-soft text-[12px] leading-4 mt-1">
+                    Used for this restore only — it isn&apos;t saved, so this build&apos;s own key is unchanged.
+                  </Text>
+                </View>
+              )}
 
               {error && (
                 <Text className="font-sans text-ember text-[14px] leading-5 mb-3">{error}</Text>
@@ -101,7 +136,7 @@ export function RestoreModal({ visible, onClose }: Props) {
                   label={isPending ? "Restoring..." : "Restore"}
                   variant="danger"
                   onPress={handleRestore}
-                  disabled={isPending}
+                  disabled={isPending || (needsForeignKey && recoveryKey.trim().length === 0)}
                   full
                 />
                 <SilverButton
@@ -119,6 +154,14 @@ export function RestoreModal({ visible, onClose }: Props) {
               style={{ maxHeight: height * 0.6 }}
               showsVerticalScrollIndicator={false}
             >
+              {CAN_RESTORE_OTHER_ENVIRONMENTS && (
+                <View className="flex-row items-center justify-between pb-3">
+                  <Text className="font-sans text-ink-soft text-[13px] leading-4 flex-1 pr-3">
+                    Dev only: include preview/production backups
+                  </Text>
+                  <Switch value={includeOther} onValueChange={setIncludeOther} />
+                </View>
+              )}
               {isLoading || isRefetching ? (
                 <View className="py-10 items-center">
                   <ActivityIndicator color={palette.verdigrisLt} />

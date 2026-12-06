@@ -28,8 +28,12 @@ export const useBackupHistory = () => {
   return useQuery({ queryKey: HISTORY_KEY, queryFn: getBackupHistory });
 };
 
-export const useAvailableBackups = (enabled: boolean) => {
-  return useQuery({ queryKey: AVAILABLE_KEY, queryFn: listAvailableBackups, enabled });
+export const useAvailableBackups = (enabled: boolean, includeOtherEnvironments = false) => {
+  return useQuery({
+    queryKey: [...AVAILABLE_KEY, includeOtherEnvironments],
+    queryFn: () => listAvailableBackups(includeOtherEnvironments),
+    enabled,
+  });
 };
 
 export const useConnectGoogleDrive = () => {
@@ -78,7 +82,8 @@ export const useBackupNow = () => {
 export const useRestoreBackup = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (driveFileId: string) => restoreFromBackup(driveFileId),
+    mutationFn: ({ driveFileId, recoveryKeyHex }: { driveFileId: string; recoveryKeyHex?: string }) =>
+      restoreFromBackup(driveFileId, { recoveryKeyHex }),
     onSuccess: () => {
       // The entire on-device database was just replaced — every cached
       // query result across the app (assets, liabilities, zakat, reminders,
