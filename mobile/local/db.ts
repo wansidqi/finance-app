@@ -204,6 +204,8 @@ CREATE TABLE IF NOT EXISTS vault_documents (
 CREATE TABLE IF NOT EXISTS ui_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   hide_amounts INTEGER NOT NULL DEFAULT 0,
+  theme_id TEXT NOT NULL DEFAULT 'teal',
+  custom_theme TEXT NULL,
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
@@ -387,6 +389,16 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
          WHERE id = 1 AND retention_daily = 30 AND retention_weekly = 12 AND retention_monthly = 12`,
       );
     },
+  },
+  {
+    // User-selectable colour theme (More > Theme).
+    version: 12,
+    run: (db) => ensureColumn(db, "ui_settings", "theme_id", "theme_id TEXT NOT NULL DEFAULT 'teal'"),
+  },
+  {
+    // The four colours behind the "Custom" theme, stored as JSON.
+    version: 13,
+    run: (db) => ensureColumn(db, "ui_settings", "custom_theme", "custom_theme TEXT"),
   },
 ];
 

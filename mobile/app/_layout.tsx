@@ -1,5 +1,6 @@
 import {
   DarkTheme,
+  DefaultTheme,
   ThemeProvider,
 } from "@react-navigation/native";
 import { Sora_600SemiBold } from "@expo-google-fonts/sora/600SemiBold";
@@ -9,10 +10,15 @@ import { PlusJakartaSans_600SemiBold } from "@expo-google-fonts/plus-jakarta-san
 import { PlusJakartaSans_700Bold } from "@expo-google-fonts/plus-jakarta-sans/700Bold";
 import { palette } from "@/constants/palette";
 import { useFonts } from "expo-font";
-import { Stack } from "expo-router";
+import { router, Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
+import { useAtom } from "jotai";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { ThemeVeil } from "@/components/theme-veil";
+import { applyPalette, isLightColor, syncCssVariables } from "@/constants/themes";
+import { getThemeSettings } from "@/local/ui-settings-service";
+import { customThemeAtom, themeIdAtom, themeReopen } from "@/state/theme.state";
 import { AppState, AppStateStatus, Platform } from "react-native";
 import "react-native-reanimated";
 
@@ -45,6 +51,11 @@ function onAppStateChange(status: AppStateStatus) {
 
 const MIN_SPLASH_MS = 1100;
 
+// Start from the default theme so the splash and any retained native CSS
+// variables (they survive a JS reload) agree before the saved theme loads.
+applyPalette("teal");
+syncCssVariables();
+
 // Keep the splash screen visible while we fetch resources
 SplashScreen.preventAutoHideAsync();
 
@@ -55,6 +66,38 @@ export const unstable_settings = {
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient());
   const [isReady, setIsReady] = useState(false);
+  const [themeId, setThemeIdAtom] = useAtom(themeIdAtom);
+  const [custom, setCustomAtom] = useAtom(customThemeAtom);
+  const themeKey = themeId === "custom" ? `custom-${JSON.stringify(custom)}` : themeId;
+  const [themeLoaded, setThemeLoaded] = useState(false);
+  const appliedTheme = useRef<string | null>(null);
+  // Apply before children render so they read the right palette.
+  if (appliedTheme.current !== themeKey) {
+    applyPalette(themeId, custom);
+    appliedTheme.current = themeKey;
+  }
+  const isLight = isLightColor(palette.ground);
+
+  // CSS variables notify subscribed components, so they are synced from event
+  // handlers / promise callbacks (here and in the theme screens), never render.
+  useEffect(() => {
+    getThemeSettings()
+      .then((t) => {
+        applyPalette(t.themeId, t.custom);
+        syncCssVariables();
+        setCustomAtom(t.custom);
+        setThemeIdAtom(t.themeId);
+      })
+      .catch((err) => console.warn("Failed to load theme", err))
+      .finally(() => setThemeLoaded(true));
+  }, [setThemeIdAtom, setCustomAtom]);
+
+  useEffect(() => {
+    if (!themeReopen.pending) return;
+    themeReopen.pending = false;
+    const t = setTimeout(() => router.push("/theme"), 100);
+    return () => clearTimeout(t);
+  }, [themeKey]);
   const [fontsLoaded, fontError] = useFonts({
     Sora_600SemiBold,
     PlusJakartaSans_400Regular,
@@ -102,12 +145,12 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <ThemeProvider
             value={{
-              ...DarkTheme,
-              colors: { ...DarkTheme.colors, background: palette.ground, card: palette.ground },
+              ...(isLight ? DefaultTheme : DarkTheme),
+              colors: { ...(isLight ? DefaultTheme : DarkTheme).colors, background: palette.ground, card: palette.ground },
             }}
           >
-            {isReady && (fontsLoaded || fontError) ? (
-              <>
+            {isReady && themeLoaded && (fontsLoaded || fontError) ? (
+              <Fragment key={themeKey}>
                 <ZakatReminderSync />
                 <StateNisabSync />
                 <PaymentReminderSync />
@@ -127,12 +170,15 @@ export default function RootLayout() {
                   <Stack.Screen name="reminders" options={{ headerShown: false }} />
                   <Stack.Screen name="document-vault" options={{ headerShown: false }} />
                   <Stack.Screen name="tax-relief" options={{ headerShown: false }} />
+                  <Stack.Screen name="theme" options={{ headerShown: false }} />
+                  <Stack.Screen name="theme-custom" options={{ headerShown: false }} />
                 </Stack>
-                <StatusBar style="light" />
-              </>
+                <StatusBar style={isLight ? "dark" : "light"} />
+              </Fragment>
             ) : (
               <AppSplashScreen />
             )}
+            <ThemeVeil />
           </ThemeProvider>
         </QueryClientProvider>
       </KeyboardProvider>

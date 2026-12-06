@@ -1,3 +1,4 @@
+import { mix } from "@/constants/color-utils";
 import { palette } from "@/constants/palette";
 import { LinearGradient } from "expo-linear-gradient";
 import { ReactNode } from "react";
@@ -22,7 +23,7 @@ export function HeroCard({ children }: { children: ReactNode }) {
     >
       <View style={{ borderRadius: 28, overflow: "hidden" }}>
         <LinearGradient
-          colors={["#1a5a62", palette.verdigrisDeep, palette.plate]}
+          colors={[mix(palette.verdigrisDeep, palette.ground, 0.25), palette.verdigrisDeep, palette.plate]}
           start={{ x: 0.1, y: 0 }}
           end={{ x: 0.9, y: 1 }}
           style={StyleSheet.absoluteFill}

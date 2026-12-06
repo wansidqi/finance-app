@@ -13,6 +13,7 @@ const ITEMS: Item[] = [
   { label: "Reminders", hint: "Payments and zakat dates", icon: "notifications-outline", href: "/reminders" },
   { label: "Document vault", hint: "Receipts and private documents", icon: "lock-closed-outline", href: "/document-vault" },
   { label: "Tax relief", hint: "LHDN relief tracking", icon: "receipt-outline", href: "/tax-relief" },
+  { label: "Theme", hint: "Choose the app colours", icon: "color-palette-outline", href: "/theme" },
   { label: "Backup and settings", hint: "Encrypted backup and preferences", icon: "settings-outline", href: "/backup" },
 ];
 

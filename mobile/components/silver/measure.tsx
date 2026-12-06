@@ -159,7 +159,7 @@ export function MeasureRow({ label, status, value, amount, distance, tone = "pla
         ) : null}
       </View>
       <View style={{ height: 10, justifyContent: "center" }}>
-        <View style={{ position: "absolute", left: 0, right: 0, height: 10, borderRadius: 5, backgroundColor: "rgba(163,194,192,0.12)" }} />
+        <View style={{ position: "absolute", left: 0, right: 0, height: 10, borderRadius: 5, backgroundColor: palette.plateHi }} />
         <Animated.View style={[{ height: 10, overflow: "hidden", borderRadius: 5 }, clip]}>
           {barW > 0 && tone === "gold" && thresholdX != null ? (
             // Up to the threshold stays teal; whatever goes beyond it is gold.

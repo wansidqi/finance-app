@@ -1,7 +1,7 @@
 // JS-side mirror of the tokens in global.css, for places that need raw values
 // (icons, gradients, SVG, animated styles, StatusBar). Keep the two in sync.
 // World: Kintsugi Teal (marbled teal with gold veins).
-export const palette = {
+const TEAL = {
   ground: "#061a1e",
   groundHi: "#0b2d33",
   plate: "#0c2a30",
@@ -33,6 +33,17 @@ export const palette = {
   highlight: "rgba(255,236,200,0.14)",
   scrim: "rgba(2,12,14,0.74)",
 } as const;
+
+export type Palette = { -readonly [K in keyof typeof TEAL]: string };
+
+/**
+ * Live palette. Mutated in place by `applyTheme` (constants/themes.ts); screens
+ * read it at render time, so the app tree is remounted after a theme change.
+ */
+export const palette: Palette = { ...TEAL };
+
+/** Default (Kintsugi Teal) values, the base every theme overrides. */
+export const DEFAULT_PALETTE: Readonly<Palette> = TEAL;
 
 /** Data color for an asset category; falls back to inkSoft for unknown ones. */
 export function categoryColor(category: string): string {
