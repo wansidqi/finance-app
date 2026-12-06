@@ -1,15 +1,20 @@
-# Local release APK build, collected as <repo root>/releases/<env>/<env>_v<version>.apk
-#   powershell -File mobile/scripts/build-apk.ps1 -Env development|preview|production [-AllArchs] [-SkipBuild]
-# -SkipBuild only collects the APK already at android/app/build/outputs/apk/release.
+# Local APK build, collected as <repo root>/releases/<env>/<env>_v<version>.apk
+#   powershell -File mobile/scripts/build-apk.ps1 -Env development|preview|production [-Release] [-AllArchs] [-SkipBuild]
+# -Env development builds a DEBUG (dev-client) APK that loads JS from Metro; pass -Release for a bundled release build.
+# preview/production are always release builds. Every build is signed with the EAS keystore (credentials.json).
+# -SkipBuild only collects the APK already built for that build type.
 param(
   [Parameter(Mandatory = $true)][ValidateSet('development', 'preview', 'production')][string]$Env,
+  [switch]$Release,
   [switch]$AllArchs,
   [switch]$SkipBuild
 )
 $ErrorActionPreference = 'Stop'
 $mobile = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $mobile
-$apkSrc = Join-Path $mobile 'android\app\build\outputs\apk\release\app-release.apk'
+$debugBuild = ($Env -eq 'development') -and -not $Release
+$buildType = if ($debugBuild) { 'debug' } else { 'release' }
+$apkSrc = Join-Path $mobile "android\app\build\outputs\apk\$buildType\app-$buildType.apk"
 
 if (-not $SkipBuild) {
   # Only the development variant has its own package id (see app.config.js); preview/production share one.
@@ -51,7 +56,8 @@ if (-not $SkipBuild) {
     $signFile = Join-Path $mobile 'credentials.json'
     if (-not (Test-Path $signFile)) { throw 'Missing mobile/credentials.json (see the comment above this line for how to download it)' }
     Write-Host "Signing with $signFile"
-    $gargs = @('assembleRelease', '-I', (Join-Path $mobile 'scripts\release-signing.init.gradle'), "-PreleaseSigningFile=$signFile")
+    $task = if ($debugBuild) { 'assembleDebug' } else { 'assembleRelease' }
+    $gargs = @($task, '-I', (Join-Path $mobile 'scripts\release-signing.init.gradle'), "-PreleaseSigningFile=$signFile")
     if (-not $AllArchs) { $gargs += '-PreactNativeArchitectures=arm64-v8a' }
     & .\gradlew.bat @gargs
     $code = $LASTEXITCODE

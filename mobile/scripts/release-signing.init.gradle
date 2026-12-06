@@ -32,5 +32,7 @@ allprojects { proj ->
       keyPassword keyPw
     }
     android.buildTypes.getByName('release').signingConfig = cfg
+    // Debug builds use the same key, so they install over (and share a Google OAuth SHA-1 with) release builds.
+    android.buildTypes.getByName('debug').signingConfig = cfg
   }
 }
