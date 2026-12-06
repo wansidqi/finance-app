@@ -1,13 +1,11 @@
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
-import { HeroCard } from "@/components/silver/hero-card";
 import { IconButton } from "@/components/silver/icon-button";
-import { MeasureList, MeasureRow } from "@/components/silver/measure";
 import { Plate } from "@/components/silver/plate";
 import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
 import { SilverButton } from "@/components/silver/silver-button";
-import { VerdictFigure } from "@/components/silver/verdict-figure";
+import { FlowCarousel } from "@/components/transactions/flow-carousel";
 import { AddTransactionModal } from "@/components/transactions/add-transaction-modal";
 import { TRANSACTION_TYPE_LABELS } from "@/components/transactions/category";
 import { duration, PRESSED_OPACITY } from "@/constants/motion";
@@ -90,7 +88,6 @@ export function Transactions() {
   const netAmount = hideAmounts
     ? formatRM(Math.abs(netFlow), { decimals: true })
     : `RM${netFlow < 0 ? "-" : ""}${formatRM(Math.abs(netFlow), { decimals: true }).replace(/^RM\s?/, "")}`;
-  const max = Math.max(totalIn, totalOut, 1) * 1.15;
 
   return (
     <ScreenFrame
@@ -115,39 +112,13 @@ export function Transactions() {
       >
         {hasData ? (
           <>
-            <HeroCard>
-              <Text className="font-sans-medium text-[14px] leading-5 text-ink">Net flow</Text>
-              <View className="mt-1">
-                <VerdictFigure amount={netAmount} />
-              </View>
-              <Text className="mt-3 font-sans text-[14px] leading-5 text-ink">
-                {netFlow < 0 ? "More went out than came in." : "More came in than went out."}
-              </Text>
-            </HeroCard>
-
-            <View className="mb-2 mt-7 flex-row items-baseline justify-between">
-              <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">In and out</Text>
-            </View>
-            <Plate>
-              <MeasureList max={max}>
-                <MeasureRow
-                  label="Total in"
-                  status="Came in"
-                  value={totalIn}
-                  distance={formatRM(totalIn, { decimals: true })}
-                  tone="ok"
-                  index={0}
-                />
-                <MeasureRow
-                  label="Total out"
-                  status="Went out"
-                  value={totalOut}
-                  distance={formatRM(totalOut, { decimals: true })}
-                  tone="plain"
-                  index={1}
-                />
-              </MeasureList>
-            </Plate>
+            <FlowCarousel
+              netAmount={netAmount}
+              netFlow={netFlow}
+              totalIn={totalIn}
+              totalOut={totalOut}
+              formatAmount={(n) => formatRM(n, { decimals: true })}
+            />
 
             <View className="mb-2 mt-7 flex-row items-baseline justify-between">
               <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">All transactions</Text>
