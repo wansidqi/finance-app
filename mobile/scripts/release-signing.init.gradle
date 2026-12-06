@@ -1,0 +1,36 @@
+// Gradle init script (passed with -I by build-apk.ps1): signs the app's release build with a local
+// keystore instead of the debug one the generated android/ project defaults to.
+// Reads -PreleaseSigningFile=<path>, either:
+//   - EAS's credentials.json (android.keystore.{keystorePath,keystorePassword,keyAlias,keyPassword}), or
+//   - a release.properties (storeFile, alias, password).
+// Relative keystore paths resolve against the file's own folder.
+import groovy.json.JsonSlurper
+
+allprojects { proj ->
+  proj.afterEvaluate {
+    if (!proj.plugins.hasPlugin('com.android.application')) return
+    def path = proj.findProperty('releaseSigningFile')
+    if (!path) return
+    def file = new File(path as String)
+    def store, storePw, alias, keyPw
+    if (file.name.endsWith('.json')) {
+      def k = new JsonSlurper().parse(file).android.keystore
+      store = new File(k.keystorePath as String)
+      if (!store.isAbsolute()) store = new File(file.parentFile, k.keystorePath as String)
+      storePw = k.keystorePassword; alias = k.keyAlias; keyPw = k.keyPassword
+    } else {
+      def props = new Properties()
+      file.withInputStream { props.load(it) }
+      store = new File(file.parentFile, props.getProperty('storeFile'))
+      storePw = props.getProperty('password'); alias = props.getProperty('alias'); keyPw = storePw
+    }
+    def android = proj.extensions.getByName('android')
+    def cfg = android.signingConfigs.create('localRelease') {
+      storeFile store
+      storePassword storePw
+      keyAlias alias
+      keyPassword keyPw
+    }
+    android.buildTypes.getByName('release').signingConfig = cfg
+  }
+}

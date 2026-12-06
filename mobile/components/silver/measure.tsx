@@ -3,6 +3,7 @@ import { palette } from "@/constants/palette";
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
 import { LayoutChangeEvent, Text, View } from "react-native";
 import Animated, {
+  SharedValue,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -12,12 +13,13 @@ import Animated, {
 import Svg, { Line } from "react-native-svg";
 import { EngravedBar } from "./engraved-bar";
 
-type Ctx = { width: number; max: number };
-const MeasureCtx = createContext<Ctx>({ width: 0, max: 1 });
+type Ctx = { width: number; max: number; nisabX: number | null; fade: SharedValue<number> | null };
+const MeasureCtx = createContext<Ctx>({ width: 0, max: 1, nisabX: null, fade: null });
 
 /**
- * Wraps a group of MeasureRows on one shared scale and draws the dashed nisab
- * line across all of them, so the threshold lines up from row to row.
+ * Wraps a group of MeasureRows on one shared scale. Each row draws the dashed
+ * nisab marker over its own bar track only (never over the label text), at the
+ * same x in every row so the threshold still lines up from row to row.
  */
 export function MeasureList({
   max,
@@ -35,48 +37,41 @@ export function MeasureList({
   useEffect(() => {
     fade.value = reduced ? 1 : withDelay(500, withTiming(1, { duration: duration.base, easing: easeOut }));
   }, [reduced, fade]);
-  const fadeStyle = useAnimatedStyle(() => ({ opacity: fade.value }));
 
   const x = nisab != null && width > 0 && max > 0 ? width * Math.min(1, nisab / max) : null;
 
   return (
-    <MeasureCtx.Provider value={{ width, max }}>
-      <View onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
-        {children}
-        {x != null && (
-          <Animated.View
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            style={[{ position: "absolute", top: 0, bottom: 0, left: x - 1, width: 2 }, fadeStyle]}
-          >
-            <NisabDash />
-          </Animated.View>
-        )}
-      </View>
+    <MeasureCtx.Provider value={{ width, max, nisabX: x, fade }}>
+      <View onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>{children}</View>
     </MeasureCtx.Provider>
   );
 }
 
-function NisabDash() {
-  const [h, setH] = useState(0);
+const MARK_H = 18;
+
+/** Dashed nisab tick, sized to sit over one bar track. */
+function NisabMark({ x, fade }: { x: number; fade: SharedValue<number> | null }) {
+  const style = useAnimatedStyle(() => ({ opacity: fade ? fade.value : 1 }));
   return (
-    <View style={{ flex: 1 }} onLayout={(e) => setH(e.nativeEvent.layout.height)}>
-      {h > 0 && (
-        <Svg width={2} height={h}>
-          <Line
-            x1={1}
-            y1={0}
-            x2={1}
-            y2={h}
-            stroke={palette.gold}
-            strokeWidth={1}
-            strokeDasharray="4 4"
-            opacity={0.6}
-          />
-        </Svg>
-      )}
-    </View>
+    <Animated.View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[{ position: "absolute", top: (10 - MARK_H) / 2, left: x - 1, width: 2, height: MARK_H }, style]}
+    >
+      <Svg width={2} height={MARK_H}>
+        <Line
+          x1={1}
+          y1={0}
+          x2={1}
+          y2={MARK_H}
+          stroke={palette.gold}
+          strokeWidth={1.5}
+          strokeDasharray="3 2"
+          opacity={0.85}
+        />
+      </Svg>
+    </Animated.View>
   );
 }
 
@@ -99,7 +94,7 @@ type RowProps = {
  * bar's end (or on the label line when it would not fit).
  */
 export function MeasureRow({ label, status, value, amount, distance, tone = "plain", index = 0 }: RowProps) {
-  const { width, max } = useContext(MeasureCtx);
+  const { width, max, nisabX, fade } = useContext(MeasureCtx);
   const reduced = useReducedMotion();
   const barW = width > 0 && max > 0 ? Math.max(0, Math.min(width, width * (value / max))) : 0;
 
@@ -153,6 +148,7 @@ export function MeasureRow({ label, status, value, amount, distance, tone = "pla
         <Animated.View style={[{ height: 10, overflow: "hidden", borderRadius: 5 }, clip]}>
           {barW > 0 && <EngravedBar width={barW} height={10} tone={tone} />}
         </Animated.View>
+        {nisabX != null && <NisabMark x={nisabX} fade={fade} />}
       </View>
     </View>
   );
