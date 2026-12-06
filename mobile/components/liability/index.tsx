@@ -315,48 +315,51 @@ function LiabilityListItem({
         )}
       </TouchableOpacity>
 
-      {!isCommitment && remainingMonths > 0 && !payOpen && (
+      {!isCommitment && remainingMonths > 0 && (
         <TouchableOpacity
           onPress={onTogglePay}
+          disabled={isPaying}
           activeOpacity={PRESSED_OPACITY}
           accessibilityRole="button"
-          accessibilityLabel={`Make payment for ${name}`}
+          accessibilityLabel={payOpen ? `Hide payment form for ${name}` : `Make payment for ${name}`}
           className="min-h-11 items-start justify-center"
         >
-          <Text className="font-sans-semibold text-[15px] leading-5 underline" style={{ color: palette.gold }}>Make payment</Text>
+          <Text className="font-sans-semibold text-[15px] leading-5 underline" style={{ color: palette.gold }}>
+            {payOpen ? "Hide" : "Make payment"}
+          </Text>
         </TouchableOpacity>
       )}
 
       {!isCommitment && remainingMonths > 0 && payOpen && (
         <View className="mb-2 mt-2 pt-3" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
-          <Text className="mb-1 font-sans-semibold text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
-            Make payment
-          </Text>
-          <View className="flex-row items-center gap-2">
-            <TextInput
-              value={paymentAmount}
-              onChangeText={setPaymentAmount}
-              placeholder="Amount (RM)"
-              placeholderTextColor={palette.inkFaint}
-              keyboardType="decimal-pad"
-              editable={!isPaying}
-              selectionColor={palette.verdigrisLt}
-              className="min-h-[48px] flex-1 rounded-xl border border-ink-soft bg-ground px-3 font-sans text-[16px] leading-[22px] text-ink"
-              style={{ fontVariant: ["tabular-nums"] }}
-            />
+          <View className="mb-1 flex-row items-center justify-between">
+            <Text className="font-sans-semibold text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+              Make payment
+            </Text>
             <TouchableOpacity
               onPress={() => setPaymentAmount(monthly_payment?.toString() || "0")}
               disabled={isPaying}
               activeOpacity={PRESSED_OPACITY}
               accessibilityRole="button"
               accessibilityLabel="Reset payment amount"
-              className="min-h-11 justify-center px-3"
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             >
-              <Text className="font-sans-semibold text-[15px] leading-5 underline" style={{ color: palette.gold }}>
+              <Text className="font-sans-semibold text-[13px] leading-4 underline" style={{ color: palette.gold }}>
                 Reset
               </Text>
             </TouchableOpacity>
           </View>
+          <TextInput
+            value={paymentAmount}
+            onChangeText={setPaymentAmount}
+            placeholder="Amount (RM)"
+            placeholderTextColor={palette.inkFaint}
+            keyboardType="decimal-pad"
+            editable={!isPaying}
+            selectionColor={palette.verdigrisLt}
+            className="min-h-[48px] rounded-xl border border-ink-soft bg-ground px-3 font-sans text-[16px] leading-[22px] text-ink"
+            style={{ fontVariant: ["tabular-nums"] }}
+          />
           <View className="mt-3">
             <SilverButton
               label={isPaying ? "Paying..." : "Pay Now"}
