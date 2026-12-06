@@ -2,6 +2,7 @@ import { calendarDateToIso, DateField, today } from "@/components/date-field";
 import { AmountField } from "@/components/silver/amount-field";
 import { fieldClass, labelClass } from "@/components/silver/field-styles";
 import { Sheet } from "@/components/silver/sheet";
+import { SheetHost } from "@/components/silver/sheet-host";
 import { SilverButton } from "@/components/silver/silver-button";
 import { SwitchRow } from "@/components/silver/switch-row";
 import { haptic, PRESSED_OPACITY } from "@/constants/motion";
@@ -9,7 +10,6 @@ import { palette } from "@/constants/palette";
 import { useCreateLiability } from "@/services/liability";
 import { ReactNode, useEffect, useState } from "react";
 import {
-  Modal,
   ScrollView,
   Text,
   TextInput,
@@ -17,7 +17,6 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
 
@@ -27,6 +26,8 @@ type Props = {
   onSave?: (item: any) => void;
   /** Rendered under the sheet title (the quick-add mode switcher). */
   switcher?: ReactNode;
+  /** Rendered inside the quick-add popup's own Modal. */
+  embedded?: boolean;
   /** Kind preselected each time the sheet opens (default "Debt"). */
   initialCategory?: "Debt" | "Commitment";
 };
@@ -36,7 +37,7 @@ const KINDS = [
   { value: "Commitment", title: "Commitment", description: "Open-ended, like rent or takaful" },
 ] as const;
 
-export function AddDebtModal({ visible, onClose, switcher, initialCategory = "Debt" }: Props) {
+export function AddDebtModal({ visible, onClose, switcher, embedded, initialCategory = "Debt" }: Props) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState<"Debt" | "Commitment">(initialCategory);
 
@@ -87,10 +88,8 @@ export function AddDebtModal({ visible, onClose, switcher, initialCategory = "De
   const { height } = useWindowDimensions();
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
-      <KeyboardAvoidingView behavior="padding" className="flex-1">
-        <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
           <Sheet
             title="Add debt or commitment"
             subtitle="What you owe, and what you pay each month"
@@ -191,8 +190,6 @@ export function AddDebtModal({ visible, onClose, switcher, initialCategory = "De
               )}
             </ScrollView>
           </Sheet>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </SheetHost>
   );
 }

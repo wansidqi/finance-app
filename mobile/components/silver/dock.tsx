@@ -1,10 +1,11 @@
 import { QuickAdd } from "@/components/silver/quick-add";
-import { haptic, PRESSED_OPACITY } from "@/constants/motion";
+import { duration, easeOut, haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import { BottomTabBarProps } from "@react-navigation/bottom-tabs";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type Meta = { label: string; icon: keyof typeof Ionicons.glyphMap; iconFocused: keyof typeof Ionicons.glyphMap };
@@ -14,6 +15,24 @@ const META: Record<string, Meta> = {
   transactions: { label: "Activity", icon: "swap-horizontal-outline", iconFocused: "swap-horizontal" },
   liability: { label: "Commitment", icon: "card-outline", iconFocused: "card" },
 };
+
+/** Icon that lifts slightly when its tab becomes active. */
+function TabIcon({ focused, name, outline }: { focused: boolean; name: keyof typeof Ionicons.glyphMap; outline: keyof typeof Ionicons.glyphMap }) {
+  const reduce = useReducedMotion();
+  const scale = useSharedValue(focused ? 1.12 : 1);
+  const lift = useSharedValue(focused ? -2 : 0);
+  useEffect(() => {
+    const d = reduce ? 0 : duration.base;
+    scale.value = withTiming(focused ? 1.12 : 1, { duration: d, easing: easeOut });
+    lift.value = withTiming(focused ? -2 : 0, { duration: d, easing: easeOut });
+  }, [focused, reduce, scale, lift]);
+  const style = useAnimatedStyle(() => ({ transform: [{ translateY: lift.value }, { scale: scale.value }] }));
+  return (
+    <Animated.View style={style}>
+      <Ionicons name={focused ? name : outline} size={22} color={focused ? palette.verdigrisLt : palette.inkSoft} />
+    </Animated.View>
+  );
+}
 
 const BAR_HEIGHT = 64;
 const ADD_SIZE = 56;
@@ -27,6 +46,9 @@ const ADD_SIZE = 56;
 export function Dock({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const [addVisible, setAddVisible] = useState(false);
+  const reduce = useReducedMotion();
+  const addScale = useSharedValue(1);
+  const addStyle = useAnimatedStyle(() => ({ transform: [{ scale: addScale.value }] }));
   const routes = state.routes.filter((r) => META[r.name]);
   // Hidden routes (e.g. zakat-tracker) are pushed-style screens: no dock.
   if (!META[state.routes[state.index]?.name]) return null;
@@ -57,11 +79,7 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
           opacity: pressed ? PRESSED_OPACITY : 1,
         })}
       >
-        <Ionicons
-          name={focused ? meta.iconFocused : meta.icon}
-          size={22}
-          color={focused ? palette.verdigrisLt : palette.inkSoft}
-        />
+        <TabIcon focused={focused} name={meta.iconFocused} outline={meta.icon} />
         <Text
           maxFontSizeMultiplier={1.2}
           numberOfLines={1}
@@ -104,6 +122,12 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Add transaction"
+              onPressIn={() => {
+                addScale.value = withTiming(reduce ? 1 : 0.88, { duration: duration.fast, easing: easeOut });
+              }}
+              onPressOut={() => {
+                addScale.value = withTiming(1, { duration: duration.base, easing: easeOut });
+              }}
               onPress={() => {
                 haptic.select();
                 setAddVisible(true);
@@ -119,7 +143,7 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
                 backgroundColor: palette.verdigris,
                 borderWidth: 4,
                 borderColor: palette.ground,
-                opacity: pressed ? PRESSED_OPACITY : 1,
+                opacity: pressed ? 0.9 : 1,
                 shadowColor: palette.verdigris,
                 shadowOpacity: 0.45,
                 shadowRadius: 10,
@@ -127,7 +151,9 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
                 elevation: 8,
               })}
             >
-              <Ionicons name="add" size={30} color={palette.inkBright} />
+              <Animated.View style={addStyle}>
+                <Ionicons name="add" size={30} color={palette.inkBright} />
+              </Animated.View>
             </Pressable>
           </View>
 

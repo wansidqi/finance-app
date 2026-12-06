@@ -9,12 +9,12 @@ import { useCreateTransaction, useDeleteTransaction, useUpdateTransaction } from
 import { boxClass, fieldClass, labelClass } from "@/components/silver/field-styles";
 import { Dropdown } from "@/components/silver/dropdown";
 import { Sheet } from "@/components/silver/sheet";
+import { SheetHost } from "@/components/silver/sheet-host";
 import { SilverButton } from "@/components/silver/silver-button";
 import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { ReactNode, useEffect, useState } from "react";
-import { Modal, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { TRANSACTION_TYPE_LABELS, TRANSACTION_TYPES } from "./category";
 
@@ -24,9 +24,11 @@ type Props = {
   transaction?: TransactionInterface | null;
   /** Rendered under the sheet title (the quick-add mode switcher). */
   switcher?: ReactNode;
+  /** Rendered inside the quick-add popup's own Modal. */
+  embedded?: boolean;
 };
 
-export function AddTransactionModal({ visible, onClose, transaction, switcher }: Props) {
+export function AddTransactionModal({ visible, onClose, transaction, switcher, embedded }: Props) {
   const isEditing = !!transaction;
 
   const [type, setType] = useState<TransactionType>("expense");
@@ -136,10 +138,8 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher }:
   const isComplete = !!amount && Number(amount) > 0 && !!isoPreview;
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    <SheetHost visible={visible} onClose={onClose} embedded={embedded} scrimStyle={{ paddingTop: insets.top + 24 }}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
-      <KeyboardAvoidingView behavior="padding" className="flex-1">
-        <View className="flex-1 justify-end" style={{ paddingTop: insets.top + 24, backgroundColor: palette.scrim }}>
           <Sheet
             title={isEditing ? "Edit transaction" : "Add transaction"}
             onClose={handleClose}
@@ -242,8 +242,6 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher }:
               </View>
             </ScrollView>
           </Sheet>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </SheetHost>
   );
 }

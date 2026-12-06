@@ -1,6 +1,7 @@
 import { AmountField } from "@/components/silver/amount-field";
 import { fieldClass, hintClass, labelClass } from "@/components/silver/field-styles";
 import { Sheet } from "@/components/silver/sheet";
+import { SheetHost } from "@/components/silver/sheet-host";
 import { SilverButton } from "@/components/silver/silver-button";
 import { SwitchRow } from "@/components/silver/switch-row";
 import { useCreateAsset, useGetAssets, useUpdateAsset } from "@/services/asset";
@@ -9,7 +10,6 @@ import { palette } from "@/constants/palette";
 import { haptic } from "@/constants/motion";
 import { ReactNode, useEffect, useState } from "react";
 import {
-  Modal,
   ScrollView,
   Text,
   TextInput,
@@ -17,7 +17,6 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
 
@@ -31,6 +30,8 @@ type Props = {
   linkAssetId?: number;
   /** Rendered under the sheet title (the quick-add mode switcher). */
   switcher?: ReactNode;
+  /** Rendered inside the quick-add popup's own Modal. */
+  embedded?: boolean;
 };
 
 export const CATEGORIES = ["CASH", "GOLD", "CRYPTO", "STOCK"] as const;
@@ -55,6 +56,7 @@ export function AddAssetModal({
   initialPlatform,
   linkAssetId,
   switcher,
+  embedded,
 }: Props) {
   const [category, setCategory] = useState<
     "CASH" | "GOLD" | "CRYPTO" | "STOCK"
@@ -164,10 +166,8 @@ export function AddAssetModal({
       : undefined;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
-      <KeyboardAvoidingView behavior="padding" className="flex-1">
-        <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
           <Sheet
             title="New asset"
             subtitle="What you hold, and what it's worth today"
@@ -404,8 +404,6 @@ export function AddAssetModal({
               )}
             </ScrollView>
           </Sheet>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </SheetHost>
   );
 }
