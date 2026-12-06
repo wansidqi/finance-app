@@ -6,10 +6,17 @@ import { ScreenFrame } from "@/components/silver/screen-frame";
 import { Seal } from "@/components/silver/seal";
 import { SilverButton } from "@/components/silver/silver-button";
 import { VerdictFigure } from "@/components/silver/verdict-figure";
+import { NisabSourceBanner } from "@/components/zakat/nisab-source-banner";
+import { StateNisabListModal } from "@/components/zakat/state-nisab-list-modal";
 import { duration, haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { ZakatTrackerDto } from "@/interface/zakat";
+import {
+  useDetectLocation,
+  useGetAllStateNisabRates,
+  useGetDetectedLocation,
+} from "@/services/state-location";
 import { useGetZakatCategories, useUpdateZakatTracker } from "@/services/zakat";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -19,6 +26,9 @@ import { EditPaidDateModal } from "./edit-paid-date-modal";
 import {
   ActivityIndicator,
   LayoutAnimation,
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -45,6 +55,19 @@ const CATEGORY_LABELS: Record<string, string> = {
 // Hijri year in days, matching addHijriYear in local/hijri.ts.
 const HAUL_DAYS = 354;
 
+const PAGES = [
+  {
+    mode: "nisab" as const,
+    title: "Against nisab",
+    note: "Teal is up to nisab; gold is the amount beyond it. The figure beside each bar is the distance from nisab.",
+  },
+  {
+    mode: "haul" as const,
+    title: "Haul progress",
+    note: "Each bar is the days elapsed in that category's haul year, once nisab is reached.",
+  },
+];
+
 const haulDays = (c: ZakatTrackerDto): number | null => {
   if (!c.haul_start_date) return null;
   const ms = Date.now() - new Date(c.haul_start_date).getTime();
@@ -59,6 +82,12 @@ export function ZakatTrackerScreen() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
   const { data: zakatData, isLoading, isError } = useGetZakatCategories();
   const updateTracker = useUpdateZakatTracker();
+  const detectLocation = useDetectLocation();
+  const { data: detectedLocation } = useGetDetectedLocation();
+  const { data: stateNisabRates, isLoading: isLoadingStateRates } = useGetAllStateNisabRates();
+  const [showStateList, setShowStateList] = useState(false);
+  const [pagerW, setPagerW] = useState(0);
+  const [page, setPage] = useState(0);
   const reducedMotion = useReducedMotion();
   const [expandedCategory, setExpandedCategory] = useState<string | null>(
     null,
@@ -218,13 +247,25 @@ export function ZakatTrackerScreen() {
     ? "Overdue"
     : `Due${sealDate ? ` ${sealDate}` : ""}`;
 
-  const statusOf = (c: ZakatTrackerDto) => {
+  // One scale for every nisab bar so thresholds line up from row to row.
+  const nisabMax =
+    Math.max(
+      ...zakatData.map((c) => Math.max(c.value, c.nisab ?? 0)),
+      1,
+    ) * 1.15;
+
+  const nisabStatusOf = (c: ZakatTrackerDto) => {
+    if (c.nisab == null || c.nisab <= 0 || c.nisab_reached === null) return "Nisab unavailable";
+    return c.nisab_reached ? "Nisab reached" : "Nisab not reached";
+  };
+  const nisabDistanceOf = (c: ZakatTrackerDto) => {
+    if (c.nisab == null || c.nisab <= 0) return null;
+    const diff = c.value - c.nisab;
+    return `${diff >= 0 ? "+" : "-"}${formatRM(Math.abs(diff), { decimals: true })}`;
+  };
+  const haulStatusOf = (c: ZakatTrackerDto) => {
     if (isDueCat(c)) return c.haul_status === "OVERDUE" ? "Overdue" : "Haul complete";
-    if (c.nisab_reached === false) return "Nisab not reached";
-    if (c.nisab == null || c.nisab <= 0 || c.nisab_reached === null) {
-      return c.haul_start_date ? "Haul in progress, nisab unavailable" : "Nisab unavailable";
-    }
-    return c.haul_start_date ? "Haul in progress" : "Haul not started";
+    return c.haul_start_date ? "In progress" : "Not started";
   };
   const distanceOf = (c: ZakatTrackerDto, days: number | null) => {
     if (isDueCat(c)) {
@@ -232,6 +273,136 @@ export function ZakatTrackerScreen() {
       return d ? `Due ${d}` : null;
     }
     return days != null ? `Day ${Math.min(days, HAUL_DAYS)} of ${HAUL_DAYS}` : null;
+  };
+
+  const renderRow = (c: ZakatTrackerDto, i: number, mode: "nisab" | "haul") => {
+    const expanded = expandedCategory === c.category;
+    const label = CATEGORY_LABELS[c.category] ?? c.category;
+    const breakdown = c.platform_breakdown ?? [];
+    const platformMax = Math.max(...breakdown.map((p) => p.value), 1);
+    const days = haulDays(c);
+    return (
+      <Animated.View
+        key={c.category}
+        layout={reducedMotion ? undefined : LinearTransition.duration(duration.slow)}
+        className={i < ordered.length - 1 ? "border-b" : undefined}
+        style={{ borderBottomColor: palette.hairlineSoft }}
+      >
+        <Pressable
+          onPress={() => toggleExpand(c.category)}
+          accessibilityRole="button"
+          accessibilityLabel={`${expanded ? "Hide" : "Show"} ${label} details`}
+          accessibilityState={{ expanded }}
+          style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
+        >
+          {mode === "nisab" ? (
+            <MeasureList
+              max={nisabMax}
+              nisab={c.nisab != null && c.nisab > 0 ? c.nisab : null}
+              showMarker={false}
+            >
+              <MeasureRow
+                label={label}
+                status={nisabStatusOf(c)}
+                value={c.value}
+                amount={formatRM(c.value, { decimals: true })}
+                distance={nisabDistanceOf(c)}
+                tone={c.nisab_reached ? "gold" : "plain"}
+                index={i}
+              />
+            </MeasureList>
+          ) : (
+            <MeasureList max={HAUL_DAYS}>
+              <MeasureRow
+                label={label}
+                status={c.nisab_reached ? haulStatusOf(c) : "Nisab not reached"}
+                value={c.nisab_reached ? (isDueCat(c) ? HAUL_DAYS : (days ?? 0)) : 0}
+                amount={formatRM(c.value, { decimals: true })}
+                distance={c.nisab_reached ? distanceOf(c, days) : null}
+                tone="ok"
+                index={i}
+              />
+            </MeasureList>
+          )}
+        </Pressable>
+
+            {expanded && (
+              <View
+                className="mb-3 mt-1 rounded-2xl px-3.5 py-3"
+                style={{ backgroundColor: "rgba(6,26,30,0.5)" }}
+              >
+                <DetailRow label="Zakat payable" value={formatRM(c.zakat_due)} strong />
+                <DetailRow label="Nisab" value={formatNisab(c.nisab)} />
+                <DetailRow
+                  label="Nisab reached"
+                  value={c.nisab_reached === null ? "Unknown" : c.nisab_reached ? "Yes" : "No"}
+                />
+                <DetailRow
+                  label="Haul start"
+                  value={c.haul_start_date ? (formatDay(c.haul_start_date) ?? "—") : "Not started"}
+                />
+                <DetailRow
+                  label="Due date"
+                  value={c.next_due_date ? (formatDay(c.next_due_date) ?? "—") : "Awaiting nisab"}
+                />
+                <DetailRow label="Due date (Hijri)" value={c.next_due_date_hijri ?? "—"} />
+                <DetailRow
+                  label="Last paid"
+                  value={
+                    c.last_paid_date
+                      ? formatWithHijri(c.last_paid_date, c.last_paid_date_hijri)
+                      : "Never"
+                  }
+                  onEdit={c.nisab_reached ? () => setEditingCategory(c) : undefined}
+                />
+                {breakdown.length > 0 && (
+                  <View
+                    className="mt-2 pt-2"
+                    style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}
+                  >
+                    <Text
+                      className="mb-1 font-sans-medium text-[12px] leading-4 text-ink-soft"
+                      maxFontSizeMultiplier={1.3}
+                    >
+                      By platform
+                    </Text>
+                    {breakdown.map((p) => (
+                      <View key={p.platform} className="py-1.5">
+                        <View className="flex-row items-baseline justify-between">
+                          <Text
+                            className="font-sans text-[12px] leading-4 text-ink-soft"
+                            maxFontSizeMultiplier={1.3}
+                          >
+                            {p.platform}
+                          </Text>
+                          <Text
+                            className="font-sans-medium text-[12px] leading-4 text-ink"
+                            maxFontSizeMultiplier={1.3}
+                            style={{ fontVariant: ["tabular-nums"] }}
+                          >
+                            {formatRM(p.value)}
+                          </Text>
+                        </View>
+                        <View
+                          className="mt-1 h-1 rounded-full"
+                          style={{ backgroundColor: palette.hairlineSoft }}
+                        >
+                          <View
+                            className="h-1 rounded-full"
+                            style={{
+                              width: `${Math.max(2, Math.min(100, (p.value / platformMax) * 100))}%`,
+                              backgroundColor: palette.verdigris,
+                            }}
+                          />
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </View>
+            )}
+      </Animated.View>
+    );
   };
 
   return (
@@ -288,122 +459,48 @@ export function ZakatTrackerScreen() {
         )}
 
         <Text className="mb-3 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">
-          Haul progress
+          Nisab and haul
         </Text>
         <Plate>
-          <MeasureList max={HAUL_DAYS}>
-            {ordered.map((c, i) => {
-              const expanded = expandedCategory === c.category;
-              const label = CATEGORY_LABELS[c.category] ?? c.category;
-              const breakdown = c.platform_breakdown ?? [];
-              const platformMax = Math.max(...breakdown.map((p) => p.value), 1);
-              const days = haulDays(c);
-              return (
-                <Animated.View
-                  key={c.category}
-                  layout={reducedMotion ? undefined : LinearTransition.duration(duration.slow)}
-                  className={i < ordered.length - 1 ? "border-b" : undefined}
-                  style={{ borderBottomColor: palette.hairlineSoft }}
-                >
-                  <Pressable
-                    onPress={() => toggleExpand(c.category)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${expanded ? "Hide" : "Show"} ${label} haul details`}
-                    accessibilityState={{ expanded }}
-                    style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
-                  >
-                    <MeasureRow
-                      label={label}
-                      status={statusOf(c)}
-                      value={isDueCat(c) ? HAUL_DAYS : (days ?? 0)}
-                      amount={formatRM(c.value, { decimals: true })}
-                      distance={distanceOf(c, days)}
-                      tone={c.nisab_reached ? "ok" : "plain"}
-                      index={i}
-                    />
-                  </Pressable>
-
-                  {expanded && (
-                    <View
-                      className="mb-3 mt-1 rounded-2xl px-3.5 py-3"
-                      style={{ backgroundColor: "rgba(6,26,30,0.5)" }}
-                    >
-                      <DetailRow label="Zakat payable" value={formatRM(c.zakat_due)} strong />
-                      <DetailRow label="Nisab" value={formatNisab(c.nisab)} />
-                      <DetailRow
-                        label="Nisab reached"
-                        value={c.nisab_reached === null ? "Unknown" : c.nisab_reached ? "Yes" : "No"}
-                      />
-                      <DetailRow
-                        label="Haul start"
-                        value={c.haul_start_date ? (formatDay(c.haul_start_date) ?? "—") : "Not started"}
-                      />
-                      <DetailRow
-                        label="Due date"
-                        value={c.next_due_date ? (formatDay(c.next_due_date) ?? "—") : "Awaiting nisab"}
-                      />
-                      <DetailRow label="Due date (Hijri)" value={c.next_due_date_hijri ?? "—"} />
-                      <DetailRow
-                        label="Last paid"
-                        value={
-                          c.last_paid_date
-                            ? formatWithHijri(c.last_paid_date, c.last_paid_date_hijri)
-                            : "Never"
-                        }
-                        onEdit={c.nisab_reached ? () => setEditingCategory(c) : undefined}
-                      />
-                      {breakdown.length > 0 && (
-                        <View
-                          className="mt-2 pt-2"
-                          style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}
-                        >
-                          <Text
-                            className="mb-1 font-sans-medium text-[12px] leading-4 text-ink-soft"
-                            maxFontSizeMultiplier={1.3}
-                          >
-                            By platform
-                          </Text>
-                          {breakdown.map((p) => (
-                            <View key={p.platform} className="py-1.5">
-                              <View className="flex-row items-baseline justify-between">
-                                <Text
-                                  className="font-sans text-[12px] leading-4 text-ink-soft"
-                                  maxFontSizeMultiplier={1.3}
-                                >
-                                  {p.platform}
-                                </Text>
-                                <Text
-                                  className="font-sans-medium text-[12px] leading-4 text-ink"
-                                  maxFontSizeMultiplier={1.3}
-                                  style={{ fontVariant: ["tabular-nums"] }}
-                                >
-                                  {formatRM(p.value)}
-                                </Text>
-                              </View>
-                              <View
-                                className="mt-1 h-1 rounded-full"
-                                style={{ backgroundColor: palette.hairlineSoft }}
-                              >
-                                <View
-                                  className="h-1 rounded-full"
-                                  style={{
-                                    width: `${Math.max(2, Math.min(100, (p.value / platformMax) * 100))}%`,
-                                    backgroundColor: palette.verdigris,
-                                  }}
-                                />
-                              </View>
-                            </View>
-                          ))}
-                        </View>
-                      )}
-                    </View>
-                  )}
-                </Animated.View>
-              );
-            })}
-          </MeasureList>
+          <View className="mb-1 flex-row items-center justify-between">
+            <Text className="font-sans-semibold text-[15px] leading-5 text-ink-bright">
+              {PAGES[page].title}
+            </Text>
+            <View className="flex-row items-center gap-1.5" accessibilityElementsHidden>
+              {PAGES.map((pg, k) => (
+                <View
+                  key={pg.title}
+                  style={{
+                    height: 6,
+                    width: k === page ? 18 : 6,
+                    borderRadius: 3,
+                    backgroundColor: k === page ? palette.gold : palette.hairline,
+                  }}
+                />
+              ))}
+            </View>
+          </View>
+          <View onLayout={(e: LayoutChangeEvent) => setPagerW(e.nativeEvent.layout.width)}>
+            {pagerW > 0 && (
+              <ScrollView
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                onMomentumScrollEnd={(e: NativeSyntheticEvent<NativeScrollEvent>) =>
+                  setPage(Math.round(e.nativeEvent.contentOffset.x / pagerW))
+                }
+                accessibilityLabel="Against nisab and haul progress. Swipe for more."
+              >
+                {PAGES.map((pg) => (
+                  <View key={pg.mode} style={{ width: pagerW }}>
+                    {ordered.map((c, i) => renderRow(c, i, pg.mode))}
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+          </View>
           <Text className="mt-2 font-sans text-[12px] leading-4 text-ink-faint">
-            Each bar is the days elapsed in that category&apos;s haul year.
+            {PAGES[page].note}
           </Text>
         </Plate>
 
@@ -426,6 +523,17 @@ export function ZakatTrackerScreen() {
           </View>
         </Plate>
 
+        {/* Where the nisab figure came from. */}
+        <View className="mt-4">
+          <NisabSourceBanner
+            source={zakatData[0]?.nisab_source}
+            detectedLocation={detectedLocation ?? null}
+            onDetect={() => detectLocation.mutate()}
+            isDetecting={detectLocation.isPending}
+            onShowStateList={() => setShowStateList(true)}
+          />
+        </View>
+
         {dueCats.length > 0 && (
           <View className="mt-4 gap-3">
             {dueCats.map((c, i) => (
@@ -445,6 +553,13 @@ export function ZakatTrackerScreen() {
           </View>
         )}
       </ScrollView>
+
+      <StateNisabListModal
+        visible={showStateList}
+        onClose={() => setShowStateList(false)}
+        rates={stateNisabRates}
+        isLoading={isLoadingStateRates}
+      />
 
       <EditPaidDateModal
         visible={!!editingCategory}
