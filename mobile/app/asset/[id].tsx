@@ -301,19 +301,19 @@ export function AssetCard(asset: AssetInterface) {
         </View>
       )}
 
-      {/* Goal: the bar is the current value, the dashed line is the goal */}
+      {/* Goal: the bar is the current value; teal up to the goal, gold beyond it */}
       {!isEdit && goal && goal > 0 && price !== null && (
         <View className="mb-6">
           <Text className="mb-3 font-sans-semibold text-[17px] leading-6 text-ink-bright">Goal progress</Text>
           <Plate>
-            <MeasureList max={Math.max(price, goal) * 1.15} nisab={goal}>
+            <MeasureList max={Math.max(price, goal) * 1.15} nisab={goal} showMarker={false}>
               <MeasureRow
                 label="Goal"
                 status={formatRM(goal)}
                 value={price}
                 amount={formatRM(price, { decimals: true })}
                 distance={`${Math.round(progress)}%`}
-                tone={progress >= 100 ? "ok" : "plain"}
+                tone={progress >= 100 ? "gold" : "plain"}
               />
             </MeasureList>
           </Plate>

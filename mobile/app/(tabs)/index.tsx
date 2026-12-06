@@ -228,7 +228,7 @@ export default function DashboardScreen() {
           </Plate>
         ) : (
           <Plate>
-            <MeasureList max={max} nisab={nisab}>
+            <MeasureList max={max} nisab={nisab} showMarker={false}>
               {rows.map((r, i) => (
                 <Animated.View
                   key={r.category}
@@ -241,7 +241,7 @@ export default function DashboardScreen() {
                     value={r.value}
                     amount={formatRM(r.value, { decimals: true })}
                     distance={distanceOf(r)}
-                    tone={r.nisab_reached ? "ok" : "plain"}
+                    tone={r.nisab_reached ? "gold" : "plain"}
                     index={i}
                   />
                 </Animated.View>
@@ -251,7 +251,7 @@ export default function DashboardScreen() {
               className="mt-2 font-sans text-[12px] leading-4 text-ink-faint"
               style={{ fontVariant: ["tabular-nums"] }}
             >
-              The dashed gold line is nisab. The figure beside each bar is the distance from it.
+              Teal is up to nisab; gold is the amount beyond it. The figure beside each bar is the distance from nisab.
             </Text>
           </Plate>
         )}

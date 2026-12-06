@@ -818,14 +818,14 @@ function AssetRow({
       </View>
 
       {goalPercent !== null && (
-        <MeasureList max={Math.max(price ?? 0, goal!) * 1.15} nisab={goal}>
+        <MeasureList max={Math.max(price ?? 0, goal!) * 1.15} nisab={goal} showMarker={false}>
           <MeasureRow
             label="Goal"
             status={formatRM(goal!)}
             value={price ?? 0}
             amount={formatRM(price ?? 0)}
             distance={`${Math.round(goalPercent)}%`}
-            tone={goalPercent >= 100 ? "ok" : "plain"}
+            tone={goalPercent >= 100 ? "gold" : "plain"}
           />
         </MeasureList>
       )}

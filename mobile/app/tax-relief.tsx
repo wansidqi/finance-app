@@ -296,7 +296,7 @@ export default function TaxReliefScreen() {
           <>
             <Text className="mb-1 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Relief categories</Text>
             <Text className="mb-3 font-sans text-[12px] leading-4 text-ink-faint" maxFontSizeMultiplier={1.3}>
-              Each bar is what you claimed. The dashed line is that category&apos;s cap. Tap one to edit its cap.
+              Each bar is what you claimed. Teal is within that category&apos;s cap; gold is the amount over it. Tap one to edit its cap.
             </Text>
             <Plate>
               {summary.map((s, i) => (
@@ -309,7 +309,7 @@ export default function TaxReliefScreen() {
                   className="py-1"
                   style={i === summary.length - 1 ? undefined : rule}
                 >
-                  <MeasureList max={Math.max(s.cap, s.claimed, 1) * 1.15} nisab={s.cap}>
+                  <MeasureList max={Math.max(s.cap, s.claimed, 1) * 1.15} nisab={s.cap} showMarker={false}>
                     <MeasureRow
                       label={s.label.length > 26 ? `${s.label.slice(0, 25).trimEnd()}…` : s.label}
                       status={`Cap ${formatRM(s.cap, { decimals: true })}`}
@@ -320,7 +320,7 @@ export default function TaxReliefScreen() {
                           ? `${formatRM(s.claimed - s.cap, { decimals: true })} over`
                           : `${formatRM(s.remaining, { decimals: true })} left`
                       }
-                      tone={s.over_cap ? "plain" : "ok"}
+                      tone={s.over_cap ? "gold" : "ok"}
                       index={i}
                     />
                   </MeasureList>

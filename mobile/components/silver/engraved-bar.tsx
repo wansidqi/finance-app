@@ -6,16 +6,18 @@ type Props = {
   /** Final width in px. Animate by clipping this in a growing wrapper. */
   width: number;
   height?: number;
-  /** ok = reached (aqua); plain = not reached (muted teal). */
-  tone?: "ok" | "plain";
+  /** ok = aqua; plain = not reached (muted teal); gold = threshold reached/exceeded. */
+  tone?: "ok" | "plain" | "gold";
 };
 
 /** A smooth pill progress bar: a teal gradient with a soft top highlight. */
 export function EngravedBar({ width, height = 10, tone = "plain" }: Props) {
   const colors =
-    tone === "ok"
-      ? ([palette.barOkFrom, palette.verdigrisLt] as const)
-      : ([palette.barPlainFrom, palette.barPlainTo] as const);
+    tone === "gold"
+      ? ([palette.goldDeep, palette.gold] as const)
+      : tone === "ok"
+        ? ([palette.barOkFrom, palette.verdigrisLt] as const)
+        : ([palette.barPlainFrom, palette.barPlainTo] as const);
   return (
     <View style={{ width, height, borderRadius: height / 2, overflow: "hidden" }}>
       <LinearGradient
