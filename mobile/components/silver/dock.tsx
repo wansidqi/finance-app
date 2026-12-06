@@ -1,95 +1,141 @@
+import { QuickAdd } from "@/components/silver/quick-add";
 import { haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import { BottomTabBarProps } from "@react-navigation/bottom-tabs";
-import { LinearGradient } from "expo-linear-gradient";
-import { Pressable, StyleSheet, View } from "react-native";
+import { useState } from "react";
+import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-type Meta = { label: string; icon: keyof typeof Ionicons.glyphMap };
+type Meta = { label: string; icon: keyof typeof Ionicons.glyphMap; iconFocused: keyof typeof Ionicons.glyphMap };
 const META: Record<string, Meta> = {
-  index: { label: "Home", icon: "home-outline" },
-  asset: { label: "Assets", icon: "wallet-outline" },
-  transactions: { label: "Transactions", icon: "swap-horizontal-outline" },
-  liability: { label: "Liabilities", icon: "card-outline" },
-  "document-vault": { label: "Vault", icon: "lock-closed-outline" },
+  index: { label: "Home", icon: "home-outline", iconFocused: "home" },
+  asset: { label: "Assets", icon: "wallet-outline", iconFocused: "wallet" },
+  transactions: { label: "Activity", icon: "swap-horizontal-outline", iconFocused: "swap-horizontal" },
+  liability: { label: "Commitment", icon: "card-outline", iconFocused: "card" },
 };
 
+const BAR_HEIGHT = 64;
+const ADD_SIZE = 56;
+
 /**
- * The floating dock: an inset plate holding the five destinations. It is a
- * standard tab bar underneath (selected state, accessible names, tab events);
- * only its shape is custom. The hidden zakat-tracker route is not listed.
+ * Full-width bottom bar: icon-over-label tabs with a raised round "add
+ * transaction" button in the middle. It is a standard tab bar underneath
+ * (selected state, accessible names, tab events). The hidden zakat-tracker
+ * route is not listed and shows no bar.
  */
 export function Dock({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const [addVisible, setAddVisible] = useState(false);
   const routes = state.routes.filter((r) => META[r.name]);
   // Hidden routes (e.g. zakat-tracker) are pushed-style screens: no dock.
   if (!META[state.routes[state.index]?.name]) return null;
+
+  const left = routes.slice(0, 2);
+  const right = routes.slice(2);
+
+  const renderTab = (route: (typeof routes)[number]) => {
+    const meta = META[route.name];
+    const focused = state.routes[state.index]?.key === route.key;
+    return (
+      <Pressable
+        key={route.key}
+        accessibilityRole="tab"
+        accessibilityLabel={meta.label}
+        accessibilityState={{ selected: focused }}
+        onPress={() => {
+          haptic.select();
+          const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
+          if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
+        }}
+        style={({ pressed }) => ({
+          flex: 1,
+          height: BAR_HEIGHT,
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 3,
+          opacity: pressed ? PRESSED_OPACITY : 1,
+        })}
+      >
+        <Ionicons
+          name={focused ? meta.iconFocused : meta.icon}
+          size={22}
+          color={focused ? palette.verdigrisLt : palette.inkSoft}
+        />
+        <Text
+          maxFontSizeMultiplier={1.2}
+          numberOfLines={1}
+          style={{
+            fontSize: 11,
+            lineHeight: 14,
+            fontWeight: focused ? "600" : "400",
+            color: focused ? palette.verdigrisLt : palette.inkSoft,
+          }}
+        >
+          {meta.label}
+        </Text>
+      </Pressable>
+    );
+  };
+
   return (
-    <View
-      pointerEvents="box-none"
-      style={{ position: "absolute", left: 24, right: 24, bottom: Math.max(insets.bottom, 12) + 8 }}
-    >
+    <>
       <View
         style={{
-          height: 64,
-          borderRadius: 22,
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 0,
+          paddingBottom: insets.bottom,
           backgroundColor: palette.plate,
+          borderTopWidth: 1,
+          borderTopColor: palette.hairlineSoft,
           shadowColor: "#000",
-          shadowOpacity: 0.65,
-          shadowRadius: 18,
-          shadowOffset: { width: 0, height: 12 },
-          elevation: 10,
+          shadowOpacity: 0.5,
+          shadowRadius: 14,
+          shadowOffset: { width: 0, height: -6 },
+          elevation: 12,
         }}
       >
-        <View style={{ flex: 1, borderRadius: 22, overflow: "hidden" }}>
-          <LinearGradient colors={[palette.plateHi, palette.plate]} style={StyleSheet.absoluteFill} />
-          <View
-            pointerEvents="none"
-            style={{ position: "absolute", top: 0, left: 0, right: 0, height: 1, backgroundColor: palette.highlight }}
-          />
-          <View accessibilityRole="tablist" className="flex-1 flex-row items-center justify-around">
-            {routes.map((route) => {
-              const meta = META[route.name];
-              const focused = state.routes[state.index]?.key === route.key;
-              return (
-                <Pressable
-                  key={route.key}
-                  accessibilityRole="tab"
-                  accessibilityLabel={meta.label}
-                  accessibilityState={{ selected: focused }}
-                  onPress={() => {
-                    haptic.select();
-                    const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
-                    if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
-                  }}
-                  style={({ pressed }) => ({
-                    width: 48,
-                    height: 48,
-                    borderRadius: 14,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    opacity: pressed ? PRESSED_OPACITY : 1,
-                    backgroundColor: focused ? palette.ground : "transparent",
-                    borderWidth: 1,
-                    borderColor: focused ? palette.verdigris : "transparent",
-                  })}
-                >
-                  <Ionicons
-                    name={meta.icon}
-                    size={22}
-                    color={focused ? palette.verdigrisLt : palette.inkSoft}
-                  />
-                </Pressable>
-              );
-            })}
+        <View accessibilityRole="tablist" style={{ height: BAR_HEIGHT, flexDirection: "row", alignItems: "center" }}>
+          {left.map(renderTab)}
+
+          <View style={{ width: ADD_SIZE + 20, height: BAR_HEIGHT, alignItems: "center" }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add transaction"
+              onPress={() => {
+                haptic.select();
+                setAddVisible(true);
+              }}
+              style={({ pressed }) => ({
+                position: "absolute",
+                top: -ADD_SIZE / 2 + 8,
+                width: ADD_SIZE,
+                height: ADD_SIZE,
+                borderRadius: ADD_SIZE / 2,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: palette.verdigris,
+                borderWidth: 4,
+                borderColor: palette.ground,
+                opacity: pressed ? PRESSED_OPACITY : 1,
+                shadowColor: palette.verdigris,
+                shadowOpacity: 0.45,
+                shadowRadius: 10,
+                shadowOffset: { width: 0, height: 4 },
+                elevation: 8,
+              })}
+            >
+              <Ionicons name="add" size={30} color={palette.inkBright} />
+            </Pressable>
           </View>
-          <View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { borderRadius: 22, borderWidth: 1, borderColor: palette.hairlineSoft }]}
-          />
+
+          {right.map(renderTab)}
         </View>
       </View>
-    </View>
+
+      <QuickAdd visible={addVisible} onClose={() => setAddVisible(false)} />
+    </>
   );
 }

@@ -7,7 +7,7 @@ import { SwitchRow } from "@/components/silver/switch-row";
 import { haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { useCreateLiability } from "@/services/liability";
-import { useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import {
   Modal,
   ScrollView,
@@ -24,7 +24,11 @@ import { useErrorModal } from "../modal/useErrorModal";
 type Props = {
   visible: boolean;
   onClose: () => void;
-  onSave: (item: any) => void;
+  onSave?: (item: any) => void;
+  /** Rendered under the sheet title (the quick-add mode switcher). */
+  switcher?: ReactNode;
+  /** Kind preselected each time the sheet opens (default "Debt"). */
+  initialCategory?: "Debt" | "Commitment";
 };
 
 const KINDS = [
@@ -32,9 +36,13 @@ const KINDS = [
   { value: "Commitment", title: "Commitment", description: "Open-ended, like rent or takaful" },
 ] as const;
 
-export function AddDebtModal({ visible, onClose, onSave }: Props) {
+export function AddDebtModal({ visible, onClose, switcher, initialCategory = "Debt" }: Props) {
   const [name, setName] = useState("");
-  const [category, setCategory] = useState<"Debt" | "Commitment">("Debt");
+  const [category, setCategory] = useState<"Debt" | "Commitment">(initialCategory);
+
+  useEffect(() => {
+    if (visible) setCategory(initialCategory);
+  }, [visible, initialCategory]);
   const [totalBalance, setTotalBalance] = useState("");
   const [monthlyPayment, setMonthlyPayment] = useState("");
   const [reminderEnabled, setReminderEnabled] = useState(false);
@@ -44,7 +52,7 @@ export function AddDebtModal({ visible, onClose, onSave }: Props) {
 
   const reset = () => {
     setName("");
-    setCategory("Debt");
+    setCategory(initialCategory);
     setTotalBalance("");
     setMonthlyPayment("");
     setReminderEnabled(false);
@@ -87,6 +95,7 @@ export function AddDebtModal({ visible, onClose, onSave }: Props) {
             title="Add debt or commitment"
             subtitle="What you owe, and what you pay each month"
             onClose={onClose}
+            header={switcher}
             footer={
               <SilverButton
                 label="Add obligation"

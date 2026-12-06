@@ -10,6 +10,8 @@ type Props = {
   subtitle?: string;
   onClose: () => void;
   children: ReactNode;
+  /** Optional strip between the title row and the content (e.g. a mode switcher). */
+  header?: ReactNode;
   /** Pinned under the content (primary action), so it never scrolls away. */
   footer?: ReactNode;
 };
@@ -20,7 +22,7 @@ type Props = {
  * control. Render it inside the scrim's `flex-1 justify-end` view; it supplies
  * its own horizontal padding and the bottom safe-area inset.
  */
-export function Sheet({ title, subtitle, onClose, children, footer }: Props) {
+export function Sheet({ title, subtitle, onClose, children, header, footer }: Props) {
   const insets = useSafeAreaInsets();
   return (
     <View
@@ -80,6 +82,7 @@ export function Sheet({ title, subtitle, onClose, children, footer }: Props) {
             <Ionicons name="close" size={22} color={palette.ink} />
           </Pressable>
         </View>
+        {header ? <View className="mb-4">{header}</View> : null}
         {children}
         {footer ? (
           <View className="pt-3" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft, marginTop: 8 }}>

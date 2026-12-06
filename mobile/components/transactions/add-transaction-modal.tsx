@@ -12,7 +12,7 @@ import { Sheet } from "@/components/silver/sheet";
 import { SilverButton } from "@/components/silver/silver-button";
 import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
-import { useEffect, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import { Modal, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -22,9 +22,11 @@ type Props = {
   visible: boolean;
   onClose: () => void;
   transaction?: TransactionInterface | null;
+  /** Rendered under the sheet title (the quick-add mode switcher). */
+  switcher?: ReactNode;
 };
 
-export function AddTransactionModal({ visible, onClose, transaction }: Props) {
+export function AddTransactionModal({ visible, onClose, transaction, switcher }: Props) {
   const isEditing = !!transaction;
 
   const [type, setType] = useState<TransactionType>("expense");
@@ -138,7 +140,11 @@ export function AddTransactionModal({ visible, onClose, transaction }: Props) {
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <View className="flex-1 justify-end" style={{ paddingTop: insets.top + 24, backgroundColor: palette.scrim }}>
-          <Sheet title={isEditing ? "Edit transaction" : "Add transaction"} onClose={handleClose}>
+          <Sheet
+            title={isEditing ? "Edit transaction" : "Add transaction"}
+            onClose={handleClose}
+            header={isEditing ? undefined : switcher}
+          >
 
             <ScrollView
               showsVerticalScrollIndicator={false}

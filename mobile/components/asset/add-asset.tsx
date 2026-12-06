@@ -7,7 +7,7 @@ import { useCreateAsset, useGetAssets, useUpdateAsset } from "@/services/asset";
 import { Ionicons } from "@expo/vector-icons";
 import { palette } from "@/constants/palette";
 import { haptic } from "@/constants/motion";
-import { useEffect, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import {
   Modal,
   ScrollView,
@@ -29,6 +29,8 @@ type Props = {
   // When set, the platform chosen here is also applied to this existing
   // asset on save, so it joins the new entry as a nested group.
   linkAssetId?: number;
+  /** Rendered under the sheet title (the quick-add mode switcher). */
+  switcher?: ReactNode;
 };
 
 export const CATEGORIES = ["CASH", "GOLD", "CRYPTO", "STOCK"] as const;
@@ -52,6 +54,7 @@ export function AddAssetModal({
   onClose,
   initialPlatform,
   linkAssetId,
+  switcher,
 }: Props) {
   const [category, setCategory] = useState<
     "CASH" | "GOLD" | "CRYPTO" | "STOCK"
@@ -169,6 +172,7 @@ export function AddAssetModal({
             title="New asset"
             subtitle="What you hold, and what it's worth today"
             onClose={onClose}
+            header={switcher}
             footer={
               <SilverButton
                 label="Create asset"

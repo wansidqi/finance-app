@@ -11,7 +11,8 @@ import { HeroCard } from "@/components/silver/hero-card";
 import { IconButton } from "@/components/silver/icon-button";
 import { Plate } from "@/components/silver/plate";
 import { Seal } from "@/components/silver/seal";
-import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
+import { useRouter } from "expo-router";
+import { ScreenFrame } from "@/components/silver/screen-frame";
 import { VerdictFigure } from "@/components/silver/verdict-figure";
 import { SilverButton } from "@/components/silver/silver-button";
 import {
@@ -76,6 +77,7 @@ function groupByFolder(docs: VaultDocumentInterface[]): {
 }
 
 export function DocumentVault() {
+  const router = useRouter();
   const { data = [], isLoading } = useGetVaultDocuments();
   const { mutateAsync: deleteDocument, isPending: isDeleting } = useDeleteVaultDocument();
 
@@ -192,11 +194,13 @@ export function DocumentVault() {
   return (
     <ScreenFrame
       title="Document vault"
+      onBack={() => router.back()}
+      dock={false}
       right={<IconButton icon="add" label="Add document" onPress={() => setModalVisible(true)} />}
     >
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}
+        contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >

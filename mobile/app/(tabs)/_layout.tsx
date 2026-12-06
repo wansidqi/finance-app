@@ -9,7 +9,6 @@ export default function TabLayout() {
       <Tabs.Screen name="asset" options={{ title: "Assets" }} />
       <Tabs.Screen name="transactions" options={{ title: "Transactions" }} />
       <Tabs.Screen name="liability" options={{ title: "Liabilities" }} />
-      <Tabs.Screen name="document-vault" options={{ title: "Vault" }} />
 
       {/* Reached from the Home zakat section; not in the dock. href: null
           removes it from the tab bar, not the route. */}
