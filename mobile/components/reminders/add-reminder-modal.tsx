@@ -15,8 +15,8 @@ import {
 } from "@/local/reminder-notification-settings-service";
 import { useCreateReminder, useUpdateReminder } from "@/services/reminder";
 import { useEffect, useState } from "react";
-import { Modal, ScrollView, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { ScrollView, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { SheetHost } from "@/components/silver/sheet-host";
 import { DaysBeforeDueField, withDueDayIncluded } from "./days-before-due-picker";
 import { REMINDER_RECURRENCES, REMINDER_RECURRENCE_LABELS } from "./reminder-options";
 
@@ -104,10 +104,8 @@ export function AddReminderModal({ visible, onClose, reminder }: Props) {
   const inputClass = fieldClass + " py-3";
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    <SheetHost visible={visible} onClose={resetAndClose}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
-      <KeyboardAvoidingView behavior="padding" className="flex-1">
-        <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
           <Sheet
             title={isEditing ? "Edit reminder" : "Add reminder"}
             subtitle="Anything you want to be reminded about"
@@ -249,8 +247,6 @@ export function AddReminderModal({ visible, onClose, reminder }: Props) {
               </View>
             </ScrollView>
           </Sheet>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </SheetHost>
   );
 }

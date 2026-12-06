@@ -12,8 +12,8 @@ import { useEffect, useMemo, useState } from "react";
 import { SilverButton } from "@/components/silver/silver-button";
 import { Sheet } from "@/components/silver/sheet";
 import { fieldClass, labelClass } from "@/components/silver/field-styles";
-import { Alert, Modal, ScrollView, Text, TextInput, TextInputProps, TouchableOpacity, useWindowDimensions, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { Alert, ScrollView, Text, TextInput, TextInputProps, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { SheetHost } from "@/components/silver/sheet-host";
 
 import { DocumentPreviewModal } from "./preview-modal";
 
@@ -146,7 +146,7 @@ export function AddDocumentModal({ visible, onClose }: Props) {
 
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    <SheetHost visible={visible} onClose={onClose}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <DocumentPreviewModal
         visible={isPreviewVisible}
@@ -154,8 +154,6 @@ export function AddDocumentModal({ visible, onClose }: Props) {
         mimeType={pickedAsset?.mimeType ?? null}
         onClose={() => setIsPreviewVisible(false)}
       />
-      <KeyboardAvoidingView behavior="padding" className="flex-1">
-        <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
           <Sheet
             title="Add Document"
             subtitle="Store an identity, insurance, or warranty document"
@@ -349,9 +347,7 @@ export function AddDocumentModal({ visible, onClose }: Props) {
               />
             </ScrollView>
           </Sheet>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </SheetHost>
   );
 }
 

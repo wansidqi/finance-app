@@ -1,9 +1,13 @@
 import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { ReactNode } from "react";
+import { createContext, ReactNode, useContext } from "react";
+import { GestureDetector, GestureType } from "react-native-gesture-handler";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+/** When provided (by the quick-add popup), dragging the sheet header moves the sheet and can dismiss it. */
+export const SheetDragContext = createContext<GestureType | null>(null);
 
 type Props = {
   title: string;
@@ -24,6 +28,7 @@ type Props = {
  */
 export function Sheet({ title, subtitle, onClose, children, header, footer }: Props) {
   const insets = useSafeAreaInsets();
+  const drag = useContext(SheetDragContext);
   return (
     <View
       style={{
@@ -48,6 +53,7 @@ export function Sheet({ title, subtitle, onClose, children, header, footer }: Pr
         ]}
       />
       <View style={{ paddingHorizontal: 22, paddingTop: 10, paddingBottom: insets.bottom + 16 }}>
+        <GrabArea drag={drag}>
         <View
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
@@ -82,6 +88,7 @@ export function Sheet({ title, subtitle, onClose, children, header, footer }: Pr
             <Ionicons name="close" size={22} color={palette.ink} />
           </Pressable>
         </View>
+        </GrabArea>
         {header ? <View className="mb-4">{header}</View> : null}
         {children}
         {footer ? (
@@ -91,5 +98,15 @@ export function Sheet({ title, subtitle, onClose, children, header, footer }: Pr
         ) : null}
       </View>
     </View>
+  );
+}
+
+/** The handle and title row; a drag handle for the quick-add popup when one is provided. */
+function GrabArea({ drag, children }: { drag: GestureType | null; children: ReactNode }) {
+  if (!drag) return <>{children}</>;
+  return (
+    <GestureDetector gesture={drag}>
+      <View collapsable={false}>{children}</View>
+    </GestureDetector>
   );
 }

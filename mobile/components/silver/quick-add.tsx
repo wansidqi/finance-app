@@ -5,7 +5,10 @@ import { duration, easeOut, haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { useEffect, useState } from "react";
 import { LayoutChangeEvent, Modal, Pressable, Text, View } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
+import { SheetDragContext } from "./sheet";
+import { useSheetDrag } from "./sheet-host";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -26,6 +29,7 @@ export function QuickAdd({ visible, onClose }: { visible: boolean; onClose: () =
   const [mode, setMode] = useState<Mode>("transaction");
   const insets = useSafeAreaInsets();
   const reduce = useReducedMotion();
+  const { gesture: dragGesture, style: dragStyle } = useSheetDrag(visible, onClose);
   const [trackWidth, setTrackWidth] = useState(0);
   const index = useSharedValue(0);
   const segWidth = trackWidth > 0 ? (trackWidth - 6) / MODES.length : 0;
@@ -105,11 +109,14 @@ export function QuickAdd({ visible, onClose }: { visible: boolean; onClose: () =
   // so nothing closes and reopens. The three forms stay mounted to keep their state.
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <View
           className="flex-1 justify-end"
           style={{ paddingTop: insets.top + 24, backgroundColor: palette.scrim }}
         >
+          <SheetDragContext.Provider value={dragGesture}>
+          <Animated.View style={dragStyle}>
           <AddTransactionModal embedded visible={visible && mode === "transaction"} onClose={onClose} switcher={switcher} />
           <AddAssetModal embedded visible={visible && mode === "asset"} onClose={onClose} switcher={switcher} />
           <AddDebtModal
@@ -119,8 +126,11 @@ export function QuickAdd({ visible, onClose }: { visible: boolean; onClose: () =
             switcher={switcher}
             initialCategory="Commitment"
           />
+          </Animated.View>
+          </SheetDragContext.Provider>
         </View>
       </KeyboardAvoidingView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
