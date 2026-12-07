@@ -1,5 +1,6 @@
 import { CATEGORY_LABEL } from "@/components/asset/add-asset";
 import { DetailAllocations } from "@/components/asset/detail-allocations";
+import { EditAmountButton } from "@/components/asset/edit-amount";
 import { BooleanRenderer } from "@/components/BooleanRenderer";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
@@ -84,8 +85,9 @@ export default function AssetDetailPage() {
             <Text className="font-sans-medium text-[14px] leading-5 text-ink" numberOfLines={1}>
               {asset.name}
             </Text>
-            <View className="mt-1">
+            <View className="mt-1 flex-row items-center gap-2">
               <VerdictFigure amount={formatRM(asset.price)} />
+              <EditAmountButton asset={{ id: asset.id, name: asset.name }} allocations={allocations ?? []} />
             </View>
             {profitPercent !== null && (
               <Text className="mt-2 font-sans-semibold text-[14px] leading-5 text-ink" style={{ fontVariant: ["tabular-nums"] }}>

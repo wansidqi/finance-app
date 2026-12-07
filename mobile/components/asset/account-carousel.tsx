@@ -5,7 +5,7 @@ import { categoryColor, CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { AssetCategory } from "@/interface/asset";
 import { Ionicons } from "@expo/vector-icons";
-import { memo, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { Pressable, Text, TextStyle, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import Animated, {
   Extrapolation,
@@ -49,9 +49,12 @@ const VISIBLE_DEPTH = 2;
 type Props = {
   cards: AccountCardData[];
   onOpen: (assetId: number) => void;
-  onAddAllocation: (card: AccountCardData) => void;
-  onAddAccount: () => void;
+  onEditAmount: (card: AccountCardData) => void;
 };
+
+const EDIT_SIZE = 36;
+/** Right inset of the edit button inside a card (matches the card's horizontal padding). */
+const EDIT_INSET = 18;
 
 /**
  * Accounts as a stack of cards: the front card is full size and the next ones
@@ -59,12 +62,17 @@ type Props = {
  * the front card away and the next one comes forward. An invisible paging
  * scroll view on top drives the animation and carries the taps.
  */
-export function AccountCarousel({ cards, onOpen, onAddAllocation, onAddAccount }: Props) {
+export function AccountCarousel({ cards, onOpen, onEditAmount }: Props) {
   const { width } = useWindowDimensions();
   const pageW = width - CONTENT_INSET * 2;
   const cardW = pageW - STEP * VISIBLE_DEPTH;
   const scrollX = useSharedValue(0);
   const [index, setIndex] = useState(0);
+  // Vertical centre of each card's amount row, reported by the card so the tap target lines up with it.
+  const [amountY, setAmountY] = useState<Record<number, number>>({});
+  const reportAmountY = useCallback((assetId: number, cy: number) => {
+    setAmountY((prev) => (prev[assetId] === cy ? prev : { ...prev, [assetId]: cy }));
+  }, []);
 
   const onScroll = useAnimatedScrollHandler({
     onScroll: (e) => {
@@ -84,7 +92,7 @@ export function AccountCarousel({ cards, onOpen, onAddAllocation, onAddAccount }
             // Only the cards around the front one are mounted; the rest are not visible anyway.
             i < index - 1 || i > index + VISIBLE_DEPTH + 2 ? null : (
               <StackedCard key={card.assetId} i={i} count={cards.length} pageW={pageW} scrollX={scrollX} width={cardW}>
-                <AccountCard card={card} />
+                <AccountCard card={card} onAmountY={reportAmountY} />
               </StackedCard>
             ),
           )}
@@ -111,14 +119,24 @@ export function AccountCarousel({ cards, onOpen, onAddAllocation, onAddAccount }
                 accessibilityLabel={`${card.name}, ${card.allocationCount} allocations`}
                 style={{ width: cardW, height: CARD_H }}
               />
-              <TouchableOpacity
-                onPress={() => onAddAllocation(card)}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel={`Add allocation to ${card.name}`}
-                className="absolute h-9 w-9 items-center justify-center rounded-full"
-                style={{ top: SHADOW_PAD + 14, left: cardW - 18 - 36 }}
-              />
+              {card.allocationCount > 0 && amountY[card.assetId] !== undefined && (
+                <TouchableOpacity
+                  onPress={() => {
+                    haptic.select();
+                    onEditAmount(card);
+                  }}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit amount of ${card.name}`}
+                  className="absolute rounded-full"
+                  style={{
+                    width: EDIT_SIZE,
+                    height: EDIT_SIZE,
+                    top: SHADOW_PAD + amountY[card.assetId] - EDIT_SIZE / 2,
+                    left: cardW - EDIT_INSET - EDIT_SIZE,
+                  }}
+                />
+              )}
             </View>
           ))}
         </Animated.ScrollView>
@@ -142,19 +160,6 @@ export function AccountCarousel({ cards, onOpen, onAddAllocation, onAddAccount }
             />
           ))
         )}
-        <TouchableOpacity
-          onPress={() => {
-            haptic.select();
-            onAddAccount();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Add an account"
-          hitSlop={8}
-          className="h-8 w-8 items-center justify-center rounded-full"
-          style={{ borderWidth: 1, borderColor: palette.hairline }}
-        >
-          <Ionicons name="add" size={18} color={palette.inkSoft} />
-        </TouchableOpacity>
       </View>
     </View>
   );
@@ -208,8 +213,20 @@ function StackedCard({
   );
 }
 
-const AccountCard = memo(function AccountCard({ card }: { card: AccountCardData }) {
+const AccountCard = memo(function AccountCard({
+  card,
+  onAmountY,
+}: {
+  card: AccountCardData;
+  onAmountY: (assetId: number, cy: number) => void;
+}) {
   const { formatRM } = useFormatRM();
+  const [midTop, setMidTop] = useState<number | null>(null);
+  const [figureH, setFigureH] = useState<number | null>(null);
+  const amountCy = midTop !== null && figureH !== null ? midTop + figureH / 2 : null;
+  useEffect(() => {
+    if (amountCy !== null) onAmountY(card.assetId, amountCy);
+  }, [amountCy, card.assetId, onAmountY]);
   const { name, platform, total, zakatableTotal, notMineTotal, profitPercent, allocationCount, categories } = card;
   const notZakatable = total - zakatableTotal;
   const empty = allocationCount === 0;
@@ -243,16 +260,12 @@ const AccountCard = memo(function AccountCard({ card }: { card: AccountCardData 
               </Text>
             )}
           </View>
-          <View
-            className="h-9 w-9 items-center justify-center rounded-full"
-            style={{ borderWidth: 1, borderColor: palette.hairline }}
-          >
-            <Ionicons name="add" size={18} color={palette.ink} />
-          </View>
         </View>
 
-        <View className="my-3">
-          <VerdictFigure amount={formatRM(total, { decimals: true })} size={32} />
+        <View className="my-3" onLayout={(e) => setMidTop(e.nativeEvent.layout.y)}>
+          <View onLayout={(e) => setFigureH(e.nativeEvent.layout.height)}>
+            <VerdictFigure amount={formatRM(total, { decimals: true })} size={32} />
+          </View>
           <View className="mt-1.5 flex-row items-center gap-2" style={{ minHeight: 16 }}>
             {empty ? (
               <Text className="font-sans text-[12px] leading-4 text-ink-soft">No allocations yet</Text>
@@ -287,6 +300,22 @@ const AccountCard = memo(function AccountCard({ card }: { card: AccountCardData 
             </Text>
           </View>
         </View>
+
+        {!empty && amountCy !== null && (
+          <View
+            className="absolute items-center justify-center rounded-full"
+            style={{
+              width: EDIT_SIZE,
+              height: EDIT_SIZE,
+              top: amountCy - EDIT_SIZE / 2,
+              right: EDIT_INSET,
+              borderWidth: 1,
+              borderColor: palette.hairline,
+            }}
+          >
+            <Ionicons name="pencil-outline" size={16} color={palette.ink} />
+          </View>
+        )}
       </View>
     </Plate>
   );

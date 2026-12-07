@@ -1,6 +1,6 @@
 import { AddAssetModal } from "@/components/asset/add-asset";
 import { AccountCarousel, AccountCardData } from "@/components/asset/account-carousel";
-import { AllocationSheet } from "@/components/asset/allocation-sheet";
+import { EditAmountFlow } from "@/components/asset/edit-amount";
 import { SeedButton } from "@/components/dev/seed-button";
 import { IconButton } from "@/components/silver/icon-button";
 import { Plate } from "@/components/silver/plate";
@@ -159,11 +159,11 @@ export function Asset() {
   const [heroW, setHeroW] = useState(0);
   const [heroPage, setHeroPage] = useState(0);
   const [modalVisible, setModalVisible] = useState(false);
-  const [allocTarget, setAllocTarget] = useState<{
-    id: number;
-    name: string;
-    category?: AssetCategory;
-  } | null>(null);
+  const [amountTarget, setAmountTarget] = useState<{ id: number; name: string } | null>(null);
+  const amountAllocations = useMemo(
+    () => (allocationRows ?? []).filter((r) => r.asset_id === amountTarget?.id),
+    [allocationRows, amountTarget?.id],
+  );
   const router = useRouter();
 
   const openAddModal = () => setModalVisible(true);
@@ -399,8 +399,7 @@ export function Asset() {
             <AccountCarousel
               cards={accountCards}
               onOpen={goToDetail}
-              onAddAllocation={(card) => setAllocTarget({ id: card.assetId, name: card.name })}
-              onAddAccount={openAddModal}
+              onEditAmount={(card) => setAmountTarget({ id: card.assetId, name: card.name })}
             />
           </View>
         ) : (
@@ -417,11 +416,11 @@ export function Asset() {
 
       <AddAssetModal visible={modalVisible} onClose={() => setModalVisible(false)} />
 
-      <AllocationSheet
-        visible={!!allocTarget}
-        onClose={() => setAllocTarget(null)}
-        asset={{ id: allocTarget?.id ?? 0, name: allocTarget?.name ?? "" }}
-        defaultCategory={allocTarget?.category}
+      <EditAmountFlow
+        visible={!!amountTarget}
+        onClose={() => setAmountTarget(null)}
+        asset={{ id: amountTarget?.id ?? 0, name: amountTarget?.name ?? "" }}
+        allocations={amountAllocations}
       />
     </ScreenFrame>
   );
