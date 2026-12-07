@@ -11,7 +11,8 @@ import { SwitchRow } from "@/components/silver/switch-row";
 import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { AssetAllocation, AssetCategory } from "@/interface/asset";
-import { useAddAllocation, useUpdateAllocation } from "@/services/asset";
+import { useAddAllocation, useSetDefaultAllocation, useUpdateAllocation } from "@/services/asset";
+import { DEFAULT_LINE_EXPLAINER } from "@/components/asset/default-line";
 import { useEffect, useState } from "react";
 import { ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
 
@@ -36,6 +37,8 @@ export function AllocationSheet({ visible, onClose, asset, allocation, defaultCa
   const [costBasis, setCostBasis] = useState("");
   const [zakatable, setZakatable] = useState(true);
   const [liveGold, setLiveGold] = useState(false);
+  const [isDefault, setIsDefault] = useState(false);
+  const { mutateAsync: setDefaultAllocation } = useSetDefaultAllocation();
   const [saving, setSaving] = useState(false);
   const { mutateAsync: addAllocation } = useAddAllocation();
   const { mutateAsync: updateAllocation } = useUpdateAllocation();
@@ -54,6 +57,7 @@ export function AllocationSheet({ visible, onClose, asset, allocation, defaultCa
       setShowTrack(allocation.cost_basis !== null && allocation.cost_basis !== undefined);
       setZakatable(allocation.is_zakatable && allocation.is_mine);
       setLiveGold(allocation.category === "GOLD" && allocation.use_live_gold_price);
+      setIsDefault(allocation.is_default);
     } else {
       setLabel("");
       setCategory(defaultCategory ?? "CASH");
@@ -64,6 +68,7 @@ export function AllocationSheet({ visible, onClose, asset, allocation, defaultCa
       setShowTrack(false);
       setZakatable(true);
       setLiveGold(false);
+      setIsDefault(false);
     }
     // Re-seed only when the sheet opens or targets a different allocation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -94,11 +99,10 @@ export function AllocationSheet({ visible, onClose, asset, allocation, defaultCa
         is_mine: zakatable,
         use_live_gold_price: useLive,
       };
-      if (allocation) {
-        await updateAllocation({ id: allocation.id, ...payload });
-      } else {
-        await addAllocation({ asset_id: asset.id, ...payload });
-      }
+      const saved = allocation
+        ? await updateAllocation({ id: allocation.id, ...payload })
+        : await addAllocation({ asset_id: asset.id, ...payload });
+      if (isDefault && !saved.is_default) await setDefaultAllocation(saved.id);
       haptic.success();
       onClose();
     } catch (err: any) {
@@ -254,7 +258,22 @@ export function AllocationSheet({ visible, onClose, asset, allocation, defaultCa
             </View>
           )}
 
-          <View className="mb-3 mt-2">
+          <View className="mt-2">
+            <SwitchRow
+              title="Default payment line"
+              description={
+                allocation?.is_default
+                  ? `${DEFAULT_LINE_EXPLAINER} To change it, turn this on for another line.`
+                  : DEFAULT_LINE_EXPLAINER
+              }
+              value={isDefault}
+              onValueChange={setIsDefault}
+              // Every account keeps one default: it moves by choosing another line, not by switching this one off.
+              disabled={!!allocation?.is_default}
+            />
+          </View>
+
+          <View className="mb-3 mt-3">
             <SwitchRow
               title="Zakatable?"
               description="Counts toward your assets, net worth and zakat. Turn off if it isn't yours."

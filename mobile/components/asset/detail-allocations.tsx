@@ -1,5 +1,6 @@
 import { AllocationSheet } from "@/components/asset/allocation-sheet";
 import { CATEGORY_LABEL } from "@/components/asset/add-asset";
+import { DefaultLineTag } from "@/components/asset/default-line";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
@@ -115,6 +116,7 @@ export function DetailAllocations({ asset }: { asset: { id: number; name: string
                     {nameOf(a)}
                   </Text>
                   <View className="mt-1 flex-row flex-wrap items-center gap-1.5">
+                    {a.is_default && <DefaultLineTag />}
                     <Tag dot={categoryColor(a.category)}>{CATEGORY_LABEL[a.category]}</Tag>
                     {!mine && a.is_zakatable && <Tag>Not mine</Tag>}
                     {!a.is_zakatable && <Tag>Not zakatable</Tag>}
