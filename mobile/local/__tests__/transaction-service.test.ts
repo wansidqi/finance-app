@@ -49,15 +49,18 @@ describe("transactions (real SQLite via node:sqlite)", () => {
     expect(updated).toMatchObject({ amount: 75, note: "adjusted" });
   });
 
-  test("keeps a spending category on expenses only", async () => {
+  test("keeps a category on income and expenses, never on transfers", async () => {
     const expense = await createTransaction({ type: "expense", amount: 30, category: "food" });
     expect(expense.category).toBe("food");
 
-    const income = await createTransaction({ type: "income", amount: 30, category: "food" });
-    expect(income.category).toBeNull();
+    const income = await createTransaction({ type: "income", amount: 30, category: "salary" });
+    expect(income.category).toBe("salary");
 
-    // Changing an expense to another type drops its category.
-    const changed = await updateTransaction(expense.id, { type: "debt_payment" });
+    const transfer = await createTransaction({ type: "transfer", amount: 30, category: "food" });
+    expect(transfer.category).toBeNull();
+
+    // Changing an expense to a transfer drops its category.
+    const changed = await updateTransaction(expense.id, { type: "transfer" });
     expect(changed?.category).toBeNull();
 
     const recategorised = await updateTransaction(expense.id, { type: "expense", category: "transport" });

@@ -1,23 +1,25 @@
-import { SpendingCategory, TransactionInterface } from "@/interface/transaction";
+import { IncomeCategory, SpendingCategory, TransactionInterface } from "@/interface/transaction";
 
 /**
  * Reports: monthly totals and breakdowns, computed from the transaction list
  * the app already holds (no SQL of its own, so it always agrees with Activity).
  *
  * What counts where:
- * - Expenses: `expense` (by spending category, untagged = "other"),
- *   `debt_payment` ("commitments") and `zakat_payment` ("zakat").
- * - Income: `income`, `dividend`, `interest`. Selling an investment is moving
- *   money between assets, not earning it, so `investment_sale` is not income.
+ * - Expenses: `expense` by category (untagged = "other"); "debt" shows as
+ *   "commitments".
+ * - Income: `income` by category (untagged = "other").
+ * - The "investment" category on either side is money moving into or out of
+ *   investments, not spending or earning, so it counts as neither.
+ * - Transfers move money between the user's own lines: never counted.
  * - Savings: income minus expenses. Of that, money put into investments
- *   (purchases minus sales) is "invested"; the rest is "kept".
+ *   (bought minus sold) is "invested"; the rest is "kept".
  */
 
 /** A calendar month in local time; `month` is 0-11. */
 export type YearMonth = { year: number; month: number };
 
-export type ExpenseSliceKey = SpendingCategory | "commitments" | "zakat";
-export type IncomeSliceKey = "income" | "dividend" | "interest";
+export type ExpenseSliceKey = Exclude<SpendingCategory, "debt" | "investment"> | "commitments";
+export type IncomeSliceKey = Exclude<IncomeCategory, "investment">;
 
 export type Slice<K extends string = string> = { key: K; amount: number; share: number };
 
@@ -64,20 +66,14 @@ function inMonth(t: TransactionInterface, ym: YearMonth): boolean {
 }
 
 function expenseKey(t: TransactionInterface): ExpenseSliceKey | null {
-  switch (t.type) {
-    case "expense":
-      return t.category ?? "other";
-    case "debt_payment":
-      return "commitments";
-    case "zakat_payment":
-      return "zakat";
-    default:
-      return null;
-  }
+  if (t.type !== "expense" || t.category === "investment") return null;
+  if (t.category === "debt") return "commitments";
+  return (t.category as ExpenseSliceKey | null) ?? "other";
 }
 
 function incomeKey(t: TransactionInterface): IncomeSliceKey | null {
-  return t.type === "income" || t.type === "dividend" || t.type === "interest" ? t.type : null;
+  if (t.type !== "income" || t.category === "investment") return null;
+  return (t.category as IncomeSliceKey | null) ?? "other";
 }
 
 /** Sums by key into slices, largest first (ties keep first-seen order). */
@@ -108,8 +104,8 @@ export function buildMonthReport(transactions: TransactionInterface[], ym: YearM
     if (ek) add(expenseAmounts, ek, t.amount);
     const ik = incomeKey(t);
     if (ik) add(incomeAmounts, ik, t.amount);
-    if (t.type === "investment_purchase") bought += t.amount;
-    if (t.type === "investment_sale") sold += t.amount;
+    if (t.category === "investment" && t.type === "expense") bought += t.amount;
+    if (t.category === "investment" && t.type === "income") sold += t.amount;
   }
 
   const expenses = toSlices(expenseAmounts);
@@ -158,10 +154,10 @@ export function buildHistory(transactions: TransactionInterface[], end: YearMont
   return points;
 }
 
-/** Zakat recorded as paid (zakat_payment transactions) in a calendar year. */
+/** Zakat recorded as paid (expenses in the zakat category) in a calendar year. */
 export function zakatPaidInYear(transactions: TransactionInterface[], year: number): number {
   return transactions.reduce((sum, t) => {
-    if (t.type !== "zakat_payment") return sum;
+    if (t.type !== "expense" || t.category !== "zakat") return sum;
     return monthOf(t.occurred_at)?.year === year ? sum + t.amount : sum;
   }, 0);
 }

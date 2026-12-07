@@ -38,11 +38,12 @@ interface AllocationRow {
   is_mine: number;
   use_live_gold_price: number;
   note: string | null;
+  is_default: number;
   created_at: string;
 }
 
 const ALLOCATION_COLUMNS =
-  "id, asset_id, label, category, amount, quantity, unit, cost_basis, is_zakatable, is_mine, use_live_gold_price, note, created_at";
+  "id, asset_id, label, category, amount, quantity, unit, cost_basis, is_zakatable, is_mine, use_live_gold_price, note, is_default, created_at";
 
 /** Live-gold rule: quantity (grams) x price per gram. */
 function liveGoldValue(live: boolean, quantity: number | null, gramPrice: number): number | null {
@@ -64,8 +65,29 @@ function rowToAllocation(r: AllocationRow, gramPrice: number): AssetAllocation {
     is_mine: !!r.is_mine,
     use_live_gold_price: live,
     note: r.note,
+    is_default: !!r.is_default,
     created_at: r.created_at,
   };
+}
+
+/**
+ * Keeps exactly one default (payment) line per account: if the account has
+ * allocations but none is default, its first (oldest) one becomes default.
+ * Called after every change that can leave an account without one.
+ */
+async function ensureDefaultAllocation(assetId: number): Promise<void> {
+  const db = await getDb();
+  const has = await db.getFirstAsync<{ id: number }>(
+    "SELECT id FROM asset_allocations WHERE asset_id = ? AND is_default = 1 LIMIT 1",
+    assetId,
+  );
+  if (has) return;
+  await db.runAsync(
+    `UPDATE asset_allocations SET is_default = 1 WHERE id = (
+       SELECT id FROM asset_allocations WHERE asset_id = ? ORDER BY created_at ASC, id ASC LIMIT 1
+     )`,
+    assetId,
+  );
 }
 
 async function loadAllocations(assetId: number | undefined, gramPrice: number): Promise<AssetAllocation[]> {
@@ -310,6 +332,7 @@ export async function createAsset(data: {
   const id = result.lastInsertRowId;
   if (first) {
     await insertAllocation(id, first);
+    await ensureDefaultAllocation(id);
     await recordEffectiveHistory(id);
   }
 
@@ -416,6 +439,8 @@ export async function addAllocation(data: AllocationInput & { asset_id: number }
   if (!account) throw new Error("account not found");
 
   const id = await insertAllocation(data.asset_id, fields);
+  // An account created without an amount gets its default from its first allocation.
+  await ensureDefaultAllocation(data.asset_id);
   await recordEffectiveHistory(data.asset_id);
   return (await loadAllocation(id))!;
 }
@@ -469,6 +494,29 @@ export async function updateAllocation(
   return (await loadAllocation(id))!;
 }
 
+/**
+ * Moves an allocation's balance by `delta` (RM, + in / - out) for a linked
+ * transaction. Skips allocations valued by live gold price, whose amount is
+ * derived, not stored. Unlike updateAllocation this allows reaching zero or
+ * below: a balance is whatever the money says. Returns whether it applied.
+ */
+export async function adjustAllocationBalance(id: number, delta: number): Promise<boolean> {
+  if (!Number.isFinite(delta) || delta === 0) return false;
+  const db = await getDb();
+  const row = await db.getFirstAsync<{ asset_id: number; use_live_gold_price: number }>(
+    "SELECT asset_id, use_live_gold_price FROM asset_allocations WHERE id = ?",
+    id,
+  );
+  if (!row || row.use_live_gold_price) return false;
+  await db.runAsync(
+    "UPDATE asset_allocations SET amount = ROUND(amount + ?, 2), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    delta,
+    id,
+  );
+  await recordEffectiveHistory(row.asset_id);
+  return true;
+}
+
 export async function deleteAllocation(id: number): Promise<void> {
   const db = await getDb();
   const existing = await db.getFirstAsync<{ asset_id: number }>(
@@ -478,5 +526,15 @@ export async function deleteAllocation(id: number): Promise<void> {
   if (!existing) return;
   await db.runAsync("DELETE FROM goal_sources WHERE allocation_id = ?", id);
   await db.runAsync("DELETE FROM asset_allocations WHERE id = ?", id);
+  // Deleting the default line hands the role to the next oldest one.
+  await ensureDefaultAllocation(existing.asset_id);
   await recordEffectiveHistory(existing.asset_id);
+}
+
+/** Makes this allocation its account's default (payment) line. */
+export async function setDefaultAllocation(id: number): Promise<void> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<{ asset_id: number }>("SELECT asset_id FROM asset_allocations WHERE id = ?", id);
+  if (!row) throw new Error("allocation not found");
+  await db.runAsync("UPDATE asset_allocations SET is_default = (id = ?) WHERE asset_id = ?", id, row.asset_id);
 }

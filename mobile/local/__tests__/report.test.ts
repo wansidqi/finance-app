@@ -18,6 +18,14 @@ function txn(partial: Partial<TransactionInterface> & Pick<TransactionInterface,
     tax_relief_category: null,
     assessment_year: null,
     category: null,
+    allocation_id: null,
+    applied_delta: null,
+    to_allocation_id: null,
+    to_applied_delta: null,
+    capture_source: null,
+    capture_app: null,
+    capture_hint: null,
+    attention: null,
     ...partial,
   };
 }
@@ -37,12 +45,13 @@ describe("buildMonthReport", () => {
   const data = [
     txn({ type: "expense", amount: 200, category: "food" }),
     txn({ type: "expense", amount: 50 }), // untagged -> other
-    txn({ type: "debt_payment", amount: 450 }),
-    txn({ type: "zakat_payment", amount: 100 }),
-    txn({ type: "income", amount: 5000 }),
-    txn({ type: "dividend", amount: 120 }),
-    txn({ type: "investment_purchase", amount: 1000 }),
-    txn({ type: "investment_sale", amount: 300 }),
+    txn({ type: "expense", amount: 450, category: "debt" }),
+    txn({ type: "expense", amount: 100, category: "zakat" }),
+    txn({ type: "income", amount: 5000, category: "salary" }),
+    txn({ type: "income", amount: 120, category: "dividend" }),
+    txn({ type: "expense", amount: 1000, category: "investment" }),
+    txn({ type: "income", amount: 300, category: "investment" }),
+    txn({ type: "transfer", amount: 777, allocation_id: 1, to_allocation_id: 2 }), // own money moving: never counted
     txn({ type: "expense", amount: 999, category: "food", occurred_at: at(2026, 10) }), // other month
   ];
   const r = buildMonthReport(data, DEC);
@@ -58,9 +67,13 @@ describe("buildMonthReport", () => {
     expect(r.expenses.slices[0].share).toBeCloseTo(450 / 800);
   });
 
-  it("counts income, dividends and interest but not investment sales as income", () => {
+  it("groups income by category, not counting investment sales as income", () => {
     expect(r.income.total).toBe(5120);
-    expect(r.income.slices.map((s) => s.key)).toEqual(["income", "dividend"]);
+    expect(r.income.slices.map((s) => s.key)).toEqual(["salary", "dividend"]);
+  });
+
+  it("files untagged income under other", () => {
+    expect(buildMonthReport([txn({ type: "income", amount: 10 })], DEC).income.slices[0].key).toBe("other");
   });
 
   it("splits savings into invested (net of sales) and kept", () => {
@@ -68,11 +81,11 @@ describe("buildMonthReport", () => {
   });
 
   it("ignores other months", () => {
-    expect(r.transactionCount).toBe(8);
+    expect(r.transactionCount).toBe(9);
   });
 
   it("never reports negative investing when sales exceed purchases", () => {
-    const s = buildMonthReport([txn({ type: "investment_sale", amount: 500 })], DEC).savings;
+    const s = buildMonthReport([txn({ type: "income", amount: 500, category: "investment" })], DEC).savings;
     expect(s.invested).toBe(0);
   });
 });
@@ -115,8 +128,8 @@ describe("buildHistory", () => {
 
 describe("zakat and categorisation helpers", () => {
   const data = [
-    txn({ type: "zakat_payment", amount: 300, occurred_at: at(2026, 2) }),
-    txn({ type: "zakat_payment", amount: 200, occurred_at: at(2025, 2) }),
+    txn({ type: "expense", amount: 300, category: "zakat", occurred_at: at(2026, 2) }),
+    txn({ type: "expense", amount: 200, category: "zakat", occurred_at: at(2025, 2) }),
     txn({ type: "expense", amount: 10 }),
     txn({ type: "expense", amount: 10, category: "transport" }),
     txn({ type: "income", amount: 10 }),

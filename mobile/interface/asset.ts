@@ -48,5 +48,11 @@ export interface AssetAllocation {
   is_mine: boolean;
   use_live_gold_price: boolean;
   note: string | null;
+  /**
+   * The account's default (payment) line: transactions linked to the account
+   * add to or take from this allocation. Exactly one per account; the first
+   * allocation unless the user picks another.
+   */
+  is_default: boolean;
   created_at: string;
 }

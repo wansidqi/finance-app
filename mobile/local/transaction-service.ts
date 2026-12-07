@@ -1,5 +1,12 @@
-import { SpendingCategory, TransactionInterface, TransactionType } from "@/interface/transaction";
+import {
+  balanceDelta,
+  TransactionAttention,
+  TransactionCategory,
+  TransactionInterface,
+  TransactionType,
+} from "@/interface/transaction";
 import { SQLiteBindValue } from "expo-sqlite";
+import { adjustAllocationBalance } from "./asset-service";
 import { getDb } from "./db";
 import { deleteReceiptsByTransaction } from "./receipt-service";
 
@@ -13,6 +20,14 @@ interface TransactionRow {
   tax_relief_category: string | null;
   assessment_year: number | null;
   category: string | null;
+  allocation_id: number | null;
+  applied_delta: number | null;
+  to_allocation_id: number | null;
+  to_applied_delta: number | null;
+  capture_source: string | null;
+  capture_app: string | null;
+  capture_hint: string | null;
+  attention: string | null;
   created_at: string;
   updated_at: string | null;
 }
@@ -27,7 +42,15 @@ function rowToDto(row: TransactionRow): TransactionInterface {
     note: row.note,
     tax_relief_category: row.tax_relief_category,
     assessment_year: row.assessment_year,
-    category: (row.category ?? null) as SpendingCategory | null,
+    category: (row.category ?? null) as TransactionCategory | null,
+    allocation_id: row.allocation_id ?? null,
+    applied_delta: row.applied_delta ?? null,
+    to_allocation_id: row.to_allocation_id ?? null,
+    to_applied_delta: row.to_applied_delta ?? null,
+    capture_source: row.capture_source ?? null,
+    capture_app: row.capture_app ?? null,
+    capture_hint: row.capture_hint ?? null,
+    attention: (row.attention ?? null) as TransactionAttention | null,
     created_at: row.created_at,
     updated_at: row.updated_at ?? undefined,
   };
@@ -47,7 +70,7 @@ export async function getTransactionById(id: number): Promise<TransactionInterfa
   return row ? rowToDto(row) : null;
 }
 
-type CreateInput = {
+export type CreateTransactionInput = {
   type: TransactionType;
   amount: number;
   occurred_at?: string;
@@ -55,26 +78,84 @@ type CreateInput = {
   note?: string | null;
   tax_relief_category?: string | null;
   assessment_year?: number | null;
-  category?: SpendingCategory | null;
+  category?: TransactionCategory | null;
+  /** Link to an account allocation (a transfer's From line); its balance moves by this transaction. */
+  allocation_id?: number | null;
+  /** A transfer's To line, which goes up by the amount. Ignored for other types. */
+  to_allocation_id?: number | null;
+  capture_source?: string | null;
+  capture_app?: string | null;
+  capture_hint?: string | null;
+  attention?: TransactionAttention | null;
 };
 
-function validate(data: CreateInput): void {
+function validate(data: CreateTransactionInput): void {
   if (!data.amount || data.amount <= 0) throw new Error("amount must be greater than zero");
+  if (data.type === "transfer" && data.allocation_id != null && data.allocation_id === toLineFor(data)) {
+    throw new Error("A transfer needs two different lines.");
+  }
 }
 
-/** Only expenses carry a spending category; every other type stores NULL. */
-function categoryFor(data: CreateInput): SpendingCategory | null {
-  return data.type === "expense" ? (data.category ?? null) : null;
+/** Income and expenses carry a category; a transfer stores NULL. */
+function categoryFor(data: CreateTransactionInput): TransactionCategory | null {
+  return data.type === "transfer" ? null : (data.category ?? null);
 }
 
-export async function createTransaction(data: CreateInput): Promise<TransactionInterface> {
+function toLineFor(data: CreateTransactionInput): number | null {
+  return data.type === "transfer" ? (data.to_allocation_id ?? null) : null;
+}
+
+/**
+ * The two sides a transaction can move: "from" (its own line; down for
+ * expenses and transfers, up for income) and "to" (a transfer's destination,
+ * always up). Each stores exactly what it applied, so an edit or delete can
+ * reverse it precisely.
+ */
+const SIDES = {
+  from: { line: "allocation_id", applied: "applied_delta" },
+  to: { line: "to_allocation_id", applied: "to_applied_delta" },
+} as const;
+type Side = keyof typeof SIDES;
+
+function sideDelta(side: Side, type: CreateTransactionInput["type"], amount: number): number {
+  return side === "from" ? balanceDelta(type, amount) : amount;
+}
+
+/**
+ * Moves one side from what was applied before to what it should be now.
+ * Same line → one adjustment by the difference (one history entry).
+ */
+async function settleSide(
+  id: number,
+  side: Side,
+  before: { line: number | null; applied: number | null },
+  now: { line: number | null; delta: number },
+): Promise<void> {
+  const oldLine = before.applied != null ? before.line : null;
+  const oldDelta = before.applied ?? 0;
+  let applied: number | null;
+  if (oldLine != null && oldLine === now.line) {
+    const diff = Math.round((now.delta - oldDelta) * 100) / 100;
+    // Line deleted since: nothing is applied anywhere any more.
+    const stillThere = diff === 0 || (await adjustAllocationBalance(now.line, diff));
+    applied = stillThere ? now.delta : null;
+  } else {
+    if (oldLine != null) await adjustAllocationBalance(oldLine, -oldDelta);
+    applied = now.line != null && (await adjustAllocationBalance(now.line, now.delta)) ? now.delta : null;
+  }
+  const db = await getDb();
+  await db.runAsync(`UPDATE transactions SET ${SIDES[side].applied} = ? WHERE id = ?`, applied, id);
+}
+
+export async function createTransaction(data: CreateTransactionInput): Promise<TransactionInterface> {
   validate(data);
 
   const db = await getDb();
   const result = await db.runAsync(
     `INSERT INTO transactions
-       (type, amount, occurred_at, description, note, tax_relief_category, assessment_year, category)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (type, amount, occurred_at, description, note, tax_relief_category, assessment_year, category,
+        allocation_id, to_allocation_id, capture_source, capture_app, capture_hint, attention)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     data.type,
     data.amount,
     data.occurred_at ?? new Date().toISOString(),
@@ -83,32 +164,49 @@ export async function createTransaction(data: CreateInput): Promise<TransactionI
     data.tax_relief_category ?? null,
     data.assessment_year ?? null,
     categoryFor(data),
+    data.allocation_id ?? null,
+    toLineFor(data),
+    data.capture_source ?? null,
+    data.capture_app ?? null,
+    data.capture_hint ?? null,
+    data.attention ?? null,
   );
+  const id = result.lastInsertRowId;
+  const none = { line: null, applied: null };
+  await settleSide(id, "from", none, { line: data.allocation_id ?? null, delta: sideDelta("from", data.type, data.amount) });
+  await settleSide(id, "to", none, { line: toLineFor(data), delta: sideDelta("to", data.type, data.amount) });
 
-  const created = await getTransactionById(result.lastInsertRowId);
+  const created = await getTransactionById(id);
   if (!created) throw new Error("failed to load created transaction");
   return created;
 }
 
-type UpdateInput = Partial<CreateInput>;
+/** Fields a user (or the account learner) can change; where it was captured from stays fixed. */
+export type UpdateTransactionInput = Partial<
+  Omit<CreateTransactionInput, "capture_source" | "capture_app" | "capture_hint">
+>;
 
 export async function updateTransaction(
   id: number,
-  data: UpdateInput,
+  data: UpdateTransactionInput,
 ): Promise<TransactionInterface | null> {
   const existing = await getTransactionById(id);
   if (!existing) throw new Error("transaction not found");
 
-  const merged: CreateInput = {
+  const pick = <K extends keyof UpdateTransactionInput>(key: K, current: UpdateTransactionInput[K]) =>
+    data[key] !== undefined ? data[key] : current;
+  const merged: CreateTransactionInput = {
     type: data.type ?? existing.type,
     amount: data.amount ?? existing.amount,
     occurred_at: data.occurred_at ?? existing.occurred_at,
-    description: data.description !== undefined ? data.description : existing.description,
-    note: data.note !== undefined ? data.note : existing.note,
-    tax_relief_category:
-      data.tax_relief_category !== undefined ? data.tax_relief_category : existing.tax_relief_category,
-    assessment_year: data.assessment_year !== undefined ? data.assessment_year : existing.assessment_year,
-    category: data.category !== undefined ? data.category : existing.category,
+    description: pick("description", existing.description),
+    note: pick("note", existing.note),
+    tax_relief_category: pick("tax_relief_category", existing.tax_relief_category),
+    assessment_year: pick("assessment_year", existing.assessment_year),
+    category: pick("category", existing.category),
+    allocation_id: pick("allocation_id", existing.allocation_id),
+    to_allocation_id: pick("to_allocation_id", existing.to_allocation_id),
+    attention: pick("attention", existing.attention),
   };
   validate(merged);
 
@@ -127,14 +225,47 @@ export async function updateTransaction(
   setField("tax_relief_category", merged.tax_relief_category ?? null);
   setField("assessment_year", merged.assessment_year ?? null);
   setField("category", categoryFor(merged));
+  setField("allocation_id", merged.allocation_id ?? null);
+  setField("to_allocation_id", toLineFor(merged));
+  setField("attention", merged.attention ?? null);
 
   await db.runAsync(`UPDATE transactions SET ${set.join(", ")} WHERE id = ?`, ...params, id);
+
+  // Re-apply the balance effect on each side: undo what was applied, apply what it is now.
+  await settleSide(
+    id,
+    "from",
+    { line: existing.allocation_id, applied: existing.applied_delta },
+    { line: merged.allocation_id ?? null, delta: sideDelta("from", merged.type, merged.amount) },
+  );
+  await settleSide(
+    id,
+    "to",
+    { line: existing.to_allocation_id, applied: existing.to_applied_delta },
+    { line: toLineFor(merged), delta: sideDelta("to", merged.type, merged.amount) },
+  );
 
   return getTransactionById(id);
 }
 
 export async function deleteTransaction(id: number): Promise<void> {
+  const existing = await getTransactionById(id);
   const db = await getDb();
   await db.runAsync("DELETE FROM transactions WHERE id = ?", id);
+  if (existing?.allocation_id != null && existing.applied_delta != null) {
+    await adjustAllocationBalance(existing.allocation_id, -existing.applied_delta);
+  }
+  if (existing?.to_allocation_id != null && existing.to_applied_delta != null) {
+    await adjustAllocationBalance(existing.to_allocation_id, -existing.to_applied_delta);
+  }
   await deleteReceiptsByTransaction(id);
+}
+
+/** Automatically recorded transactions that want a look, newest first. */
+export async function getAttentionTransactions(): Promise<TransactionInterface[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<TransactionRow>(
+    "SELECT * FROM transactions WHERE attention IS NOT NULL ORDER BY occurred_at DESC, id DESC",
+  );
+  return rows.map(rowToDto);
 }

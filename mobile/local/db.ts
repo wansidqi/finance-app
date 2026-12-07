@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS asset_allocations (
   cost_basis REAL NULL,
   is_zakatable INTEGER NOT NULL DEFAULT 1,
   use_live_gold_price INTEGER NOT NULL DEFAULT 0,
-  note TEXT NULL
+  note TEXT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_asset_allocations_asset ON asset_allocations(asset_id);
 `;
@@ -70,10 +71,58 @@ CREATE INDEX IF NOT EXISTS idx_goal_sources_goal ON goal_sources(goal_id);
 CREATE INDEX IF NOT EXISTS idx_goal_sources_allocation ON goal_sources(allocation_id);
 `;
 
+/**
+ * Payments caught from bank / e-wallet alerts (Android) or the Apple Pay
+ * shortcut (iOS), waiting for the user to accept or dismiss. Accepting
+ * creates a real `transactions` row and keeps this one (status 'accepted')
+ * so the same alert can't be captured again; `fingerprint` enforces that.
+ */
+const PENDING_TRANSACTIONS_DDL = `
+CREATE TABLE IF NOT EXISTS pending_transactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL,
+  source_label TEXT NULL,
+  type TEXT NOT NULL,
+  amount REAL NOT NULL,
+  merchant TEXT NULL,
+  occurred_at TEXT NOT NULL,
+  raw_text TEXT NULL,
+  source_app TEXT NULL,
+  account_hint TEXT NULL,
+  fingerprint TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  transaction_id INTEGER NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_pending_transactions_status ON pending_transactions(status);
+`;
+
+/**
+ * Which account a captured payment belongs to, learned from the user's own
+ * choices: alerts from `source_app` (Android package, or "apple_pay") that
+ * mention `account_hint` (card / account last 4 digits, or the Apple Pay card
+ * name; '' when the alert names none) go to `allocation_id`. When the user
+ * picked the account's default line, `asset_id` is set too and the rule
+ * follows whatever that account's default line is now.
+ */
+const CAPTURE_ACCOUNT_RULES_DDL = `
+CREATE TABLE IF NOT EXISTS capture_account_rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_app TEXT NOT NULL,
+  account_hint TEXT NOT NULL DEFAULT '',
+  allocation_id INTEGER NOT NULL,
+  asset_id INTEGER NULL,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (source_app, account_hint)
+);
+`;
+
 const SCHEMA = `
 ${ALLOCATIONS_DDL}
 ${ITEMS_DDL}
 ${GOALS_DDL}
+${PENDING_TRANSACTIONS_DDL}
+${CAPTURE_ACCOUNT_RULES_DDL}
 CREATE TABLE IF NOT EXISTS assets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NULL,
@@ -192,6 +241,14 @@ CREATE TABLE IF NOT EXISTS transactions (
   tax_relief_category TEXT NULL,
   assessment_year INTEGER NULL,
   category TEXT NULL,
+  allocation_id INTEGER NULL,
+  applied_delta REAL NULL,
+  to_allocation_id INTEGER NULL,
+  to_applied_delta REAL NULL,
+  capture_source TEXT NULL,
+  capture_app TEXT NULL,
+  capture_hint TEXT NULL,
+  attention TEXT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
@@ -642,6 +699,67 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     // show as "Others" until the user tags them.
     version: 22,
     run: (db) => ensureColumn(db, "transactions", "category", "category TEXT"),
+  },
+  {
+    // Captured payments awaiting review (transaction auto-capture).
+    version: 23,
+    run: async (db) => {
+      await db.execAsync(PENDING_TRANSACTIONS_DDL);
+    },
+  },
+  {
+    // Transactions can move an account's balance (optional link to one
+    // allocation, with the exact amount applied so edits/deletes reverse it).
+    // Captured payments are recorded straight away: capture_* says where one
+    // came from (to learn its account), attention flags it for a look.
+    version: 24,
+    run: async (db) => {
+      await ensureColumn(db, "transactions", "allocation_id", "allocation_id INTEGER");
+      await ensureColumn(db, "transactions", "applied_delta", "applied_delta REAL");
+      await ensureColumn(db, "transactions", "capture_source", "capture_source TEXT");
+      await ensureColumn(db, "transactions", "capture_app", "capture_app TEXT");
+      await ensureColumn(db, "transactions", "capture_hint", "capture_hint TEXT");
+      await ensureColumn(db, "transactions", "attention", "attention TEXT");
+      await ensureColumn(db, "pending_transactions", "source_app", "source_app TEXT");
+      await ensureColumn(db, "pending_transactions", "account_hint", "account_hint TEXT");
+      await db.execAsync(CAPTURE_ACCOUNT_RULES_DDL);
+    },
+  },
+  {
+    // Default (payment) line: one allocation per account that transactions
+    // linked to the account move. Existing accounts get their first
+    // allocation as default.
+    version: 25,
+    run: async (db) => {
+      await ensureColumn(db, "asset_allocations", "is_default", "is_default INTEGER NOT NULL DEFAULT 0");
+      await ensureColumn(db, "capture_account_rules", "asset_id", "asset_id INTEGER");
+      await db.runAsync(
+        `UPDATE asset_allocations SET is_default = 1
+         WHERE id IN (
+           SELECT (SELECT f.id FROM asset_allocations f WHERE f.asset_id = a.asset_id ORDER BY f.created_at, f.id LIMIT 1)
+           FROM asset_allocations a GROUP BY a.asset_id
+         )
+         AND asset_id NOT IN (SELECT asset_id FROM asset_allocations WHERE is_default = 1)`,
+      );
+    },
+  },
+  {
+    // Three transaction types: income, expense and transfer (a From line and a
+    // To line). The older types become categories, keeping their direction (so
+    // applied balances stay right) and how Reports counts them.
+    version: 26,
+    run: async (db) => {
+      await ensureColumn(db, "transactions", "to_allocation_id", "to_allocation_id INTEGER");
+      await ensureColumn(db, "transactions", "to_applied_delta", "to_applied_delta REAL");
+      await db.execAsync(`
+        UPDATE transactions SET type = 'expense', category = 'debt' WHERE type = 'debt_payment';
+        UPDATE transactions SET type = 'expense', category = 'zakat' WHERE type = 'zakat_payment';
+        UPDATE transactions SET type = 'expense', category = 'investment' WHERE type = 'investment_purchase';
+        UPDATE transactions SET type = 'income', category = 'investment' WHERE type = 'investment_sale';
+        UPDATE transactions SET type = 'income', category = 'dividend' WHERE type = 'dividend';
+        UPDATE transactions SET type = 'income', category = 'interest' WHERE type = 'interest';
+      `);
+    },
   },
 ];
 

@@ -53,6 +53,18 @@ jest.mock("expo-sqlite", () => {
       (1,1000,'2026-01-01T00:00:00.000Z'), (1,1000,'2026-01-02T00:00:00.000Z'),
       (1,1500,'2026-01-03T00:00:00.000Z'), (1,1500,'2026-01-03T00:00:00.000Z'),
       (1,1000,'2026-01-04T00:00:00.000Z'), (2,1000,'2026-01-02T00:00:00.000Z');
+    -- transactions in the old eight-type model (migration 26 folds them into three)
+    CREATE TABLE transactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, amount REAL NOT NULL,
+      occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      description TEXT NULL, note TEXT NULL, tax_relief_category TEXT NULL, assessment_year INTEGER NULL,
+      category TEXT NULL,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), updated_at TEXT NULL
+    );
+    INSERT INTO transactions (type, amount, category) VALUES
+      ('expense', 1, 'food'), ('income', 2, NULL), ('debt_payment', 3, NULL),
+      ('zakat_payment', 4, NULL), ('investment_purchase', 5, NULL), ('investment_sale', 6, NULL),
+      ('dividend', 7, NULL), ('interest', 8, NULL);
     PRAGMA user_version = 16;
   `);
   return {
@@ -148,9 +160,9 @@ test("migration 18 drops consecutive duplicate history rows per account, keeping
 
 test("legacy columns and asset_items are left in place; version bumped; null-price account has no allocation", async () => {
   const db = await getDb();
-  expect(CURRENT_SCHEMA_VERSION).toBe(22);
+  expect(CURRENT_SCHEMA_VERSION).toBe(26);
   const [{ user_version }] = await db.getAllAsync<{ user_version: number }>("PRAGMA user_version");
-  expect(user_version).toBe(22);
+  expect(user_version).toBe(26);
   expect((await db.getAllAsync("SELECT id FROM asset_items"))).toHaveLength(4);
   expect((await db.getFirstAsync<{ price: number }>("SELECT price FROM assets WHERE id = 2"))!.price).toBe(100);
   expect(await db.getAllAsync("SELECT id FROM asset_allocations WHERE asset_id = 6")).toHaveLength(0);
@@ -159,4 +171,35 @@ test("legacy columns and asset_items are left in place; version bumped; null-pri
   const total = await db.getFirstAsync<{ n: number }>("SELECT COUNT(*) AS n FROM asset_allocations");
   expect(total!.n).toBe(1 + 6 + 2 + 2 + 2 + 0 + 1);
   expect((await getAllAllocations()).every((a) => a.account_name !== "Closed")).toBe(true);
+});
+
+test("migration 25 gives every existing account exactly one default line: its first allocation", async () => {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ asset_id: number; id: number; is_default: number }>(
+    "SELECT asset_id, id, is_default FROM asset_allocations ORDER BY asset_id, created_at, id",
+  );
+  const byAccount = new Map<number, { id: number; is_default: number }[]>();
+  for (const r of rows) byAccount.set(r.asset_id, [...(byAccount.get(r.asset_id) ?? []), r]);
+  expect(byAccount.size).toBeGreaterThan(1);
+  for (const lines of byAccount.values()) {
+    expect(lines.filter((l) => l.is_default)).toHaveLength(1);
+    expect(lines[0].is_default).toBe(1);
+  }
+});
+
+test("migration 26 folds the old transaction types into income/expense + category, keeping direction", async () => {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ amount: number; type: string; category: string | null }>(
+    "SELECT amount, type, category FROM transactions ORDER BY amount",
+  );
+  expect(rows.map((r) => [r.amount, r.type, r.category])).toEqual([
+    [1, "expense", "food"],
+    [2, "income", null],
+    [3, "expense", "debt"],
+    [4, "expense", "zakat"],
+    [5, "expense", "investment"],
+    [6, "income", "investment"],
+    [7, "income", "dividend"],
+    [8, "income", "interest"],
+  ]);
 });
