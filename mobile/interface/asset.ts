@@ -14,6 +14,8 @@ export interface AssetInterface {
   status: "ACTIVE" | "INACTIVE" | string;
   created_at: string;
   updated_at: string | null;
+  /** Position of the account's card on Home (user-ordered); null until placed. */
+  sort_order: number | null;
   /** Total of is_mine allocations (all categories, live gold applied); 0 if none. */
   price: number;
   allocation_count: number;

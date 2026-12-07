@@ -23,6 +23,7 @@ interface AssetRow {
   status: string;
   created_at: string;
   updated_at: string | null;
+  sort_order: number | null;
 }
 
 interface AllocationRow {
@@ -125,6 +126,7 @@ function buildAccount(row: AssetRow, allocations: AssetAllocation[] = []): Asset
     status: row.status,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    sort_order: row.sort_order ?? null,
     price: mine.reduce((s, a) => s + a.amount, 0),
     allocation_count: allocations.length,
     not_mine_total: allocations.filter((a) => !a.is_mine).reduce((s, a) => s + a.amount, 0),
@@ -537,4 +539,31 @@ export async function setDefaultAllocation(id: number): Promise<void> {
   const row = await db.getFirstAsync<{ asset_id: number }>("SELECT asset_id FROM asset_allocations WHERE id = ?", id);
   if (!row) throw new Error("allocation not found");
   await db.runAsync("UPDATE asset_allocations SET is_default = (id = ?) WHERE asset_id = ?", id, row.asset_id);
+}
+
+/** Saves the order of the account cards: `ids` first to last. */
+export async function reorderAssets(ids: number[]): Promise<void> {
+  const db = await getDb();
+  for (let i = 0; i < ids.length; i++) {
+    await db.runAsync("UPDATE assets SET sort_order = ? WHERE id = ?", i, ids[i]);
+  }
+}
+
+/**
+ * Sets an account's total to `newTotal` without the caller working out the
+ * difference: the gap between the new total and what its counted (is_mine)
+ * lines add up to now is put on the chosen line. Lines valued by live gold
+ * price can't take it, since their value is derived. Returns the change in RM.
+ */
+export async function setAccountTotal(assetId: number, newTotal: number, targetAllocationId: number): Promise<number> {
+  if (!Number.isFinite(newTotal)) throw new Error("total must be a number");
+  const all = await loadAllocations(assetId, await goldPricePerGram());
+  const target = all.find((a) => a.id === targetAllocationId);
+  if (!target) throw new Error("allocation not found in this account");
+  if (target.use_live_gold_price) throw new Error("a live gold line can't take the difference");
+  if (!target.is_mine) throw new Error("the line must be counted in your total");
+  const current = all.filter((a) => a.is_mine).reduce((s, a) => s + a.amount, 0);
+  const delta = Math.round((newTotal - current) * 100) / 100;
+  if (delta !== 0) await adjustAllocationBalance(targetAllocationId, delta);
+  return delta;
 }

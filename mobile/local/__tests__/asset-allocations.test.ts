@@ -31,6 +31,8 @@ import {
   getAllocations,
   getAssetById,
   getAssetHistory,
+  reorderAssets,
+  setAccountTotal,
   updateAllocation,
   updateAsset,
 } from "../asset-service";
@@ -248,8 +250,42 @@ describe("zakat from allocations", () => {
   });
 });
 
+describe("setAccountTotal and reorderAssets", () => {
+  beforeEach(reset);
+
+  test("the gap to the new total lands on the chosen line only", async () => {
+    const a = await createAsset({ name: "Maybank", category: "CASH", amount: 100, label: "A" });
+    const b = await addAllocation({ asset_id: a.id, label: "B", category: "CASH", amount: 50 });
+    const [la] = await getAllocations(a.id);
+    const delta = await setAccountTotal(a.id, 182, b.id);
+    expect(delta).toBe(32);
+    const after = await getAllocations(a.id);
+    expect(after.find((x) => x.id === la.id)!.amount).toBe(100);
+    expect(after.find((x) => x.id === b.id)!.amount).toBe(82);
+    expect((await getAssetById(a.id))!.price).toBe(182);
+  });
+
+  test("a lower total takes from the line; not-mine lines are ignored in the sum and refused as target", async () => {
+    const a = await createAsset({ name: "Luno", category: "CASH", amount: 100 });
+    const held = await addAllocation({ asset_id: a.id, label: "Held", category: "CASH", amount: 40, is_zakatable: false, is_mine: false });
+    const [first] = await getAllocations(a.id);
+    expect(await setAccountTotal(a.id, 70, first.id)).toBe(-30);
+    expect((await getAssetById(a.id))!.price).toBe(70);
+    await expect(setAccountTotal(a.id, 10, held.id)).rejects.toThrow();
+  });
+
+  test("reorderAssets stores the order on sort_order", async () => {
+    const x = await createAsset({ name: "X", category: "CASH", amount: 1 });
+    const y = await createAsset({ name: "Y", category: "CASH", amount: 1 });
+    await reorderAssets([y.id, x.id]);
+    const byId = new Map((await getAllAssets()).map((r) => [r.id, r.sort_order]));
+    expect(byId.get(y.id)).toBe(0);
+    expect(byId.get(x.id)).toBe(1);
+  });
+});
+
 test("schema version", async () => {
-  expect(CURRENT_SCHEMA_VERSION).toBe(27);
+  expect(CURRENT_SCHEMA_VERSION).toBe(28);
   const db = await getDb();
   const [{ user_version }] = await db.getAllAsync<{ user_version: number }>("PRAGMA user_version");
   expect(user_version).toBe(CURRENT_SCHEMA_VERSION);

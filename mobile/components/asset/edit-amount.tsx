@@ -1,4 +1,6 @@
 import { AllocationSheet } from "@/components/asset/allocation-sheet";
+import { canTakeDifference, SetTotalSheet } from "@/components/asset/set-total-sheet";
+import { Ionicons } from "@expo/vector-icons";
 import { CATEGORY_LABEL } from "@/components/asset/add-asset";
 import { IconButton } from "@/components/silver/icon-button";
 import { Sheet } from "@/components/silver/sheet";
@@ -17,7 +19,7 @@ type FlowProps = {
   allocations: AssetAllocation[];
 };
 
-type Stage = "none" | "pick" | "edit";
+type Stage = "none" | "pick" | "edit" | "total";
 
 /**
  * Edit an account's amount. With one allocation it opens that allocation's edit
@@ -60,22 +62,43 @@ export function EditAmountFlow({ visible, onClose, asset, allocations }: FlowPro
     onClose();
   };
 
-  const pick = (a: AssetAllocation) => {
+  // Let the picker finish closing before the next sheet opens (two modals back to back).
+  const goTo = (next: Stage, a?: AssetAllocation) => {
     haptic.select();
     setStage("none");
-    // Let the picker finish closing before the edit sheet opens (two modals back to back).
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      setEditing(a);
-      setStage("edit");
+      if (a) setEditing(a);
+      setStage(next);
     }, 250);
   };
+  const pick = (a: AssetAllocation) => goTo("edit", a);
+  const canSetTotal = allocations.some(canTakeDifference);
 
   return (
     <>
       <SheetHost visible={stage === "pick"} onClose={end}>
         <Sheet title="Edit which amount?" subtitle={`In ${asset.name}`} onClose={end}>
           <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+            {canSetTotal && (
+              <TouchableOpacity
+                onPress={() => goTo("total")}
+                accessibilityRole="button"
+                accessibilityLabel="Set account total"
+                accessibilityHint="Type the new total; the difference goes to the line you choose"
+                className="min-h-[56px] flex-row items-center gap-3 py-2"
+                style={{ borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
+              >
+                <Ionicons name="calculator-outline" size={20} color={palette.verdigrisLt} />
+                <View className="flex-1">
+                  <Text className="font-sans-semibold text-[15px] leading-5 text-verdigris-lt">Set the account total</Text>
+                  <Text className="font-sans text-[12px] leading-4 text-ink-soft">
+                    Type the new total; the difference goes to one line
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={palette.verdigrisLt} />
+              </TouchableOpacity>
+            )}
             {allocations.map((a, i) => {
               const title = a.label?.trim() || asset.name;
               return (
@@ -111,6 +134,8 @@ export function EditAmountFlow({ visible, onClose, asset, allocations }: FlowPro
           </ScrollView>
         </Sheet>
       </SheetHost>
+
+      <SetTotalSheet visible={stage === "total"} onClose={end} asset={asset} allocations={allocations} />
 
       <AllocationSheet visible={stage === "edit"} onClose={end} asset={asset} allocation={editing} />
     </>

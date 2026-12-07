@@ -7,6 +7,7 @@ import { AddTransactionModal } from "@/components/transactions/add-transaction-m
 import { TransactionInterface } from "@/interface/transaction";
 import { Ionicons } from "@expo/vector-icons";
 import { EditAmountFlow } from "@/components/asset/edit-amount";
+import { ReorderAccountsSheet } from "@/components/asset/reorder-accounts-sheet";
 import { SeedButton } from "@/components/dev/seed-button";
 import { WipeButton } from "@/components/dev/wipe-button";
 import { IconButton } from "@/components/silver/icon-button";
@@ -171,6 +172,7 @@ export function Asset() {
   const [modalVisible, setModalVisible] = useState(false);
   const [amountTarget, setAmountTarget] = useState<{ id: number; name: string } | null>(null);
   const [accountView, setAccountView] = useState<"card" | "list">("card");
+  const [reorderVisible, setReorderVisible] = useState(false);
   // The account in front of the card stack, whose transactions show below it.
   const [frontIndex, setFrontIndex] = useState(0);
   // Kept while the sheet closes, so it doesn't turn into "Add transaction" on the way out.
@@ -204,7 +206,7 @@ export function Asset() {
     return [...byCategory.values()].sort((a, b) => b.total - a.total);
   }, [allocationRows]);
 
-  // One card per account, in the order they were created (oldest first).
+  // One card per account, in the order the user set (accounts not placed yet follow, oldest first).
   const accountCards = useMemo<AccountCardData[]>(() => {
     const byAccount = new Map<number, AllocationRow[]>();
     for (const row of allocationRows ?? []) {
@@ -213,7 +215,12 @@ export function Asset() {
       else byAccount.set(row.asset_id, [row]);
     }
     return [...(assets ?? [])]
-      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id)
+      .sort(
+        (a, b) =>
+          (a.sort_order ?? Number.MAX_SAFE_INTEGER) - (b.sort_order ?? Number.MAX_SAFE_INTEGER) ||
+          String(a.created_at).localeCompare(String(b.created_at)) ||
+          a.id - b.id,
+      )
       .map((account) => {
         const list = byAccount.get(account.id) ?? [];
         const mine = list.filter((a) => a.is_mine);
@@ -416,6 +423,10 @@ export function Asset() {
 
             <View className="mb-2 mt-7 flex-row items-center justify-between">
               <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">Accounts</Text>
+              <View className="flex-row items-center gap-2">
+              {accountCards.length > 1 && (
+                <IconButton icon="swap-vertical-outline" label="Reorder accounts" onPress={() => setReorderVisible(true)} />
+              )}
               <View
                 className="flex-row rounded-full p-0.5"
                 style={{ borderWidth: 1, borderColor: palette.hairline }}
@@ -445,6 +456,7 @@ export function Asset() {
                     </Pressable>
                   );
                 })}
+              </View>
               </View>
             </View>
             {accountView === "card" ? (
@@ -483,6 +495,16 @@ export function Asset() {
           </Plate>
         )}
       </ScrollView>
+
+      <ReorderAccountsSheet
+        visible={reorderVisible}
+        onClose={() => {
+          setReorderVisible(false);
+          // The stack starts again at its (new) first account.
+          setFrontIndex(0);
+        }}
+        accounts={accountCards.map((c) => ({ id: c.assetId, name: c.name }))}
+      />
 
       <AddAssetModal visible={modalVisible} onClose={() => setModalVisible(false)} />
 

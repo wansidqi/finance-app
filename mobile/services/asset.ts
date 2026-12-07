@@ -7,6 +7,8 @@ import {
   getAllocations,
   getAssetById,
   getAssetHistory,
+  reorderAssets,
+  setAccountTotal,
   setDefaultAllocation,
   updateAllocation,
   createAsset as localCreateAsset,
@@ -157,6 +159,23 @@ export const useSetDefaultAllocation = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => setDefaultAllocation(id),
+    onSuccess: () => invalidateAssetQueries(queryClient),
+  });
+};
+
+export const useReorderAssets = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: number[]) => reorderAssets(ids),
+    onSuccess: () => invalidateAssetQueries(queryClient),
+  });
+};
+
+export const useSetAccountTotal = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { assetId: number; total: number; allocationId: number }) =>
+      setAccountTotal(v.assetId, v.total, v.allocationId),
     onSuccess: () => invalidateAssetQueries(queryClient),
   });
 };

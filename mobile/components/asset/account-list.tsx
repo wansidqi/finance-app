@@ -1,12 +1,20 @@
-import { Plate } from "@/components/silver/plate";
-import { haptic } from "@/constants/motion";
-import { categoryColor, palette } from "@/constants/palette";
-import { useFormatRM } from "@/hooks/use-format-rm";
-import type { AccountCardData } from "@/components/asset/account-carousel";
-import { EditIcon } from "@/components/asset/edit-icon";
-import { Pressable, Text, TextStyle, TouchableOpacity, View } from "react-native";
+import { AccountCard, AccountCardData, CARD_H, EDIT_INSET, EDIT_SIZE, STEP } from "@/components/asset/account-carousel";
+import { duration, easeOut, haptic } from "@/constants/motion";
+import { CONTENT_INSET } from "@/constants/palette";
+import { useCallback, useEffect, useState } from "react";
+import { Pressable, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 
-const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
+const GAP = 14;
+/** Cards deeper than this stay hidden while they are still piled up. */
+const PILE_DEPTH = 2;
 
 type Props = {
   cards: AccountCardData[];
@@ -14,76 +22,87 @@ type Props = {
   onEditAmount: (card: AccountCardData) => void;
 };
 
-/** Accounts as a compact vertical list, one row per account. */
+/**
+ * Accounts as a vertical list of the same full cards as the stack. When it
+ * appears the cards start piled up like the stack and slide down into place.
+ */
 export function AccountList({ cards, onOpen, onEditAmount }: Props) {
-  const { formatRM } = useFormatRM();
+  const { width } = useWindowDimensions();
+  const cardW = width - CONTENT_INSET * 2;
+  const reduced = useReducedMotion();
+  const progress = useSharedValue(reduced ? 1 : 0);
+  const [amountY, setAmountY] = useState<Record<number, number>>({});
+  const reportAmountY = useCallback((assetId: number, cy: number) => {
+    setAmountY((prev) => (prev[assetId] === cy ? prev : { ...prev, [assetId]: cy }));
+  }, []);
+
+  useEffect(() => {
+    if (reduced) return;
+    progress.value = withTiming(1, { duration: duration.focal, easing: easeOut });
+  }, [progress, reduced]);
+
   return (
-    <Plate padded={false}>
-      {cards.map((card, i) => {
-        const caption = [
-          card.platform?.trim() || null,
-          card.profitPercent !== null
-            ? `${card.profitPercent >= 0 ? "+" : "−"}${Math.abs(card.profitPercent).toFixed(1)}%`
-            : null,
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        return (
-          <View
-            key={card.assetId}
-            className="flex-row items-center"
-            style={i < cards.length - 1 ? { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft } : undefined}
-          >
-            <Pressable
-              onPress={() => onOpen(card.assetId)}
+    <View style={{ gap: GAP }}>
+      {cards.map((card, i) => (
+        <ListCard key={card.assetId} i={i} count={cards.length} progress={progress}>
+          <AccountCard card={card} onAmountY={reportAmountY} />
+          <Pressable
+            onPress={() => onOpen(card.assetId)}
+            accessibilityRole="button"
+            accessibilityLabel={`${card.name}, ${card.allocationCount} allocations`}
+            style={{ position: "absolute", top: 0, left: 0, width: cardW, height: CARD_H }}
+          />
+          {card.allocationCount > 0 && amountY[card.assetId] !== undefined && (
+            <TouchableOpacity
+              onPress={() => {
+                haptic.select();
+                onEditAmount(card);
+              }}
+              hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel={`${card.name}, ${card.allocationCount} allocations`}
-              className="flex-1 px-4 py-3"
-            >
-              <Text className="font-sans-semibold text-[15px] leading-5 text-ink-bright" numberOfLines={1}>
-                {card.name}
-              </Text>
-              <View className="mt-0.5 flex-row items-center gap-2">
-                {card.allocationCount === 0 ? (
-                  <Text className="font-sans text-[12px] leading-4 text-ink-soft">No allocations yet</Text>
-                ) : (
-                  card.categories.map((c) => (
-                    <View
-                      key={c}
-                      style={{ backgroundColor: categoryColor(c), borderWidth: 1, borderColor: palette.hairline }}
-                      className="h-2.5 w-2.5 rounded-full"
-                    />
-                  ))
-                )}
-                {caption !== "" && (
-                  <Text className="font-sans text-[12px] leading-4 text-ink-soft" style={TABULAR} numberOfLines={1}>
-                    {caption}
-                  </Text>
-                )}
-              </View>
-            </Pressable>
-            <Text className="font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
-              {formatRM(card.total, { decimals: true })}
-            </Text>
-            {card.allocationCount > 0 ? (
-              <TouchableOpacity
-                onPress={() => {
-                  haptic.select();
-                  onEditAmount(card);
-                }}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel={`Edit amount of ${card.name}`}
-                className="mx-3 h-9 w-9 items-center justify-center"
-              >
-                <EditIcon size={20} color={palette.ink} strokeWidth={1.75} />
-              </TouchableOpacity>
-            ) : (
-              <View className="mx-3 h-9 w-9" />
-            )}
-          </View>
-        );
-      })}
-    </Plate>
+              accessibilityLabel={`Edit amount of ${card.name}`}
+              style={{
+                position: "absolute",
+                width: EDIT_SIZE,
+                height: EDIT_SIZE,
+                top: amountY[card.assetId] - EDIT_SIZE / 2,
+                left: cardW - EDIT_INSET - EDIT_SIZE,
+              }}
+            />
+          )}
+        </ListCard>
+      ))}
+    </View>
+  );
+}
+
+function ListCard({
+  i,
+  count,
+  progress,
+  children,
+}: {
+  i: number;
+  count: number;
+  progress: { value: number };
+  children: React.ReactNode;
+}) {
+  const style = useAnimatedStyle(() => {
+    const apart = progress.value; // 0 = piled like the stack, 1 = in the list
+    const depth = Math.min(i, PILE_DEPTH + 1);
+    return {
+      transform: [
+        // Pulled up onto the first card's place, nudged right like the stack.
+        { translateY: -(1 - apart) * i * (CARD_H + GAP) },
+        { translateX: (1 - apart) * depth * STEP },
+      ],
+      opacity: interpolate(apart, [0, 1], [i <= PILE_DEPTH ? 1 : 0, 1], Extrapolation.CLAMP),
+      zIndex: count - i,
+    };
+  });
+  return (
+    <Animated.View style={[{ height: CARD_H }, style]} renderToHardwareTextureAndroid>
+      {children}
+    </Animated.View>
   );
 }

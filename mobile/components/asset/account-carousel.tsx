@@ -1,6 +1,6 @@
 import { BrushedMetal } from "@/components/asset/brushed-metal";
 import { VerdictFigure } from "@/components/silver/verdict-figure";
-import { haptic } from "@/constants/motion";
+import { duration, easeOut, haptic } from "@/constants/motion";
 import { categoryColor, CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { AssetCategory } from "@/interface/asset";
@@ -13,7 +13,9 @@ import Animated, {
   runOnJS,
   useAnimatedScrollHandler,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withTiming,
   SharedValue,
 } from "react-native-reanimated";
 
@@ -42,8 +44,8 @@ const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
 const ON_METAL = "#FFFFFF";
 const ON_METAL_SOFT = "rgba(255,255,255,0.72)";
 /** Horizontal offset of each card behind the front one. */
-const STEP = 14;
-const CARD_H = 196;
+export const STEP = 14;
+export const CARD_H = 196;
 const SHADOW_PAD = 12;
 const MAX_DOTS = 7;
 /** Cards deeper than this fade out of the stack. */
@@ -62,9 +64,9 @@ const BUBBLE_W = 220;
 /** Horizontal padding inside the indicator row that maps to the first/last account. */
 const SCRUB_PAD = 12;
 
-const EDIT_SIZE = 36;
+export const EDIT_SIZE = 36;
 /** Right inset of the edit button inside a card (matches the card's horizontal padding). */
-const EDIT_INSET = 18;
+export const EDIT_INSET = 18;
 
 /**
  * Accounts as a stack of cards: the front card is full size and the next ones
@@ -77,6 +79,12 @@ export function AccountCarousel({ cards, onOpen, onEditAmount, onIndexChange }: 
   const pageW = width - CONTENT_INSET * 2;
   const cardW = pageW - STEP * VISIBLE_DEPTH;
   const scrollX = useSharedValue(0);
+  // 0 = cards spread down like the list, 1 = stacked; runs once when the stack appears.
+  const reduced = useReducedMotion();
+  const intro = useSharedValue(reduced ? 1 : 0);
+  useEffect(() => {
+    if (!reduced) intro.value = withTiming(1, { duration: duration.focal, easing: easeOut });
+  }, [intro, reduced]);
   const [index, setIndex] = useState(0);
   // Vertical centre of each card's amount row, reported by the card so the tap target lines up with it.
   const [amountY, setAmountY] = useState<Record<number, number>>({});
@@ -161,7 +169,7 @@ export function AccountCarousel({ cards, onOpen, onEditAmount, onIndexChange }: 
           {cards.map((card, i) =>
             // Only the cards around the front one are mounted; the rest are not visible anyway.
             i < index - 1 || i > index + VISIBLE_DEPTH + 2 ? null : (
-              <StackedCard key={card.assetId} i={i} count={cards.length} pageW={pageW} scrollX={scrollX} width={cardW}>
+              <StackedCard key={card.assetId} i={i} count={cards.length} pageW={pageW} scrollX={scrollX} intro={intro} width={cardW}>
                 <AccountCard card={card} onAmountY={reportAmountY} />
               </StackedCard>
             ),
@@ -285,6 +293,7 @@ function StackedCard({
   count,
   pageW,
   scrollX,
+  intro,
   width,
   children,
 }: {
@@ -292,6 +301,7 @@ function StackedCard({
   count: number;
   pageW: number;
   scrollX: SharedValue<number>;
+  intro: SharedValue<number>;
   width: number;
   children: React.ReactNode;
 }) {
@@ -302,6 +312,8 @@ function StackedCard({
     const away = Math.min(Math.max(pos, 0), 1);
     return {
       transform: [
+        // While appearing, cards below the front one start spread down, as in the list.
+        { translateY: (1 - intro.value) * Math.max(i - Math.round(scrollX.value / pageW), 0) * (CARD_H + 14) * 0.5 },
         { translateX: depth * STEP - away * pageW },
         { scaleY: 1 - Math.min(depth, VISIBLE_DEPTH + 1) * 0.08 },
       ],
@@ -328,7 +340,7 @@ function StackedCard({
   );
 }
 
-const AccountCard = memo(function AccountCard({
+export const AccountCard = memo(function AccountCard({
   card,
   onAmountY,
 }: {

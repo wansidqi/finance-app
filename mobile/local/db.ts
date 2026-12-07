@@ -797,6 +797,19 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
       await db.execAsync(RECURRING_TABLE);
     },
   },
+  {
+    // Custom order of the account cards on Home (NULL = not placed yet, after the placed ones).
+    version: 28,
+    run: async (db) => {
+      await ensureColumn(db, "assets", "sort_order", "sort_order INTEGER");
+      await db.execAsync(`
+        UPDATE assets SET sort_order = (
+          SELECT COUNT(*) FROM assets b
+          WHERE b.created_at < assets.created_at OR (b.created_at = assets.created_at AND b.id < assets.id)
+        ) WHERE sort_order IS NULL;
+      `);
+    },
+  },
 ];
 
 /** The schema version this build of the app understands — a restored backup newer than this can't be safely opened. */

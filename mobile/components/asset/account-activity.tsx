@@ -8,11 +8,14 @@ import { useGetTransactions } from "@/services/transaction";
 import { useLinkableAccounts } from "@/services/transaction-capture";
 import { Ionicons } from "@expo/vector-icons";
 import { useMemo } from "react";
-import { Text, TouchableOpacity, View } from "react-native";
+import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
-/** Latest rows shown; the rest are in Activity. */
-const FIRST_ROWS = 5;
+/** Rows visible at once; more are reached by scrolling inside the box. */
+const VISIBLE_ROWS = 5;
+const ROW_H = 62;
+/** Most rows loaded into the box; older ones are in Activity. */
+const MAX_ROWS = 50;
 
 type Row = {
   txn: TransactionInterface;
@@ -74,7 +77,7 @@ export function AccountActivity({
     return out;
   }, [transactions, lines, assetId]);
 
-  const visible = rows.slice(0, FIRST_ROWS);
+  const visible = rows.slice(0, MAX_ROWS);
 
   return (
     <Animated.View key={assetId} entering={reduced ? undefined : FadeIn.duration(duration.base)} className="mt-5">
@@ -93,7 +96,14 @@ export function AccountActivity({
             Nothing recorded in this account yet. Payments you add or capture with it appear here.
           </Text>
         ) : (
-          <>
+          <ScrollView
+            nestedScrollEnabled
+            showsVerticalScrollIndicator={rows.length > VISIBLE_ROWS}
+            style={{ maxHeight: VISIBLE_ROWS * ROW_H }}
+            // Keeps the amounts clear of the scrollbar when there are more rows than fit.
+            contentContainerStyle={rows.length > VISIBLE_ROWS ? { paddingRight: 14 } : undefined}
+            accessibilityHint={rows.length > VISIBLE_ROWS ? "Scroll for more transactions" : undefined}
+          >
             {visible.map(({ txn, direction, subtitle }, i) => {
               const label = txn.description || TRANSACTION_TYPE_LABELS[txn.type];
               const sign = direction === 1 ? "+" : direction === -1 ? "−" : "";
@@ -104,10 +114,11 @@ export function AccountActivity({
                   onPress={() => onOpen(txn)}
                   accessibilityRole="button"
                   accessibilityLabel={`${label}, ${direction === 1 ? "in" : direction === -1 ? "out" : "moved"} ${formatRM(txn.amount)}. Edit`}
-                  className="min-h-11 flex-row items-center py-2.5"
-                  style={
-                    i < visible.length - 1 ? { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft } : undefined
-                  }
+                  className="flex-row items-center py-2.5"
+                  style={[
+                    { minHeight: ROW_H },
+                    i < visible.length - 1 ? { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft } : null,
+                  ]}
                 >
                   <View className="flex-1 pr-4">
                     <Text className="font-sans-semibold text-[15px] leading-5 text-ink" numberOfLines={1}>
@@ -127,7 +138,7 @@ export function AccountActivity({
                 </TouchableOpacity>
               );
             })}
-          </>
+          </ScrollView>
         )}
         <TouchableOpacity
           activeOpacity={PRESSED_OPACITY}
