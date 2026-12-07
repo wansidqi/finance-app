@@ -114,7 +114,6 @@ export default function AssetDetailPage() {
 }
 
 export function AssetCard(asset: AssetInterface) {
-  const { formatRM } = useFormatRM();
   const { id, name, platform, note } = asset;
 
   const { mutateAsync: updateAsset } = useUpdateAsset();
