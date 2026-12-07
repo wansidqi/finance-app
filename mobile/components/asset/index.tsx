@@ -1,5 +1,7 @@
 import { AddAssetModal } from "@/components/asset/add-asset";
 import { AccountCarousel, AccountCardData } from "@/components/asset/account-carousel";
+import { AccountList } from "@/components/asset/account-list";
+import { Ionicons } from "@expo/vector-icons";
 import { EditAmountFlow } from "@/components/asset/edit-amount";
 import { SeedButton } from "@/components/dev/seed-button";
 import { IconButton } from "@/components/silver/icon-button";
@@ -19,6 +21,7 @@ import {
   LayoutChangeEvent,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  Pressable,
   ScrollView,
   Text,
   TextStyle,
@@ -160,6 +163,7 @@ export function Asset() {
   const [heroPage, setHeroPage] = useState(0);
   const [modalVisible, setModalVisible] = useState(false);
   const [amountTarget, setAmountTarget] = useState<{ id: number; name: string } | null>(null);
+  const [accountView, setAccountView] = useState<"card" | "list">("card");
   const amountAllocations = useMemo(
     () => (allocationRows ?? []).filter((r) => r.asset_id === amountTarget?.id),
     [allocationRows, amountTarget?.id],
@@ -387,12 +391,48 @@ export function Asset() {
               </Plate>
             )}
 
-            <Text className="mb-1 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Accounts</Text>
-            <AccountCarousel
-              cards={accountCards}
-              onOpen={goToDetail}
-              onEditAmount={(card) => setAmountTarget({ id: card.assetId, name: card.name })}
-            />
+            <View className="mb-2 mt-7 flex-row items-center justify-between">
+              <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">Accounts</Text>
+              <View
+                className="flex-row rounded-full p-0.5"
+                style={{ borderWidth: 1, borderColor: palette.hairline }}
+                accessibilityRole="tablist"
+              >
+                {(["card", "list"] as const).map((mode) => {
+                  const active = accountView === mode;
+                  return (
+                    <Pressable
+                      key={mode}
+                      onPress={() => setAccountView(mode)}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={mode === "card" ? "Card view" : "List view"}
+                      className="items-center justify-center rounded-full px-3 py-1"
+                      style={active ? { backgroundColor: palette.gold } : undefined}
+                    >
+                      <Ionicons
+                        name={mode === "card" ? "albums-outline" : "list-outline"}
+                        size={16}
+                        color={active ? "#000" : palette.ink}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+            {accountView === "card" ? (
+              <AccountCarousel
+                cards={accountCards}
+                onOpen={goToDetail}
+                onEditAmount={(card) => setAmountTarget({ id: card.assetId, name: card.name })}
+              />
+            ) : (
+              <AccountList
+                cards={accountCards}
+                onOpen={goToDetail}
+                onEditAmount={(card) => setAmountTarget({ id: card.assetId, name: card.name })}
+              />
+            )}
           </View>
         ) : (
           <Plate>
