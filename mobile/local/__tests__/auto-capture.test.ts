@@ -300,6 +300,29 @@ describe("recording captured payments", () => {
     expect(await balance(tng)).toBe(150);
   });
 
+  test("DuitNow from Maybank2u to Touch 'n Go, as the real alerts word it: one transfer", async () => {
+    const maybank = await account("Maybank Savings", 1000, "Maybank");
+    const tng = await account("Touch 'n Go eWallet", 50, "Touch 'n Go");
+    const out = await capture({
+      ...alert("com.maybank2u.life", "MAE", ""),
+      title: "Maybank2u: Transfer",
+      text: "DuitNow of RM 1.00 to ALI BIN ABU. Mobile No: 0123456789.",
+    });
+    const into = await capture({
+      ...alert("my.com.tngdigital.ewallet", "TNG eWallet", "", 1),
+      title: "You've received money!",
+      text: "ALI BIN ABU has transferred RM 1.00 to you. Tap here to check the transaction details.",
+    });
+    expect(into!.id).toBe(out!.id);
+    expect(await getTransactionById(out!.id)).toMatchObject({
+      type: "transfer",
+      allocation_id: maybank,
+      to_allocation_id: tng,
+    });
+    expect(await balance(maybank)).toBe(999);
+    expect(await balance(tng)).toBe(51);
+  });
+
   test("the same payment alerted by two apps is recorded once", async () => {
     const maybank = await account("Maybank Savings", 1000);
     await capture(alert("bank", "Bank", "You have spent RM33.00 at SHOP X with card ending 1155."));

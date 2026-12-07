@@ -56,6 +56,18 @@ describe("parseCapturedEvent: Android alerts", () => {
     }
   });
 
+  test("Maybank2u DuitNow is money out, to the person named", () => {
+    const r = parseCapturedEvent(alert("Maybank2u: Transfer", "DuitNow of RM 1.00 to ALI BIN ABU. Mobile No: 0123456789."));
+    expect(r).toMatchObject({ type: "expense", amount: 1, merchant: "ALI BIN ABU" });
+  });
+
+  test("Touch 'n Go money received is named by its sender, not 'check the transaction details'", () => {
+    const r = parseCapturedEvent(
+      alert("You've received money!", "ALI BIN ABU has transferred RM 1.00 to you. Tap here to check the transaction details."),
+    );
+    expect(r).toMatchObject({ type: "income", amount: 1, merchant: "ALI BIN ABU" });
+  });
+
   test("money received is income", () => {
     const r = parseCapturedEvent(alert("DuitNow", "You have received RM1,500.00 from AHMAD BIN ALI."));
     expect(r).toMatchObject({ type: "income", amount: 1500, merchant: "AHMAD BIN ALI" });

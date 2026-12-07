@@ -33,7 +33,7 @@ const NOT_DONE = /\b(failed|unsuccessful|declined|rejected|gagal|ditolak|cancell
 const INCOMING =
   /\b(received|receive|credited|deposit(?:ed)?|refund(?:ed)?|cashback|money in|incoming|transfer(?:red)? from|sent you|you got|diterima|terima|masuk|dikreditkan|pemulangan|bayaran balik)\b/i;
 const OUTGOING =
-  /\b(paid|payment|pay|spent|spend|debited|debit|deducted|deduction|purchase[ds]?|charged|withdrawn|withdrawal|transfer(?:red)? to|transferred|transfer of|sent to|you sent|transaction of|bayaran|pembayaran|dibayar|dicaj|pengeluaran|pindahan|pemindahan|belian|card ending|kad berakhir)\b/i;
+  /\b(paid|payment|pay|spent|spend|debited|debit|deducted|deduction|purchase[ds]?|charged|withdrawn|withdrawal|transfer(?:red)? to|transferred|transfer of|transfer|duitnow|sent to|you sent|transaction of|bayaran|pembayaran|dibayar|dicaj|pengeluaran|pindahan|pemindahan|belian|card ending|kad berakhir)\b/i;
 
 const AMOUNT = /(?:RM|MYR)\s?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)/gi;
 // An amount right after one of these is a balance or limit, not the payment.
@@ -48,7 +48,10 @@ const MASKED_DIGITS = /[x*•]{2,}[\s-]?(\d{4})\b/i;
 
 // Touch 'n Go PayDirect tolls name the plaza on their own line, with no "at" or "to": "Exit Toll: DASH - DENAI ALAM".
 const TOLL = /^\s*((?:exit|entry)\s+toll\s*:\s*.+?)\s*(?:-?\s*(?:RM|MYR)\s?[\d,.]+)?\s*$/im;
-const NOT_MERCHANT = /^(your|you|account|acc|a\/c|card|kad|akaun|anda|the|bank|wallet|rm|myr|\d+$)/i;
+// "Tap here to check the transaction details" is an instruction, not who was paid.
+const NOT_MERCHANT = /^(your|you|account|acc|a\/c|card|kad|akaun|anda|the|bank|wallet|rm|myr|check|view|see|open|tap|\d+$)/i;
+// Money in that opens with who sent it: "ALI BIN ABU has transferred RM 1.00 to you".
+const SENDER = /^\s*([A-Za-z][A-Za-z0-9&'@.\-/ ]{1,60}?)\s+(?:has|have)\s+(?:transferred|sent|paid)\b/im;
 
 /** "RM1,234.50", "MYR 12.5", "12.50" → number; null if there's no positive amount. */
 export function parseAmountText(text: string | undefined | null): number | null {
@@ -76,6 +79,11 @@ function findMerchant(body: string): string | null {
     return name;
   }
   return null;
+}
+
+function sender(text: string): string | null {
+  const name = text.match(SENDER)?.[1].trim().replace(/\s{2,}/g, " ");
+  return name && !NOT_MERCHANT.test(name) ? name : null;
 }
 
 /** Last 4 digits of the card or account the alert names; null if none. */
@@ -136,7 +144,11 @@ export function parseCapturedEvent(event: CapturedEvent): ParsedCapture | null {
   return {
     type,
     amount,
-    merchant: body.match(TOLL)?.[1].replace(/\s{2,}/g, " ") ?? findMerchant(event.text || body) ?? findMerchant(body),
+    merchant:
+      body.match(TOLL)?.[1].replace(/\s{2,}/g, " ") ??
+      (type === "income" ? sender(event.text || body) : null) ??
+      findMerchant(event.text || body) ??
+      findMerchant(body),
     occurred_at,
     source_label: event.appLabel?.trim() || event.app || "Notification",
     source_app: event.app || null,
