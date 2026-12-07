@@ -2,7 +2,7 @@ import { calendarDateToIso, DateField, isoToCalendarDate } from "@/components/da
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
 import { AmountField } from "@/components/silver/amount-field";
-import { boxClass, chipClass, chipTextClass, fieldClass, hintClass, labelClass } from "@/components/silver/field-styles";
+import { boxClass, fieldClass, hintClass, labelClass } from "@/components/silver/field-styles";
 import { IconButton } from "@/components/silver/icon-button";
 import { Sheet } from "@/components/silver/sheet";
 import { SheetHost } from "@/components/silver/sheet-host";
@@ -53,8 +53,8 @@ const sourceName = (o: GoalSourceOption) =>
 
 /**
  * Create / edit a goal. Two views inside one sheet:
- * - form: the goal itself plus only the sources already picked (one line each,
- *   one expanded at a time), so the sheet never grows with the account count;
+ * - form: the goal itself plus only the sources already picked (two short
+ *   editable lines each), so the sheet never grows with the account count;
  * - picker: a searchable list of every allocation that can back the goal.
  */
 export function GoalSheet({
@@ -81,7 +81,6 @@ export function GoalSheet({
   const [note, setNote] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [picks, setPicks] = useState<Map<number, Pick>>(new Map());
-  const [expanded, setExpanded] = useState<number | null>(null);
 
   const { data: options = [] } = useGetGoalSourceOptions(goal?.id, visible && !isCompleted);
   const optionById = useMemo(() => new Map(options.map((o) => [o.allocation_id, o])), [options]);
@@ -95,7 +94,6 @@ export function GoalSheet({
   useEffect(() => {
     if (!visible) return;
     setView("form");
-    setExpanded(null);
     setName(goal?.name ?? "");
     setIcon(goalGlyph(goal?.icon));
     setTarget(goal ? toAmountText(goal.target_amount) : "");
@@ -129,7 +127,6 @@ export function GoalSheet({
     setPicks((prev) =>
       new Map(prev).set(o.allocation_id, { mode: "amount", amount: suggestion > 0 ? toAmountText(suggestion) : "" }),
     );
-    setExpanded(o.allocation_id);
     setView("form");
   };
 
@@ -140,7 +137,6 @@ export function GoalSheet({
       next.delete(id);
       return next;
     });
-    setExpanded(null);
   };
 
   const setPick = (id: number, patch: Partial<Pick>) =>
@@ -307,11 +303,6 @@ export function GoalSheet({
                     key={id}
                     option={optionById.get(id)}
                     pick={p}
-                    open={expanded === id}
-                    onToggle={() => {
-                      haptic.select();
-                      setExpanded(expanded === id ? null : id);
-                    }}
                     onChange={(patch) => setPick(id, patch)}
                     onRemove={() => removeSource(id)}
                     formatRM={formatRM}
@@ -436,111 +427,127 @@ export function GoalSheet({
   );
 }
 
-/** One picked source: a single line that opens to edit how much it reserves. */
+/**
+ * One picked source, always editable in two short lines:
+ *   name · free · remove
+ *   [RM amount        ] [Fixed | What's left]
+ * No expand/collapse, no separate label or helper paragraph.
+ */
 function PickedSource({
   option,
   pick,
-  open,
-  onToggle,
   onChange,
   onRemove,
   formatRM,
 }: {
   option: GoalSourceOption | undefined;
   pick: Pick;
-  open: boolean;
-  onToggle: () => void;
   onChange: (patch: Partial<Pick>) => void;
   onRemove: () => void;
   formatRM: FormatRM;
 }) {
-  const reduceMotion = useReducedMotion();
   const amount = parseAmount(pick.amount);
   const free = option?.free ?? 0;
-  const overFree = pick.mode === "amount" && amount > free + 0.005;
+  const isRest = pick.mode === "rest";
+  const overFree = !isRest && amount > free + 0.005;
   const title = option ? sourceName(option) : "Removed allocation";
-  const valueLabel =
-    pick.mode === "rest" ? "Whatever's left" : amount > 0 ? formatRM(amount, { decimals: !Number.isInteger(amount) }) : "Set amount";
 
   return (
-    <View style={{ borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}>
-      <TouchableOpacity
-        onPress={onToggle}
-        activeOpacity={PRESSED_OPACITY}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        accessibilityLabel={`${title}, ${valueLabel}${overFree ? ", more than is unreserved" : ""}`}
-        className="min-h-[52px] flex-row items-center gap-3"
-      >
-        <View className="flex-1">
-          <Text className="font-sans-medium text-[14px] leading-5 text-ink" numberOfLines={1}>
-            {title}
-          </Text>
-          {overFree && !open && (
-            <Text className="font-sans text-[12px] leading-4 text-ember">More than is unreserved</Text>
-          )}
-        </View>
+    <View className="pb-3 pt-2" style={{ borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}>
+      <View className="flex-row items-center gap-2">
+        <Text className="flex-1 font-sans-medium text-[14px] leading-5 text-ink" numberOfLines={1}>
+          {title}
+        </Text>
         <Text
-          className={`font-sans-semibold text-[14px] leading-5 ${amount > 0 || pick.mode === "rest" ? "text-ink" : "text-ember"}`}
+          className={`font-sans text-[12px] leading-4 ${overFree ? "text-ember" : "text-ink-soft"}`}
           style={{ fontVariant: ["tabular-nums"] }}
         >
-          {valueLabel}
+          {overFree ? `Only ${formatRM(free)} free` : `${formatRM(free)} free`}
         </Text>
-        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={16} color={palette.inkSoft} />
-      </TouchableOpacity>
-
-      {open && (
-        <Animated.View
-          entering={reduceMotion ? undefined : FadeIn.duration(duration.fast).easing(easeOut)}
-          className="gap-3 pb-4"
+        <TouchableOpacity
+          onPress={onRemove}
+          activeOpacity={PRESSED_OPACITY}
+          accessibilityRole="button"
+          accessibilityLabel={`Remove ${title}`}
+          hitSlop={8}
+          className="h-8 w-8 items-center justify-center"
         >
-          <View className="flex-row gap-2">
-            {(["amount", "rest"] as const).map((m) => (
-              <TouchableOpacity
-                key={m}
-                activeOpacity={PRESSED_OPACITY}
-                accessibilityRole="button"
-                accessibilityState={{ selected: pick.mode === m }}
-                onPress={() => {
-                  if (pick.mode !== m) haptic.select();
-                  onChange({ mode: m });
-                }}
-                className={chipClass(pick.mode === m)}
-              >
-                <Text maxFontSizeMultiplier={1.3} className={chipTextClass(pick.mode === m)}>
-                  {m === "amount" ? "Fixed amount" : "Whatever's left"}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <Ionicons name="close-circle-outline" size={20} color={palette.inkSoft} />
+        </TouchableOpacity>
+      </View>
 
-          {pick.mode === "amount" ? (
-            <View>
-              <AmountField label="Reserve" value={pick.amount} onChangeText={(v) => onChange({ amount: v })} />
-              <Text className={overFree ? "mt-1.5 font-sans text-[12px] leading-4 text-ember" : hintClass}>
-                {overFree
-                  ? `Only ${formatRM(free, { decimals: true })} is unreserved here. The rest shows as short until you top up.`
-                  : `${formatRM(free, { decimals: true })} unreserved of ${formatRM(option?.value ?? 0, { decimals: true })}`}
-              </Text>
-            </View>
-          ) : (
-            <Text className="font-sans text-[12px] leading-4 text-ink-soft">
-              {"Gets whatever is left here after other goals' fixed amounts, so it rises and falls with the balance."}
+      <View className="mt-1.5 flex-row items-center gap-2">
+        {isRest ? (
+          <View className={`${COMPACT_BOX} flex-1`}>
+            <Text
+              className="font-sans text-[14px] leading-5 text-ink-soft"
+              numberOfLines={1}
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              ≈ {formatRM(free)} now
             </Text>
-          )}
+          </View>
+        ) : (
+          <View className={`${COMPACT_BOX} flex-1`} style={overFree ? { borderColor: palette.ember } : undefined}>
+            <Text className="mr-1.5 font-sans text-[15px] leading-5 text-ink-soft">RM</Text>
+            <TextInput
+              placeholder="0.00"
+              keyboardType="decimal-pad"
+              value={pick.amount}
+              onChangeText={(v) => onChange({ amount: v })}
+              placeholderTextColor={palette.inkFaint}
+              selectionColor={palette.verdigrisLt}
+              accessibilityLabel={`Amount to reserve from ${title}, in Ringgit`}
+              className="flex-1 font-sans-semibold text-[15px] leading-5 text-ink"
+              style={{ fontVariant: ["tabular-nums"], paddingVertical: 0 }}
+            />
+          </View>
+        )}
+        <ModeToggle mode={pick.mode} onChange={(mode) => onChange({ mode })} />
+      </View>
+    </View>
+  );
+}
 
+/** Compact input box for in-row editing (44px, same look as the form fields). */
+const COMPACT_BOX = "min-h-[44px] flex-row items-center rounded-xl border border-verdigris-deep bg-ground-hi px-3";
+
+const MODE_LABEL: Record<Pick["mode"], string> = { amount: "Fixed", rest: "What's left" };
+
+/** Two-segment switch: reserve a fixed amount, or whatever is left in the allocation. */
+function ModeToggle({ mode, onChange }: { mode: Pick["mode"]; onChange: (m: Pick["mode"]) => void }) {
+  return (
+    <View
+      accessibilityRole="radiogroup"
+      className="flex-row rounded-xl border border-verdigris-deep p-0.5"
+      style={{ minHeight: 44 }}
+    >
+      {(["amount", "rest"] as const).map((m) => {
+        const selected = mode === m;
+        return (
           <TouchableOpacity
-            onPress={onRemove}
+            key={m}
             activeOpacity={PRESSED_OPACITY}
-            accessibilityRole="button"
-            accessibilityLabel={`Remove ${title}`}
-            className="min-h-11 flex-row items-center gap-1.5 self-start"
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            accessibilityLabel={m === "amount" ? "Fixed amount" : "Whatever's left in this account"}
+            onPress={() => {
+              if (selected) return;
+              haptic.select();
+              onChange(m);
+            }}
+            className={`items-center justify-center rounded-[10px] px-2.5 ${selected ? "bg-verdigris-deep" : ""}`}
           >
-            <Ionicons name="close-circle-outline" size={16} color={palette.ember} />
-            <Text className="font-sans-semibold text-[14px] leading-5 text-ember">Remove source</Text>
+            <Text
+              maxFontSizeMultiplier={1.2}
+              numberOfLines={1}
+              className={`text-[13px] leading-[18px] ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink-soft"}`}
+            >
+              {MODE_LABEL[m]}
+            </Text>
           </TouchableOpacity>
-        </Animated.View>
-      )}
+        );
+      })}
     </View>
   );
 }
