@@ -28,7 +28,7 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
-import { createAsset, getAllAssets, updateAsset } from "../asset-service";
+import { addAllocation, createAsset, getAllAssets, getAllocations, updateAllocation } from "../asset-service";
 import {
   getReminderNotificationSettings,
   setReminderNotificationSettings,
@@ -77,11 +77,10 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
 
   test("create a CASH asset and see it reflected in getAllAssets", async () => {
     const created = await createAsset({
-      category: "CASH" as any,
+      category: "CASH",
       name: "Savings Account",
       platform: "Maybank",
-      price: 45000,
-      is_calculate: true,
+      amount: 45000,
     });
 
     expect(created.id).toBeGreaterThan(0);
@@ -90,18 +89,17 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
     const all = await getAllAssets();
     const found = all.find((a) => a.id === created.id);
     expect(found).toBeTruthy();
-    expect(found!.category).toBe("CASH");
+    expect(found!.categories).toEqual(["CASH"]);
     expect(found!.price).toBe(45000);
   });
 
   test("GOLD asset with use_live_gold_price computes price from live/fallback gold price × weight", async () => {
     const created = await createAsset({
-      category: "GOLD" as any,
+      category: "GOLD",
       name: "Gold Bar",
       quantity: 10,
       unit: "gram",
       use_live_gold_price: true,
-      is_calculate: true,
     });
 
     // price should NOT be the manually-entered value (there wasn't one) —
@@ -112,41 +110,30 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
     expect(created.price).toBeCloseTo(10 * (created.price! / 10), 5);
 
     // Toggling it off and setting a manual price should stick.
-    const updated = await updateAsset({
-      id: created.id,
-      use_live_gold_price: false,
-      price: 9999,
-    });
-    expect(updated?.use_live_gold_price).toBe(false);
-    expect(updated?.price).toBe(9999);
+    const [al] = await getAllocations(created.id);
+    const updated = await updateAllocation(al.id, { use_live_gold_price: false, amount: 9999 });
+    expect(updated.use_live_gold_price).toBe(false);
+    expect(updated.amount).toBe(9999);
+    expect((await getAllAssets()).find((x) => x.id === created.id)!.price).toBe(9999);
   }, 15000);
 
-  test("platform_total derives price as total minus siblings", async () => {
-    await createAsset({
-      category: "CASH" as any,
-      name: "Sub-entry",
+  test("allocation adds to account value", async () => {
+    const acct = await createAsset({
+      category: "CASH",
+      name: "TNG Wallet",
       platform: "TNG eWallet",
-      price: 200,
-      is_calculate: true,
+      amount: 200,
     });
-    const catchAll = await createAsset({
-      category: "CASH" as any,
-      name: "TNG Wallet Total",
-      platform: "TNG eWallet",
-      platform_total: 500,
-      is_calculate: true,
-    });
-
-    const all = await getAllAssets();
-    const found = all.find((a) => a.id === catchAll.id);
-    expect(found!.price).toBe(300); // 500 - 200
+    await addAllocation({ asset_id: acct.id, label: "Cashback", category: "CASH", amount: 300 });
+    const found = (await getAllAssets()).find((x) => x.id === acct.id);
+    expect(found!.price).toBe(500);
   });
 
   test("zakat categories aggregate by category and reflect nisab_reached", async () => {
     const categories = await getAllCategories();
     const cash = categories.find((c) => c.category === "CASH");
     expect(cash).toBeTruthy();
-    // Two CASH assets created above: 45000 + 200 + 300(derived) = 45500
+    // Two CASH assets created above: 45000 + 200 + 300(allocation) = 45500
     expect(cash!.value).toBeCloseTo(45500, 5);
     expect(typeof cash!.nisab).toBe("number");
     expect(cash!.nisab).toBeGreaterThan(0);
@@ -157,11 +144,10 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
     // stick — top CASH up past the mocked nisab (MOCK_NISAB_RM), since the
     // existing CASH total (45500) alone sits below it.
     await createAsset({
-      category: "CASH" as any,
+      category: "CASH",
       name: "Nisab Top-up",
       platform: "Maybank",
-      price: 200000,
-      is_calculate: true,
+      amount: 200000,
     });
 
     const paidDate = new Date().toISOString();
@@ -224,7 +210,8 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
     // existing cycle (and its payment record) must survive untouched.
     const all = await getAllAssets();
     const topUp = all.find((a) => a.name === "Nisab Top-up");
-    await updateAsset({ id: topUp!.id, price: 0 });
+    const [topUpAl] = await getAllocations(topUp!.id);
+    await updateAllocation(topUpAl.id, { is_mine: false });
 
     const categories = await getAllCategories();
     const cash = categories.find((c) => c.category === "CASH");

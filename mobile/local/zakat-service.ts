@@ -1,5 +1,5 @@
 import { PlatformShare, UpdateZakatTrackerRequest, ZakatTrackerDto } from "@/interface/zakat";
-import { getAllAssets } from "./asset-service";
+import { getAllAllocations } from "./asset-service";
 import { getDb } from "./db";
 import { addHijriYear, format as formatHijri } from "./hijri";
 import { resolveNisab } from "./nisab-resolver";
@@ -122,21 +122,26 @@ async function ensureTrackerRow(category: string): Promise<ZakatTrackerRow | nul
 }
 
 export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
-  const assets = await getAllAssets();
+  // Zakat is aggregated from allocations: each carries its own category, and
+  // only zakatable, is_mine ones count.
+  const allocations = await getAllAllocations();
 
   const categories = new Map<string, CategoryTotal>();
-  for (const a of assets) {
-    if (!a.is_calculate || a.price == null) continue;
+  for (const al of allocations) {
+    if (!al.is_zakatable || !al.is_mine) continue;
 
-    let agg = categories.get(a.category);
+    let agg = categories.get(al.category);
     if (!agg) {
       agg = { value: 0, platforms: new Map() };
-      categories.set(a.category, agg);
+      categories.set(al.category, agg);
     }
 
-    const platform = a.platform && a.platform !== "" ? a.platform : "Unspecified";
-    agg.value += a.price;
-    agg.platforms.set(platform, (agg.platforms.get(platform) ?? 0) + a.price);
+    const platform =
+      al.account_platform && al.account_platform.trim() !== ""
+        ? al.account_platform
+        : al.account_name || "Unspecified";
+    agg.value += al.amount;
+    agg.platforms.set(platform, (agg.platforms.get(platform) ?? 0) + al.amount);
   }
 
   const trackers = await getAllTrackers();

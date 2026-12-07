@@ -2,7 +2,46 @@ import * as SQLite from "expo-sqlite";
 
 export const DB_NAME = "finance-notifier.db";
 
+const ALLOCATIONS_DDL = `
+CREATE TABLE IF NOT EXISTS asset_allocations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  asset_id INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  amount REAL NOT NULL,
+  is_mine INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NULL,
+  category TEXT NULL,
+  quantity REAL NULL,
+  unit TEXT NULL,
+  cost_basis REAL NULL,
+  is_zakatable INTEGER NOT NULL DEFAULT 1,
+  use_live_gold_price INTEGER NOT NULL DEFAULT 0,
+  note TEXT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_asset_allocations_asset ON asset_allocations(asset_id);
+`;
+
+const ITEMS_DDL = `
+CREATE TABLE IF NOT EXISTS asset_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  asset_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  quantity REAL NULL,
+  unit TEXT NULL,
+  value REAL NULL,
+  cost_basis REAL NULL,
+  use_live_gold_price INTEGER NOT NULL DEFAULT 0,
+  note TEXT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_asset_items_asset ON asset_items(asset_id);
+`;
+
 const SCHEMA = `
+${ALLOCATIONS_DDL}
+${ITEMS_DDL}
 CREATE TABLE IF NOT EXISTS assets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NULL,
@@ -209,6 +248,15 @@ CREATE TABLE IF NOT EXISTS ui_settings (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
+CREATE TABLE IF NOT EXISTS asset_value_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  asset_id INTEGER NOT NULL,
+  quantity REAL NULL,
+  price REAL NULL,
+  recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_asset_value_history_asset ON asset_value_history(asset_id);
+
 CREATE TABLE IF NOT EXISTS backup_metadata (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   drive_file_id TEXT NULL,
@@ -291,6 +339,58 @@ async function dropAccountColumnsFromTransactions(db: SQLite.SQLiteDatabase): Pr
     DROP TABLE transactions;
     ALTER TABLE transactions_new RENAME TO transactions;
   `);
+}
+
+async function migrateToAllocationModel(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.execAsync(ALLOCATIONS_DDL); // no-op unless the table is missing
+  await ensureColumn(db, "asset_allocations", "category", "category TEXT");
+  await ensureColumn(db, "asset_allocations", "quantity", "quantity REAL");
+  await ensureColumn(db, "asset_allocations", "unit", "unit TEXT");
+  await ensureColumn(db, "asset_allocations", "cost_basis", "cost_basis REAL");
+  await ensureColumn(db, "asset_allocations", "is_zakatable", "is_zakatable INTEGER NOT NULL DEFAULT 1");
+  await ensureColumn(db, "asset_allocations", "use_live_gold_price", "use_live_gold_price INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(db, "asset_allocations", "note", "note TEXT");
+
+  // The data conversion is not idempotent, so it is atomic together with the
+  // version bump (PRAGMA user_version is transactional): either it all
+  // happened once, or nothing did.
+  await db.execAsync("BEGIN");
+  try {
+    // (a) pre-existing allocations inherit their account's category / zakatable.
+    await db.execAsync(`
+      UPDATE asset_allocations
+      SET category = (SELECT a.category FROM assets a WHERE a.id = asset_allocations.asset_id),
+          is_zakatable = COALESCE((SELECT a.is_calculate FROM assets a WHERE a.id = asset_allocations.asset_id), 1)
+      WHERE category IS NULL
+    `);
+    // (b) each item becomes an allocation.
+    await db.execAsync(`
+      INSERT INTO asset_allocations
+        (asset_id, label, amount, is_mine, created_at, category, quantity, unit, cost_basis,
+         is_zakatable, use_live_gold_price, note)
+      SELECT i.asset_id, i.name, COALESCE(i.value, 0), 1, i.created_at, a.category, i.quantity, i.unit,
+             i.cost_basis, a.is_calculate, i.use_live_gold_price, i.note
+      FROM asset_items i JOIN assets a ON a.id = i.asset_id
+      ORDER BY i.created_at ASC, i.id ASC
+    `);
+    // (c) each account's own base becomes one allocation (when it had a value).
+    await db.execAsync(`
+      INSERT INTO asset_allocations
+        (asset_id, label, amount, is_mine, created_at, category, quantity, unit, cost_basis,
+         is_zakatable, use_live_gold_price, note)
+      SELECT id, '', COALESCE(price, 0), 1, created_at, category, quantity, unit, cost_basis,
+             is_calculate, use_live_gold_price, NULL
+      FROM assets
+      WHERE (price IS NOT NULL AND price != 0)
+         OR (use_live_gold_price = 1 AND quantity IS NOT NULL AND quantity != 0)
+      ORDER BY id ASC
+    `);
+    await db.execAsync("PRAGMA user_version = 17");
+    await db.execAsync("COMMIT");
+  } catch (err) {
+    await db.execAsync("ROLLBACK");
+    throw err;
+  }
 }
 
 /**
@@ -399,6 +499,66 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     // The four colours behind the "Custom" theme, stored as JSON.
     version: 13,
     run: (db) => ensureColumn(db, "ui_settings", "custom_theme", "custom_theme TEXT"),
+  },
+  {
+    // Per-asset value history (quantity/price snapshots on create/change).
+    version: 14,
+    run: async (db) => {
+      await db.execAsync(`
+        CREATE TABLE IF NOT EXISTS asset_value_history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          asset_id INTEGER NOT NULL,
+          quantity REAL NULL,
+          price REAL NULL,
+          recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_asset_value_history_asset ON asset_value_history(asset_id);
+      `);
+    },
+  },
+  {
+    // Account allocations replace platform grouping / catch-all balances.
+    // Existing catch-alls are frozen into a plain stored price (what the app
+    // showed) and platform_total is cleared; the columns themselves stay.
+    version: 15,
+    run: async (db) => {
+      await db.execAsync(ALLOCATIONS_DDL);
+      const catchAlls = await db.getAllAsync<{
+        id: number;
+        category: string;
+        platform: string | null;
+        platform_total: number;
+      }>("SELECT id, category, platform, platform_total FROM assets WHERE platform_total IS NOT NULL");
+      const frozen: { id: number; price: number }[] = [];
+      for (const c of catchAlls) {
+        const row = await db.getFirstAsync<{ s: number | null }>(
+          `SELECT SUM(COALESCE(price, 0)) AS s FROM assets
+           WHERE status = 'ACTIVE' AND category = ? AND platform IS ? AND id != ? AND platform_total IS NULL`,
+          c.category,
+          c.platform,
+          c.id,
+        );
+        frozen.push({ id: c.id, price: Math.max(0, c.platform_total - (row?.s ?? 0)) });
+      }
+      for (const f of frozen) {
+        await db.runAsync("UPDATE assets SET price = ?, platform_total = NULL WHERE id = ?", f.price, f.id);
+      }
+    },
+  },
+  {
+    // Items inside an account (BTC under Luno, a gold bar, a share...).
+    version: 16,
+    run: async (db) => {
+      await db.execAsync(ITEMS_DDL);
+    },
+  },
+  {
+    // Account -> allocations refactor: the allocation becomes the single unit
+    // carrying value (category, quantity, cost, zakatable, live gold...).
+    // Old per-account base amount and asset_items are folded into allocations.
+    // The legacy assets.* value columns and asset_items stay in place, ignored.
+    version: 17,
+    run: migrateToAllocationModel,
   },
 ];
 

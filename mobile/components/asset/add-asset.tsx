@@ -1,10 +1,10 @@
 import { AmountField } from "@/components/silver/amount-field";
-import { fieldClass, hintClass, labelClass } from "@/components/silver/field-styles";
+import { fieldClass, labelClass } from "@/components/silver/field-styles";
 import { Sheet } from "@/components/silver/sheet";
 import { SheetHost } from "@/components/silver/sheet-host";
 import { SilverButton } from "@/components/silver/silver-button";
 import { SwitchRow } from "@/components/silver/switch-row";
-import { useCreateAsset, useGetAssets, useUpdateAsset } from "@/services/asset";
+import { useCreateAsset } from "@/services/asset";
 import { Ionicons } from "@expo/vector-icons";
 import { palette } from "@/constants/palette";
 import { haptic } from "@/constants/motion";
@@ -23,11 +23,6 @@ import { useErrorModal } from "../modal/useErrorModal";
 type Props = {
   visible: boolean;
   onClose: () => void;
-  // Pre-fills Platform when adding a sibling entry to an existing group.
-  initialPlatform?: string;
-  // When set, the platform chosen here is also applied to this existing
-  // asset on save, so it joins the new entry as a nested group.
-  linkAssetId?: number;
   /** Rendered under the sheet title (the quick-add mode switcher). */
   switcher?: ReactNode;
   /** Rendered inside the quick-add popup's own Modal. */
@@ -43,7 +38,7 @@ export const CATEGORY_LABEL: Record<(typeof CATEGORIES)[number], string> = {
   STOCK: "Stocks",
 };
 
-const CATEGORY_ICON: Record<(typeof CATEGORIES)[number], keyof typeof Ionicons.glyphMap> = {
+export const CATEGORY_ICON: Record<(typeof CATEGORIES)[number], keyof typeof Ionicons.glyphMap> = {
   CASH: "cash",
   GOLD: "diamond",
   CRYPTO: "logo-bitcoin",
@@ -53,8 +48,6 @@ const CATEGORY_ICON: Record<(typeof CATEGORIES)[number], keyof typeof Ionicons.g
 export function AddAssetModal({
   visible,
   onClose,
-  initialPlatform,
-  linkAssetId,
   switcher,
   embedded,
 }: Props) {
@@ -62,52 +55,35 @@ export function AddAssetModal({
     "CASH" | "GOLD" | "CRYPTO" | "STOCK"
   >("CASH");
   const [name, setName] = useState("");
-  const [platform, setPlatform] = useState(initialPlatform ?? "");
+  const [label, setLabel] = useState("");
   const [value, setValue] = useState("");
   const [quantity, setQuantity] = useState("");
   const [unit, setUnit] = useState("");
-  const [goal, setGoal] = useState("");
   const [costBasis, setCostBasis] = useState("");
   const [note, setNote] = useState("");
-  const [isCalculate, setIsCalculate] = useState(true);
-  const [platformTotal, setPlatformTotal] = useState("");
+  const [isZakatable, setIsZakatable] = useState(true);
   const [useLiveGoldPrice, setUseLiveGoldPrice] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [showProfit, setShowProfit] = useState(false);
   const { error, isVisible, hideError, showError } = useErrorModal();
 
   const { mutateAsync: createAsset } = useCreateAsset();
-  const { mutateAsync: updateAsset } = useUpdateAsset();
-  const { data: existingAssets } = useGetAssets();
-
-  // If this platform already holds another entry in the same category,
-  // this new one will land in a multi-entry group, where profit % is
-  // shown once, aggregated, on the platform card — not per entry.
-  const trimmedPlatform = platform.trim().toLowerCase();
-  const willBeGrouped =
-    !!trimmedPlatform &&
-    (existingAssets ?? []).some(
-      (a) =>
-        a.category === category &&
-        a.platform?.trim().toLowerCase() === trimmedPlatform,
-    );
-
-  // Re-seed the form (with the requested platform) every time the modal opens.
+  // Re-seed the form every time the modal opens.
   useEffect(() => {
     if (!visible) return;
     setCategory("CASH");
     setName("");
-    setPlatform(initialPlatform ?? "");
+    setLabel("");
     setValue("");
     setQuantity("");
     setUnit("");
-    setGoal("");
     setCostBasis("");
     setNote("");
-    setIsCalculate(true);
-    setPlatformTotal("");
+    setIsZakatable(true);
     setUseLiveGoldPrice(false);
     setShowDetails(false);
-  }, [visible, initialPlatform]);
+    setShowProfit(false);
+  }, [visible]);
 
   // Live gold pricing only applies to GOLD — drop it if the category changes.
   useEffect(() => {
@@ -116,31 +92,22 @@ export function AddAssetModal({
 
   const handleSave = async () => {
     const data = {
+      name: name.trim(),
+      label: label.trim() || undefined,
+      note: note || undefined,
       category,
-      name,
-      platform: platform || null,
-      price:
-        platformTotal || useLiveGoldPrice
-          ? null
-          : value
-            ? Number(value)
-            : null,
-      quantity: quantity ? Number(quantity) : null,
-      unit: useLiveGoldPrice ? "gram" : unit || "",
-      goal: goal ? Number(goal) : null,
-      cost_basis: costBasis ? Number(costBasis) : null,
-      note: note || null,
-      is_calculate: isCalculate,
-      platform_total: platformTotal ? Number(platformTotal) : null,
+      amount: useLiveGoldPrice ? undefined : value ? Number(value) : undefined,
+      quantity: quantity ? Number(quantity) : undefined,
+      unit: useLiveGoldPrice ? "gram" : unit || undefined,
+      cost_basis: costBasis ? Number(costBasis) : undefined,
+      is_zakatable: isZakatable,
+      is_mine: isZakatable,
       use_live_gold_price: useLiveGoldPrice,
     };
 
     try {
       await createAsset(data);
       haptic.success();
-      if (linkAssetId && platform) {
-        await updateAsset({ id: linkAssetId, platform });
-      }
       onClose();
     } catch (error: any) {
       const apiError = error?.response?.data ?? {
@@ -153,29 +120,24 @@ export function AddAssetModal({
   };
 
   const disabled =
-    !name ||
-    (!platformTotal && !value && !useLiveGoldPrice) ||
-    (!!platformTotal && !platform) ||
-    (useLiveGoldPrice && !quantity);
+    !name || (useLiveGoldPrice && !quantity);
   const { height } = useWindowDimensions();
 
-  const derivedValueNote = platformTotal
-    ? "Worked out from the platform total under More details"
-    : useLiveGoldPrice
-      ? "Worked out from today's gold price × your weight"
-      : undefined;
+  const derivedValueNote = useLiveGoldPrice
+    ? "Worked out from today's gold price × your weight"
+    : undefined;
 
   return (
     <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
           <Sheet
-            title="New asset"
-            subtitle="What you hold, and what it's worth today"
+            title="New account"
+            subtitle="Where you keep it. Add what it holds now or later"
             onClose={onClose}
             header={switcher}
             footer={
               <SilverButton
-                label="Create asset"
+                label="Create account"
                 variant="primary"
                 full
                 disabled={disabled}
@@ -232,15 +194,30 @@ export function AddAssetModal({
 
               {/* The essentials: name, then value */}
               <View className="mb-4">
-                <Text className={labelClass}>Name</Text>
+                <Text className={labelClass}>Account name</Text>
                 <TextInput
-                  placeholder="e.g., Apple stock, Bitcoin"
+                  placeholder="e.g., Maybank, Luno, Moomoo"
                   value={name}
                   onChangeText={setName}
                   placeholderTextColor={palette.inkFaint}
                   selectionColor={palette.verdigrisLt}
                   className={fieldClass}
                 />
+              </View>
+
+              <View className="mb-4">
+                <Text className={labelClass}>Label (optional)</Text>
+                <TextInput
+                  placeholder="e.g., Bitcoin, Emergency fund"
+                  value={label}
+                  onChangeText={setLabel}
+                  placeholderTextColor={palette.inkFaint}
+                  selectionColor={palette.verdigrisLt}
+                  className={fieldClass}
+                />
+                <Text className="mt-1.5 font-sans text-[12px] leading-4 text-ink-soft">
+                  Names what you hold in this account. Leave empty to use the account name.
+                </Text>
               </View>
 
               {category === "GOLD" && (
@@ -273,24 +250,21 @@ export function AddAssetModal({
 
               <View className="mb-4">
                 <AmountField
-                  label="Current value"
+                  label="Amount (optional)"
                   value={value}
                   onChangeText={setValue}
                   derivedNote={derivedValueNote}
+                  hint={useLiveGoldPrice ? undefined : "Leave empty to add allocations later, like different tokens."}
                 />
               </View>
 
               <View className="mb-5">
-                <Text className={labelClass}>Platform or account</Text>
-                <TextInput
-                  placeholder="e.g., Maybank, Touch 'n Go, Luno"
-                  value={platform}
-                  onChangeText={setPlatform}
-                  placeholderTextColor={palette.inkFaint}
-                  selectionColor={palette.verdigrisLt}
-                  className={fieldClass}
+                <SwitchRow
+                  title="Zakatable?"
+                  description="Counts toward your assets, net worth and zakat. Turn off if it isn't yours."
+                  value={isZakatable}
+                  onValueChange={setIsZakatable}
                 />
-                <Text className={hintClass}>Optional. Lets zakat withdrawals be split by platform.</Text>
               </View>
 
               {/* Everything else, one tap away */}
@@ -304,7 +278,7 @@ export function AddAssetModal({
                 <View className="flex-1 pr-3">
                   <Text className="font-sans-semibold text-[14px] leading-5 text-ink">More details</Text>
                   <Text className="font-sans text-[12px] leading-4 text-ink-soft">
-                    Cost basis, goal, note, zakat
+                    Quantity, note
                   </Text>
                 </View>
                 <Ionicons
@@ -346,43 +320,10 @@ export function AddAssetModal({
                     </View>
                   )}
 
-                  <AmountField
-                    label="Cost basis"
-                    value={costBasis}
-                    onChangeText={setCostBasis}
-                    placeholder="Total you paid"
-                    hint={
-                      willBeGrouped
-                        ? "This platform already has other entries, so profit % shows combined on the platform card."
-                        : "Used to work out your profit %. Leave empty to skip."
-                    }
-                  />
-
-                  <AmountField
-                    label="Goal"
-                    value={goal}
-                    onChangeText={setGoal}
-                    placeholder="Target amount"
-                    hint="Leave empty if there's no target."
-                  />
-
-                  <AmountField
-                    label="Platform total"
-                    value={platformTotal}
-                    onChangeText={setPlatformTotal}
-                    placeholder="Real balance on the platform"
-                    editable={!!platform}
-                    hint={
-                      platform
-                        ? "This entry's value becomes this total minus your other entries here. Use it for a balance that moves on its own, like interest."
-                        : "Set a platform first."
-                    }
-                  />
-
                   <View>
                     <Text className={labelClass}>Note</Text>
                     <TextInput
-                      placeholder="e.g., Holding for Ali, repay by Sept"
+                      placeholder="e.g., Held for Ali, repay by Sept"
                       value={note}
                       onChangeText={setNote}
                       multiline
@@ -393,12 +334,40 @@ export function AddAssetModal({
                       style={{ minHeight: 56, textAlignVertical: "top" }}
                     />
                   </View>
+                </View>
+              )}
 
-                  <SwitchRow
-                    title="Include in zakat"
-                    description="Turn off if this is money you're holding for someone else"
-                    value={isCalculate}
-                    onValueChange={setIsCalculate}
+              {/* Profit tracking, collapsed by default */}
+              <TouchableOpacity
+                onPress={() => setShowProfit((prev) => !prev)}
+                accessibilityRole="button"
+                accessibilityLabel="Track profit (optional)"
+                accessibilityState={{ expanded: showProfit }}
+                className="mt-3 min-h-[56px] flex-row items-center justify-between rounded-2xl border border-verdigris-deep px-4 py-2"
+              >
+                <View className="flex-1 pr-3">
+                  <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
+                    Track profit (optional)
+                  </Text>
+                  <Text className="font-sans text-[12px] leading-4 text-ink-soft">
+                    What you paid
+                  </Text>
+                </View>
+                <Ionicons
+                  name={showProfit ? "chevron-up" : "chevron-down"}
+                  size={16}
+                  color={palette.inkSoft}
+                />
+              </TouchableOpacity>
+
+              {showProfit && (
+                <View className="mt-4 gap-4">
+                  <AmountField
+                    label="Amount paid"
+                    value={costBasis}
+                    onChangeText={setCostBasis}
+                    placeholder="Total you paid"
+                    hint="Used to work out your profit %."
                   />
                 </View>
               )}

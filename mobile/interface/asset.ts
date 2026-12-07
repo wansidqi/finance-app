@@ -1,43 +1,52 @@
+export type AssetCategory = "CASH" | "GOLD" | "STOCK" | "CRYPTO";
+
+/**
+ * The ACCOUNT view (an `assets` row: a named place like Luno or Maybank).
+ * An account has no category/amount of its own: every value comes from its
+ * allocations, which each carry their own category.
+ */
 export interface AssetInterface {
   id: number;
-  user_id: number;
-  platform: string | null;
-  category: AssetCategory;
   name: string;
-  quantity: number | null;
-  price: number | null;
-  unit: string;
-  goal: number | null;
-  cost_basis: number | null;
+  /** Legacy grouping field; still displayed where set. */
+  platform: string | null;
   note: string | null;
-  is_calculate: boolean;
-  // When set, this asset is its platform's catch-all balance: the
-  // backend derives `price` as platform_total minus the sum of the
-  // other entries sharing the same category+platform.
-  platform_total: number | null;
-  // When set, the backend derives `price` as quantity (grams) times
-  // today's live BNM gold price, instead of using a manually entered price.
-  use_live_gold_price: boolean;
   status: "ACTIVE" | "INACTIVE" | string;
   created_at: string;
   updated_at: string | null;
+  /** Total of is_mine allocations (all categories, live gold applied); 0 if none. */
+  price: number;
+  allocation_count: number;
+  /** Total of allocations with is_mine = false (excluded from net worth and zakat). */
+  not_mine_total: number;
+  /** Gain % over is_mine allocations with cost_basis > 0; null when no cost is tracked. */
+  profit_percent: number | null;
+  /** Distinct categories of the account's allocations. */
+  categories: AssetCategory[];
 }
 
+/** Account-level fields only. */
 export interface BaseAsset {
   id: number;
-  platform: string | null;
-  category: AssetCategory;
   name: string;
-  quantity: number | null;
-  price: number | null;
-  unit: string;
-  goal: number | null;
-  cost_basis: number | null;
+  platform: string | null;
   note: string | null;
-  is_calculate: boolean;
-  platform_total?: number | null;
-  clear_platform_total?: boolean;
-  use_live_gold_price?: boolean;
 }
 
-export type AssetCategory = "CASH" | "GOLD" | "STOCK" | "CRYPTO";
+export interface AssetAllocation {
+  id: number;
+  asset_id: number;
+  /** Free text; may be empty for a single-allocation account (UI falls back to the account name). */
+  label: string;
+  category: AssetCategory;
+  /** Effective value in RM, live gold price applied. */
+  amount: number;
+  quantity: number | null;
+  unit: string | null;
+  cost_basis: number | null;
+  is_zakatable: boolean;
+  is_mine: boolean;
+  use_live_gold_price: boolean;
+  note: string | null;
+  created_at: string;
+}

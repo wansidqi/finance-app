@@ -1,13 +1,28 @@
-import { AssetInterface, BaseAsset } from "@/interface/asset";
+import { BaseAsset } from "@/interface/asset";
 import {
+  addAllocation,
+  deleteAllocation,
+  getAllAllocations,
+  getAllAssets,
+  getAllocations,
+  getAssetById,
+  getAssetHistory,
+  updateAllocation,
   createAsset as localCreateAsset,
   deleteAsset as localDeleteAsset,
-  getAllAssets,
-  getAssetById,
   updateAsset as localUpdateAsset,
 } from "@/local/asset-service";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
+
+/** Everything derived from accounts/allocations: lists, details, allocations, history, zakat. */
+const invalidateAll = (queryClient: QueryClient) => {
+  queryClient.invalidateQueries({ queryKey: ["assets"] });
+  queryClient.invalidateQueries({
+    predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("assets/"),
+  });
+  queryClient.invalidateQueries({ queryKey: ["zakat-categories"] });
+};
 
 export const useGetAssets = () => {
   return useQuery({
@@ -35,45 +50,88 @@ export const useGetAssetsById = (id: string | number) => {
   });
 };
 
-export const useCreateAsset = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (data: Partial<AssetInterface>) => {
-      return localCreateAsset(data);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["assets"] });
-      queryClient.invalidateQueries({ queryKey: ["zakat-categories"] });
+export const useGetAssetHistory = (assetId: string | number) => {
+  return useQuery({
+    queryKey: [`assets/${assetId}/history`],
+    queryFn: async () => {
+      try {
+        return await getAssetHistory(Number(assetId));
+      } catch (error) {
+        console.log(error);
+      }
     },
   });
 };
 
-export const useUpdateAssetById = (id: any) => {
+export const useGetAllocations = (assetId: number) => {
+  return useQuery({
+    queryKey: [`assets/${assetId}/allocations`],
+    queryFn: async () => {
+      try {
+        return await getAllocations(Number(assetId));
+      } catch (error) {
+        console.log(error);
+      }
+    },
+  });
+};
+
+export const useGetAllAllocations = () => {
+  return useQuery({
+    queryKey: ["assets/allocations"],
+    queryFn: async () => {
+      try {
+        return await getAllAllocations();
+      } catch (error) {
+        console.log(error);
+      }
+    },
+  });
+};
+
+export const useAddAllocation = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (data: BaseAsset) => {
-      return localUpdateAsset(data);
+    mutationFn: async (data: Parameters<typeof addAllocation>[0]) => addAllocation(data),
+    onSuccess: () => invalidateAll(queryClient),
+  });
+};
+
+export const useUpdateAllocation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (vars: { id: number } & Parameters<typeof updateAllocation>[1]) => {
+      const { id, ...data } = vars;
+      return updateAllocation(id, data);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["assets"] });
-      queryClient.invalidateQueries({ queryKey: [`assets/${id}`] });
-      queryClient.invalidateQueries({ queryKey: ["zakat-categories"] });
-    },
+    onSuccess: () => invalidateAll(queryClient),
+  });
+};
+
+export const useDeleteAllocation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) => deleteAllocation(id),
+    onSuccess: () => invalidateAll(queryClient),
+  });
+};
+
+export const useCreateAsset = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (data: Parameters<typeof localCreateAsset>[0]) => localCreateAsset(data),
+    onSuccess: () => invalidateAll(queryClient),
   });
 };
 
 export const useUpdateAsset = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (data: Partial<BaseAsset> & { id: number }) => {
-      return localUpdateAsset(data);
+    mutationFn: async (data: Partial<Omit<BaseAsset, "id">> & { id: number }) => {
+      const { id, ...rest } = data;
+      return localUpdateAsset(id, rest);
     },
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ["assets"] });
-      queryClient.invalidateQueries({ queryKey: [`assets/${variables.id}`] });
-      queryClient.invalidateQueries({ queryKey: ["zakat-categories"] });
-    },
+    onSuccess: () => invalidateAll(queryClient),
   });
 };
 
@@ -86,8 +144,7 @@ export const useDeleteAsset = (id: any) => {
       return localDeleteAsset(Number(id));
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["assets"] });
-      queryClient.invalidateQueries({ queryKey: ["zakat-categories"] });
+      invalidateAll(queryClient);
       router.push("/(tabs)");
     },
   });

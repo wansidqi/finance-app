@@ -23,7 +23,7 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
-import { createAsset, updateAsset } from "../asset-service";
+import { createAsset, getAllocations, updateAllocation } from "../asset-service";
 import { getDb } from "../db";
 import { addHijriYear } from "../hijri";
 import { getAllStateNisabRates } from "../nisab-state-sync-service";
@@ -36,12 +36,17 @@ const daysBetween = (a: Date, b: Date) => Math.abs(a.getTime() - b.getTime()) / 
 
 async function cash(price: number) {
   return createAsset({
-    category: "CASH" as any,
+    category: "CASH",
     name: "Savings",
     platform: "Maybank",
-    price,
-    is_calculate: true,
+    amount: price,
   });
+}
+
+/** Sets the account's (single) allocation to a new balance. */
+async function setBalance(assetId: number, amount: number) {
+  const [al] = await getAllocations(assetId);
+  await updateAllocation(al.id, { amount });
 }
 
 async function category(name: string) {
@@ -89,6 +94,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
     const db = await getDb();
     await db.runAsync("DELETE FROM zakat_tracker");
     await db.runAsync("DELETE FROM assets");
+    await db.runAsync("DELETE FROM asset_allocations");
   });
 
   /* ---------- first time reaching nisab ---------- */
@@ -133,11 +139,9 @@ describe("haul and nisab scenarios (real SQLite)", () => {
   test("categories are independent: only the one at nisab starts a haul", async () => {
     await cash(NISAB + 1);
     await createAsset({
-      category: "GOLD" as any,
+      category: "GOLD",
       name: "Bar",
-      price: 5000,
-      use_live_gold_price: false,
-      is_calculate: true,
+      amount: 5000,
     });
     const all = await getAllCategories();
     const cashRow = all.find((c) => c.category === "CASH")!;
@@ -154,7 +158,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
     const a = await cash(NISAB + 5000);
     const before = await category("CASH");
 
-    await updateAsset({ id: a.id, price: 10 });
+    await setBalance(a.id, 10);
     const after = await category("CASH");
     expect(after!.nisab_reached).toBe(false);
     expect(after!.haul_start_date).toBe(before!.haul_start_date);
@@ -165,9 +169,9 @@ describe("haul and nisab scenarios (real SQLite)", () => {
   test("dropping below then re-crossing nisab does not move the start date", async () => {
     const a = await cash(NISAB + 5000);
     const before = await category("CASH");
-    await updateAsset({ id: a.id, price: 10 });
+    await setBalance(a.id, 10);
     await category("CASH");
-    await updateAsset({ id: a.id, price: NISAB + 9000 });
+    await setBalance(a.id, NISAB + 9000);
     const after = await category("CASH");
     expect(after!.haul_start_date).toBe(before!.haul_start_date);
   });
@@ -223,7 +227,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
     const a = await cash(NISAB + 5000);
     const start = daysAgo(400);
     await setHaulStart("CASH", start.toISOString());
-    await updateAsset({ id: a.id, price: 10 }); // nisab not held now
+    await setBalance(a.id, 10); // nisab not held now
 
     const c = await category("CASH");
     expect(c!.nisab_reached).toBe(false);
@@ -236,10 +240,10 @@ describe("haul and nisab scenarios (real SQLite)", () => {
     const a = await cash(NISAB + 5000);
     const start = daysAgo(400);
     await setHaulStart("CASH", start.toISOString());
-    await updateAsset({ id: a.id, price: 10 });
+    await setBalance(a.id, 10);
     await category("CASH"); // observed while below nisab -> rolled to year 2
 
-    await updateAsset({ id: a.id, price: NISAB + 7000 });
+    await setBalance(a.id, NISAB + 7000);
     const c = await category("CASH");
     expect(c!.haul_start_date).toBe(start.toISOString());
     // Known limitation: with no history of past checks, the due date is
@@ -266,7 +270,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
   test("zakat due is 2.5% only when nisab is reached", async () => {
     const a = await cash(NISAB + 20000);
     expect((await category("CASH"))!.zakat_due).toBeCloseTo((NISAB + 20000) * 0.025, 5);
-    await updateAsset({ id: a.id, price: 500 });
+    await setBalance(a.id, 500);
     expect((await category("CASH"))!.zakat_due).toBe(0);
   });
 });

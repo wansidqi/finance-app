@@ -1,32 +1,82 @@
 // TEMPORARY dev-only seed data for assets and liabilities. Remove this file and
 // components/dev/seed-button.tsx (plus its two usages) when no longer needed.
-import { AssetInterface } from "@/interface/asset";
+import { AssetCategory } from "@/interface/asset";
 import { LiabilityInterface } from "@/interface/liability";
-import { createAsset } from "./asset-service";
+import { addAllocation, createAsset } from "./asset-service";
 import { createLiability } from "./liability-service";
 
 const SEED_NOTE = "[seed]";
 
-const ASSETS: Partial<AssetInterface>[] = [
-  // Cash
-  { category: "CASH", platform: "Maybank", name: "Savings Account", quantity: 1, price: 12500, unit: "RM" },
-  { category: "CASH", platform: "CIMB", name: "Current Account", quantity: 1, price: 4800.5, unit: "RM" },
-  { category: "CASH", platform: "Tabung Haji", name: "Hajj Savings", quantity: 1, price: 9300, unit: "RM", goal: 25000 },
-  { category: "CASH", platform: "Touch 'n Go", name: "eWallet", quantity: 1, price: 350, unit: "RM" },
-  { category: "CASH", platform: "Bank Islam", name: "Emergency Fund", quantity: 1, price: 15000, unit: "RM", goal: 30000 },
-  // Gold
-  { category: "GOLD", platform: "Public Gold", name: "Gold Bar 10g", quantity: 10, price: 3050, unit: "gram", cost_basis: 2800 },
-  { category: "GOLD", platform: "Kijang Emas", name: "Kijang Emas 1oz", quantity: 31.1, price: 9500, unit: "gram", cost_basis: 8900 },
-  { category: "GOLD", platform: "Poh Kong", name: "Gold Jewellery", quantity: 25, price: 7600, unit: "gram", is_calculate: false },
-  // Stocks
-  { category: "STOCK", platform: "Bursa Malaysia", name: "Maybank (1155)", quantity: 500, price: 9.8, unit: "unit", cost_basis: 8.9 },
-  { category: "STOCK", platform: "Bursa Malaysia", name: "Public Bank (1295)", quantity: 1000, price: 4.2, unit: "unit", cost_basis: 4.05 },
-  { category: "STOCK", platform: "Moomoo", name: "Apple (AAPL)", quantity: 10, price: 880, unit: "unit", cost_basis: 760 },
-  { category: "STOCK", platform: "Versa", name: "Syariah Equity Fund", quantity: 1, price: 6200, unit: "RM", cost_basis: 5500 },
-  // Crypto
-  { category: "CRYPTO", platform: "Luno", name: "Bitcoin (BTC)", quantity: 0.02, price: 420000, unit: "BTC", cost_basis: 350000 },
-  { category: "CRYPTO", platform: "Luno", name: "Ethereum (ETH)", quantity: 0.5, price: 12500, unit: "ETH", cost_basis: 11000 },
-  { category: "CRYPTO", platform: "Binance", name: "USDT", quantity: 300, price: 4.5, unit: "USDT" },
+type SeedAllocation = {
+  label?: string;
+  category: AssetCategory;
+  amount?: number;
+  quantity?: number;
+  unit?: string;
+  cost_basis?: number;
+  is_zakatable?: boolean;
+  is_mine?: boolean;
+  use_live_gold_price?: boolean;
+};
+
+interface SeedAccount {
+  name: string;
+  platform?: string;
+  allocations: SeedAllocation[];
+}
+
+const ACCOUNTS: SeedAccount[] = [
+  { name: "Maybank Savings", platform: "Maybank", allocations: [{ category: "CASH", amount: 12500 }] },
+  { name: "CIMB Current", platform: "CIMB", allocations: [{ category: "CASH", amount: 4800.5 }] },
+  { name: "Tabung Haji", platform: "Tabung Haji",allocations: [{ category: "CASH", amount: 9300 }] },
+  {
+    name: "Touch 'n Go eWallet",
+    platform: "Touch 'n Go",
+    allocations: [
+      { label: "My balance", category: "CASH", amount: 350 },
+      { label: "Held for friend", category: "CASH", amount: 120, is_mine: false },
+    ],
+  },
+  {
+    name: "Public Gold",
+    platform: "Public Gold",
+    allocations: [
+      { label: "Gold bar 10g", category: "GOLD", amount: 3050, quantity: 10, unit: "gram", cost_basis: 2800 },
+      { label: "Live gold 5g", category: "GOLD", quantity: 5, unit: "gram", use_live_gold_price: true },
+    ],
+  },
+  {
+    name: "Poh Kong Jewellery",
+    platform: "Poh Kong",
+    allocations: [
+      { label: "Worn jewellery", category: "GOLD", amount: 7600, quantity: 25, unit: "gram", is_zakatable: false },
+    ],
+  },
+  {
+    // One account, two categories.
+    name: "Moomoo",
+    platform: "Moomoo",
+    allocations: [
+      { label: "Apple (AAPL)", category: "STOCK", amount: 880, quantity: 10, unit: "unit", cost_basis: 760 },
+      { label: "Cash balance", category: "CASH", amount: 1500 },
+    ],
+  },
+  {
+    name: "Bursa Malaysia",
+    platform: "Bursa Malaysia",
+    allocations: [
+      { label: "Maybank (1155)", category: "STOCK", amount: 4900, quantity: 500, unit: "unit", cost_basis: 4450 },
+      { label: "Public Bank (1295)", category: "STOCK", amount: 4200, quantity: 1000, unit: "unit", cost_basis: 4050 },
+    ],
+  },
+  {
+    name: "Luno",
+    platform: "Luno",
+    allocations: [
+      { label: "Bitcoin (BTC)", category: "CRYPTO", amount: 8400, quantity: 0.02, unit: "BTC", cost_basis: 7000 },
+      { label: "Ethereum (ETH)", category: "CRYPTO", amount: 6250, quantity: 0.5, unit: "ETH", cost_basis: 5500 },
+    ],
+  },
 ];
 
 const LIABILITIES: Partial<LiabilityInterface>[] = [
@@ -42,8 +92,11 @@ const LIABILITIES: Partial<LiabilityInterface>[] = [
 ];
 
 export async function seedAssets(): Promise<number> {
-  for (const a of ASSETS) await createAsset({ note: SEED_NOTE, ...a });
-  return ASSETS.length;
+  for (const a of ACCOUNTS) {
+    const account = await createAsset({ name: a.name, platform: a.platform, note: SEED_NOTE });
+    for (const al of a.allocations) await addAllocation({ asset_id: account.id, ...al });
+  }
+  return ACCOUNTS.length;
 }
 
 export async function seedLiabilities(): Promise<number> {
