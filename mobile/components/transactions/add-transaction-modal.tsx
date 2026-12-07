@@ -6,6 +6,7 @@ import { TaxReliefPicker } from "@/components/transactions/tax-relief-picker";
 import { TaxReliefCategoryKey } from "@/interface/tax-relief";
 import { balanceDelta, TransactionCategory, TransactionInterface, TransactionType } from "@/interface/transaction";
 import { useCreateTransaction, useDeleteTransaction, useUpdateTransaction } from "@/services/transaction";
+import { paymentLine } from "@/local/capture-account-service";
 import { useLinkableAccounts } from "@/services/transaction-capture";
 import { AmountField } from "@/components/silver/amount-field";
 import { Dropdown, DropdownOption } from "@/components/silver/dropdown";
@@ -177,26 +178,40 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
     }
   };
 
+  const lineOf = (id: string) => accounts.find((a) => String(a.allocation_id) === id);
+  const linked = lineOf(accountId);
+  const linkedTo = lineOf(toAccountId);
+  /**
+   * One choice per account, by its name: choosing it uses its default
+   * (payment) line. A transaction already on another line of an account
+   * keeps that line while the account stays chosen.
+   */
+  const accountChoices = (current: string, exceptAsset?: number): DropdownOption<string>[] => {
+    const held = lineOf(current);
+    const assets = [...new Set(accounts.map((a) => a.asset_id))].filter((id) => id !== exceptAsset);
+    return assets.flatMap((assetId) => {
+      const line = held?.asset_id === assetId ? held : paymentLine(accounts, assetId);
+      return line ? [{ value: String(line.allocation_id), label: line.account_name }] : [];
+    });
+  };
   const accountOptions: DropdownOption<string>[] = [
     { value: NO_ACCOUNT, label: "Not linked" },
-    ...accounts.map((a) => ({ value: String(a.allocation_id), label: a.display_name })),
+    ...accountChoices(accountId),
   ];
   const isTransfer = type === "transfer";
-  // A transfer's two sides: pick each line; the To list leaves out the From line.
-  const pickLine: DropdownOption<string> = { value: NO_ACCOUNT, label: "Choose a line" };
-  const fromOptions = [pickLine, ...accountOptions.slice(1)];
-  const toOptions = [pickLine, ...accountOptions.slice(1).filter((o) => o.value !== accountId)];
+  // A transfer's two sides: pick each account; the To list leaves out the From account.
+  const pickAccount: DropdownOption<string> = { value: NO_ACCOUNT, label: "Choose an account" };
+  const fromOptions = [pickAccount, ...accountChoices(accountId)];
+  const toOptions = [pickAccount, ...accountChoices(toAccountId, linked?.asset_id)];
 
   // Spell out what saving does to the balance, so linking is never a surprise.
-  const linked = accounts.find((a) => String(a.allocation_id) === accountId);
-  const linkedTo = isTransfer ? accounts.find((a) => String(a.allocation_id) === toAccountId) : undefined;
   const numeric = Number(amount);
   const money = formatRM(numeric, { decimals: true });
   const accountEffect =
     numeric > 0
       ? [
-          linked && `${linked.display_name} goes ${balanceDelta(type, numeric) > 0 ? "up" : "down"} by ${money}`,
-          linkedTo && `${linkedTo.display_name} goes up by ${money}`,
+          linked && `${linked.account_name} goes ${balanceDelta(type, numeric) > 0 ? "up" : "down"} by ${money}`,
+          isTransfer && linkedTo && `${linkedTo.account_name} goes up by ${money}`,
         ]
           .filter(Boolean)
           .join("\n") || null
@@ -214,7 +229,7 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
 
   const isSaving = isCreating || isUpdating;
   const isoPreview = occurredDate ? calendarDateToIso(occurredDate) : null;
-  const transferReady = !isTransfer || (accountId !== NO_ACCOUNT && toAccountId !== NO_ACCOUNT && accountId !== toAccountId);
+  const transferReady = !isTransfer || (!!linked && !!linkedTo && linked.asset_id !== linkedTo.asset_id);
   const isComplete = !!amount && Number(amount) > 0 && !!isoPreview && transferReady;
 
   return (
@@ -281,7 +296,8 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
                 options={fromOptions}
                 onChange={(id) => {
                   setAccountId(id);
-                  if (id === toAccountId) setToAccountId(NO_ACCOUNT);
+                  // Both sides can't be the same account.
+                  if (lineOf(id) && lineOf(id)?.asset_id === lineOf(toAccountId)?.asset_id) setToAccountId(NO_ACCOUNT);
                 }}
                 resetKey={visible}
               />
