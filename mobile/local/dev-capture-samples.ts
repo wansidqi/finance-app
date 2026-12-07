@@ -30,7 +30,8 @@ export type CaptureSample = {
 function android(bank: string, text: string): CaptureSample["event"] {
   return {
     source: "android_notification",
-    app: "dev.fake.bank",
+    // One app per bank, like real bank apps, so an account learned for one fake bank doesn't catch the others.
+    app: `dev.fake.${bank.toLowerCase().replace(/[^a-z0-9]+/g, "")}`,
     appLabel: `${bank} (dev)`,
     title: `${DEV_TITLE_PREFIX}${bank}`,
     text,
@@ -62,9 +63,9 @@ export function androidSamples(ref: string): CaptureSample[] {
       recorded: { category: "salary", account: "Maybank Savings" },
     },
     {
-      label: "House rent RM500 from CIMB",
-      event: android("CIMB", `You have transferred RM500 to EN AHMAD (HOUSE RENT). Ref ${ref}`),
-      expect: { type: "expense", amount: 500, merchant: "EN AHMAD" },
+      label: "House rent RM800 from CIMB",
+      event: android("CIMB", `You have transferred RM800 to EN AHMAD (HOUSE RENT). Ref ${ref}`),
+      expect: { type: "expense", amount: 800, merchant: "EN AHMAD" },
       recorded: { account: "CIMB Current" },
     },
     {
