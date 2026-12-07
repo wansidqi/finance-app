@@ -190,7 +190,8 @@ export function AllocationSheet({ visible, onClose, asset, allocation, defaultCa
               label="Amount"
               value={amount}
               onChangeText={setAmount}
-              hint={useLive ? undefined : "Use a minus for a withdrawal"}
+              allowNegative
+              hint={useLive ? undefined : "Type a minus for a withdrawal"}
               derivedNote={useLive ? "Auto-computed from live gold price × weight" : undefined}
             />
           </View>

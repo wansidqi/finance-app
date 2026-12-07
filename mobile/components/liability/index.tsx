@@ -1,4 +1,5 @@
 import { ErrorModal } from "@/components/modal/error-modal";
+import { MoneyInput } from "@/components/silver/money-input";
 import { useErrorModal } from "@/components/modal/useErrorModal";
 import { HeroCard } from "@/components/silver/hero-card";
 import { IconButton } from "@/components/silver/icon-button";
@@ -18,7 +19,7 @@ import { PayFromDropdown } from "./pay-from";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
-import { ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import { AddDebtModal } from "./add-liability";
@@ -341,12 +342,11 @@ function LiabilityListItem({
               </Text>
             </TouchableOpacity>
           </View>
-          <TextInput
+          <MoneyInput
             value={paymentAmount}
             onChangeText={setPaymentAmount}
             placeholder="Amount (RM)"
             placeholderTextColor={palette.inkFaint}
-            keyboardType="decimal-pad"
             editable={!isPaying}
             selectionColor={palette.verdigrisLt}
             className="min-h-[48px] rounded-xl border border-ink-soft bg-ground px-3 font-sans text-[16px] leading-[22px] text-ink"

@@ -1,4 +1,5 @@
 import { calendarDateToIso, DateField, isoToCalendarDate } from "@/components/date-field";
+import { MoneyInput } from "@/components/silver/money-input";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
 import { AmountField } from "@/components/silver/amount-field";
@@ -528,9 +529,8 @@ function PickedSource({
         ) : (
           <View className={`${COMPACT_BOX} flex-1`} style={overFree ? { borderColor: palette.ember } : undefined}>
             <Text className="mr-1.5 font-sans text-[15px] leading-5 text-ink-soft">RM</Text>
-            <TextInput
+            <MoneyInput
               placeholder="0.00"
-              keyboardType="decimal-pad"
               value={pick.amount}
               onChangeText={(v) => onChange({ amount: v })}
               placeholderTextColor={palette.inkFaint}

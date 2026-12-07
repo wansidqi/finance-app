@@ -1,4 +1,5 @@
 import { HeroCard } from "@/components/silver/hero-card";
+import { MoneyInput } from "@/components/silver/money-input";
 import { IconButton } from "@/components/silver/icon-button";
 import { Plate } from "@/components/silver/plate";
 import { ScreenFrame } from "@/components/silver/screen-frame";
@@ -25,7 +26,7 @@ import { useRouter } from "expo-router";
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useEffect, useRef, useState } from "react";
-import { Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { Modal, ScrollView, Text, TouchableOpacity, View } from "react-native";
 
 const EXPORT_DIR = new Directory(Paths.cache, "tax-relief-export");
 
@@ -356,8 +357,7 @@ export function TaxReliefScreen() {
               <Text className="mb-4 font-sans text-[14px] leading-5 text-ink-soft">
                 LHDN revises relief caps yearly. Adjust this if YA{year}&apos;s published amount differs.
               </Text>
-              <TextInput
-                keyboardType="decimal-pad"
+              <MoneyInput
                 value={capInput}
                 onChangeText={setCapInput}
                 placeholderTextColor={palette.inkFaint}

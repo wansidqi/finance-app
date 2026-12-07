@@ -1,4 +1,5 @@
 import { BooleanRenderer } from "@/components/BooleanRenderer";
+import { MoneyInput } from "@/components/silver/money-input";
 import { calendarDateToIso, DateField, isoToCalendarDate, today } from "@/components/date-field";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
@@ -434,10 +435,9 @@ export function LiabilityCard(liability: LiabilityInterface) {
               <Text className="mb-1 font-sans-semibold text-[12px] leading-4 text-ink-soft">
                 Total balance (RM)
               </Text>
-              <TextInput
+              <MoneyInput
                 value={totalBalanceText}
                 onChangeText={setTotalBalanceText}
-                keyboardType="decimal-pad"
                 className={inputClass}
                 selectionColor={palette.verdigrisLt}
                 style={{ fontVariant: ["tabular-nums"] }}
@@ -462,10 +462,9 @@ export function LiabilityCard(liability: LiabilityInterface) {
                   </Text>
                 }
                 editOn={
-                  <TextInput
+                  <MoneyInput
                     value={monthlyPaymentText}
                     onChangeText={setMonthlyPaymentText}
-                    keyboardType="decimal-pad"
                     className={inputClass}
                     selectionColor={palette.verdigrisLt}
                     style={{ fontVariant: ["tabular-nums"] }}
@@ -596,12 +595,11 @@ export function LiabilityCard(liability: LiabilityInterface) {
                 Make payment
               </Text>
               <View className="flex-row items-center gap-2">
-                <TextInput
+                <MoneyInput
                   value={paymentAmount}
                   onChangeText={setPaymentAmount}
                   placeholder="Amount (RM)"
                   placeholderTextColor={palette.inkFaint}
-                  keyboardType="decimal-pad"
                   editable={!isPaying}
                   selectionColor={palette.verdigrisLt}
                   className={`flex-1 ${inputClass}`}

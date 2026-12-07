@@ -1,6 +1,7 @@
 import { boxClass, hintClass, labelClass } from "@/components/silver/field-styles";
 import { palette } from "@/constants/palette";
-import { Text, TextInput, View } from "react-native";
+import { MoneyInput } from "@/components/silver/money-input";
+import { Text, View } from "react-native";
 
 type Props = {
   label: string;
@@ -11,11 +12,13 @@ type Props = {
   /** When set, the field is replaced by this plain explanation (value is derived elsewhere). */
   derivedNote?: string;
   editable?: boolean;
+  /** Lets "-" toggle the sign, for entries like withdrawals. */
+  allowNegative?: boolean;
 };
 
 /**
  * A Ringgit amount entry: an "RM" prefix, tabular figures, one shared look for
- * every money field in every sheet.
+ * every money field in every sheet. Entry is cents-first (100 → 1.00).
  */
 export function AmountField({
   label,
@@ -25,6 +28,7 @@ export function AmountField({
   hint,
   derivedNote,
   editable = true,
+  allowNegative = false,
 }: Props) {
   return (
     <View>
@@ -36,12 +40,12 @@ export function AmountField({
       ) : (
         <View className={`${boxClass} ${editable ? "" : "opacity-50"}`}>
           <Text className="mr-2 font-sans text-[16px] leading-[22px] text-ink-soft">RM</Text>
-          <TextInput
+          <MoneyInput
             placeholder={placeholder}
-            keyboardType="decimal-pad"
             value={value}
             onChangeText={onChangeText}
             editable={editable}
+            allowNegative={allowNegative}
             placeholderTextColor={palette.inkFaint}
             selectionColor={palette.verdigrisLt}
             accessibilityLabel={`${label}, in Ringgit`}
