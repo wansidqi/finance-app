@@ -43,6 +43,19 @@ describe("parseCapturedEvent: Android alerts", () => {
     expect(r).toMatchObject({ type: "expense", amount: 8, merchant: "Kopi Kenangan" });
   });
 
+  test("Touch 'n Go toll is named by its plaza", () => {
+    for (const [title, text] of [
+      ["Exit Toll: DASH - DENAI ALAM", "PayDirect Payment -RM2.30"],
+      ["Exit Toll: DASH - DENAI ALAM -RM2.30", "PayDirect Payment"],
+      ["Touch 'n Go eWallet", "Exit Toll: DASH - DENAI ALAM\nPayDirect Payment\n-RM2.30"],
+      ["PayDirect", "RM2.30 deducted.\nEntry Toll: KESAS - SUNWAY"],
+    ]) {
+      const r = parseCapturedEvent(alert(title, text, "my.com.tngdigital.ewallet", "TNG eWallet"));
+      expect(r).toMatchObject({ type: "expense", amount: 2.3 });
+      expect(r?.merchant).toMatch(/^(Exit Toll: DASH - DENAI ALAM|Entry Toll: KESAS - SUNWAY)$/);
+    }
+  });
+
   test("money received is income", () => {
     const r = parseCapturedEvent(alert("DuitNow", "You have received RM1,500.00 from AHMAD BIN ALI."));
     expect(r).toMatchObject({ type: "income", amount: 1500, merchant: "AHMAD BIN ALI" });

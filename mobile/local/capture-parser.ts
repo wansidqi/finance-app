@@ -33,7 +33,7 @@ const NOT_DONE = /\b(failed|unsuccessful|declined|rejected|gagal|ditolak|cancell
 const INCOMING =
   /\b(received|receive|credited|deposit(?:ed)?|refund(?:ed)?|cashback|money in|incoming|transfer(?:red)? from|sent you|you got|diterima|terima|masuk|dikreditkan|pemulangan|bayaran balik)\b/i;
 const OUTGOING =
-  /\b(paid|payment|pay|spent|spend|debited|debit|purchase[ds]?|charged|withdrawn|withdrawal|transfer(?:red)? to|transferred|transfer of|sent to|you sent|transaction of|bayaran|pembayaran|dibayar|dicaj|pengeluaran|pindahan|pemindahan|belian|card ending|kad berakhir)\b/i;
+  /\b(paid|payment|pay|spent|spend|debited|debit|deducted|deduction|purchase[ds]?|charged|withdrawn|withdrawal|transfer(?:red)? to|transferred|transfer of|sent to|you sent|transaction of|bayaran|pembayaran|dibayar|dicaj|pengeluaran|pindahan|pemindahan|belian|card ending|kad berakhir)\b/i;
 
 const AMOUNT = /(?:RM|MYR)\s?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)/gi;
 // An amount right after one of these is a balance or limit, not the payment.
@@ -46,6 +46,8 @@ const ACCOUNT_DIGITS = /\b(?:card|kad|a\/c|acc(?:ount)?|akaun)\b[^\d\n]{0,25}?(\
 // "xxxx1155", "***4321", "•• 1155" with no "card"/"account" word before it.
 const MASKED_DIGITS = /[x*•]{2,}[\s-]?(\d{4})\b/i;
 
+// Touch 'n Go PayDirect tolls name the plaza on their own line, with no "at" or "to": "Exit Toll: DASH - DENAI ALAM".
+const TOLL = /^\s*((?:exit|entry)\s+toll\s*:\s*.+?)\s*(?:-?\s*(?:RM|MYR)\s?[\d,.]+)?\s*$/im;
 const NOT_MERCHANT = /^(your|you|account|acc|a\/c|card|kad|akaun|anda|the|bank|wallet|rm|myr|\d+$)/i;
 
 /** "RM1,234.50", "MYR 12.5", "12.50" → number; null if there's no positive amount. */
@@ -134,7 +136,7 @@ export function parseCapturedEvent(event: CapturedEvent): ParsedCapture | null {
   return {
     type,
     amount,
-    merchant: findMerchant(event.text || body) ?? findMerchant(body),
+    merchant: body.match(TOLL)?.[1].replace(/\s{2,}/g, " ") ?? findMerchant(event.text || body) ?? findMerchant(body),
     occurred_at,
     source_label: event.appLabel?.trim() || event.app || "Notification",
     source_app: event.app || null,
