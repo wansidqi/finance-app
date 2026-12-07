@@ -333,9 +333,12 @@ describe("recording captured payments", () => {
     const res = await db.runAsync(
       "INSERT INTO transactions (type, amount, description, capture_source, capture_app, attention) VALUES ('expense', 20, 'SHOP', 'android_notification', 'com.maybank2u.life', 'needs_account')",
     );
-    expect(await linkWaitingCaptures()).toBe(1);
+    await db.runAsync(
+      "INSERT INTO transactions (type, amount, description, capture_source, capture_app, attention) VALUES ('income', 50, 'IN', 'android_notification', 'com.maybank2u.life', 'possible_transfer')",
+    );
+    expect(await linkWaitingCaptures()).toBe(2);
     expect((await getTransactionById(res.lastInsertRowId))!.allocation_id).toBe(maybank);
-    expect(await balance(maybank)).toBe(980);
+    expect(await balance(maybank)).toBe(1030);
   });
 
   test("the user's own category for a merchant beats the keyword guess", async () => {

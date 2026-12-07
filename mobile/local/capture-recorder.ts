@@ -130,7 +130,8 @@ async function nearbyCaptures(parsed: ParsedCapture) {
 
 /**
  * Gives an account to captured payments still waiting for one: those recorded
- * before the user had any account, or under the old review flow. Any edit by
+ * before the user had any account, or under the old review flow (flagged
+ * needs_account or possible_transfer, both saved with no account). Any edit by
  * the user clears the wait, so their own choice of no account is kept.
  * Returns how many were linked.
  */
@@ -138,7 +139,7 @@ export async function linkWaitingCaptures(): Promise<number> {
   const db = await getDb();
   const waiting = await db.getAllAsync<Pick<TransactionInterface, "id" | "capture_app" | "capture_hint">>(
     `SELECT id, capture_app, capture_hint FROM transactions
-     WHERE attention = ? AND allocation_id IS NULL AND type != 'transfer'
+     WHERE attention IN (?, 'possible_transfer') AND allocation_id IS NULL AND type != 'transfer'
      ORDER BY occurred_at, id`,
     AWAITING_ACCOUNT,
   );

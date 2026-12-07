@@ -242,7 +242,7 @@ function TransactionListItem({
       : category
         ? categoryLabel(type, category)
         : TRANSACTION_TYPE_LABELS[type],
-    isTransfer ? null : accountName,
+    isTransfer ? null : (accountName ?? "No account"),
     transaction.capture_source ? "Auto" : null,
   ]
     .filter(Boolean)

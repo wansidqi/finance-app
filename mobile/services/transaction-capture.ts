@@ -20,21 +20,26 @@ export function ingestCapturedEvents(): Promise<number> {
     running = (async () => {
       // Payments captured before there was an account to put them in.
       let recorded = await linkWaitingCaptures();
-      const events = peekQueue();
-      if (events.length === 0) return recorded;
-      const handled: string[] = [];
-      // Oldest first, so a transfer's second half finds its first half.
-      for (const event of [...events].sort((a, b) => a.postedAt - b.postedAt)) {
-        try {
-          const parsed = parseCapturedEvent(event);
-          if (parsed && (await recordCapture(event.source, parsed))) recorded++;
-          handled.push(event.id);
-        } catch (err) {
-          // Leave it queued; the next run tries again.
-          console.warn("Failed to record captured payment", err);
+      const failed = new Set<string>();
+      // Alerts that land while a batch is being recorded are picked up by the next pass.
+      for (let pass = 0; pass < 5; pass++) {
+        const events = peekQueue().filter((e) => !failed.has(e.id));
+        if (events.length === 0) break;
+        const handled: string[] = [];
+        // Oldest first, so a transfer's second half finds its first half.
+        for (const event of [...events].sort((a, b) => a.postedAt - b.postedAt)) {
+          try {
+            const parsed = parseCapturedEvent(event);
+            if (parsed && (await recordCapture(event.source, parsed))) recorded++;
+            handled.push(event.id);
+          } catch (err) {
+            // Leave it queued; the next sync tries again.
+            failed.add(event.id);
+            console.warn("Failed to record captured payment", err);
+          }
         }
+        ackQueue(handled);
       }
-      ackQueue(handled);
       return recorded;
     })().finally(() => {
       running = null;
