@@ -4,6 +4,7 @@ import { AccountList } from "@/components/asset/account-list";
 import { Ionicons } from "@expo/vector-icons";
 import { EditAmountFlow } from "@/components/asset/edit-amount";
 import { SeedButton } from "@/components/dev/seed-button";
+import { WipeButton } from "@/components/dev/wipe-button";
 import { IconButton } from "@/components/silver/icon-button";
 import { PageAddButton } from "@/components/silver/page-add";
 import { Plate } from "@/components/silver/plate";
@@ -267,6 +268,7 @@ export function Asset() {
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
+          <WipeButton />
           <SeedButton />
           <PageAddButton label="Add asset" onPress={openAddModal} />
         </>
