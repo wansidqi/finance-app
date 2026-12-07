@@ -1,9 +1,10 @@
 // Dev only: fake payment alerts for testing auto-capture end to end, built
-// around the seed data (local/dev-seed.ts): its Maybank / CIMB / Touch 'n Go
-// accounts and its car loan. Seven alerts: six recorded (two are a transfer
-// pair) and one promo that must be skipped. The wording is
-// made up in the style of Malaysian bank alerts, not copied from real ones.
-import type { SpendingCategory, TransactionAttention, TransactionType } from "@/interface/transaction";
+// around the seed data (local/dev-seed.ts): its Maybank / Touch 'n Go / CIMB
+// accounts. Six Android alerts: salary in, rent out, a purchase, a transfer
+// to Touch 'n Go for parents (its two sides), and one promo that must be
+// skipped. The wording is made up in the style of Malaysian bank alerts, not
+// copied from real ones.
+import type { TransactionAttention, TransactionCategory, TransactionType } from "@/interface/transaction";
 import type { CapturedEvent } from "@/modules/transaction-capture";
 
 /** Fake alerts carry this title prefix; debug builds let the app's own notifications with it through. */
@@ -16,7 +17,7 @@ export type CaptureSample = {
   /** What the parser should read, or null if the alert should be skipped. */
   expect: { type: "income" | "expense"; amount: number; merchant: string | null } | null;
   /** How it should be recorded, where that differs from plain income/expense or needs checking. */
-  recorded?: { type?: TransactionType; category?: SpendingCategory | null; attention?: TransactionAttention | null };
+  recorded?: { type?: TransactionType; category?: TransactionCategory | null; attention?: TransactionAttention | null };
 };
 
 function android(bank: string, text: string): CaptureSample["event"] {
@@ -48,36 +49,30 @@ function applePay(card: string, amount: string, merchant: string): CaptureSample
 export function androidSamples(ref: string): CaptureSample[] {
   return [
     {
-      label: "Maybank card spend",
+      label: "Salary RM3,000 into Maybank",
+      event: android("Maybank", `Salary credit: You have received RM3,000.00 from EMPLOYER SDN BHD. Ref ${ref}`),
+      expect: { type: "income", amount: 3000, merchant: "EMPLOYER SDN BHD" },
+      recorded: { category: "salary" },
+    },
+    {
+      label: "House rent RM500 from CIMB",
+      event: android("CIMB", `You have transferred RM500.00 to EN AHMAD (HOUSE RENT). Ref ${ref}`),
+      expect: { type: "expense", amount: 500, merchant: "EN AHMAD" },
+    },
+    {
+      label: "Groceries from Maybank",
       event: android("Maybank", `You have spent RM45.90 at TESCO SETIA ALAM with card ending 1155. Ref ${ref}`),
       expect: { type: "expense", amount: 45.9, merchant: "TESCO SETIA ALAM" },
       recorded: { category: "groceries" },
     },
     {
-      label: "CIMB salary in",
-      event: android("CIMB", `DuitNow: You have received RM5,200.00 from EMPLOYER SDN BHD. Ref ${ref}`),
-      expect: { type: "income", amount: 5200, merchant: "EMPLOYER SDN BHD" },
-    },
-    {
-      label: "TNG eWallet payment",
-      event: android("Touch 'n Go", `You paid RM12.50 to Kopi Kenangan. Ref ${ref}`),
-      expect: { type: "expense", amount: 12.5, merchant: "Kopi Kenangan" },
-      recorded: { category: "food" },
-    },
-    {
-      label: "Car loan (Myvi)",
-      event: android("Maybank", `Payment of RM780.00 to PERODUA MYVI LOAN successful. Ref ${ref}`),
-      expect: { type: "expense", amount: 780, merchant: "PERODUA MYVI LOAN" },
-      recorded: { type: "expense", category: "debt" },
-    },
-    {
-      label: "Top up TNG from Maybank (transfer out)",
+      label: "RM100 for parents: Maybank side (out)",
       event: android("Maybank", `You have transferred RM100.00 to Touch 'n Go eWallet. Ref ${ref}`),
       expect: { type: "expense", amount: 100, merchant: "Touch 'n Go eWallet" },
       recorded: { attention: "possible_transfer" },
     },
     {
-      label: "TNG reload received (transfer in)",
+      label: "RM100 for parents: Touch 'n Go side (in)",
       event: android("Touch 'n Go", `Reload of RM100.00 received from MAYBANK. Ref ${ref}`),
       expect: { type: "income", amount: 100, merchant: "MAYBANK" },
       recorded: { attention: "possible_transfer" },

@@ -17,10 +17,10 @@ export function SeedButton() {
     if (busy) return;
     setBusy(true);
     try {
-      const { assets, transactions, liabilities } = await seedAll();
+      const { assets, liabilities } = await seedAll();
       await queryClient.invalidateQueries();
       haptic.success();
-      Alert.alert("Seeded", `Added ${assets} accounts, ${transactions} transactions and ${liabilities} liabilities/commitments.`);
+      Alert.alert("Seeded", `Added ${assets} accounts and ${liabilities} liabilities/commitments.`);
     } catch (err: any) {
       haptic.error();
       Alert.alert("Seed failed", err?.message ?? "Unknown error");
@@ -30,7 +30,7 @@ export function SeedButton() {
   };
 
   const confirm = () =>
-    Alert.alert("Seed sample data?", "Adds sample accounts, transactions, liabilities and commitments to this device's database (dev only).", [
+    Alert.alert("Seed sample data?", "Adds sample accounts, liabilities and commitments to this device's database (dev only).", [
       { text: "Cancel", style: "cancel" },
       { text: "Seed", onPress: run },
     ]);
