@@ -248,7 +248,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   capture_source TEXT NULL,
   capture_app TEXT NULL,
   capture_hint TEXT NULL,
-  attention TEXT NULL, -- unused: captured payments are no longer flagged for review
+  attention TEXT NULL, -- "needs_account": captured with no account to put it in yet (capture-recorder.ts)
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );

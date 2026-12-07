@@ -41,7 +41,7 @@ import {
   suggestAccount,
 } from "../capture-account-service";
 import { findAccountHint, parseCapturedEvent } from "../capture-parser";
-import { recordCapture } from "../capture-recorder";
+import { linkWaitingCaptures, recordCapture } from "../capture-recorder";
 import { getDb } from "../db";
 import { createTransaction, deleteTransaction, getTransactionById, updateTransaction } from "../transaction-service";
 
@@ -305,6 +305,37 @@ describe("recording captured payments", () => {
     await capture(alert("bank", "Bank", "You have spent RM33.00 at SHOP X with card ending 1155."));
     expect(await capture(alert("wallet", "Wallet", "You paid RM33.00 to SHOP X.", 1))).toBeNull();
     expect(await balance(maybank)).toBe(967);
+  });
+
+  test("captured before there was any account: linked, and the balance moved, once there is one", async () => {
+    const early = await capture(alert("com.maybank2u.life", "MAE", "You paid RM12.00 to SHOP A."));
+    expect(early!.allocation_id).toBeNull();
+    expect(await linkWaitingCaptures()).toBe(0);
+
+    const maybank = await account("Maybank Savings", 1000);
+    expect(await linkWaitingCaptures()).toBe(1);
+    expect(await getTransactionById(early!.id)).toMatchObject({ allocation_id: maybank, applied_delta: -12 });
+    expect(await balance(maybank)).toBe(988);
+    expect(await linkWaitingCaptures()).toBe(0);
+  });
+
+  test("one the user edited to have no account stays that way", async () => {
+    const t = await capture(alert("com.maybank2u.life", "MAE", "You paid RM12.00 to SHOP A."));
+    await updateTransaction(t!.id, { allocation_id: null, note: "cash" });
+    const maybank = await account("Maybank Savings", 1000);
+    expect(await linkWaitingCaptures()).toBe(0);
+    expect(await balance(maybank)).toBe(1000);
+  });
+
+  test("old flagged ones from the review screen get linked too", async () => {
+    const maybank = await account("Maybank Savings", 1000);
+    const db = await getDb();
+    const res = await db.runAsync(
+      "INSERT INTO transactions (type, amount, description, capture_source, capture_app, attention) VALUES ('expense', 20, 'SHOP', 'android_notification', 'com.maybank2u.life', 'needs_account')",
+    );
+    expect(await linkWaitingCaptures()).toBe(1);
+    expect((await getTransactionById(res.lastInsertRowId))!.allocation_id).toBe(maybank);
+    expect(await balance(maybank)).toBe(980);
   });
 
   test("the user's own category for a merchant beats the keyword guess", async () => {

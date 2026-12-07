@@ -1,7 +1,7 @@
 import { TransactionInterface } from "@/interface/transaction";
 import { getLinkableAccounts, learnAccountRule } from "@/local/capture-account-service";
 import { parseCapturedEvent } from "@/local/capture-parser";
-import { recordCapture } from "@/local/capture-recorder";
+import { linkWaitingCaptures, recordCapture } from "@/local/capture-recorder";
 import { ackQueue, peekQueue } from "@/modules/transaction-capture";
 import { useQuery } from "@tanstack/react-query";
 
@@ -13,14 +13,15 @@ let running: Promise<number> | null = null;
  * Records the payments the native side captured (Android alerts, iOS
  * shortcut runs) as transactions. Each is removed from the native queue only
  * once it has been recorded or judged not a payment, so nothing is lost if
- * the app is killed midway. Returns how many transactions were recorded.
+ * the app is killed midway. Returns how many transactions were recorded or linked.
  */
 export function ingestCapturedEvents(): Promise<number> {
   if (!running) {
     running = (async () => {
+      // Payments captured before there was an account to put them in.
+      let recorded = await linkWaitingCaptures();
       const events = peekQueue();
-      if (events.length === 0) return 0;
-      let recorded = 0;
+      if (events.length === 0) return recorded;
       const handled: string[] = [];
       // Oldest first, so a transfer's second half finds its first half.
       for (const event of [...events].sort((a, b) => a.postedAt - b.postedAt)) {

@@ -221,6 +221,8 @@ export async function updateTransaction(
   setField("category", categoryFor(merged));
   setField("allocation_id", merged.allocation_id ?? null);
   setField("to_allocation_id", toLineFor(merged));
+  // A captured payment waiting for an account (capture-recorder.ts) stops waiting once it is edited.
+  setField("attention", null);
 
   await db.runAsync(`UPDATE transactions SET ${set.join(", ")} WHERE id = ?`, ...params, id);
 

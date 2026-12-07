@@ -10,6 +10,8 @@ import { createTransaction, updateTransaction } from "./transaction-service";
 const TRANSFER_WINDOW_MIN = 10;
 /** The same payment alerted by two apps (bank + wallet) lands this close together. */
 const DUPLICATE_WINDOW_MIN = 3;
+/** Marks a captured payment recorded with no account (there was none to put it in), until it gets one. */
+const AWAITING_ACCOUNT = "needs_account";
 
 /**
  * Records a captured payment straight away, with nothing left for the user to
@@ -86,6 +88,9 @@ export async function recordCapture(source: string, parsed: ParsedCapture): Prom
     capture_app: parsed.source_app,
     capture_hint: parsed.account_hint,
   });
+  if (line == null) {
+    await (await getDb()).runAsync("UPDATE transactions SET attention = ? WHERE id = ?", AWAITING_ACCOUNT, created.id);
+  }
   await markCaptureRecorded(logId, created.id);
   return created;
 }
@@ -121,4 +126,28 @@ async function nearbyCaptures(parsed: ParsedCapture) {
     parsed.occurred_at,
     TRANSFER_WINDOW_MIN,
   );
+}
+
+/**
+ * Gives an account to captured payments still waiting for one: those recorded
+ * before the user had any account, or under the old review flow. Any edit by
+ * the user clears the wait, so their own choice of no account is kept.
+ * Returns how many were linked.
+ */
+export async function linkWaitingCaptures(): Promise<number> {
+  const db = await getDb();
+  const waiting = await db.getAllAsync<Pick<TransactionInterface, "id" | "capture_app" | "capture_hint">>(
+    `SELECT id, capture_app, capture_hint FROM transactions
+     WHERE attention = ? AND allocation_id IS NULL AND type != 'transfer'
+     ORDER BY occurred_at, id`,
+    AWAITING_ACCOUNT,
+  );
+  let linked = 0;
+  for (const t of waiting) {
+    const match = await suggestAccount(t.capture_app, t.capture_hint, null);
+    if (!match) break; // No accounts at all yet.
+    await updateTransaction(t.id, { allocation_id: match.allocation_id });
+    linked++;
+  }
+  return linked;
 }
