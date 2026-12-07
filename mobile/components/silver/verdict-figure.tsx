@@ -9,6 +9,9 @@ type Props = {
   size?: number;
   /** Small unit before the figure. Default "RM"; pass null for a bare count. */
   unit?: string | null;
+  /** Override the figure / unit colours (e.g. white on a coloured card). Plain-text size only. */
+  color?: string;
+  unitColor?: string;
 };
 
 /**
@@ -17,7 +20,7 @@ type Props = {
  * auto-width rows. Bodoni is for figures only. Fixed against system font
  * scaling (it is sized as a graphic); the value is read via accessibilityLabel.
  */
-export function VerdictFigure({ amount, size = 54, unit = "RM" }: Props) {
+export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor }: Props) {
   const numeric = unit ? amount.replace(new RegExp(`^${unit}\\s?`), "") : amount;
   const lineHeight = Math.round(size * 1.12);
   const unitEl = unit ? (
@@ -49,7 +52,7 @@ export function VerdictFigure({ amount, size = 54, unit = "RM" }: Props) {
           <Text
             allowFontScaling={false}
             importantForAccessibility="no"
-            style={{ fontFamily: fonts.display, fontSize: 14, color: palette.inkSoft, marginRight: 4 }}
+            style={{ fontFamily: fonts.display, fontSize: 14, color: unitColor ?? palette.inkSoft, marginRight: 4 }}
           >
             {unit}
           </Text>
@@ -61,7 +64,7 @@ export function VerdictFigure({ amount, size = 54, unit = "RM" }: Props) {
             fontFamily: fonts.display,
             fontSize: size,
             lineHeight,
-            color: palette.inkBright,
+            color: color ?? palette.inkBright,
             fontVariant: ["tabular-nums"],
           }}
         >

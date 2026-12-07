@@ -1,4 +1,4 @@
-import { Plate } from "@/components/silver/plate";
+import { BrushedMetal } from "@/components/asset/brushed-metal";
 import { VerdictFigure } from "@/components/silver/verdict-figure";
 import { haptic } from "@/constants/motion";
 import { categoryColor, CONTENT_INSET, palette } from "@/constants/palette";
@@ -38,6 +38,9 @@ const CATEGORY_LABEL: Record<AssetCategory, string> = {
 };
 
 const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
+/** Text on the coloured metal faces is always white, whatever the app theme. */
+const ON_METAL = "#FFFFFF";
+const ON_METAL_SOFT = "rgba(255,255,255,0.72)";
 /** Horizontal offset of each card behind the front one. */
 const STEP = 14;
 const CARD_H = 196;
@@ -238,8 +241,10 @@ const AccountCard = memo(function AccountCard({
     .filter(Boolean)
     .join(" · ");
 
+  const initials = name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "?";
+
   return (
-    <Plate padded={false}>
+    <BrushedMetal height={CARD_H}>
       <View
         style={{
           height: CARD_H,
@@ -249,53 +254,67 @@ const AccountCard = memo(function AccountCard({
           justifyContent: "space-between",
         }}
       >
-        <View className="flex-row items-start justify-between">
-          <View className="flex-1 pr-3">
-            <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright" numberOfLines={1}>
+        <View className="flex-row items-center">
+          <View
+            className="items-center justify-center rounded-xl"
+            style={{ width: 40, height: 40, backgroundColor: "rgba(255,255,255,0.94)" }}
+          >
+            <Text className="font-sans-semibold text-[15px]" style={{ color: "#1a1a1a" }} allowFontScaling={false}>
+              {initials}
+            </Text>
+          </View>
+          <View className="ml-3 flex-1 pr-3">
+            <Text className="font-sans-semibold text-[17px] leading-6" style={{ color: ON_METAL }} numberOfLines={1}>
               {name}
             </Text>
             {caption !== "" && (
-              <Text className="font-sans text-[13px] leading-5 text-ink-soft" style={TABULAR} numberOfLines={1}>
+              <Text className="font-sans text-[13px] leading-5" style={[TABULAR, { color: ON_METAL_SOFT }]} numberOfLines={1}>
                 {caption}
               </Text>
             )}
           </View>
         </View>
 
-        <View className="my-3" onLayout={(e) => setMidTop(e.nativeEvent.layout.y)}>
+        <View className="my-2" onLayout={(e) => setMidTop(e.nativeEvent.layout.y)}>
           <View onLayout={(e) => setFigureH(e.nativeEvent.layout.height)}>
-            <VerdictFigure amount={formatRM(total, { decimals: true })} size={32} />
+            <VerdictFigure amount={formatRM(total, { decimals: true })} size={32} color={ON_METAL} unitColor={ON_METAL_SOFT} />
           </View>
           <View className="mt-1.5 flex-row items-center gap-2" style={{ minHeight: 16 }}>
             {empty ? (
-              <Text className="font-sans text-[12px] leading-4 text-ink-soft">No allocations yet</Text>
+              <Text className="font-sans text-[12px] leading-4" style={{ color: ON_METAL_SOFT }}>
+                No allocations yet
+              </Text>
             ) : (
               categories.map((c) => (
                 <View key={c} className="flex-row items-center gap-1">
                   <View
-                    style={{ backgroundColor: categoryColor(c), borderWidth: 1, borderColor: palette.hairline }}
+                    style={{ backgroundColor: categoryColor(c), borderWidth: 1, borderColor: "rgba(255,255,255,0.6)" }}
                     className="h-2.5 w-2.5 rounded-full"
                   />
-                  <Text className="font-sans text-[12px] leading-4 text-ink-soft">{CATEGORY_LABEL[c]}</Text>
+                  <Text className="font-sans text-[12px] leading-4" style={{ color: ON_METAL_SOFT }}>
+                    {CATEGORY_LABEL[c]}
+                  </Text>
                 </View>
               ))
             )}
           </View>
         </View>
 
-        <View className="flex-row pt-3" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
+        <View className="flex-row pt-3">
           <View className="flex-1">
-            <Text className="font-sans text-[12px] leading-4 text-ink-soft">Zakatable</Text>
-            <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
+            <Text className="font-sans text-[12px] leading-4" style={{ color: ON_METAL_SOFT }}>
+              Zakatable
+            </Text>
+            <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5" style={[TABULAR, { color: ON_METAL }]}>
               {formatRM(zakatableTotal, { decimals: true })}
             </Text>
           </View>
-          <View style={{ width: 1, backgroundColor: palette.hairlineSoft, marginVertical: 2 }} />
+          <View style={{ width: 1, backgroundColor: "rgba(255,255,255,0.28)", marginVertical: 2 }} />
           <View className="flex-1 pl-4">
-            <Text className="font-sans text-[12px] leading-4 text-ink-soft">
+            <Text className="font-sans text-[12px] leading-4" style={{ color: ON_METAL_SOFT }}>
               {notMineTotal > 0 && notZakatable <= 0 ? "Held for others" : "Not zakatable"}
             </Text>
-            <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
+            <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5" style={[TABULAR, { color: ON_METAL }]}>
               {formatRM(notMineTotal > 0 && notZakatable <= 0 ? notMineTotal : notZakatable, { decimals: true })}
             </Text>
           </View>
@@ -310,13 +329,13 @@ const AccountCard = memo(function AccountCard({
               top: amountCy - EDIT_SIZE / 2,
               right: EDIT_INSET,
               borderWidth: 1,
-              borderColor: palette.hairline,
+              borderColor: "rgba(255,255,255,0.5)",
             }}
           >
-            <Ionicons name="pencil-outline" size={16} color={palette.ink} />
+            <Ionicons name="pencil-outline" size={16} color={ON_METAL} />
           </View>
         )}
       </View>
-    </Plate>
+    </BrushedMetal>
   );
 });
