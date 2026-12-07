@@ -17,8 +17,10 @@ import { LiabilityInterface } from "@/interface/liability";
 import {
   useDeleteLiability,
   useGetLiabilitiesById,
+  usePayLiability,
   useUpdateLiabilityById,
 } from "@/services/liability";
+import { PayFromDropdown } from "@/components/liability/pay-from";
 import { Ionicons } from "@expo/vector-icons";
 import { useDestinationNav } from "@/hooks/use-destination-nav";
 import { useLocalSearchParams } from "expo-router";
@@ -203,6 +205,8 @@ export function LiabilityCard(liability: LiabilityInterface) {
   );
 
   const { mutateAsync: updateLiability } = useUpdateLiabilityById(id);
+  const { mutateAsync: payLiability } = usePayLiability(id);
+  const [payFrom, setPayFrom] = useState<number | null>(liability.pay_from_asset_id ?? null);
   const { mutateAsync: deleteLiability } = useDeleteLiability(id);
 
   const { error, isVisible, hideError, showError } = useErrorModal();
@@ -233,20 +237,11 @@ export function LiabilityCard(liability: LiabilityInterface) {
   const handlePay = async (amount: number) => {
     if (!amount || amount <= 0) return;
 
-    const currentBalance = total_balance ?? 0;
-    const newBalance = Math.max(0, currentBalance - amount);
-
     try {
       setIsPaying(true);
-      await updateLiability({
-        id,
-        data: {
-          total_balance: newBalance,
-          ...(newBalance === 0 ? { status: "INACTIVE" } : {}),
-        },
-      });
+      await payLiability({ amount, assetId: payFrom });
       setPaymentAmount(monthly_payment?.toString() || "");
-      settledOnce("Payment saved");
+      settledOnce("Payment recorded in Activity");
     } catch (error: any) {
       haptic.error();
       showError(
@@ -595,7 +590,7 @@ export function LiabilityCard(liability: LiabilityInterface) {
           )}
 
           {/* Make Payment */}
-          {!isEdit && !isCommitment && (
+          {!isEdit && (
             <View className="pt-4" style={ruleStyle}>
               <Text className="mb-3 font-sans-semibold text-[15px] leading-5 text-ink">
                 Make payment
@@ -627,6 +622,9 @@ export function LiabilityCard(liability: LiabilityInterface) {
               </View>
 
               <View className="mt-4">
+                <PayFromDropdown value={payFrom} onChange={setPayFrom} />
+              </View>
+              <View>
                 <SilverButton
                   label={isPaying ? "Paying..." : "Pay Now"}
                   variant="primary"

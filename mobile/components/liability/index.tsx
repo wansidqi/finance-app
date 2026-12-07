@@ -13,7 +13,8 @@ import { duration, easeOut, haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { LiabilityInterface } from "@/interface/liability";
-import { useGetLiabilities, useUpdateLiabilityById } from "@/services/liability";
+import { useGetLiabilities, usePayLiability } from "@/services/liability";
+import { PayFromDropdown } from "./pay-from";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
@@ -235,24 +236,16 @@ function LiabilityListItem({
     monthly_payment?.toString() || "",
   );
   const [isPaying, setIsPaying] = useState(false);
-  const { mutateAsync: updateLiability } = useUpdateLiabilityById(id);
+  const { mutateAsync: payLiability } = usePayLiability(id);
+  const [payFrom, setPayFrom] = useState<number | null>(liability.pay_from_asset_id ?? null);
 
   const handlePay = async () => {
     const amount = Number(paymentAmount);
     if (!amount || amount <= 0) return;
 
-    const currentBalance = total_balance ?? 0;
-    const newBalance = Math.max(0, currentBalance - amount);
-
     try {
       setIsPaying(true);
-      await updateLiability({
-        id,
-        data: {
-          total_balance: newBalance,
-          ...(newBalance === 0 ? { status: "INACTIVE" } : {}),
-        },
-      });
+      await payLiability({ amount, assetId: payFrom });
       setPaymentAmount(monthly_payment?.toString() || "");
       haptic.success();
     } catch (err: any) {
@@ -314,7 +307,7 @@ function LiabilityListItem({
         )}
       </TouchableOpacity>
 
-      {!isCommitment && remainingMonths > 0 && (
+      {(isCommitment || remainingMonths > 0) && (
         <TouchableOpacity
           onPress={onTogglePay}
           disabled={isPaying}
@@ -329,7 +322,7 @@ function LiabilityListItem({
         </TouchableOpacity>
       )}
 
-      {!isCommitment && remainingMonths > 0 && payOpen && (
+      {(isCommitment || remainingMonths > 0) && payOpen && (
         <View className="mb-2 mt-2 pt-3" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
           <View className="mb-1 flex-row items-center justify-between">
             <Text className="font-sans-semibold text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
@@ -360,6 +353,9 @@ function LiabilityListItem({
             style={{ fontVariant: ["tabular-nums"] }}
           />
           <View className="mt-3">
+            <PayFromDropdown value={payFrom} onChange={setPayFrom} />
+          </View>
+          <View>
             <SilverButton
               label={isPaying ? "Paying..." : "Pay Now"}
               variant="primary"

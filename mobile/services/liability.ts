@@ -8,6 +8,8 @@ import {
 } from "@/local/liability-service";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDestinationNav } from "@/hooks/use-destination-nav";
+import { payLiability } from "@/local/commitment-payment";
+import { invalidateTransactionQueries } from "./transaction";
 
 export const useGetLiabilities = () => {
   return useQuery({
@@ -68,6 +70,22 @@ export const useUpdateLiabilityById = (id: any) => {
     onSuccess: (data, variables, context) => {
       queryClient.invalidateQueries({ queryKey: ["liabilities"] });
       queryClient.invalidateQueries({ queryKey: [`liabilities/${id}`] });
+    },
+  });
+};
+
+/**
+ * Pay now: records the payment as an expense from the chosen account (and
+ * remembers it), pays a debt down, and refreshes everything it touches.
+ */
+export const usePayLiability = (id: number) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payment: { amount: number; assetId: number | null }) => payLiability(id, payment),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["liabilities"] });
+      queryClient.invalidateQueries({ queryKey: [`liabilities/${id}`] });
+      invalidateTransactionQueries(queryClient);
     },
   });
 };

@@ -22,7 +22,8 @@ export async function payLiability(
 
   const paidAt = payment.paidAt ?? new Date().toISOString();
   const line = payment.assetId != null ? (paymentLine(await getLinkableAccounts(), payment.assetId)?.allocation_id ?? null) : null;
-  const isDebt = liability.category === "debt";
+  // Stored as "commitment", "Commitment" or "COMMITMENT" depending on where it was created.
+  const isDebt = String(liability.category).toLowerCase() !== "commitment";
   const category = isDebt ? "debt" : "bills";
   const description = liability.name || (isDebt ? "Debt payment" : "Commitment");
 
