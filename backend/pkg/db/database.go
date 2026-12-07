@@ -22,7 +22,6 @@ CREATE TABLE IF NOT EXISTS assets (
 	quantity REAL NULL,
 	price REAL NULL,
 	unit VARCHAR(50) NULL,
-	goal REAL NULL,
 	cost_basis REAL NULL,
 	note TEXT NULL,
 	is_calculate BOOLEAN NOT NULL DEFAULT 1,
@@ -115,11 +114,12 @@ var assetColumnMigrations = []string{
 	"ALTER TABLE nisab_ai_cache ADD COLUMN zakat_agency VARCHAR(255) NULL",
 	"ALTER TABLE nisab_ai_cache ADD COLUMN gold_uruf_worn_grams REAL NULL",
 	"ALTER TABLE nisab_ai_cache ADD COLUMN source_url VARCHAR(500) NULL",
+	"ALTER TABLE assets DROP COLUMN goal",
 }
 
 func migrateSchema(db *sqlx.DB) error {
 	for _, stmt := range assetColumnMigrations {
-		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") && !strings.Contains(err.Error(), "no such column") {
 			return err
 		}
 	}

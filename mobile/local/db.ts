@@ -51,7 +51,6 @@ CREATE TABLE IF NOT EXISTS assets (
   quantity REAL NULL,
   price REAL NULL,
   unit TEXT NULL,
-  goal REAL NULL,
   cost_basis REAL NULL,
   note TEXT NULL,
   is_calculate INTEGER NOT NULL DEFAULT 1,
@@ -579,6 +578,17 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
            ), -1e18)) < 0.005
          )`,
       );
+    },
+  },
+  {
+    // Asset goals were removed from the product; drop the orphaned column.
+    // Guarded so it's a no-op on fresh installs, whose SCHEMA has no goal.
+    version: 19,
+    run: async (db) => {
+      const cols = await db.getAllAsync<{ name: string }>("PRAGMA table_info(assets)");
+      if (cols.some((c) => c.name === "goal")) {
+        await db.execAsync("ALTER TABLE assets DROP COLUMN goal");
+      }
     },
   },
 ];

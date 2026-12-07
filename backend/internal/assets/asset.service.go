@@ -47,8 +47,8 @@ func (s *Service) Create(req *CreateAssetRequest) (*Asset, error) {
 	}
 
 	query := `INSERT INTO assets
-			(user_id, platform, category, name, quantity, unit, goal, price, cost_basis, note, is_calculate, platform_total, use_live_gold_price, status)
-			VALUES ( :user_id, :platform, :category, :name, :quantity, :unit, :goal, :price, :cost_basis, :note, :is_calculate, :platform_total, :use_live_gold_price, :status)`
+			(user_id, platform, category, name, quantity, unit, price, cost_basis, note, is_calculate, platform_total, use_live_gold_price, status)
+			VALUES ( :user_id, :platform, :category, :name, :quantity, :unit, :price, :cost_basis, :note, :is_calculate, :platform_total, :use_live_gold_price, :status)`
 
 	args := map[string]any{
 		"user_id":             req.UserId,
@@ -58,7 +58,6 @@ func (s *Service) Create(req *CreateAssetRequest) (*Asset, error) {
 		"quantity":            req.Quantity,
 		"price":               req.Price,
 		"unit":                req.Unit,
-		"goal":                req.Goal,
 		"cost_basis":          req.CostBasis,
 		"note":                req.Note,
 		"is_calculate":        isCalculate,
@@ -161,7 +160,6 @@ func (s *Service) Update(id int, req *UpdateAssetRequest) (*Asset, error) {
 
 	helper.UpdateField(req.Platform, "platform", &set, args)
 	helper.UpdateField(req.Category, "category", &set, args)
-	helper.UpdateField(req.Goal, "goal", &set, args)
 	helper.UpdateField(req.Name, "name", &set, args)
 	helper.UpdateField(req.Quantity, "quantity", &set, args)
 	helper.UpdateField(req.Price, "price", &set, args)

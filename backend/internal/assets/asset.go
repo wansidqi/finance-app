@@ -11,7 +11,6 @@ type Asset struct {
 	Quantity    *float64 `db:"quantity" json:"quantity" form:"quantity"`
 	Price       *float64 `db:"price" json:"price" form:"price"`
 	Unit        string   `db:"unit" json:"unit" form:"unit"`
-	Goal        *float64 `db:"goal" json:"goal" form:"goal"`
 	CostBasis   *float64 `db:"cost_basis" json:"cost_basis" form:"cost_basis"`
 	Note        *string  `db:"note" json:"note" form:"note"`
 	IsCalculate bool     `db:"is_calculate" json:"is_calculate" form:"is_calculate"`
@@ -38,7 +37,6 @@ type CreateAssetRequest struct {
 	Quantity      *float64 `db:"quantity" json:"quantity" form:"quantity"`
 	Price         *float64 `db:"price" json:"price" form:"price"`
 	Unit          string   `db:"unit" json:"unit" form:"unit"`
-	Goal          *float64 `db:"goal" json:"goal" form:"goal"`
 	CostBasis     *float64 `db:"cost_basis" json:"cost_basis" form:"cost_basis"`
 	Note          *string  `db:"note" json:"note" form:"note"`
 	IsCalculate      *bool    `db:"is_calculate" json:"is_calculate" form:"is_calculate"`
@@ -55,7 +53,6 @@ type UpdateAssetRequest struct {
 	Quantity      *float64 `db:"quantity" json:"quantity" form:"quantity"`
 	Price         *float64 `db:"price" json:"price" form:"price"`
 	Unit          *string  `db:"unit" json:"unit" form:"unit"`
-	Goal          *float64 `db:"goal" json:"goal" form:"goal"`
 	CostBasis     *float64 `db:"cost_basis" json:"cost_basis" form:"cost_basis"`
 	Note          *string  `db:"note" json:"note" form:"note"`
 	IsCalculate      *bool    `db:"is_calculate" json:"is_calculate" form:"is_calculate"`

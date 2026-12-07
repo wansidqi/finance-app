@@ -171,7 +171,7 @@ platform's balance.
 4. **Weight (grams)** and a **Use Live Gold Price** toggle — _Gold only_.
 5. **Current Value (RM)**.
 6. **Add more details** — a collapsible section (collapsed by default) containing:
-   Quantity + Unit (not shown for Gold), Cost Basis, Goal Amount, Note, Platform
+   Quantity + Unit (not shown for Gold), Cost Basis, Note, Platform
    Total, Include in Zakat Calculation.
 7. **Actions:** Cancel, and **Create Asset**.
 
@@ -189,7 +189,6 @@ fields appear in Asset Detail edit mode (§2.3); differences are noted there.
 | **Quantity** — _non-Gold, optional_                                       | numeric                             | no                                                                | —       | Informational context only ("15" shares, "0.5" BTC). Displayed with the unit above the name. Does **not** affect value.                                                                                                                                                                                                                                                                               |
 | **Unit** — _non-Gold, optional_                                           | text                                | no                                                                | —       | Label paired with Quantity ("shares", "BTC", "lots"). Display only.                                                                                                                                                                                                                                                                                                                                    |
 | **Cost Basis (RM)**                                                       | numeric                             | no                                                                | —       | Total amount paid in. Drives the **profit %** on the row/card: `(current value − cost basis) / cost basis`. Empty = no profit shown. In a multi-entry platform group the profit is aggregated once on the group, not per entry.                                                                                                                                                                       |
-| **Goal Amount (RM)**                                                      | numeric                             | no                                                                | —       | A savings target. Enables the **Goal Progress** display on Asset Detail (`current value / goal`). No effect on zakat or net worth.                                                                                                                                                                                                                                                                    |
 | **Note**                                                                  | multiline text                      | no                                                                | —       | Free note ("Holding for Ali, repay by Sept"). Shown truncated on the row, in full on the detail page.                                                                                                                                                                                                                                                                                                  |
 | **Platform Total (RM)** — _(`platform_total`)_                            | numeric                             | no                                                                | —       | Editable only once a Platform is set. Marks this entry as the platform's **catch-all balance**: its value is derived as `platform total − the sum of the other entries on the same category + platform`. Use it for a balance that changes on its own (e.g. interest) so only one number needs updating. Such an entry is marked in the list. (In edit mode, clearing this field un-marks the entry.) |
 | **Include in Zakat Calculation** — _(`is_calculate`)_                     | toggle                              | —                                                                 | on      | On = counts toward zakatable totals and nisab. Off = excluded from zakat (e.g. money held for someone else) but still counted in net worth and distribution. Also toggleable directly from the asset row.                                                                                                                                                                                             |
@@ -245,15 +244,12 @@ asset card in **view mode** or **edit mode**.
 - **Current Value**, with the profit percentage beside it (when there is a cost basis
   and the asset is not in a multi-entry group). Below it: `quantity + unit`; an
   explanation of the platform-total derivation when applicable; the note.
-- **Goal Progress** (only when a goal is set): percentage, a progress bar, and
-  `current value / goal`.
 - **Timestamps:** created date, and updated date when present.
 
 **Edit mode** — same field set and behavior as the **Add Asset field reference**
 (§2.1): Category, Name, Platform, Current Value (or its auto-computed note), Quantity
 
-- Unit, Gold's Use Live Gold Price toggle, Cost Basis, Platform Total, Note, Goal
-  Amount, Include in Zakat Calculation. Differences from the create form:
+- Unit, Gold's Use Live Gold Price toggle, Cost Basis, Platform Total, Note, Include in Zakat Calculation. Differences from the create form:
 
 * All fields are shown at once — there is no "Add more details" collapse.
 * Clearing a previously-set Platform Total un-marks the catch-all entry.
