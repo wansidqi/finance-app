@@ -1,0 +1,61 @@
+import AppIntents
+import Foundation
+
+/// The "Log Card Payment" action the user adds to a Shortcuts automation
+/// (trigger: Transaction, i.e. an Apple Pay tap in Wallet). It only queues
+/// the payment; the app turns it into a transaction to review the next time
+/// it opens. Runs in the background without opening the app.
+///
+/// Amount is taken as text because the Transaction trigger hands over a
+/// currency value ("RM12.50"); the app parses it (local/capture-parser.ts).
+///
+/// The queue key and item shape must stay in step with
+/// modules/transaction-capture/ios/TransactionCaptureModule.swift.
+@available(iOS 16.0, *)
+struct LogCardPaymentIntent: AppIntent {
+  static var title: LocalizedStringResource = "Log Card Payment"
+  static var description = IntentDescription(
+    "Adds a card payment to Zakat Tracker's To review list. Use it in a Transaction automation."
+  )
+  static var openAppWhenRun: Bool = false
+
+  @Parameter(title: "Amount")
+  var amount: String
+
+  @Parameter(title: "Merchant")
+  var merchant: String?
+
+  @Parameter(title: "Card")
+  var card: String?
+
+  static var parameterSummary: some ParameterSummary {
+    Summary("Log \(\.$amount) at \(\.$merchant)") {
+      \.$card
+    }
+  }
+
+  func perform() async throws -> some IntentResult {
+    let key = "transactionCapture.queue"
+    var items: [[String: Any]] = []
+    if let data = UserDefaults.standard.data(forKey: key),
+       let existing = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+      items = existing
+    }
+    items.append([
+      "id": UUID().uuidString,
+      "source": "ios_shortcut",
+      "app": "apple_pay",
+      "appLabel": card ?? "Apple Pay",
+      "title": merchant ?? "",
+      "text": "",
+      "amount": amount,
+      "merchant": merchant ?? "",
+      "postedAt": Int(Date().timeIntervalSince1970 * 1000),
+    ])
+    if items.count > 300 { items = Array(items.suffix(300)) }
+    if let data = try? JSONSerialization.data(withJSONObject: items) {
+      UserDefaults.standard.set(data, forKey: key)
+    }
+    return .result()
+  }
+}

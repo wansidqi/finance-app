@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="expo.modules.transactioncapture" >
+
+    <uses-sdk android:minSdkVersion="24" />
+
+    <application>
+
+        <!--
+      Reads payment alerts from bank and e-wallet apps so they can be offered
+      as transactions to review. Only bound once the user grants notification
+      access in system settings; nothing leaves the device.
+        -->
+        <service
+            android:name="expo.modules.transactioncapture.PaymentNotificationListener"
+            android:exported="true"
+            android:label="Transaction capture"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" >
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+    </application>
+
+</manifest>

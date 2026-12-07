@@ -54,6 +54,8 @@ module.exports = {
         },
       ],
       "expo-background-task",
+      // Adds the "Log Card Payment" App Intent for the Apple Pay Shortcuts automation.
+      "./plugins/with-transaction-capture-ios",
       "expo-sqlite",
       "expo-secure-store",
       "@react-native-google-signin/google-signin",
