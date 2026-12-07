@@ -380,7 +380,7 @@ export function Asset() {
                           </View>
                         </View>
                       </View>
-                      <View style={{ width: heroW }}>
+                      <View style={{ width: heroW, justifyContent: "center" }}>
                         <VerdictFigure amount={formatRM(totalZakatable, { decimals: true })} size={32} />
                         <Text className="mt-3 font-sans text-[12px] leading-4 text-ink-faint" style={TABULAR}>
                           {totalNotMine > 0 || totalNotZakatable > 0
