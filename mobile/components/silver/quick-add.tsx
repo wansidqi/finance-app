@@ -127,7 +127,7 @@ export function QuickAdd({
           style={{ paddingTop: insets.top + 24, backgroundColor: palette.scrim }}
         >
           <SheetDragContext.Provider value={dragGesture}>
-          <Animated.View style={dragStyle}>
+          <Animated.View style={[{ flexShrink: 1, minHeight: 0 }, dragStyle]}>
           <AddTransactionModal embedded visible={visible && mode === "transaction"} onClose={onClose} switcher={switcher} />
           <AddAssetModal embedded visible={visible && mode === "asset"} onClose={onClose} switcher={switcher} />
           <AddDebtModal

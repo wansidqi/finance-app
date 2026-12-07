@@ -14,7 +14,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { ErrorModal } from "../modal/error-modal";
@@ -85,12 +84,12 @@ export function AddDebtModal({ visible, onClose, switcher, embedded, initialCate
   };
 
   const isComplete = name && (category === "Commitment" || totalBalance);
-  const { height } = useWindowDimensions();
 
   return (
     <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
           <Sheet
+            fill
             title="Add debt or commitment"
             subtitle="What you owe, and what you pay each month"
             onClose={onClose}
@@ -108,7 +107,7 @@ export function AddDebtModal({ visible, onClose, switcher, embedded, initialCate
             <ScrollView
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: 4 }}
-              style={{ maxHeight: height * 0.58 }}
+              style={{ flex: 1 }}
               keyboardShouldPersistTaps="handled"
             >
               {/* Kind first: it decides which fields follow. Each option says what it means. */}

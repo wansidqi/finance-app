@@ -3,7 +3,6 @@ import { ReceiptAttachmentInterface } from "@/interface/receipt";
 import { getReceiptData, useAddReceipt, useDeleteReceipt, useGetReceiptsByTransaction } from "@/services/receipt";
 import { PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
-import { labelClass } from "@/components/silver/field-styles";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths } from "expo-file-system";
@@ -139,54 +138,28 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId }: Props
   const isBusy = isAdding;
 
   return (
-    <View className="mb-6">
-      <Text className={labelClass}>Receipts</Text>
-
-      <View className="flex-row gap-2 mb-3">
-        <TouchableOpacity activeOpacity={PRESSED_OPACITY}
-          onPress={handleTakePhoto}
-          accessibilityRole="button"
-          accessibilityLabel="Take photo with camera"
-          disabled={isBusy}
-          className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
-        >
-          <Ionicons name="camera-outline" size={18} color={palette.gold} />
-          <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Camera</Text>
-        </TouchableOpacity>
-        <TouchableOpacity activeOpacity={PRESSED_OPACITY}
-          onPress={handleChoosePhoto}
-          accessibilityRole="button"
-          accessibilityLabel="Choose photo"
-          disabled={isBusy}
-          className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
-        >
-          <Ionicons name="image-outline" size={18} color={palette.gold} />
-          <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Photo</Text>
-        </TouchableOpacity>
-        <TouchableOpacity activeOpacity={PRESSED_OPACITY}
-          onPress={handleChooseDocument}
-          accessibilityRole="button"
-          accessibilityLabel="Choose file"
-          disabled={isBusy}
-          className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl border border-verdigris-deep bg-ground-hi"
-        >
-          <Ionicons name="document-attach-outline" size={18} color={palette.gold} />
-          <Text className="font-sans-semibold text-[14px] leading-5 text-ink">File</Text>
-        </TouchableOpacity>
+    <View>
+      {/* One row: what it is and how many, then the three ways to attach. */}
+      <View className="flex-row items-center gap-2">
+        <View className="flex-1">
+          <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Receipts</Text>
+          <Text className="font-sans text-[12px] leading-4 text-ink-soft">
+            {isAdding
+              ? "Attaching..."
+              : isLoading
+                ? " "
+                : receipts.length === 0
+                  ? "None attached"
+                  : `${receipts.length} attached`}
+          </Text>
+        </View>
+        {isAdding && <ActivityIndicator size="small" color={palette.verdigrisLt} />}
+        <AttachButton icon="camera-outline" label="Take photo with camera" onPress={handleTakePhoto} disabled={isBusy} />
+        <AttachButton icon="image-outline" label="Choose photo" onPress={handleChoosePhoto} disabled={isBusy} />
+        <AttachButton icon="document-attach-outline" label="Choose file" onPress={handleChooseDocument} disabled={isBusy} />
       </View>
 
-      {isAdding && (
-        <View className="flex-row items-center gap-2 mb-2">
-          <ActivityIndicator size="small" color={palette.verdigrisLt} />
-          <Text className="font-sans text-[12px] leading-4 text-ink-soft">Attaching...</Text>
-        </View>
-      )}
-
-      {isLoading ? (
-        <ActivityIndicator size="small" color={palette.verdigrisLt} />
-      ) : receipts.length === 0 ? (
-        <Text className="font-sans text-[12px] leading-4 text-ink-soft">No receipts attached yet.</Text>
-      ) : (
+      {isLoading || receipts.length === 0 ? null : (
         <View>
           {receipts.map((receipt) => (
             <View
@@ -262,5 +235,34 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId }: Props
         isLoading={isDeleting}
       />
     </View>
+  );
+}
+
+/** A 44pt outlined icon button for one way of attaching a receipt. */
+function AttachButton({
+  icon,
+  label,
+  onPress,
+  disabled,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  onPress: () => void;
+  disabled: boolean;
+}) {
+  return (
+    <TouchableOpacity
+      activeOpacity={PRESSED_OPACITY}
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      className={`h-11 w-11 items-center justify-center rounded-xl border border-verdigris-deep bg-ground-hi ${
+        disabled ? "opacity-50" : ""
+      }`}
+    >
+      <Ionicons name={icon} size={20} color={palette.verdigrisLt} />
+    </TouchableOpacity>
   );
 }

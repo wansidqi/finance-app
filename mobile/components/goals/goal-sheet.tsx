@@ -21,7 +21,7 @@ import {
 } from "@/services/goal";
 import { Ionicons } from "@expo/vector-icons";
 import { ReactNode, useEffect, useMemo, useState } from "react";
-import { ScrollView, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 import { GOAL_ICONS, goalGlyph } from "./goal-icons";
 
@@ -70,7 +70,6 @@ export function GoalSheet({
   const isEditing = !!goal;
   const isCompleted = goal?.status === "COMPLETED";
   const { formatRM } = useFormatRM();
-  const { height } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
 
   const [view, setView] = useState<"form" | "picker">("form");
@@ -81,6 +80,9 @@ export function GoalSheet({
   const [note, setNote] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [picks, setPicks] = useState<Map<number, Pick>>(new Map());
+  // Only matters once a source exists (with none, the "add" link always shows).
+  // Open when editing; a new goal's first source opens it via addSource.
+  const [sourcesOpen, setSourcesOpen] = useState(false);
 
   const { data: options = [] } = useGetGoalSourceOptions(goal?.id, visible && !isCompleted);
   const optionById = useMemo(() => new Map(options.map((o) => [o.allocation_id, o])), [options]);
@@ -100,6 +102,7 @@ export function GoalSheet({
     setDate(goal?.target_date ? isoToCalendarDate(goal.target_date) : null);
     setNote(goal?.note ?? "");
     setNoteOpen(!!goal?.note);
+    setSourcesOpen(!!goal);
     setPicks(
       new Map(
         (goal?.sources ?? []).map((s) => [
@@ -128,6 +131,8 @@ export function GoalSheet({
       new Map(prev).set(o.allocation_id, { mode: "amount", amount: suggestion > 0 ? toAmountText(suggestion) : "" }),
     );
     setView("form");
+    // Show the source just added so its amount can be checked.
+    setSourcesOpen(true);
   };
 
   const removeSource = (id: number) => {
@@ -143,6 +148,10 @@ export function GoalSheet({
     setPicks((prev) => new Map(prev).set(id, { ...prev.get(id)!, ...patch }));
 
   const picksValid = [...picks.values()].every((p) => p.mode === "rest" || parseAmount(p.amount) > 0);
+  const sourcesSummary =
+    hasTarget
+        ? `${formatRM(reservedFixed)} of ${formatRM(targetNum)}${hasRest ? " + rest" : ""}`
+        : `${picks.size} ${picks.size === 1 ? "source" : "sources"}`;
   const isComplete = !!name.trim() && hasTarget && (isCompleted || picksValid);
   const isSaving = isCreating || isUpdating;
 
@@ -175,23 +184,22 @@ export function GoalSheet({
     });
 
   const entering = reduceMotion ? undefined : FadeIn.duration(duration.base).easing(easeOut);
-  const scrollStyle = { maxHeight: height * 0.62 };
 
   if (view === "picker") {
     return (
       <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
         <Sheet
+          fill
           title="Add a source"
           // A sub-step of the goal form: closing it returns to the form, not out of the sheet.
           onClose={() => setView("form")}
         >
-          <Animated.View entering={entering}>
+          <Animated.View entering={entering} style={{ flex: 1 }}>
             <SourcePicker
               options={options.filter((o) => !picks.has(o.allocation_id))}
               hasAccounts={options.length > 0}
               onPick={addSource}
               formatRM={formatRM}
-              style={{ maxHeight: height * 0.42 }}
             />
           </Animated.View>
         </Sheet>
@@ -203,6 +211,7 @@ export function GoalSheet({
     <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <Sheet
+        fill
         title={isEditing ? "Edit goal" : "New goal"}
         subtitle={isCompleted ? "Completed goal" : "Reserve money for it from your accounts"}
         onClose={onClose}
@@ -216,11 +225,11 @@ export function GoalSheet({
           />
         }
       >
-        <Animated.View entering={entering}>
+        <Animated.View entering={entering} style={{ flex: 1 }}>
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingBottom: 8 }}
-            style={scrollStyle}
+            style={{ flex: 1 }}
             keyboardShouldPersistTaps="handled"
           >
             {/* The goal */}
@@ -287,17 +296,44 @@ export function GoalSheet({
 
             {/* Sources: only what's picked, never the whole account list */}
             {!isCompleted && (
-              <View className="mt-6">
-                <View className="mb-1 flex-row items-baseline justify-between">
-                  <Text className="font-sans-semibold text-[15px] leading-5 text-ink-bright">Sources</Text>
-                  {picks.size > 0 && hasTarget && (
-                    <Text className="font-sans text-[13px] leading-[18px] text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
-                      {formatRM(reservedFixed)} of {formatRM(targetNum)}
-                      {hasRest ? " + rest" : ""}
+              <View className="mt-5">
+                {/* With no source yet there is nothing to fold: the invitation to add one stays
+                    in view. Once one exists, the header becomes the fold toggle and its
+                    summary stays readable while folded. */}
+                {picks.size === 0 ? (
+                  <View className="min-h-11 flex-row items-center">
+                    <Text accessibilityRole="header" className="font-sans-semibold text-[15px] leading-5 text-ink-bright">
+                      Sources
                     </Text>
-                  )}
-                </View>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    onPress={() => {
+                      haptic.select();
+                      setSourcesOpen((o) => !o);
+                    }}
+                    activeOpacity={PRESSED_OPACITY}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Sources, ${sourcesSummary}`}
+                    accessibilityState={{ expanded: sourcesOpen }}
+                    className="min-h-11 flex-row items-center gap-2"
+                  >
+                    <Text className="font-sans-semibold text-[15px] leading-5 text-ink-bright">Sources</Text>
+                    <Text
+                      className={`flex-1 text-right font-sans text-[13px] leading-[18px] ${
+                        !picksValid && !sourcesOpen ? "text-ember" : "text-ink-soft"
+                      }`}
+                      numberOfLines={1}
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {!picksValid && !sourcesOpen ? "An amount is missing" : sourcesSummary}
+                    </Text>
+                    <Ionicons name={sourcesOpen ? "chevron-up" : "chevron-down"} size={16} color={palette.inkSoft} />
+                  </TouchableOpacity>
+                )}
 
+                {(sourcesOpen || picks.size === 0) && (
+                <Animated.View entering={entering}>
                 {[...picks.entries()].map(([id, p]) => (
                   <PickedSource
                     key={id}
@@ -328,6 +364,8 @@ export function GoalSheet({
                   <Text className="font-sans text-[13px] leading-[18px] text-ink-soft">
                     Without a source the goal stays at RM0. You can add one later.
                   </Text>
+                )}
+                </Animated.View>
                 )}
               </View>
             )}
@@ -558,14 +596,12 @@ function SourcePicker({
   hasAccounts,
   onPick,
   formatRM,
-  style,
 }: {
   options: GoalSourceOption[];
   /** Accounts exist, so an empty list means every one is already picked. */
   hasAccounts: boolean;
   onPick: (o: GoalSourceOption) => void;
   formatRM: FormatRM;
-  style: { maxHeight: number };
 }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
@@ -577,7 +613,7 @@ function SourcePicker({
   for (const o of filtered) groups.set(o.account_id, [...(groups.get(o.account_id) ?? []), o]);
 
   return (
-    <View>
+    <View style={{ flex: 1 }}>
       {options.length >= SEARCH_THRESHOLD && (
         <View className={`${boxClass.replace("min-h-[52px]", "min-h-[44px]")} mb-2`}>
           <Ionicons name="search" size={18} color={palette.inkSoft} />
@@ -598,7 +634,7 @@ function SourcePicker({
         </View>
       )}
 
-      <ScrollView style={style} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {options.length === 0 ? (
           <Text className="py-2 font-sans text-[14px] leading-5 text-ink-soft">
             {hasAccounts
@@ -612,15 +648,22 @@ function SourcePicker({
             <View key={list[0].account_id} className={gi === 0 ? "" : "mt-3"}>
               <Text className="mb-0.5 font-sans-semibold text-[13px] leading-4 text-ink-soft">{list[0].account_name}</Text>
               {list.map((o, i) => {
-                const full = o.free <= 0.005;
+                // Nothing to reserve from: an empty allocation, or one other goals already hold in full.
+                const empty = o.value <= 0.005;
+                const full = !empty && o.free <= 0.005;
+                const unavailable = empty || full;
                 return (
                   <TouchableOpacity
                     key={o.allocation_id}
                     onPress={() => onPick(o)}
+                    disabled={unavailable}
                     activeOpacity={PRESSED_OPACITY}
                     accessibilityRole="button"
-                    accessibilityLabel={`${sourceName(o)}, ${full ? "fully reserved" : `${formatRM(o.free)} unreserved`}`}
-                    className="min-h-12 flex-row items-center gap-3"
+                    accessibilityState={{ disabled: unavailable }}
+                    accessibilityLabel={`${sourceName(o)}, ${
+                      empty ? "empty, nothing to reserve" : full ? "fully reserved" : `${formatRM(o.free)} unreserved`
+                    }`}
+                    className={`min-h-12 flex-row items-center gap-3 ${unavailable ? "opacity-50" : ""}`}
                     style={i === list.length - 1 ? undefined : { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
                   >
                     <View className="flex-1">
@@ -632,12 +675,17 @@ function SourcePicker({
                       </Text>
                     </View>
                     <Text
-                      className={`font-sans-semibold text-[14px] leading-5 ${full ? "text-ink-soft" : "text-ink"}`}
+                      className={`font-sans-semibold text-[14px] leading-5 ${unavailable ? "text-ink-soft" : "text-ink"}`}
                       style={{ fontVariant: ["tabular-nums"] }}
                     >
-                      {full ? "Fully reserved" : `${formatRM(o.free)} free`}
+                      {empty ? "Empty" : full ? "Fully reserved" : `${formatRM(o.free)} free`}
                     </Text>
-                    <Ionicons name="add" size={18} color={palette.verdigrisLt} />
+                    {/* Same width either way, so the amounts stay in one column. */}
+                    {unavailable ? (
+                      <View style={{ width: 18 }} />
+                    ) : (
+                      <Ionicons name="add" size={18} color={palette.verdigrisLt} />
+                    )}
                   </TouchableOpacity>
                 );
               })}

@@ -6,16 +6,16 @@ import { TaxReliefPicker } from "@/components/transactions/tax-relief-picker";
 import { TaxReliefCategoryKey } from "@/interface/tax-relief";
 import { TransactionInterface, TransactionType } from "@/interface/transaction";
 import { useCreateTransaction, useDeleteTransaction, useUpdateTransaction } from "@/services/transaction";
-import { boxClass, fieldClass, labelClass } from "@/components/silver/field-styles";
-import { Dropdown } from "@/components/silver/dropdown";
+import { AmountField } from "@/components/silver/amount-field";
+import { fieldClass, labelClass } from "@/components/silver/field-styles";
 import { Sheet } from "@/components/silver/sheet";
 import { SheetHost } from "@/components/silver/sheet-host";
 import { SilverButton } from "@/components/silver/silver-button";
-import { haptic } from "@/constants/motion";
+import { haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
-import { ReactNode, useEffect, useState } from "react";
-import { ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+import { ReactNode, useEffect, useRef, useState } from "react";
+import { ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { TRANSACTION_TYPE_LABELS, TRANSACTION_TYPES } from "./category";
 
 type Props = {
@@ -36,21 +36,29 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
   const [occurredDate, setOccurredDate] = useState<Date | null>(null);
   const [description, setDescription] = useState("");
   const [note, setNote] = useState("");
+  const [noteOpen, setNoteOpen] = useState(false);
   const [taxReliefCategory, setTaxReliefCategory] = useState<TaxReliefCategoryKey | null>(null);
   const [assessmentYear, setAssessmentYear] = useState("");
   // Set only in the "Add" flow, the moment a receipt is attached before the
   // transaction has otherwise been saved — see ensureDraftTransaction below.
   const [draftTransactionId, setDraftTransactionId] = useState<number | null>(null);
+  // The same draft, until it is saved. Whichever way the sheet goes away
+  // without saving (close, drag down, switching quick-add form), it is deleted.
+  const unsavedDraft = useRef<number | null>(null);
 
   const { mutateAsync: createTransaction, isPending: isCreating } = useCreateTransaction();
   const { mutateAsync: updateTransaction, isPending: isUpdating } = useUpdateTransaction();
   const { mutateAsync: deleteTransaction } = useDeleteTransaction();
   const { error, isVisible, hideError, showError } = useErrorModal();
-  const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      const orphan = unsavedDraft.current;
+      unsavedDraft.current = null;
+      // deleteTransaction also cleans up the draft's receipts.
+      if (orphan != null) deleteTransaction(orphan).catch(() => {});
+      return;
+    }
 
     setOccurredDate(transaction ? isoToCalendarDate(transaction.occurred_at) : today());
 
@@ -58,9 +66,11 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
     setAmount(transaction ? String(transaction.amount) : "");
     setDescription(transaction?.description ?? "");
     setNote(transaction?.note ?? "");
+    setNoteOpen(!!transaction?.note);
     setTaxReliefCategory((transaction?.tax_relief_category as TaxReliefCategoryKey | null) ?? null);
     setAssessmentYear(transaction?.assessment_year ? String(transaction.assessment_year) : "");
     setDraftTransactionId(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, transaction]);
 
   const buildData = () => {
@@ -87,7 +97,7 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
 
   // Lazily creates the transaction the first time a receipt is attached
   // during the "Add" flow, so Receipts has a real transaction_id to attach
-  // to before the user taps "Add Transaction". Subsequent attaches reuse
+  // to before the user taps "Add transaction". Subsequent attaches reuse
   // the same draft id; the final save updates it instead of re-creating it.
   const ensureDraftTransaction = async (): Promise<number> => {
     if (draftTransactionId != null) return draftTransactionId;
@@ -99,6 +109,7 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
 
     const created = await createTransaction(data);
     setDraftTransactionId(created.id);
+    unsavedDraft.current = created.id;
     return created.id;
   };
 
@@ -115,6 +126,7 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
       } else {
         await createTransaction(data);
       }
+      unsavedDraft.current = null;
       haptic.success();
       onClose();
     } catch (err: any) {
@@ -123,125 +135,178 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
     }
   };
 
-  const handleClose = async () => {
-    if (!isEditing && draftTransactionId != null) {
-      // Backing out after attaching a receipt but before finalizing — don't
-      // leave an orphaned transaction behind (deleteTransaction also cleans
-      // up its receipts).
-      await deleteTransaction(draftTransactionId).catch(() => {});
-    }
-    onClose();
-  };
-
   const isSaving = isCreating || isUpdating;
   const isoPreview = occurredDate ? calendarDateToIso(occurredDate) : null;
   const isComplete = !!amount && Number(amount) > 0 && !!isoPreview;
 
   return (
-    <SheetHost visible={visible} onClose={onClose} embedded={embedded} scrimStyle={{ paddingTop: insets.top + 24 }}>
+    <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
-          <Sheet
-            title={isEditing ? "Edit transaction" : "Add transaction"}
-            onClose={handleClose}
-            header={isEditing ? undefined : switcher}
-          >
+      <Sheet
+        fill
+        title={isEditing ? "Edit transaction" : "Add transaction"}
+        onClose={onClose}
+        header={isEditing ? undefined : switcher}
+        footer={
+          <SilverButton
+            label={isSaving ? "Saving..." : isEditing ? "Save changes" : "Add transaction"}
+            variant="primary"
+            full
+            disabled={!isComplete || isSaving}
+            onPress={handleSave}
+          />
+        }
+      >
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 8 }}
+          style={{ flex: 1 }}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Text className={labelClass}>Category</Text>
+          <TypeStrip value={type} onChange={setType} resetKey={visible} />
 
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 8 }}
-              style={{ maxHeight: windowHeight * 0.68 }}
-              keyboardShouldPersistTaps="handled"
-            >
-              {isEditing ? (
-                <ReceiptsSection transactionId={transaction.id} />
-              ) : (
-                <ReceiptsSection transactionId={draftTransactionId} onRequireTransactionId={ensureDraftTransaction} />
-              )}
+          <View className="mb-4 mt-4 flex-row gap-3">
+            <View className="flex-1">
+              <AmountField label="Amount" value={amount} onChangeText={setAmount} />
+            </View>
+            <View className="flex-1">
+              <Text className={labelClass}>Date</Text>
+              <DateField value={occurredDate} onChange={setOccurredDate} accentColor={palette.verdigrisLt} />
+            </View>
+          </View>
 
-              <Dropdown
-                label="Category"
-                value={type}
-                options={TRANSACTION_TYPES.map((t) => ({ value: t, label: TRANSACTION_TYPE_LABELS[t] }))}
-                onChange={setType}
-                resetKey={visible}
+          <View className="mb-4">
+            <Text className={labelClass}>Description (optional)</Text>
+            <TextInput
+              placeholder="e.g., Salary, Groceries"
+              value={description}
+              onChangeText={setDescription}
+              placeholderTextColor={palette.inkFaint}
+              selectionColor={palette.verdigrisLt}
+              className={fieldClass}
+            />
+          </View>
+
+          {type === "expense" && (
+            <TaxReliefPicker
+              resetKey={visible}
+              categoryKey={taxReliefCategory}
+              assessmentYear={assessmentYear}
+              onChangeCategory={(key) => {
+                setTaxReliefCategory(key);
+                if (key && !assessmentYear) setAssessmentYear(String(new Date().getFullYear()));
+              }}
+              onChangeAssessmentYear={setAssessmentYear}
+            />
+          )}
+
+          {isEditing ? (
+            <ReceiptsSection transactionId={transaction.id} />
+          ) : (
+            <ReceiptsSection transactionId={draftTransactionId} onRequireTransactionId={ensureDraftTransaction} />
+          )}
+
+          {/* Note, tucked away until wanted */}
+          {noteOpen ? (
+            <View className="mt-4">
+              <Text className={labelClass}>Note</Text>
+              <TextInput
+                placeholder="Any extra detail"
+                value={note}
+                onChangeText={setNote}
+                multiline
+                autoFocus={!note}
+                placeholderTextColor={palette.inkFaint}
+                selectionColor={palette.verdigrisLt}
+                className={fieldClass + " py-3"}
               />
-
-              <View className="mb-4">
-                <Text className={labelClass}>
-                  Amount (RM)
-                </Text>
-                <View className={boxClass}>
-                  <Text className="mr-2 font-sans-semibold text-[15px] leading-[22px] text-ink-soft">RM</Text>
-                  <TextInput
-                    placeholder="0.00"
-                    keyboardType="decimal-pad"
-                    value={amount}
-                    onChangeText={setAmount}
-                    placeholderTextColor={palette.inkFaint}
-                    className="flex-1 font-sans text-[15px] leading-[22px] text-ink"
-                    style={{ fontVariant: ["tabular-nums"] }}
-                  />
-                </View>
-              </View>
-
-              <View className="mb-4">
-                <Text className={labelClass}>
-                  Date
-                </Text>
-                <DateField value={occurredDate} onChange={setOccurredDate} accentColor={palette.gold} />
-              </View>
-
-              <View className="mb-4">
-                <Text className={labelClass}>
-                  Description (optional)
-                </Text>
-                <TextInput
-                  placeholder="e.g., Salary, Groceries"
-                  value={description}
-                  onChangeText={setDescription}
-                  placeholderTextColor={palette.inkFaint}
-                  className={`${fieldClass} focus:border-gold`}
-                />
-              </View>
-
-              <View className="mb-6">
-                <Text className={labelClass}>
-                  Note (optional)
-                </Text>
-                <TextInput
-                  placeholder="Any extra detail"
-                  value={note}
-                  onChangeText={setNote}
-                  placeholderTextColor={palette.inkFaint}
-                  className={`${fieldClass} focus:border-gold`}
-                />
-              </View>
-
-              {type === "expense" && (
-                <TaxReliefPicker
-                  resetKey={visible}
-                  categoryKey={taxReliefCategory}
-                  assessmentYear={assessmentYear}
-                  onChangeCategory={(key) => {
-                    setTaxReliefCategory(key);
-                    if (key && !assessmentYear) setAssessmentYear(String(new Date().getFullYear()));
-                  }}
-                  onChangeAssessmentYear={setAssessmentYear}
-                />
-              )}
-
-              <View className="gap-3">
-                <SilverButton
-                  label={isSaving ? "Saving..." : isEditing ? "Save changes" : "Add transaction"}
-                  variant="primary"
-                  full
-                  disabled={!isComplete || isSaving}
-                  onPress={handleSave}
-                />
-                <SilverButton label="Cancel" variant="secondary" full onPress={handleClose} />
-              </View>
-            </ScrollView>
-          </Sheet>
+            </View>
+          ) : (
+            <TouchableOpacity
+              onPress={() => setNoteOpen(true)}
+              activeOpacity={PRESSED_OPACITY}
+              accessibilityRole="button"
+              className="mt-2 min-h-11 flex-row items-center gap-2 self-start"
+            >
+              <Ionicons name="create-outline" size={18} color={palette.inkSoft} />
+              <Text className="font-sans text-[14px] leading-5 text-ink-soft">Add a note</Text>
+            </TouchableOpacity>
+          )}
+        </ScrollView>
+      </Sheet>
     </SheetHost>
+  );
+}
+
+/**
+ * Transaction category as one scrolling line of chips: every option is a single
+ * tap, and the strip never unfolds and pushes the form down like a dropdown.
+ * Scrolls the selected chip into view whenever the sheet opens.
+ */
+function TypeStrip({
+  value,
+  onChange,
+  resetKey,
+}: {
+  value: TransactionType;
+  onChange: (t: TransactionType) => void;
+  resetKey: unknown;
+}) {
+  const scrollRef = useRef<ScrollView>(null);
+  const offsets = useRef<Partial<Record<TransactionType, number>>>({});
+
+  useEffect(() => {
+    const x = offsets.current[value];
+    if (x != null) scrollRef.current?.scrollTo({ x: Math.max(0, x - 24), animated: false });
+    // Only on open; scrolling under the user's finger as they pick would fight them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey]);
+
+  return (
+    <ScrollView
+      ref={scrollRef}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      accessibilityRole="radiogroup"
+      accessibilityLabel="Category"
+      contentContainerStyle={{ gap: 8 }}
+    >
+      {TRANSACTION_TYPES.map((t) => {
+        const selected = t === value;
+        return (
+          <TouchableOpacity
+            key={t}
+            activeOpacity={PRESSED_OPACITY}
+            onLayout={(e) => {
+              offsets.current[t] = e.nativeEvent.layout.x;
+              // First layout of the selected chip (sheet just opened): bring it into view.
+              if (selected && e.nativeEvent.layout.x > 0) {
+                scrollRef.current?.scrollTo({ x: Math.max(0, e.nativeEvent.layout.x - 24), animated: false });
+              }
+            }}
+            onPress={() => {
+              if (selected) return;
+              haptic.select();
+              onChange(t);
+            }}
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            accessibilityLabel={TRANSACTION_TYPE_LABELS[t]}
+            className={`min-h-[44px] items-center justify-center rounded-full border px-4 ${
+              selected ? "border-verdigris-lt bg-verdigris-deep" : "border-verdigris-deep"
+            }`}
+          >
+            <Text
+              maxFontSizeMultiplier={1.3}
+              className={`text-[14px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink"}`}
+            >
+              {TRANSACTION_TYPE_LABELS[t]}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </ScrollView>
   );
 }

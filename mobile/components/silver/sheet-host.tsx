@@ -71,6 +71,7 @@ export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: 
     if (!visible) return null;
     return (
       <Animated.View
+        style={{ flexShrink: 1, minHeight: 0 }}
         entering={reduce ? FadeIn.duration(duration.fast) : FadeInDown.duration(duration.base).easing(easeOut).withInitialValues({ transform: [{ translateY: 14 }] })}
       >
         {children}
@@ -83,7 +84,7 @@ export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: 
         <KeyboardAvoidingView behavior="padding" className="flex-1">
           <View className="flex-1 justify-end" style={[{ backgroundColor: palette.scrim }, scrimStyle]}>
             <SheetDragContext.Provider value={drag.gesture}>
-              <Animated.View style={drag.style}>{children}</Animated.View>
+              <Animated.View style={[{ flexShrink: 1, minHeight: 0 }, drag.style]}>{children}</Animated.View>
             </SheetDragContext.Provider>
           </View>
         </KeyboardAvoidingView>

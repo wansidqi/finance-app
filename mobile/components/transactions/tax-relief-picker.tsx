@@ -45,7 +45,8 @@ export function TaxReliefPicker({
             value={assessmentYear}
             onChangeText={onChangeAssessmentYear}
             placeholderTextColor={palette.inkFaint}
-            className={`${fieldClass} focus:border-gold`}
+            selectionColor={palette.verdigrisLt}
+            className={fieldClass}
             style={{ fontVariant: ["tabular-nums"] }}
           />
         </View>

@@ -1,5 +1,5 @@
 import { AmountField } from "@/components/silver/amount-field";
-import { fieldClass, labelClass } from "@/components/silver/field-styles";
+import { fieldClass, hintClass, labelClass } from "@/components/silver/field-styles";
 import { Sheet } from "@/components/silver/sheet";
 import { SheetHost } from "@/components/silver/sheet-host";
 import { SilverButton } from "@/components/silver/silver-button";
@@ -14,7 +14,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { ErrorModal } from "../modal/error-modal";
@@ -64,7 +63,6 @@ export function AddAssetModal({
   const [isZakatable, setIsZakatable] = useState(true);
   const [useLiveGoldPrice, setUseLiveGoldPrice] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
-  const [showProfit, setShowProfit] = useState(false);
   const { error, isVisible, hideError, showError } = useErrorModal();
 
   const { mutateAsync: createAsset } = useCreateAsset();
@@ -82,7 +80,6 @@ export function AddAssetModal({
     setIsZakatable(true);
     setUseLiveGoldPrice(false);
     setShowDetails(false);
-    setShowProfit(false);
   }, [visible]);
 
   // Live gold pricing only applies to GOLD — drop it if the category changes.
@@ -121,8 +118,6 @@ export function AddAssetModal({
 
   const disabled =
     !name || (useLiveGoldPrice && !quantity);
-  const { height } = useWindowDimensions();
-
   const derivedValueNote = useLiveGoldPrice
     ? "Worked out from today's gold price × your weight"
     : undefined;
@@ -131,6 +126,7 @@ export function AddAssetModal({
     <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
           <Sheet
+            fill
             title="New account"
             subtitle="Where you keep it. Add what it holds now or later"
             onClose={onClose}
@@ -148,7 +144,7 @@ export function AddAssetModal({
             <ScrollView
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: 4 }}
-              style={{ maxHeight: height * 0.56 }}
+              style={{ flex: 1 }}
               keyboardShouldPersistTaps="handled"
             >
               {/* Category: four equal choices in one row */}
@@ -167,7 +163,7 @@ export function AddAssetModal({
                         accessibilityRole="button"
                         accessibilityLabel={CATEGORY_LABEL[item]}
                         accessibilityState={{ selected }}
-                        className={`min-h-[64px] flex-1 items-center justify-center rounded-2xl border py-2 ${
+                        className={`min-h-[56px] flex-1 items-center justify-center rounded-2xl border py-1.5 ${
                           selected
                             ? "border-verdigris-lt bg-verdigris-deep"
                             : "border-verdigris-deep"
@@ -175,11 +171,11 @@ export function AddAssetModal({
                       >
                         <Ionicons
                           name={CATEGORY_ICON[item]}
-                          size={20}
+                          size={18}
                           color={selected ? palette.verdigrisLt : palette.inkSoft}
                         />
                         <Text
-                          className={`mt-1.5 text-[12px] leading-4 ${
+                          className={`mt-1 text-[12px] leading-4 ${
                             selected ? "font-sans-semibold text-ink-bright" : "font-sans-medium text-ink"
                           }`}
                           maxFontSizeMultiplier={1.3}
@@ -203,21 +199,6 @@ export function AddAssetModal({
                   selectionColor={palette.verdigrisLt}
                   className={fieldClass}
                 />
-              </View>
-
-              <View className="mb-4">
-                <Text className={labelClass}>Label (optional)</Text>
-                <TextInput
-                  placeholder="e.g., Bitcoin, Emergency fund"
-                  value={label}
-                  onChangeText={setLabel}
-                  placeholderTextColor={palette.inkFaint}
-                  selectionColor={palette.verdigrisLt}
-                  className={fieldClass}
-                />
-                <Text className="mt-1.5 font-sans text-[12px] leading-4 text-ink-soft">
-                  Names what you hold in this account. Leave empty to use the account name.
-                </Text>
               </View>
 
               {category === "GOLD" && (
@@ -278,7 +259,7 @@ export function AddAssetModal({
                 <View className="flex-1 pr-3">
                   <Text className="font-sans-semibold text-[14px] leading-5 text-ink">More details</Text>
                   <Text className="font-sans text-[12px] leading-4 text-ink-soft">
-                    Quantity, note
+                    {category === "GOLD" ? "Label, amount paid, note" : "Label, quantity, amount paid, note"}
                   </Text>
                 </View>
                 <Ionicons
@@ -290,6 +271,21 @@ export function AddAssetModal({
 
               {showDetails && (
                 <View className="mt-4 gap-4">
+                  <View>
+                    <Text className={labelClass}>Label</Text>
+                    <TextInput
+                      placeholder="e.g., Bitcoin, Emergency fund"
+                      value={label}
+                      onChangeText={setLabel}
+                      placeholderTextColor={palette.inkFaint}
+                      selectionColor={palette.verdigrisLt}
+                      className={fieldClass}
+                    />
+                    <Text className={hintClass}>
+                      Names what you hold in this account. Leave empty to use the account name.
+                    </Text>
+                  </View>
+
                   {/* Gold has its own Weight field above, so Quantity/Unit
                       would duplicate it. */}
                   {category !== "GOLD" && (
@@ -320,6 +316,14 @@ export function AddAssetModal({
                     </View>
                   )}
 
+                  <AmountField
+                    label="Amount paid"
+                    value={costBasis}
+                    onChangeText={setCostBasis}
+                    placeholder="Total you paid"
+                    hint="Used to work out your profit %."
+                  />
+
                   <View>
                     <Text className={labelClass}>Note</Text>
                     <TextInput
@@ -334,41 +338,6 @@ export function AddAssetModal({
                       style={{ minHeight: 56, textAlignVertical: "top" }}
                     />
                   </View>
-                </View>
-              )}
-
-              {/* Profit tracking, collapsed by default */}
-              <TouchableOpacity
-                onPress={() => setShowProfit((prev) => !prev)}
-                accessibilityRole="button"
-                accessibilityLabel="Track profit (optional)"
-                accessibilityState={{ expanded: showProfit }}
-                className="mt-3 min-h-[56px] flex-row items-center justify-between rounded-2xl border border-verdigris-deep px-4 py-2"
-              >
-                <View className="flex-1 pr-3">
-                  <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
-                    Track profit (optional)
-                  </Text>
-                  <Text className="font-sans text-[12px] leading-4 text-ink-soft">
-                    What you paid
-                  </Text>
-                </View>
-                <Ionicons
-                  name={showProfit ? "chevron-up" : "chevron-down"}
-                  size={16}
-                  color={palette.inkSoft}
-                />
-              </TouchableOpacity>
-
-              {showProfit && (
-                <View className="mt-4 gap-4">
-                  <AmountField
-                    label="Amount paid"
-                    value={costBasis}
-                    onChangeText={setCostBasis}
-                    placeholder="Total you paid"
-                    hint="Used to work out your profit %."
-                  />
                 </View>
               )}
             </ScrollView>
