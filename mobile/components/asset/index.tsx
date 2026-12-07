@@ -346,6 +346,13 @@ export function Asset() {
               </Plate>
             )}
 
+            <Text className="mb-1 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Accounts</Text>
+            <AccountCarousel
+              cards={accountCards}
+              onOpen={goToDetail}
+              onEditAmount={(card) => setAmountTarget({ id: card.assetId, name: card.name })}
+            />
+
             {sections.length > 0 && (
               <>
                 <Text className="mb-3 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Distribution</Text>
@@ -394,13 +401,6 @@ export function Asset() {
                 </Plate>
               </>
             )}
-
-            <Text className="mb-1 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Accounts</Text>
-            <AccountCarousel
-              cards={accountCards}
-              onOpen={goToDetail}
-              onEditAmount={(card) => setAmountTarget({ id: card.assetId, name: card.name })}
-            />
           </View>
         ) : (
           <Plate>
