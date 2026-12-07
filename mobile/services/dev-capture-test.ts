@@ -1,6 +1,7 @@
 // Dev only: runs the fake alerts in local/dev-capture-samples.ts through
 // auto-capture and checks what was recorded.
 import { TransactionInterface } from "@/interface/transaction";
+import { getAllAllocations } from "@/local/asset-service";
 import { getLinkableAccounts } from "@/local/capture-account-service";
 import { androidSamples, CaptureSample, iosSamples } from "@/local/dev-capture-samples";
 import { getCapturesAfter, getLastCaptureId } from "@/local/pending-transaction-service";
@@ -28,6 +29,8 @@ export async function runCaptureTest(mode: CaptureTestMode, platform: "android" 
   const ref = String(Math.floor(100000 + Math.random() * 900000));
   const samples = platform === "android" ? androidSamples(ref) : iosSamples();
   const lastCapture = await getLastCaptureId();
+  // Before anything is posted: the live sync may record them as soon as they land.
+  const before = await lineBalances();
 
   if (mode === "notification") {
     if (!hasNotificationAccess()) {
@@ -69,6 +72,13 @@ export async function runCaptureTest(mode: CaptureTestMode, platform: "android" 
     lines.push(`${ok ? "✓" : "✗"} ${s.label}${note ? ` (${note})` : ""}`);
   }
   if (unclaimed.length) lines.push(`✗ ${unclaimed.length} unexpected transaction(s) recorded`);
+
+  // What the run did to each balance, so a payment that didn't move one shows up here.
+  lines.push("", "Balances:");
+  for (const [name, after] of await lineBalances()) {
+    const was = before.get(name);
+    lines.push(`${name}: ${was == null ? "new" : money(was)} → ${money(after)}`);
+  }
   if (mode === "notification") {
     lines.push("", "Real alerts all come from this app, so they can't be told apart by bank: they all go to one account.");
   }
@@ -105,3 +115,11 @@ function check(
   const where = t.type === "transfer" ? `${name(t.allocation_id)} → ${name(t.to_allocation_id)}` : name(t.allocation_id);
   return { ok: true, note: `→ ${where}` };
 }
+
+/** Every account line's balance, by "Account" or "Account · Line". */
+async function lineBalances(): Promise<Map<string, number>> {
+  const lines = await getAllAllocations();
+  return new Map(lines.map((l) => [l.label ? `${l.account_name} · ${l.label}` : l.account_name, l.amount]));
+}
+
+const money = (n: number) => `RM${n.toFixed(2)}`;
