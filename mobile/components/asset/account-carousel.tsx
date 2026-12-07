@@ -5,8 +5,8 @@ import { categoryColor, CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { AssetCategory } from "@/interface/asset";
 import { EditIcon } from "@/components/asset/edit-icon";
-import { memo, useCallback, useEffect, useState } from "react";
-import { Pressable, Text, TextStyle, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PanResponder, Pressable, Text, TextStyle, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import Animated, {
   Extrapolation,
   interpolate,
@@ -55,6 +55,11 @@ type Props = {
   onEditAmount: (card: AccountCardData) => void;
 };
 
+/** Width of the name bubble that follows the finger while scrubbing the indicator. */
+const BUBBLE_W = 220;
+/** Horizontal padding inside the indicator row that maps to the first/last account. */
+const SCRUB_PAD = 12;
+
 const EDIT_SIZE = 36;
 /** Right inset of the edit button inside a card (matches the card's horizontal padding). */
 const EDIT_INSET = 18;
@@ -77,14 +82,70 @@ export function AccountCarousel({ cards, onOpen, onEditAmount }: Props) {
     setAmountY((prev) => (prev[assetId] === cy ? prev : { ...prev, [assetId]: cy }));
   }, []);
 
+  const scrollRef = useRef<Animated.ScrollView>(null);
+  const indexRef = useRef(0);
+  const syncIndex = useCallback((next: number) => {
+    indexRef.current = next;
+    setIndex(next);
+  }, []);
+
   const onScroll = useAnimatedScrollHandler({
     onScroll: (e) => {
       scrollX.value = e.contentOffset.x;
     },
     onMomentumEnd: (e) => {
-      runOnJS(setIndex)(Math.round(e.contentOffset.x / pageW));
+      runOnJS(syncIndex)(Math.round(e.contentOffset.x / pageW));
     },
   });
+
+  // Scrubbing: press and slide along the indicator to move through the accounts quickly.
+  const rowRef = useRef<View>(null);
+  const rowBox = useRef({ left: 0, width: 1 });
+  const [scrubbing, setScrubbing] = useState(false);
+
+  const goTo = useCallback(
+    (next: number, animated: boolean) => {
+      syncIndex(next);
+      scrollRef.current?.scrollTo({ x: next * pageW, animated });
+    },
+    [pageW, syncIndex],
+  );
+
+  const scrubTo = (pageX: number) => {
+    const { left, width } = rowBox.current;
+    const usable = Math.max(width - SCRUB_PAD * 2, 1);
+    const x = Math.min(Math.max(pageX - left - SCRUB_PAD, 0), usable);
+    const n = cards.length;
+    const next = n <= 1 ? 0 : Math.round((x / usable) * (n - 1));
+    if (next !== indexRef.current) {
+      haptic.select();
+      goTo(next, false);
+    }
+  };
+  // The pan responder is created once; it always calls the latest closure.
+  const scrubRef = useRef(scrubTo);
+  scrubRef.current = scrubTo;
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: (e) => {
+          const px = e.nativeEvent.pageX;
+          rowRef.current?.measureInWindow((x, _y, w) => {
+            rowBox.current = { left: x, width: Math.max(w, 1) };
+            setScrubbing(true);
+            scrubRef.current(px);
+          });
+        },
+        onPanResponderMove: (e) => scrubRef.current(e.nativeEvent.pageX),
+        onPanResponderRelease: () => setScrubbing(false),
+        onPanResponderTerminate: () => setScrubbing(false),
+      }),
+    [],
+  );
 
   return (
     <View>
@@ -103,6 +164,7 @@ export function AccountCarousel({ cards, onOpen, onEditAmount }: Props) {
 
         {/* Paging layer: one transparent page per card, holding the taps. */}
         <Animated.ScrollView
+          ref={scrollRef}
           horizontal
           pagingEnabled
           decelerationRate="fast"
@@ -145,23 +207,67 @@ export function AccountCarousel({ cards, onOpen, onEditAmount }: Props) {
         </Animated.ScrollView>
       </View>
 
-      <View className="mt-1 flex-row items-center justify-center gap-2" style={{ minHeight: 44 }}>
-        {cards.length > MAX_DOTS ? (
-          <Text className="font-sans-medium text-[13px] leading-5 text-ink-soft" style={TABULAR}>
-            {index + 1} / {cards.length}
-          </Text>
-        ) : (
-          cards.map((card, i) => (
+      <View
+        ref={rowRef}
+        {...panResponder.panHandlers}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel="Account"
+        accessibilityValue={{ text: `${cards[index]?.name ?? ""}, ${index + 1} of ${cards.length}` }}
+        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+        onAccessibilityAction={(e) => {
+          const next = e.nativeEvent.actionName === "increment" ? index + 1 : index - 1;
+          if (next >= 0 && next < cards.length) goTo(next, true);
+        }}
+        className="mt-1 flex-row items-center justify-center gap-2"
+        style={{ minHeight: 44, zIndex: 10 }}
+      >
+        {/* While scrubbing, the bubble takes the indicator's place: it sits on the row, never over the card. */}
+        <View className="flex-row items-center justify-center gap-2" style={{ opacity: scrubbing ? 0 : 1 }}>
+          {cards.length > MAX_DOTS ? (
+            <Text className="font-sans-medium text-[13px] leading-5 text-ink-soft" style={TABULAR}>
+              {index + 1} / {cards.length}
+            </Text>
+          ) : (
+            cards.map((card, i) => (
+              <View
+                key={card.assetId}
+                style={{
+                  height: 8,
+                  width: i === index ? 26 : 8,
+                  borderRadius: 4,
+                  backgroundColor: i === index ? palette.gold : palette.hairline,
+                }}
+              />
+            ))
+          )}
+        </View>
+        {scrubbing && (
+          <Animated.View
+            pointerEvents="none"
+            style={{ position: "absolute", top: 4, left: 0, right: 0, alignItems: "center" }}
+          >
             <View
-              key={card.assetId}
+              className="flex-row items-center rounded-full px-4"
               style={{
-                height: 8,
-                width: i === index ? 26 : 8,
-                borderRadius: 4,
-                backgroundColor: i === index ? palette.gold : palette.hairline,
+                height: 36,
+                maxWidth: BUBBLE_W,
+                backgroundColor: palette.gold,
+                shadowColor: "#000",
+                shadowOpacity: 0.35,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 3 },
+                elevation: 6,
               }}
-            />
-          ))
+            >
+              <Text className="shrink font-sans-semibold text-[14px]" style={{ color: "#000" }} numberOfLines={1}>
+                {cards[index]?.name}
+              </Text>
+              <Text className="ml-2 font-sans text-[12px]" style={[TABULAR, { color: "rgba(0,0,0,0.6)" }]}>
+                {index + 1}/{cards.length}
+              </Text>
+            </View>
+          </Animated.View>
         )}
       </View>
     </View>
