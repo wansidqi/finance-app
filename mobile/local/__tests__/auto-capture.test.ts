@@ -175,12 +175,11 @@ describe("finding the account", () => {
     expect(await suggestAccount("apple_pay", null, "Maybank Visa")).toEqual({ allocation_id: maybank, via: "name" });
   });
 
-  test("no account named after the app: the one used last, else the first added", async () => {
-    const maybank = await account("Maybank Savings", 1000);
+  test("no account named after the app: none, even with others used recently", async () => {
+    await account("Maybank Savings", 1000);
     const cimb = await account("CIMB Current", 500);
-    expect(await suggestAccount("com.grabtaxi.passenger", null, "Grab")).toEqual({ allocation_id: maybank, via: "fallback" });
     await createTransaction({ type: "expense", amount: 5, allocation_id: cimb });
-    expect(await suggestAccount("com.grabtaxi.passenger", null, "Grab")).toEqual({ allocation_id: cimb, via: "fallback" });
+    expect(await suggestAccount("com.grabtaxi.passenger", null, "Grab")).toBeNull();
   });
 
   test("two accounts named after the app: the one used last", async () => {
@@ -244,11 +243,35 @@ describe("recording captured payments", () => {
     expect(await cat("You have received RM5,200.00 from ACME SDN BHD for salary.", 60)).toEqual(["income", "salary"]);
   });
 
-  test("an app with no account of its own still moves an account (the one used last)", async () => {
+  test("an app with no account of its own: listed with no account, no balance moves", async () => {
     const maybank = await account("Maybank Savings", 1000);
     const t = await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM12.00 to SHOP A."));
-    expect(t).toMatchObject({ allocation_id: maybank, applied_delta: -12 });
-    expect(await balance(maybank)).toBe(988);
+    expect(t).toMatchObject({ type: "expense", amount: 12, allocation_id: null, applied_delta: null });
+    expect(await balance(maybank)).toBe(1000);
+    // It isn't waiting for an account: adding one later doesn't pull it in.
+    await account("Grab", 50);
+    expect(await linkWaitingCaptures()).toBe(0);
+    expect((await getTransactionById(t!.id))!.allocation_id).toBeNull();
+  });
+
+  test("linking a Grab payment by hand teaches later Grab payments", async () => {
+    const tng = await account("Touch 'n Go eWallet", 100);
+    const first = await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM12.00 to SHOP A."));
+    await updateTransaction(first!.id, { allocation_id: tng });
+    await learnAccountRule("com.grabtaxi.passenger", null, tng);
+    const next = await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM5.00 to SHOP B.", 30));
+    expect(next!.allocation_id).toBe(tng);
+    expect(await balance(tng)).toBe(83);
+  });
+
+  test("captured before any account, from an app none of them is: stops waiting, no account", async () => {
+    const early = await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM12.00 to SHOP A."));
+    const maybank = await account("Maybank Savings", 1000);
+    expect(await linkWaitingCaptures()).toBe(0);
+    await account("Grab", 50);
+    expect(await linkWaitingCaptures()).toBe(0);
+    expect((await getTransactionById(early!.id))!.allocation_id).toBeNull();
+    expect(await balance(maybank)).toBe(1000);
   });
 
   test("moving one to the right account teaches that app and card", async () => {
@@ -325,7 +348,7 @@ describe("recording captured payments", () => {
 
   test("the same payment alerted by two apps is recorded once", async () => {
     const maybank = await account("Maybank Savings", 1000);
-    await capture(alert("bank", "Bank", "You have spent RM33.00 at SHOP X with card ending 1155."));
+    await capture(alert("com.maybank2u.life", "MAE", "You have spent RM33.00 at SHOP X with card ending 1155."));
     expect(await capture(alert("wallet", "Wallet", "You paid RM33.00 to SHOP X.", 1))).toBeNull();
     expect(await balance(maybank)).toBe(967);
   });

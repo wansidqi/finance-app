@@ -121,9 +121,10 @@ function IosSetup() {
 function AccountMatchingNote() {
   return (
     <Body>
-      Each payment goes to the account named after the bank or card (MAE goes to your Maybank account), else
-      the account you used last. If one lands in the wrong account, edit it and pick the right one: later
-      payments from that bank or card follow your choice.
+      Each payment goes to the account named after the bank or card (MAE goes to your Maybank account). A
+      payment from an app you have no account for, like Grab, is listed with no account and moves no balance.
+      If one lands in the wrong account, or none, edit it and pick the right one: later payments from that
+      bank or card follow your choice.
     </Body>
   );
 }

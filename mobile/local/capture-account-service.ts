@@ -92,7 +92,7 @@ export async function learnAccountRule(sourceApp: string, hint: string | null, a
   );
 }
 
-export type AccountMatch = { allocation_id: number; via: "rule" | "name" | "fallback" };
+export type AccountMatch = { allocation_id: number; via: "rule" | "name" };
 
 /**
  * Bank and e-wallet apps by what their app or card is called on the phone
@@ -134,14 +134,14 @@ const GENERIC_WORDS = /\b(dev|ewallet|e-wallet|wallet|bank|banking|berhad|bhd|mo
 const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /**
- * Which account line a captured payment goes to. Always one, as long as the
- * user has an account at all: a wrong pick is fixed by editing the
- * transaction, which also teaches the app for next time.
+ * Which account line a captured payment goes to, or null when none of the
+ * user's accounts is that app's: a payment from an app they keep no account
+ * for (Grab, say) is recorded with no account and moves no balance. A wrong
+ * pick is fixed by editing the transaction, which also teaches the app.
  *
  * 1. A rule learned from the user's own choices for this app + card digits.
  * 2. The account named after the app or card ("MAE" → "Maybank Savings",
  *    "CIMB OCTO" → "CIMB Current"), its default line.
- * 3. Otherwise the account used most recently, else the first one added.
  */
 export async function suggestAccount(
   sourceApp: string | null,
@@ -161,9 +161,7 @@ export async function suggestAccount(
     if (line) return { allocation_id: line.allocation_id, via: "name" };
   }
 
-  const fallbackAsset = (await mostRecentAccount(accounts)) ?? firstAdded(accounts);
-  const line = paymentLine(accounts, fallbackAsset);
-  return line ? { allocation_id: line.allocation_id, via: "fallback" } : null;
+  return null;
 }
 
 /** The line a rule for this app + card gives, if any. A card with its own rule wins over the app's general one. */
@@ -226,10 +224,6 @@ async function mostRecentAccount(accounts: LinkableAccount[], among?: number[]):
     if (assetId != null && (!among || among.includes(assetId))) return assetId;
   }
   return null;
-}
-
-function firstAdded(accounts: LinkableAccount[]): number {
-  return Math.min(...accounts.map((a) => a.asset_id));
 }
 
 /** The allocation a rule points at now: the account's current payment line, or the exact line taught. */

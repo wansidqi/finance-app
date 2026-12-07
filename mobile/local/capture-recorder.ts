@@ -1,5 +1,5 @@
 import { INFLOW_TRANSACTION_TYPES, TransactionInterface } from "@/interface/transaction";
-import { suggestAccount } from "./capture-account-service";
+import { getLinkableAccounts, suggestAccount } from "./capture-account-service";
 import { classifyCategory, guessCategory } from "./capture-classifier";
 import type { ParsedCapture } from "./capture-parser";
 import { getDb } from "./db";
@@ -23,8 +23,9 @@ const AWAITING_ACCOUNT = "needs_account";
  * - Category: loans, zakat, dividends, hibah, refunds and salary by the
  *   alert's own words (capture-classifier.ts); otherwise what the user last
  *   chose for this merchant, else (expenses) a keyword guess.
- * - Account: always one of the user's accounts (capture-account-service.ts),
- *   and its balance moves.
+ * - Account: the user's account for that bank or app (capture-account-service.ts),
+ *   and its balance moves. An app they keep no account for (Grab, say) gets
+ *   none: it is listed, but no balance moves until they link it.
  * - Money out of one account and the same amount into another within minutes
  *   becomes one transfer between them, so it isn't counted as spending and
  *   income.
@@ -88,7 +89,9 @@ export async function recordCapture(source: string, parsed: ParsedCapture): Prom
     capture_app: parsed.source_app,
     capture_hint: parsed.account_hint,
   });
-  if (line == null) {
+  // With no account at all yet, it waits for the first one. An app with no
+  // account of its own (Grab, say) stays with none: the user links it if they want.
+  if (line == null && (await getLinkableAccounts()).length === 0) {
     await (await getDb()).runAsync("UPDATE transactions SET attention = ? WHERE id = ?", AWAITING_ACCOUNT, created.id);
   }
   await markCaptureRecorded(logId, created.id);
@@ -132,7 +135,8 @@ async function nearbyCaptures(parsed: ParsedCapture) {
  * Gives an account to captured payments still waiting for one: those recorded
  * before the user had any account, or under the old review flow (flagged
  * needs_account or possible_transfer, both saved with no account). Any edit by
- * the user clears the wait, so their own choice of no account is kept.
+ * the user clears the wait, so their own choice of no account is kept. One
+ * whose app none of the accounts belongs to stops waiting with no account.
  * Returns how many were linked.
  */
 export async function linkWaitingCaptures(): Promise<number> {
@@ -143,12 +147,17 @@ export async function linkWaitingCaptures(): Promise<number> {
      ORDER BY occurred_at, id`,
     AWAITING_ACCOUNT,
   );
+  if (waiting.length === 0 || (await getLinkableAccounts()).length === 0) return 0;
   let linked = 0;
   for (const t of waiting) {
     const match = await suggestAccount(t.capture_app, t.capture_hint, null);
-    if (!match) break; // No accounts at all yet.
-    await updateTransaction(t.id, { allocation_id: match.allocation_id });
-    linked++;
+    if (match) {
+      await updateTransaction(t.id, { allocation_id: match.allocation_id });
+      linked++;
+    } else {
+      // None of the accounts is this app's: it stays with no account, and stops waiting.
+      await db.runAsync("UPDATE transactions SET attention = NULL WHERE id = ?", t.id);
+    }
   }
   return linked;
 }
