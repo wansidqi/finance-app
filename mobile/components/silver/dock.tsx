@@ -62,12 +62,12 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
   const firstTab = slots[0]?.tab;
 
   // The current tab was just unpinned (e.g. from the settings screen above it):
-  // move to the first slot so the user never lands on a tab with no bar.
+  // move to the first slot. The bar stays drawn meanwhile (with no tab
+  // highlighted) so that, if the jump is ever dropped, the user is never left
+  // on a screen with no way to navigate.
   useEffect(() => {
     if (!pinned && firstTab) navigation.dispatch(TabActions.jumpTo(firstTab));
   }, [pinned, firstTab, navigation]);
-
-  if (!pinned) return null;
 
   const left = slots.slice(0, 2);
   const right = slots.slice(2);
