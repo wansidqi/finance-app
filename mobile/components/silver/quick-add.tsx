@@ -1,4 +1,5 @@
 import { AddAssetModal } from "@/components/asset/add-asset";
+import { GoalSheet } from "@/components/goals/goal-sheet";
 import { AddDebtModal } from "@/components/liability/add-liability";
 import { AddTransactionModal } from "@/components/transactions/add-transaction-modal";
 import { duration, easeOut, haptic } from "@/constants/motion";
@@ -12,19 +13,20 @@ import { useSheetDrag } from "./sheet-host";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-type Mode = "transaction" | "asset" | "commitment";
+type Mode = "transaction" | "asset" | "commitment" | "goal";
 
 const MODES: { value: Mode; label: string }[] = [
   { value: "transaction", label: "Transaction" },
   { value: "asset", label: "Asset" },
   { value: "commitment", label: "Commitment" },
+  { value: "goal", label: "Goal" },
 ];
 
 /**
  * The centre "+" popup. Opens on the form for the current page (Home → asset,
  * Activity → transaction, Commitment → commitment); the strip under the title
- * switches to the asset or commitment form. Each form is the app's existing
- * add sheet — only one is open at a time.
+ * switches between the transaction, asset, commitment and goal forms. Each form
+ * is the app's existing add sheet — only one is open at a time.
  */
 export function QuickAdd({
   visible,
@@ -135,6 +137,7 @@ export function QuickAdd({
             switcher={switcher}
             initialCategory="Commitment"
           />
+          <GoalSheet embedded visible={visible && mode === "goal"} onClose={onClose} switcher={switcher} />
           </Animated.View>
           </SheetDragContext.Provider>
         </View>

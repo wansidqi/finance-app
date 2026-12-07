@@ -10,23 +10,26 @@ type Props = {
   onPress: () => void;
   /** Skip the selection haptic for buttons that fire their own. */
   silent?: boolean;
+  disabled?: boolean;
 };
 
 /**
  * Header icon button: a 34px round plate inside a 44px hit area. The single
  * implementation for every screen; do not hand-roll these.
  */
-export function IconButton({ icon, label, onPress, silent }: Props) {
+export function IconButton({ icon, label, onPress, silent, disabled }: Props) {
   return (
     <Pressable
       onPress={() => {
         if (!silent) haptic.select();
         onPress();
       }}
+      disabled={disabled}
       hitSlop={4}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
+      accessibilityState={{ disabled: !!disabled }}
+      style={({ pressed }) => ({ opacity: disabled ? 0.35 : pressed ? PRESSED_OPACITY : 1 })}
       className="h-11 w-11 items-center justify-center"
     >
       <View

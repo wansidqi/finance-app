@@ -118,8 +118,8 @@ export function Goals() {
 
         <Text className="mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Your goals</Text>
         <Text className="mb-3 mt-1 font-sans text-[13px] leading-[18px] text-ink-soft">
-          Progress follows your real account balances. When an account runs short, goals lower in this list lose
-          their backing first.
+          Progress follows your real account balances. Listed by priority: when an account runs short, goals lower in
+          this list lose their backing first.
         </Text>
 
         {isLoading ? null : active.length > 0 ? (
