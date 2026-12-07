@@ -7,6 +7,7 @@ import {
   getAllocations,
   getAssetById,
   getAssetHistory,
+  setDefaultAllocation,
   updateAllocation,
   createAsset as localCreateAsset,
   deleteAsset as localDeleteAsset,
@@ -16,7 +17,7 @@ import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/re
 import { useDestinationNav } from "@/hooks/use-destination-nav";
 
 /** Everything derived from accounts/allocations: lists, details, allocations, history, zakat. */
-const invalidateAll = (queryClient: QueryClient) => {
+export const invalidateAssetQueries = (queryClient: QueryClient) => {
   queryClient.invalidateQueries({ queryKey: ["assets"] });
   queryClient.invalidateQueries({
     predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("assets/"),
@@ -95,7 +96,7 @@ export const useAddAllocation = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: Parameters<typeof addAllocation>[0]) => addAllocation(data),
-    onSuccess: () => invalidateAll(queryClient),
+    onSuccess: () => invalidateAssetQueries(queryClient),
   });
 };
 
@@ -106,7 +107,7 @@ export const useUpdateAllocation = () => {
       const { id, ...data } = vars;
       return updateAllocation(id, data);
     },
-    onSuccess: () => invalidateAll(queryClient),
+    onSuccess: () => invalidateAssetQueries(queryClient),
   });
 };
 
@@ -114,7 +115,7 @@ export const useDeleteAllocation = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (id: number) => deleteAllocation(id),
-    onSuccess: () => invalidateAll(queryClient),
+    onSuccess: () => invalidateAssetQueries(queryClient),
   });
 };
 
@@ -122,7 +123,7 @@ export const useCreateAsset = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: Parameters<typeof localCreateAsset>[0]) => localCreateAsset(data),
-    onSuccess: () => invalidateAll(queryClient),
+    onSuccess: () => invalidateAssetQueries(queryClient),
   });
 };
 
@@ -133,7 +134,7 @@ export const useUpdateAsset = () => {
       const { id, ...rest } = data;
       return localUpdateAsset(id, rest);
     },
-    onSuccess: () => invalidateAll(queryClient),
+    onSuccess: () => invalidateAssetQueries(queryClient),
   });
 };
 
@@ -146,8 +147,16 @@ export const useDeleteAsset = (id: any) => {
       return localDeleteAsset(Number(id));
     },
     onSuccess: () => {
-      invalidateAll(queryClient);
+      invalidateAssetQueries(queryClient);
       nav.back();
     },
+  });
+};
+
+export const useSetDefaultAllocation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => setDefaultAllocation(id),
+    onSuccess: () => invalidateAssetQueries(queryClient),
   });
 };

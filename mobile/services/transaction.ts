@@ -4,7 +4,9 @@ import {
   getAllTransactions,
   updateTransaction as localUpdateTransaction,
 } from "@/local/transaction-service";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { invalidateAssetQueries } from "./asset";
+import { learnFromLinkedTransaction } from "./transaction-capture";
 
 const TRANSACTIONS_KEY = ["transactions"];
 
@@ -18,27 +20,36 @@ export const useGetTransactions = () => {
   });
 };
 
-function invalidateAll(queryClient: ReturnType<typeof useQueryClient>) {
+/** Everything a transaction change can affect, including linked account balances. */
+export function invalidateTransactionQueries(queryClient: QueryClient) {
+  // Also covers ["transactions", "attention"].
   queryClient.invalidateQueries({ queryKey: TRANSACTIONS_KEY });
   // A transaction's tax-relief tag/amount/year can change here too, so any
   // Tax Relief screen showing a summary for an affected year needs to refetch.
   queryClient.invalidateQueries({ queryKey: ["tax-relief-summary"] });
   queryClient.invalidateQueries({ queryKey: ["tax-relief-transactions"] });
+  // A linked transaction moves its account's balance (and so zakat and goals).
+  invalidateAssetQueries(queryClient);
 }
 
 export const useCreateTransaction = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (data: CreateInput) => localCreateTransaction(data),
-    onSuccess: () => invalidateAll(queryClient),
+    onSuccess: () => invalidateTransactionQueries(queryClient),
   });
 };
 
 export const useUpdateTransaction = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: number; data: UpdateInput }) => localUpdateTransaction(id, data),
-    onSuccess: () => invalidateAll(queryClient),
+    mutationFn: async ({ id, data }: { id: number; data: UpdateInput }) => {
+      const updated = await localUpdateTransaction(id, data);
+      // Linking an account to a captured transaction teaches it for next time.
+      if (data.allocation_id != null) await learnFromLinkedTransaction(updated);
+      return updated;
+    },
+    onSuccess: () => invalidateTransactionQueries(queryClient),
   });
 };
 
@@ -46,6 +57,6 @@ export const useDeleteTransaction = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => localDeleteTransaction(id),
-    onSuccess: () => invalidateAll(queryClient),
+    onSuccess: () => invalidateTransactionQueries(queryClient),
   });
 };
