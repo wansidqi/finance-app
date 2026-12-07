@@ -26,6 +26,8 @@ interface TransactionRow {
   capture_source: string | null;
   capture_app: string | null;
   capture_hint: string | null;
+  liability_id: number | null;
+  recurring_id: number | null;
   created_at: string;
   updated_at: string | null;
 }
@@ -48,6 +50,8 @@ function rowToDto(row: TransactionRow): TransactionInterface {
     capture_source: row.capture_source ?? null,
     capture_app: row.capture_app ?? null,
     capture_hint: row.capture_hint ?? null,
+    liability_id: row.liability_id ?? null,
+    recurring_id: row.recurring_id ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at ?? undefined,
   };
@@ -83,6 +87,10 @@ export type CreateTransactionInput = {
   capture_source?: string | null;
   capture_app?: string | null;
   capture_hint?: string | null;
+  /** A payment of this commitment or debt (Pay now). */
+  liability_id?: number | null;
+  /** Recorded from this repeat. */
+  recurring_id?: number | null;
 };
 
 function validate(data: CreateTransactionInput): void {
@@ -150,8 +158,8 @@ export async function createTransaction(data: CreateTransactionInput): Promise<T
   const result = await db.runAsync(
     `INSERT INTO transactions
        (type, amount, occurred_at, description, note, tax_relief_category, assessment_year, category,
-        allocation_id, to_allocation_id, capture_source, capture_app, capture_hint)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        allocation_id, to_allocation_id, capture_source, capture_app, capture_hint, liability_id, recurring_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     data.type,
     data.amount,
     data.occurred_at ?? new Date().toISOString(),
@@ -165,6 +173,8 @@ export async function createTransaction(data: CreateTransactionInput): Promise<T
     data.capture_source ?? null,
     data.capture_app ?? null,
     data.capture_hint ?? null,
+    data.liability_id ?? null,
+    data.recurring_id ?? null,
   );
   const id = result.lastInsertRowId;
   const none = { line: null, applied: null };
@@ -178,7 +188,7 @@ export async function createTransaction(data: CreateTransactionInput): Promise<T
 
 /** Fields a user (or the account learner) can change; where it was captured from stays fixed. */
 export type UpdateTransactionInput = Partial<
-  Omit<CreateTransactionInput, "capture_source" | "capture_app" | "capture_hint">
+  Omit<CreateTransactionInput, "capture_source" | "capture_app" | "capture_hint" | "liability_id" | "recurring_id">
 >;
 
 export async function updateTransaction(

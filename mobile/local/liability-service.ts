@@ -20,6 +20,7 @@ interface LiabilityRow {
   monthly_payment: number;
   status: string;
   reminder_id: number | null;
+  pay_from_asset_id: number | null;
   reminder_due_date: string | null;
   reminder_status: string | null;
   created_at: string;
@@ -51,6 +52,7 @@ function rowToDto(row: LiabilityRow): LiabilityInterface {
     remaining_month: remainingMonth,
     status: row.status as LiabilityInterface["status"],
     reminder_id: row.reminder_id,
+    pay_from_asset_id: row.pay_from_asset_id ?? null,
     reminder_due_date: row.reminder_due_date,
     reminder_status: row.reminder_status as LiabilityInterface["reminder_status"],
     created_at: row.created_at,
@@ -130,6 +132,7 @@ export async function updateLiability(
   if (data.name !== undefined) setField("name", data.name);
   if (data.status !== undefined) setField("status", data.status);
   if (data.total_balance !== undefined) setField("total_balance", data.total_balance);
+  if (data.pay_from_asset_id !== undefined) setField("pay_from_asset_id", data.pay_from_asset_id);
 
   // A paid-off liability drops off the active list with no way back to its
   // detail page, so its reminder would otherwise keep firing monthly forever

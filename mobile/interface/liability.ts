@@ -11,6 +11,8 @@ export interface LiabilityInterface {
   // `reminder_due_date` is `undefined` when writing to mean "leave as-is",
   // an ISO string to enable/reschedule, or `null` to disable the reminder.
   reminder_id?: number | null;
+  /** The account its payments come out of (Pay now); asked the first time it is paid. */
+  pay_from_asset_id?: number | null;
   reminder_due_date?: string | null;
   reminder_status?: "ACTIVE" | "PAUSED" | "COMPLETED" | null;
   created_at?: string | Date;

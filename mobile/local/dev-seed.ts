@@ -79,6 +79,7 @@ const USER_DATA_TABLES = [
   "goals",
   "receipt_attachments",
   "transactions",
+  "recurring_transactions",
   "pending_transactions",
   "capture_account_rules",
   "asset_value_history",

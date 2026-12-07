@@ -117,12 +117,35 @@ CREATE TABLE IF NOT EXISTS capture_account_rules (
 );
 `;
 
+/**
+ * A transaction that repeats monthly: salary, a transfer to savings, a
+ * subscription. When one falls due it waits for the user to record or skip
+ * it (local/recurring-service.ts); either moves next_due on a month.
+ */
+const RECURRING_TABLE = `
+CREATE TABLE IF NOT EXISTS recurring_transactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL,
+  amount REAL NOT NULL,
+  description TEXT NULL,
+  category TEXT NULL,
+  allocation_id INTEGER NULL,
+  to_allocation_id INTEGER NULL,
+  day_of_month INTEGER NOT NULL,
+  next_due TEXT NOT NULL, -- YYYY-MM-DD
+  status TEXT NOT NULL DEFAULT 'ACTIVE',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+`;
+
 const SCHEMA = `
 ${ALLOCATIONS_DDL}
 ${ITEMS_DDL}
 ${GOALS_DDL}
 ${PENDING_TRANSACTIONS_DDL}
 ${CAPTURE_ACCOUNT_RULES_DDL}
+${RECURRING_TABLE}
 CREATE TABLE IF NOT EXISTS assets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NULL,
@@ -151,6 +174,7 @@ CREATE TABLE IF NOT EXISTS liabilities (
   monthly_payment REAL NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'ACTIVE',
   reminder_id INTEGER NULL REFERENCES payment_reminders(id),
+  pay_from_asset_id INTEGER NULL, -- the account its payments come out of (Pay now)
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
@@ -249,6 +273,8 @@ CREATE TABLE IF NOT EXISTS transactions (
   capture_app TEXT NULL,
   capture_hint TEXT NULL,
   attention TEXT NULL, -- "needs_account": captured with no account to put it in yet (capture-recorder.ts)
+  liability_id INTEGER NULL, -- a payment of this commitment or debt (Pay now)
+  recurring_id INTEGER NULL, -- recorded from this repeat (recurring_transactions)
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
@@ -759,6 +785,16 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
         UPDATE transactions SET type = 'income', category = 'dividend' WHERE type = 'dividend';
         UPDATE transactions SET type = 'income', category = 'interest' WHERE type = 'interest';
       `);
+    },
+  },
+  {
+    // Pay now records a transaction from the commitment's account; repeating transactions.
+    version: 27,
+    run: async (db) => {
+      await ensureColumn(db, "liabilities", "pay_from_asset_id", "pay_from_asset_id INTEGER");
+      await ensureColumn(db, "transactions", "liability_id", "liability_id INTEGER");
+      await ensureColumn(db, "transactions", "recurring_id", "recurring_id INTEGER");
+      await db.execAsync(RECURRING_TABLE);
     },
   },
 ];

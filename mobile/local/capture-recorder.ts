@@ -3,6 +3,7 @@ import { getLinkableAccounts, suggestAccount } from "./capture-account-service";
 import { classifyCategory, guessCategory } from "./capture-classifier";
 import type { ParsedCapture } from "./capture-parser";
 import { getDb } from "./db";
+import { findPlannedTwin, markConfirmedByAlert } from "./payment-matching";
 import { logCapture, markCaptureRecorded } from "./pending-transaction-service";
 import { createTransaction, updateTransaction } from "./transaction-service";
 
@@ -30,6 +31,8 @@ const AWAITING_ACCOUNT = "needs_account";
  *   becomes one transfer between them, so it isn't counted as spending and
  *   income.
  * - The same payment alerted by a second app (bank + wallet) is recorded once.
+ * - A payment already recorded by hand within a few days (Pay now on a
+ *   commitment, a recorded repeat) is recorded once: the alert confirms it.
  */
 export async function recordCapture(source: string, parsed: ParsedCapture): Promise<TransactionInterface | null> {
   const logId = await logCapture(source, parsed);
@@ -50,6 +53,17 @@ export async function recordCapture(source: string, parsed: ParsedCapture): Prom
   );
   if (duplicateOf) {
     await markCaptureRecorded(logId, duplicateOf.id);
+    return null;
+  }
+
+  // Already recorded by hand (Pay now, a recorded repeat): the alert confirms it.
+  const planned = await findPlannedTwin(type, parsed.amount, line, parsed.occurred_at);
+  if (planned) {
+    if (planned.type !== "transfer" && planned.allocation_id == null && line != null) {
+      await updateTransaction(planned.id, { allocation_id: line });
+    }
+    await markConfirmedByAlert(planned.id, source, parsed.source_app, parsed.account_hint);
+    await markCaptureRecorded(logId, planned.id);
     return null;
   }
 

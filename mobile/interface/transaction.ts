@@ -68,6 +68,10 @@ export interface TransactionInterface {
   /** The alerting app (Android package or "apple_pay") and the card/account it named, used to learn its account. */
   capture_app: string | null;
   capture_hint: string | null;
+  /** Set when it is a payment of a commitment or debt (Pay now). */
+  liability_id: number | null;
+  /** Set when it was recorded from a monthly repeat. */
+  recurring_id: number | null;
   created_at?: string;
   updated_at?: string;
 }
