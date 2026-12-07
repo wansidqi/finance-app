@@ -2,7 +2,7 @@ import { Uniwind } from "uniwind";
 import { mix } from "./color-utils";
 import { DEFAULT_PALETTE, palette, type Palette } from "./palette";
 
-export type ThemeId = "teal" | "indigo" | "forest" | "plum" | "graphite" | "mono" | "mono-light" | "custom";
+export type ThemeId = "teal" | "indigo" | "forest" | "plum" | "graphite" | "mono" | "mono-light" | "blush" | "custom";
 
 /** The four colours a user picks; everything else is derived from them. */
 export type CustomTheme = { background: string; accent: string; vein: string; text: string };
@@ -109,6 +109,18 @@ export const THEMES: Theme[] = [
       verdigris: "#262626", verdigrisLt: "#000000", verdigrisDeep: "#d2d2d2",
       gold: "#333333", goldDeep: "#7a7a7a", trackOff: "#8a8a8a",
       barPlainFrom: "#9a9a9a", barPlainTo: "#4a4a4a", barOkFrom: "#6a6a6a",
+    },
+  },
+  {
+    // fa.nance palette: Cream #F9F5F0, Blush #EBCDD5, Rose #C99EAC, Sage #B9C8B0, Cocoa #51434A.
+    // Light theme: rose is the accent, sage replaces gold, cocoa is the ink.
+    id: "blush", name: "Blush Rose", hint: "Cream paper with rose, sage and cocoa",
+    colors: {
+      ground: "#f9f5f0", groundHi: "#f3e7e6", plate: "#f4e9e8", plateHi: "#ebcdd5",
+      inkBright: "#3d3036", ink: "#51434a", inkSoft: "#6e5d65", inkFaint: "#75636b",
+      verdigris: "#c99eac", verdigrisLt: "#9c6176", verdigrisDeep: "#ebcdd5",
+      gold: "#8fa585", goldDeep: "#6f8866", trackOff: "#a58b96",
+      barPlainFrom: "#dcb7c3", barPlainTo: "#c99eac", barOkFrom: "#e3bfcb",
     },
   },
 ];
