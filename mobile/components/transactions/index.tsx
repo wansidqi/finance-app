@@ -12,13 +12,14 @@ import { AddTransactionModal } from "@/components/transactions/add-transaction-m
 import { CaptureSetupSheet } from "@/components/transactions/capture-setup-sheet";
 import { DueRepeats, RepeatList } from "@/components/transactions/repeats";
 import { categoryLabel, TRANSACTION_TYPE_LABELS } from "@/components/transactions/category";
-import { duration, PRESSED_OPACITY } from "@/constants/motion";
+import { duration, haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { INFLOW_TRANSACTION_TYPES, TransactionInterface } from "@/interface/transaction";
 import { captureMode } from "@/modules/transaction-capture";
 import { useDeleteTransaction, useGetTransactions } from "@/services/transaction";
 import { useLinkableAccounts } from "@/services/transaction-capture";
+import { useRepeats } from "@/services/recurring";
 import { Ionicons } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
@@ -34,6 +35,8 @@ export function Transactions() {
   const [editingTxn, setEditingTxn] = useState<TransactionInterface | null>(null);
   const [deletingTxnId, setDeletingTxnId] = useState<number | null>(null);
   const [setupVisible, setSetupVisible] = useState(false);
+  const [list, setList] = useState<ListKind>("all");
+  const { data: repeats = [] } = useRepeats();
   const canCapture = captureMode() != null;
 
   const { data: accounts = [] } = useLinkableAccounts();
@@ -144,39 +147,40 @@ export function Transactions() {
 
             <DueRepeats className="mt-7" />
 
-            <View className="mb-2 mt-7 flex-row items-baseline justify-between">
-              <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">All transactions</Text>
-              <Text className="font-sans text-[13px] leading-5 text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
-                {transactions.length}
-              </Text>
-            </View>
-            <Plate>
-              {groups.map((g, gi) => (
-                <View key={g.key}>
-                  {g.label ? (
-                    <Text
-                      className={`font-sans-medium text-[12px] leading-4 text-ink-faint ${gi === 0 ? "" : "mt-4"}`}
-                      maxFontSizeMultiplier={1.3}
-                    >
-                      {g.label}
-                    </Text>
-                  ) : null}
-                  {g.items.map(({ txn, index }) => (
-                    <TransactionListItem
-                      key={txn.id}
-                      index={index}
-                      transaction={txn}
-                      accountName={txn.allocation_id != null ? accountNames.get(txn.allocation_id) : undefined}
-                      toAccountName={txn.to_allocation_id != null ? accountNames.get(txn.to_allocation_id) : undefined}
-                      onPress={() => openEdit(txn)}
-                      onDelete={() => setDeletingTxnId(txn.id)}
-                    />
-                  ))}
-                </View>
-              ))}
-            </Plate>
-
-            <RepeatList className="mt-7" />
+            <ListSwitch
+              value={list}
+              onChange={setList}
+              counts={{ all: transactions.length, repeating: repeats.length }}
+            />
+            {list === "repeating" ? (
+              <RepeatList bare />
+            ) : (
+              <Plate>
+                {groups.map((g, gi) => (
+                  <View key={g.key}>
+                    {g.label ? (
+                      <Text
+                        className={`font-sans-medium text-[12px] leading-4 text-ink-faint ${gi === 0 ? "" : "mt-4"}`}
+                        maxFontSizeMultiplier={1.3}
+                      >
+                        {g.label}
+                      </Text>
+                    ) : null}
+                    {g.items.map(({ txn, index }) => (
+                      <TransactionListItem
+                        key={txn.id}
+                        index={index}
+                        transaction={txn}
+                        accountName={txn.allocation_id != null ? accountNames.get(txn.allocation_id) : undefined}
+                        toAccountName={txn.to_allocation_id != null ? accountNames.get(txn.to_allocation_id) : undefined}
+                        onPress={() => openEdit(txn)}
+                        onDelete={() => setDeletingTxnId(txn.id)}
+                      />
+                    ))}
+                  </View>
+                ))}
+              </Plate>
+            )}
           </>
         ) : (
           !isLoading && (
@@ -216,6 +220,63 @@ export function Transactions() {
         isLoading={isDeleting}
       />
     </ScreenFrame>
+  );
+}
+
+type ListKind = "all" | "repeating";
+
+/** All transactions, or the monthly repeats: two equal segments, like the Type switch when adding. */
+function ListSwitch({
+  value,
+  onChange,
+  counts,
+}: {
+  value: ListKind;
+  onChange: (v: ListKind) => void;
+  counts: Record<ListKind, number>;
+}) {
+  const items: { key: ListKind; label: string }[] = [
+    { key: "all", label: "All transactions" },
+    { key: "repeating", label: "Repeating monthly" },
+  ];
+  return (
+    <View accessibilityRole="tablist" className="mb-3 mt-7 flex-row gap-2">
+      {items.map(({ key, label }) => {
+        const selected = key === value;
+        return (
+          <TouchableOpacity
+            key={key}
+            activeOpacity={PRESSED_OPACITY}
+            onPress={() => {
+              if (selected) return;
+              haptic.select();
+              onChange(key);
+            }}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            accessibilityLabel={`${label}, ${counts[key]}`}
+            className={`min-h-[44px] flex-1 flex-row items-center justify-center gap-1.5 rounded-full border px-2 ${
+              selected ? "border-verdigris-lt bg-verdigris-deep" : "border-verdigris-deep"
+            }`}
+          >
+            <Text
+              maxFontSizeMultiplier={1.3}
+              numberOfLines={1}
+              className={`shrink text-[14px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink"}`}
+            >
+              {label}
+            </Text>
+            <Text
+              maxFontSizeMultiplier={1.3}
+              className={`text-[13px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink-soft"}`}
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              {counts[key]}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
   );
 }
 

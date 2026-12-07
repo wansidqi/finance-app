@@ -130,24 +130,40 @@ export function DueRepeats({ className = "" }: { className?: string }) {
   );
 }
 
-/** Every running repeat with its next date, and a way to stop each. */
-export function RepeatList({ className = "" }: { className?: string }) {
+/**
+ * Every running repeat with its next date, and a way to stop each. `bare`
+ * leaves out its heading (a switch above names it) and says so when there
+ * are none, instead of showing nothing.
+ */
+export function RepeatList({ className = "", bare = false }: { className?: string; bare?: boolean }) {
   const { data: repeats = [] } = useRepeats();
   const describe = useDescribe();
   const { formatRM } = useFormatRM();
   const { mutateAsync: stop } = useStopRepeat();
   const [confirming, setConfirming] = useState<number | null>(null);
 
-  if (repeats.length === 0) return null;
+  if (repeats.length === 0) {
+    if (!bare) return null;
+    return (
+      <Plate>
+        <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+          Nothing repeats yet. Turn on Repeat monthly when you add a transaction, for salary, a monthly transfer
+          or a subscription.
+        </Text>
+      </Plate>
+    );
+  }
 
   return (
     <View className={className}>
-      <View className="mb-2 flex-row items-baseline justify-between">
-        <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">Repeating monthly</Text>
-        <Text className="font-sans text-[13px] leading-5 text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
-          {repeats.length}
-        </Text>
-      </View>
+      {!bare && (
+        <View className="mb-2 flex-row items-baseline justify-between">
+          <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">Repeating monthly</Text>
+          <Text className="font-sans text-[13px] leading-5 text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
+            {repeats.length}
+          </Text>
+        </View>
+      )}
       <Plate>
         {repeats.map((r, i) => {
           const d = describe(r);
