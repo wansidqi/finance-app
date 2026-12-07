@@ -5,7 +5,7 @@ import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { InteractionManager, Pressable, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -164,7 +164,9 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
               }}
               onPress={() => {
                 haptic.select();
-                setAddVisible(true);
+                // Presenting a native Modal while a tab transition is still running can be
+                // silently dropped, so wait for navigation interactions to finish first.
+                InteractionManager.runAfterInteractions(() => requestAnimationFrame(() => setAddVisible(true)));
               }}
               style={({ pressed }) => ({
                 position: "absolute",
