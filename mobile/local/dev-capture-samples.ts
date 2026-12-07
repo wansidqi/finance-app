@@ -1,8 +1,9 @@
 // Dev only: fake payment alerts for testing auto-capture end to end, built
 // around the seed data (local/dev-seed.ts): its Maybank / Touch 'n Go / CIMB
-// accounts. Seven Android alerts: salary in, rent out, a purchase, a toll, RM100 to
-// Touch 'n Go for parents (two alerts, recorded as one transfer), and one
-// promo that must be skipped. The wording is made up in the style of
+// accounts. Eight Android alerts: salary in, rent out, a purchase, a toll, a
+// Grab ride (no account for it, so it moves no balance), RM100 to Touch 'n Go
+// for parents (two alerts, recorded as one transfer), and one promo that must
+// be skipped. The wording is made up in the style of
 // Malaysian bank alerts, not copied from real ones.
 import type { TransactionCategory, TransactionType } from "@/interface/transaction";
 import type { CapturedEvent } from "@/modules/transaction-capture";
@@ -106,6 +107,13 @@ export function androidSamples(ref: string): CaptureSample[] {
       event: android("Touch 'n Go", `Exit Toll: DASH - DENAI ALAM\nPayDirect Payment -RM3. Ref ${ref}`),
       expect: { type: "expense", amount: 3, merchant: "Exit Toll: DASH - DENAI ALAM" },
       recorded: { category: "transport", account: "Touch 'n Go eWallet" },
+    },
+    {
+      // No Grab account in the seed: it's listed, but no balance moves.
+      label: "Grab ride (no account)",
+      event: android("Grab", `You paid RM15 to Grab for your ride to KLCC. Ref ${ref}`),
+      expect: { type: "expense", amount: 15, merchant: "Grab" },
+      recorded: { category: "transport", account: "no account" },
     },
     {
       label: "Promo (skip)",
