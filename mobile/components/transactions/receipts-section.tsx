@@ -1,3 +1,4 @@
+import { DocumentPreviewModal } from "@/components/document-vault/preview-modal";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ReceiptAttachmentInterface } from "@/interface/receipt";
 import { getReceiptData, useAddReceipt, useDeleteReceipt, useGetReceiptsByTransaction } from "@/services/receipt";
@@ -6,11 +7,10 @@ import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths } from "expo-file-system";
-import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import * as Sharing from "expo-sharing";
 import { useState } from "react";
-import { ActivityIndicator, Alert, Modal, ScrollView, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, Text, TouchableOpacity, View } from "react-native";
 
 // Scratch space for a receipt's bytes while it's open for viewing/sharing —
 // overwritten on every open, never relied on to persist.
@@ -106,24 +106,47 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId }: Props
     }
   };
 
+  const writeToScratchFile = async (receipt: ReceiptAttachmentInterface) => {
+    const full = await getReceiptData(receipt.id);
+    if (!full) return null;
+
+    if (!VIEW_DIR.exists) VIEW_DIR.create({ intermediates: true, idempotent: true });
+    const file = new File(VIEW_DIR, full.file_name);
+    if (file.exists) file.delete();
+    file.write(full.data);
+    return { uri: file.uri, mimeType: full.mime_type };
+  };
+
+  const shareFile = async (uri: string, mimeType: string) => {
+    if (await Sharing.isAvailableAsync()) {
+      await Sharing.shareAsync(uri, { mimeType });
+    } else {
+      Alert.alert("Can't save file", "No app is available on this device to save this file.");
+    }
+  };
+
   const handleOpen = async (receipt: ReceiptAttachmentInterface) => {
     setIsOpeningId(receipt.id);
     try {
-      const full = await getReceiptData(receipt.id);
-      if (!full) return;
+      const written = await writeToScratchFile(receipt);
+      if (!written) return;
 
-      if (!VIEW_DIR.exists) VIEW_DIR.create({ intermediates: true, idempotent: true });
-      const file = new File(VIEW_DIR, full.file_name);
-      if (file.exists) file.delete();
-      file.write(full.data);
-
-      if (full.mime_type.startsWith("image/")) {
-        setViewing({ uri: file.uri, mimeType: full.mime_type });
-      } else if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(file.uri, { mimeType: full.mime_type });
+      if (written.mimeType.startsWith("image/") || written.mimeType === "application/pdf") {
+        setViewing(written);
       } else {
-        Alert.alert("Can't open file", "No app is available on this device to open this file type.");
+        await shareFile(written.uri, written.mimeType);
       }
+    } finally {
+      setIsOpeningId(null);
+    }
+  };
+
+  const handleDownload = async (receipt: ReceiptAttachmentInterface) => {
+    setIsOpeningId(receipt.id);
+    try {
+      const written = await writeToScratchFile(receipt);
+      if (!written) return;
+      await shareFile(written.uri, written.mimeType);
     } finally {
       setIsOpeningId(null);
     }
@@ -190,6 +213,17 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId }: Props
                   <Text className="font-sans text-[12px] leading-4 text-ink-soft">{formatSize(receipt.size_bytes)}</Text>
                 </View>
               </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={PRESSED_OPACITY}
+                onPress={() => handleDownload(receipt)}
+                disabled={isOpeningId === receipt.id}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={`Download receipt ${receipt.file_name}`}
+                className="h-11 w-11 items-center justify-center"
+              >
+                <Ionicons name="download-outline" size={18} color={palette.verdigrisLt} />
+              </TouchableOpacity>
               <TouchableOpacity activeOpacity={PRESSED_OPACITY} onPress={() => setDeletingId(receipt.id)} hitSlop={4} accessibilityRole="button" accessibilityLabel={`Delete receipt ${receipt.file_name}`} className="h-11 w-11 items-center justify-center">
                 <Ionicons name="trash-outline" size={18} color={palette.ember} />
               </TouchableOpacity>
@@ -198,33 +232,12 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId }: Props
         </View>
       )}
 
-      <Modal visible={!!viewing} transparent animationType="fade" onRequestClose={() => setViewing(null)}>
-        <View className="flex-1 bg-ground">
-          <TouchableOpacity activeOpacity={PRESSED_OPACITY}
-            onPress={() => setViewing(null)}
-            accessibilityRole="button"
-            accessibilityLabel="Close receipt"
-            className="absolute top-14 right-4 z-10 h-11 w-11 items-center justify-center"
-          >
-            <Ionicons name="close" size={24} color={palette.inkBright} />
-          </TouchableOpacity>
-          <ScrollView
-            className="flex-1"
-            contentContainerStyle={{ flexGrow: 1, justifyContent: "center", alignItems: "center" }}
-            maximumZoomScale={4}
-            minimumZoomScale={1}
-            centerContent
-          >
-            {viewing && (
-              <Image
-                source={{ uri: viewing.uri }}
-                style={{ width: "100%", height: "100%" }}
-                contentFit="contain"
-              />
-            )}
-          </ScrollView>
-        </View>
-      </Modal>
+      <DocumentPreviewModal
+        visible={!!viewing}
+        uri={viewing?.uri ?? null}
+        mimeType={viewing?.mimeType ?? null}
+        onClose={() => setViewing(null)}
+      />
 
       <ConfirmDeleteModal
         visible={deletingId != null}
