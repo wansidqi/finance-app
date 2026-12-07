@@ -53,6 +53,8 @@ type Props = {
   cards: AccountCardData[];
   onOpen: (assetId: number) => void;
   onEditAmount: (card: AccountCardData) => void;
+  /** The card now in front, once a swipe or scrub settles on it. */
+  onIndexChange?: (index: number) => void;
 };
 
 /** Width of the name bubble that follows the finger while scrubbing the indicator. */
@@ -70,7 +72,7 @@ const EDIT_INSET = 18;
  * the front card away and the next one comes forward. An invisible paging
  * scroll view on top drives the animation and carries the taps.
  */
-export function AccountCarousel({ cards, onOpen, onEditAmount }: Props) {
+export function AccountCarousel({ cards, onOpen, onEditAmount, onIndexChange }: Props) {
   const { width } = useWindowDimensions();
   const pageW = width - CONTENT_INSET * 2;
   const cardW = pageW - STEP * VISIBLE_DEPTH;
@@ -84,10 +86,14 @@ export function AccountCarousel({ cards, onOpen, onEditAmount }: Props) {
 
   const scrollRef = useRef<Animated.ScrollView>(null);
   const indexRef = useRef(0);
-  const syncIndex = useCallback((next: number) => {
-    indexRef.current = next;
-    setIndex(next);
-  }, []);
+  const syncIndex = useCallback(
+    (next: number) => {
+      indexRef.current = next;
+      setIndex(next);
+      onIndexChange?.(next);
+    },
+    [onIndexChange],
+  );
 
   const onScroll = useAnimatedScrollHandler({
     onScroll: (e) => {

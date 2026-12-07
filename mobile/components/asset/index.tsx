@@ -1,6 +1,9 @@
 import { AddAssetModal } from "@/components/asset/add-asset";
 import { AccountCarousel, AccountCardData } from "@/components/asset/account-carousel";
 import { AccountList } from "@/components/asset/account-list";
+import { AccountActivity } from "@/components/asset/account-activity";
+import { AddTransactionModal } from "@/components/transactions/add-transaction-modal";
+import { TransactionInterface } from "@/interface/transaction";
 import { Ionicons } from "@expo/vector-icons";
 import { EditAmountFlow } from "@/components/asset/edit-amount";
 import { SeedButton } from "@/components/dev/seed-button";
@@ -166,6 +169,11 @@ export function Asset() {
   const [modalVisible, setModalVisible] = useState(false);
   const [amountTarget, setAmountTarget] = useState<{ id: number; name: string } | null>(null);
   const [accountView, setAccountView] = useState<"card" | "list">("card");
+  // The account in front of the card stack, whose transactions show below it.
+  const [frontIndex, setFrontIndex] = useState(0);
+  // Kept while the sheet closes, so it doesn't turn into "Add transaction" on the way out.
+  const [editingTxn, setEditingTxn] = useState<TransactionInterface | null>(null);
+  const [editVisible, setEditVisible] = useState(false);
   const amountAllocations = useMemo(
     () => (allocationRows ?? []).filter((r) => r.asset_id === amountTarget?.id),
     [allocationRows, amountTarget?.id],
@@ -247,6 +255,12 @@ export function Asset() {
 
   const distPercent = (category: AssetCategory) =>
     totalMine > 0 ? (categoryTotals[category] / totalMine) * 100 : 0;
+
+  const frontCard = accountCards[Math.min(frontIndex, accountCards.length - 1)];
+  const openTransaction = (txn: TransactionInterface) => {
+    setEditingTxn(txn);
+    setEditVisible(true);
+  };
 
   const goToDetail = (assetId: number) =>
     router.push({
@@ -407,7 +421,11 @@ export function Asset() {
                   return (
                     <Pressable
                       key={mode}
-                      onPress={() => setAccountView(mode)}
+                      onPress={() => {
+                        setAccountView(mode);
+                        // The card stack starts again at its first account.
+                        setFrontIndex(0);
+                      }}
                       accessibilityRole="tab"
                       accessibilityState={{ selected: active }}
                       accessibilityLabel={mode === "card" ? "Card view" : "List view"}
@@ -425,11 +443,17 @@ export function Asset() {
               </View>
             </View>
             {accountView === "card" ? (
-              <AccountCarousel
-                cards={accountCards}
-                onOpen={goToDetail}
-                onEditAmount={(card) => setAmountTarget({ id: card.assetId, name: card.name })}
-              />
+              <>
+                <AccountCarousel
+                  cards={accountCards}
+                  onOpen={goToDetail}
+                  onEditAmount={(card) => setAmountTarget({ id: card.assetId, name: card.name })}
+                  onIndexChange={setFrontIndex}
+                />
+                {frontCard && (
+                  <AccountActivity assetId={frontCard.assetId} accountName={frontCard.name} onOpen={openTransaction} />
+                )}
+              </>
             ) : (
               <AccountList
                 cards={accountCards}
@@ -451,6 +475,8 @@ export function Asset() {
       </ScrollView>
 
       <AddAssetModal visible={modalVisible} onClose={() => setModalVisible(false)} />
+
+      <AddTransactionModal visible={editVisible} onClose={() => setEditVisible(false)} transaction={editingTxn} />
 
       <EditAmountFlow
         visible={!!amountTarget}
