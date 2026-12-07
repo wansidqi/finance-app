@@ -319,7 +319,7 @@ export function Asset() {
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
-          <SeedButton kind="assets" />
+          <SeedButton />
         </>
       }
     >

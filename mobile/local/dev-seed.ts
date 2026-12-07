@@ -1,5 +1,5 @@
 // TEMPORARY dev-only seed data for assets and liabilities. Remove this file and
-// components/dev/seed-button.tsx (plus its two usages) when no longer needed.
+// components/dev/seed-button.tsx (plus its usage in components/asset/index.tsx) when no longer needed.
 import { AssetCategory } from "@/interface/asset";
 import { LiabilityInterface } from "@/interface/liability";
 import { addAllocation, createAsset } from "./asset-service";
@@ -102,4 +102,10 @@ export async function seedAssets(): Promise<number> {
 export async function seedLiabilities(): Promise<number> {
   for (const l of LIABILITIES) await createLiability(l);
   return LIABILITIES.length;
+}
+
+export async function seedAll(): Promise<{ assets: number; liabilities: number }> {
+  const assets = await seedAssets();
+  const liabilities = await seedLiabilities();
+  return { assets, liabilities };
 }

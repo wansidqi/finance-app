@@ -1,7 +1,6 @@
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
 import { HeroCard } from "@/components/silver/hero-card";
-import { SeedButton } from "@/components/dev/seed-button";
 import { IconButton } from "@/components/silver/icon-button";
 import { MeasureList, MeasureRow } from "@/components/silver/measure";
 import { Plate } from "@/components/silver/plate";
@@ -86,7 +85,6 @@ export function Liability() {
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
-          <SeedButton kind="liabilities" />
         </>
       }
     >
