@@ -6,11 +6,12 @@ import { useFormatRM } from "@/hooks/use-format-rm";
 import { INFLOW_TRANSACTION_TYPES, TransactionInterface } from "@/interface/transaction";
 import { useGetTransactions } from "@/services/transaction";
 import { useLinkableAccounts } from "@/services/transaction-capture";
-import { useMemo, useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import { useMemo } from "react";
 import { Text, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
-/** Rows shown before "Show all". */
+/** Latest rows shown; the rest are in Activity. */
 const FIRST_ROWS = 5;
 
 type Row = {
@@ -29,22 +30,17 @@ export function AccountActivity({
   assetId,
   accountName,
   onOpen,
+  onViewAll,
 }: {
   assetId: number;
   accountName: string;
   onOpen: (txn: TransactionInterface) => void;
+  onViewAll: () => void;
 }) {
   const { formatRM } = useFormatRM();
   const reduced = useReducedMotion();
   const { data: transactions = [] } = useGetTransactions();
   const { data: lines = [] } = useLinkableAccounts();
-  const [expanded, setExpanded] = useState(false);
-  const [shownFor, setShownFor] = useState(assetId);
-  // A new account starts collapsed again.
-  if (shownFor !== assetId) {
-    setShownFor(assetId);
-    setExpanded(false);
-  }
 
   const rows = useMemo<Row[]>(() => {
     const line = new Map(lines.map((l) => [l.allocation_id, l]));
@@ -78,7 +74,7 @@ export function AccountActivity({
     return out;
   }, [transactions, lines, assetId]);
 
-  const visible = expanded ? rows : rows.slice(0, FIRST_ROWS);
+  const visible = rows.slice(0, FIRST_ROWS);
 
   return (
     <Animated.View key={assetId} entering={reduced ? undefined : FadeIn.duration(duration.base)} className="mt-5">
@@ -131,20 +127,19 @@ export function AccountActivity({
                 </TouchableOpacity>
               );
             })}
-            {rows.length > FIRST_ROWS && (
-              <TouchableOpacity
-                activeOpacity={PRESSED_OPACITY}
-                onPress={() => setExpanded((e) => !e)}
-                accessibilityRole="button"
-                className="min-h-11 items-center justify-center pt-2"
-              >
-                <Text className="font-sans-semibold text-[14px] leading-5 text-verdigris-lt">
-                  {expanded ? "Show fewer" : `Show all ${rows.length}`}
-                </Text>
-              </TouchableOpacity>
-            )}
           </>
         )}
+        <TouchableOpacity
+          activeOpacity={PRESSED_OPACITY}
+          onPress={onViewAll}
+          accessibilityRole="link"
+          accessibilityHint="Opens Activity"
+          className="mt-2 min-h-11 flex-row items-center justify-center gap-1"
+          style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}
+        >
+          <Text className="font-sans-semibold text-[14px] leading-5 text-verdigris-lt">View all transactions</Text>
+          <Ionicons name="chevron-forward" size={16} color={palette.verdigrisLt} />
+        </TouchableOpacity>
       </Plate>
     </Animated.View>
   );

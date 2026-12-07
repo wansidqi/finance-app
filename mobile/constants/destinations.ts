@@ -120,7 +120,8 @@ export const DESTINATIONS: Destination[] = [
 ];
 
 export const DOCK_SLOT_COUNT = 3;
-export const DEFAULT_DOCK_SLOTS = ["home", "activity", "commitment"];
+// Activity lives in More; the Home account cards link to it ("View all transactions").
+export const DEFAULT_DOCK_SLOTS = ["home", "goals", "commitment"];
 
 const BY_ID = new Map(DESTINATIONS.map((d) => [d.id, d]));
 

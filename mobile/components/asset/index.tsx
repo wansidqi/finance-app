@@ -17,6 +17,7 @@ import { VerdictFigure } from "@/components/silver/verdict-figure";
 import { duration, easeOut } from "@/constants/motion";
 import { categoryColor, CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
+import { useDestinationNav } from "@/hooks/use-destination-nav";
 import { AssetAllocation, AssetCategory } from "@/interface/asset";
 import { useGetAllAllocations, useGetAssets } from "@/services/asset";
 import { useGetLiabilities } from "@/services/liability";
@@ -179,6 +180,7 @@ export function Asset() {
     [allocationRows, amountTarget?.id],
   );
   const router = useRouter();
+  const nav = useDestinationNav();
 
   const openAddModal = () => setModalVisible(true);
 
@@ -451,7 +453,10 @@ export function Asset() {
                   onIndexChange={setFrontIndex}
                 />
                 {frontCard && (
-                  <AccountActivity assetId={frontCard.assetId} accountName={frontCard.name} onOpen={openTransaction} />
+                  <AccountActivity assetId={frontCard.assetId} accountName={frontCard.name}
+                    onOpen={openTransaction}
+                    onViewAll={() => nav.open("activity")}
+                  />
                 )}
               </>
             ) : (
