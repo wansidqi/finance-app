@@ -58,7 +58,7 @@ const CATEGORY_DIST_META: Record<AssetCategory, { label: string; color: string }
 const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
 const RULE = { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft } as const;
 const BAR_H = 12;
-const HERO_PAGES = ["Net worth", "Total assets", "Distribution"];
+const HERO_PAGES = ["Net worth", "Total assets"];
 
 // One pill split bar: segments per category, measured out once on mount
 // (and again if the split changes).
@@ -309,7 +309,7 @@ export function Asset() {
                       onMomentumScrollEnd={(e: NativeSyntheticEvent<NativeScrollEvent>) =>
                         setHeroPage(Math.round(e.nativeEvent.contentOffset.x / heroW))
                       }
-                      accessibilityLabel="Net worth, total assets and distribution. Swipe for more."
+                      accessibilityLabel="Net worth and total assets. Swipe for more."
                     >
                       <View style={{ width: heroW, justifyContent: "center" }}>
                         <VerdictFigure amount={formatRM(netWorth, { decimals: true })} size={32} />
@@ -345,47 +345,6 @@ export function Asset() {
                                 .join(" · ") + "."
                             : "Everything you hold is counted."}
                         </Text>
-                      </View>
-                      <View style={{ width: heroW, justifyContent: "center" }}>
-                        <DistributionBar
-                          percents={{
-                            CASH: distPercent("CASH"),
-                            GOLD: distPercent("GOLD"),
-                            CRYPTO: distPercent("CRYPTO"),
-                            STOCK: distPercent("STOCK"),
-                          }}
-                        />
-                        <View className="mt-2">
-                          {CATEGORY_DIST_ORDER.map((category, index) => {
-                            const meta = CATEGORY_DIST_META[category];
-                            const percent = distPercent(category);
-                            return (
-                              <View
-                                key={category}
-                                className="flex-row items-center py-2"
-                                style={index < CATEGORY_DIST_ORDER.length - 1 ? RULE : undefined}
-                              >
-                                <View
-                                  style={{ backgroundColor: meta.color, borderWidth: 1, borderColor: palette.hairline }}
-                                  className="mr-3 h-3 w-3 rounded-full"
-                                />
-                                <Text className="flex-1 font-sans text-[14px] leading-5 text-ink">
-                                  {meta.label} ({categoryEntryCounts[category]})
-                                </Text>
-                                <Text className="font-sans text-[14px] leading-5 text-ink" style={TABULAR}>
-                                  {formatRM(categoryTotals[category], { decimals: true })}
-                                </Text>
-                                <Text
-                                  className="w-14 text-right font-sans text-[12px] leading-4 text-ink-soft"
-                                  style={TABULAR}
-                                  maxFontSizeMultiplier={1.3}
-                                >
-                                  {percent.toFixed(1)}%
-                                </Text>
-                              </View>
-                            );
-                          })}
-                        </View>
                       </View>
                     </ScrollView>
                   )}
@@ -434,6 +393,55 @@ export function Asset() {
                 onOpen={goToDetail}
                 onEditAmount={(card) => setAmountTarget({ id: card.assetId, name: card.name })}
               />
+            )}
+
+            {showHero && (
+              <>
+                <Text className="mb-2 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">
+                  Category
+                </Text>
+                <Plate>
+                  <DistributionBar
+                    percents={{
+                      CASH: distPercent("CASH"),
+                      GOLD: distPercent("GOLD"),
+                      CRYPTO: distPercent("CRYPTO"),
+                      STOCK: distPercent("STOCK"),
+                    }}
+                  />
+                  <View className="mt-2">
+                    {CATEGORY_DIST_ORDER.map((category, index) => {
+                      const meta = CATEGORY_DIST_META[category];
+                      const percent = distPercent(category);
+                      return (
+                        <View
+                          key={category}
+                          className="flex-row items-center py-2"
+                          style={index < CATEGORY_DIST_ORDER.length - 1 ? RULE : undefined}
+                        >
+                          <View
+                            style={{ backgroundColor: meta.color, borderWidth: 1, borderColor: palette.hairline }}
+                            className="mr-3 h-3 w-3 rounded-full"
+                          />
+                          <Text className="flex-1 font-sans text-[14px] leading-5 text-ink">
+                            {meta.label} ({categoryEntryCounts[category]})
+                          </Text>
+                          <Text className="font-sans text-[14px] leading-5 text-ink" style={TABULAR}>
+                            {formatRM(categoryTotals[category], { decimals: true })}
+                          </Text>
+                          <Text
+                            className="w-14 text-right font-sans text-[12px] leading-4 text-ink-soft"
+                            style={TABULAR}
+                            maxFontSizeMultiplier={1.3}
+                          >
+                            {percent.toFixed(1)}%
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </Plate>
+              </>
             )}
           </View>
         ) : (
