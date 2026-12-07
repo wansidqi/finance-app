@@ -1,4 +1,4 @@
-import { INFLOW_TRANSACTION_TYPES, TransactionAttention, TransactionInterface } from "@/interface/transaction";
+import { INFLOW_TRANSACTION_TYPES, TransactionInterface } from "@/interface/transaction";
 import { suggestAccount } from "./capture-account-service";
 import { classifyCategory, guessCategory } from "./capture-classifier";
 import type { ParsedCapture } from "./capture-parser";
@@ -6,78 +6,86 @@ import { getDb } from "./db";
 import { logCapture, markCaptureRecorded } from "./pending-transaction-service";
 import { createTransaction, updateTransaction } from "./transaction-service";
 
-/** An opposite payment of the same amount this close is probably money moving between own accounts. */
+/** Money out and the same amount in this close together is money moving between own accounts. */
 const TRANSFER_WINDOW_MIN = 10;
 /** The same payment alerted by two apps (bank + wallet) lands this close together. */
 const DUPLICATE_WINDOW_MIN = 3;
 
-const CREDIT_CARD = /\b(credit card|kad kredit)\b/i;
-
 /**
- * Records a captured payment straight away as a transaction. Returns it, or
- * null if this payment was already captured.
+ * Records a captured payment straight away, with nothing left for the user to
+ * settle: a wrong guess is fixed by editing the transaction. Returns the
+ * transaction it went into, or null if it added nothing (already captured, or
+ * a second alert for the same payment).
  *
  * - Type: income or expense, from the alert's direction.
  * - Category: loans, zakat, dividends, hibah, refunds and salary by the
  *   alert's own words (capture-classifier.ts); otherwise what the user last
  *   chose for this merchant, else (expenses) a keyword guess.
- * - Account: linked, and its balance moved, only on a confident match
- *   (capture-account-service.ts). Otherwise it is recorded without one and
- *   flagged needs_account; no balance changes on a guess.
- * - Flags a probable transfer between own accounts or a duplicate alert, so
- *   reports don't count the same money twice without the user seeing it.
+ * - Account: always one of the user's accounts (capture-account-service.ts),
+ *   and its balance moves.
+ * - Money out of one account and the same amount into another within minutes
+ *   becomes one transfer between them, so it isn't counted as spending and
+ *   income.
+ * - The same payment alerted by a second app (bank + wallet) is recorded once.
  */
 export async function recordCapture(source: string, parsed: ParsedCapture): Promise<TransactionInterface | null> {
   const logId = await logCapture(source, parsed);
   if (logId == null) return null;
 
-  const text = parsed.raw_text;
   const type = parsed.type;
-  const category =
-    classifyCategory(type, `${parsed.merchant ?? ""}\n${text}`) ??
-    (await categoryUsedBefore(type, parsed.merchant)) ??
-    (type === "expense" ? guessCategory(parsed.merchant, text) : null);
-
-  const match = await suggestAccount(parsed.source_app, parsed.account_hint, parsed.source_label, {
-    // A card name or a credit-card alert could be a credit card, which must not
-    // come out of a savings account: only a rule the user taught links those.
-    allowNameGuess: source !== "ios_shortcut" && !CREDIT_CARD.test(text),
-  });
+  const line = (await suggestAccount(parsed.source_app, parsed.account_hint, parsed.source_label))?.allocation_id ?? null;
+  const description = parsed.merchant ?? parsed.source_label;
 
   const related = await nearbyCaptures(parsed);
   const isInflow = INFLOW_TRANSACTION_TYPES.includes(type);
-  const transferPartner = related.find(
-    (t) => INFLOW_TRANSACTION_TYPES.includes(t.type) !== isInflow && t.minutes <= TRANSFER_WINDOW_MIN,
-  );
+
   const duplicateOf = related.find(
     (t) =>
       INFLOW_TRANSACTION_TYPES.includes(t.type) === isInflow &&
       t.capture_app !== parsed.source_app &&
       t.minutes <= DUPLICATE_WINDOW_MIN,
   );
-  const attention: TransactionAttention | null = transferPartner
-    ? "possible_transfer"
-    : duplicateOf
-      ? "possible_duplicate"
-      : match
-        ? null
-        : "needs_account";
+  if (duplicateOf) {
+    await markCaptureRecorded(logId, duplicateOf.id);
+    return null;
+  }
+
+  const otherSide = related.find(
+    (t) =>
+      INFLOW_TRANSACTION_TYPES.includes(t.type) !== isInflow &&
+      t.allocation_id != null &&
+      line != null &&
+      t.allocation_id !== line,
+  );
+  if (otherSide) {
+    const transfer = await updateTransaction(otherSide.id, {
+      type: "transfer",
+      category: null,
+      allocation_id: isInflow ? otherSide.allocation_id : line,
+      to_allocation_id: isInflow ? line : otherSide.allocation_id,
+      // Named by where the money went ("Touch 'n Go eWallet"), as the out alert says.
+      description: isInflow ? otherSide.description : description,
+    });
+    if (transfer) await markCaptureRecorded(logId, transfer.id);
+    return transfer;
+  }
+
+  const category =
+    classifyCategory(type, `${parsed.merchant ?? ""}\n${parsed.raw_text}`) ??
+    (await categoryUsedBefore(type, parsed.merchant)) ??
+    (type === "expense" ? guessCategory(parsed.merchant, parsed.raw_text) : null);
 
   const created = await createTransaction({
     type,
     amount: parsed.amount,
     occurred_at: parsed.occurred_at,
-    description: parsed.merchant ?? parsed.source_label,
+    description,
     category,
-    allocation_id: match?.allocation_id ?? null,
+    allocation_id: line,
     capture_source: source,
     capture_app: parsed.source_app,
     capture_hint: parsed.account_hint,
-    attention,
   });
-  if (transferPartner && transferPartner.attention !== "possible_transfer") {
-    await updateTransaction(transferPartner.id, { attention: "possible_transfer" });
-  }
   await markCaptureRecorded(logId, created.id);
   return created;
 }
@@ -96,14 +104,16 @@ async function categoryUsedBefore(type: "income" | "expense", merchant: string |
   return (row?.category ?? null) as TransactionInterface["category"];
 }
 
-/** Other captured transactions of the same amount close in time to this one. */
+/** Captured income/expenses (not transfers) of the same amount close in time to this one, nearest first. */
 async function nearbyCaptures(parsed: ParsedCapture) {
   const db = await getDb();
-  return db.getAllAsync<Pick<TransactionInterface, "id" | "type" | "capture_app" | "attention"> & { minutes: number }>(
-    `SELECT id, type, capture_app, attention,
+  return db.getAllAsync<
+    Pick<TransactionInterface, "id" | "type" | "capture_app" | "allocation_id" | "description"> & { minutes: number }
+  >(
+    `SELECT id, type, capture_app, allocation_id, description,
             ABS(julianday(occurred_at) - julianday(?)) * 1440 AS minutes
      FROM transactions
-     WHERE capture_source IS NOT NULL AND ABS(amount - ?) < 0.005
+     WHERE capture_source IS NOT NULL AND type != 'transfer' AND ABS(amount - ?) < 0.005
        AND ABS(julianday(occurred_at) - julianday(?)) * 1440 <= ?
      ORDER BY minutes`,
     parsed.occurred_at,

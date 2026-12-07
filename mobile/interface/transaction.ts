@@ -15,15 +15,6 @@ export function balanceDelta(type: TransactionType, amount: number): number {
 }
 
 /**
- * Why an automatically recorded transaction wants a look:
- * - needs_account: no confident account match, so no balance was changed.
- * - possible_transfer: an opposite payment of the same amount came in around
- *   the same time, so this may be money moving between the user's own accounts.
- * - possible_duplicate: another app alerted the same payment.
- */
-export type TransactionAttention = "needs_account" | "possible_transfer" | "possible_duplicate";
-
-/**
  * What an `expense` was for (Reports). "debt" and "zakat" show as
  * Commitments and Zakat in Reports; "investment" is money put into
  * investments, counted as invested rather than spent.
@@ -77,7 +68,6 @@ export interface TransactionInterface {
   /** The alerting app (Android package or "apple_pay") and the card/account it named, used to learn its account. */
   capture_app: string | null;
   capture_hint: string | null;
-  attention: TransactionAttention | null;
   created_at?: string;
   updated_at?: string;
 }

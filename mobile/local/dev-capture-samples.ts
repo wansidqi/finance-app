@@ -1,10 +1,10 @@
 // Dev only: fake payment alerts for testing auto-capture end to end, built
 // around the seed data (local/dev-seed.ts): its Maybank / Touch 'n Go / CIMB
-// accounts. Six Android alerts: salary in, rent out, a purchase, a transfer
-// to Touch 'n Go for parents (its two sides), and one promo that must be
-// skipped. The wording is made up in the style of Malaysian bank alerts, not
-// copied from real ones.
-import type { TransactionAttention, TransactionCategory, TransactionType } from "@/interface/transaction";
+// accounts. Six Android alerts: salary in, rent out, a purchase, RM100 to
+// Touch 'n Go for parents (two alerts, recorded as one transfer), and one
+// promo that must be skipped. The wording is made up in the style of
+// Malaysian bank alerts, not copied from real ones.
+import type { TransactionCategory, TransactionType } from "@/interface/transaction";
 import type { CapturedEvent } from "@/modules/transaction-capture";
 
 /** Fake alerts carry this title prefix; debug builds let the app's own notifications with it through. */
@@ -17,7 +17,12 @@ export type CaptureSample = {
   /** What the parser should read, or null if the alert should be skipped. */
   expect: { type: "income" | "expense"; amount: number; merchant: string | null } | null;
   /** How it should be recorded, where that differs from plain income/expense or needs checking. */
-  recorded?: { type?: TransactionType; category?: TransactionCategory | null; attention?: TransactionAttention | null };
+  recorded?: {
+    type?: TransactionType;
+    category?: TransactionCategory | null;
+    /** The description it ends up with, where not the merchant (the in side of a transfer joins the out side). */
+    description?: string;
+  };
 };
 
 function android(bank: string, text: string): CaptureSample["event"] {
@@ -69,13 +74,14 @@ export function androidSamples(ref: string): CaptureSample[] {
       label: "RM100 for parents: Maybank side (out)",
       event: android("Maybank", `You have transferred RM100.00 to Touch 'n Go eWallet. Ref ${ref}`),
       expect: { type: "expense", amount: 100, merchant: "Touch 'n Go eWallet" },
-      recorded: { attention: "possible_transfer" },
+      recorded: { type: "transfer" },
     },
     {
       label: "RM100 for parents: Touch 'n Go side (in)",
       event: android("Touch 'n Go", `Reload of RM100.00 received from MAYBANK. Ref ${ref}`),
       expect: { type: "income", amount: 100, merchant: "MAYBANK" },
-      recorded: { attention: "possible_transfer" },
+      // Joins the Maybank side: one transfer, Maybank → Touch 'n Go.
+      recorded: { type: "transfer", description: "Touch 'n Go eWallet" },
     },
     {
       label: "Promo (skip)",

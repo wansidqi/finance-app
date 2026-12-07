@@ -70,7 +70,7 @@ export async function runCaptureTest(mode: CaptureTestMode, platform: "android" 
   }
   if (unclaimed.length) lines.push(`✗ ${unclaimed.length} unexpected transaction(s) recorded`);
   if (mode === "notification") {
-    lines.push("", "Real alerts all come from this app, so they share one learned account.");
+    lines.push("", "Real alerts all come from this app, so they can't be told apart by bank: they all go to one account.");
   }
   return { passed, total: samples.length, lines };
 }
@@ -88,7 +88,7 @@ function check(
     return { ok: !leaked, note: leaked ? "was recorded" : undefined };
   }
   const i = unclaimed.findIndex(
-    (t) => Math.abs(t.amount - expect.amount) < 0.005 && (t.description ?? null) === (expect.merchant ?? t.description),
+    (t) => Math.abs(t.amount - expect.amount) < 0.005 && (t.description ?? null) === (recorded?.description ?? expect.merchant ?? t.description),
   );
   if (i < 0) return { ok: false, note: "not recorded" };
   const [t] = unclaimed.splice(i, 1);
@@ -99,11 +99,9 @@ function check(
   if (recorded?.category !== undefined && t.category !== recorded.category) {
     problems.push(`category ${t.category ?? "none"}, want ${recorded.category ?? "none"}`);
   }
-  if (recorded?.attention !== undefined && t.attention !== recorded.attention) {
-    problems.push(`flag ${t.attention ?? "none"}, want ${recorded.attention ?? "none"}`);
-  }
   if (problems.length) return { ok: false, note: problems.join("; ") };
 
-  const account = t.allocation_id != null ? accountNames.get(t.allocation_id) : null;
-  return { ok: true, note: account ? `→ ${account}` : "no account yet" };
+  const name = (id: number | null) => (id != null ? accountNames.get(id) : null) ?? "no account";
+  const where = t.type === "transfer" ? `${name(t.allocation_id)} → ${name(t.to_allocation_id)}` : name(t.allocation_id);
+  return { ok: true, note: `→ ${where}` };
 }

@@ -1,13 +1,10 @@
 import { TransactionInterface } from "@/interface/transaction";
-import { backfillAccounts, getLinkableAccounts, learnAccountRule } from "@/local/capture-account-service";
+import { getLinkableAccounts, learnAccountRule } from "@/local/capture-account-service";
 import { parseCapturedEvent } from "@/local/capture-parser";
 import { recordCapture } from "@/local/capture-recorder";
-import { getAttentionTransactions, updateTransaction } from "@/local/transaction-service";
 import { ackQueue, peekQueue } from "@/modules/transaction-capture";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { invalidateTransactionQueries } from "./transaction";
+import { useQuery } from "@tanstack/react-query";
 
-export const ATTENTION_KEY = ["transactions", "attention"];
 export const LINKABLE_ACCOUNTS_KEY = ["assets/linkable-accounts"];
 
 let running: Promise<number> | null = null;
@@ -45,35 +42,15 @@ export function ingestCapturedEvents(): Promise<number> {
   return running;
 }
 
-/** Automatically recorded transactions flagged for a look. */
-export const useAttentionTransactions = () =>
-  useQuery({ queryKey: ATTENTION_KEY, queryFn: getAttentionTransactions });
-
 /** Cash allocations a transaction can be linked to. */
 export const useLinkableAccounts = () =>
   useQuery({ queryKey: LINKABLE_ACCOUNTS_KEY, queryFn: getLinkableAccounts });
 
 /**
- * "Looks right": clears a flag. A transfer or duplicate flag on a transaction
- * that still has no account falls back to asking for one.
- */
-export const useResolveAttention = () => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (txn: TransactionInterface) =>
-      updateTransaction(txn.id, {
-        attention: txn.attention !== "needs_account" && txn.allocation_id == null && txn.capture_source ? "needs_account" : null,
-      }),
-    onSuccess: () => invalidateTransactionQueries(queryClient),
-  });
-};
-
-/**
  * Called after the user saves a captured transaction with an account: remember
- * that account for this app + card, and link the others waiting on it.
+ * that account for this app + card, so its next alerts go there.
  */
 export async function learnFromLinkedTransaction(txn: TransactionInterface | null): Promise<void> {
   if (!txn?.capture_app || txn.allocation_id == null) return;
   await learnAccountRule(txn.capture_app, txn.capture_hint, txn.allocation_id);
-  await backfillAccounts(txn.capture_app);
 }

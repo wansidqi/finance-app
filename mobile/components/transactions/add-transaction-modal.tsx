@@ -133,8 +133,6 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
           isExpense && taxReliefCategory && parsedAssessmentYear > 0 ? parsedAssessmentYear : null,
         allocation_id: line(accountId),
         to_allocation_id: isTransfer ? line(toAccountId) : null,
-        // Saving after a look settles whatever the transaction was flagged for.
-        attention: null,
       },
     };
   };

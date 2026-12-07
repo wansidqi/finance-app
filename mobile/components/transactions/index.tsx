@@ -9,7 +9,6 @@ import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
 import { SilverButton } from "@/components/silver/silver-button";
 import { FlowCarousel } from "@/components/transactions/flow-carousel";
 import { AddTransactionModal } from "@/components/transactions/add-transaction-modal";
-import { AttentionSection } from "@/components/transactions/attention-section";
 import { CaptureSetupSheet } from "@/components/transactions/capture-setup-sheet";
 import { categoryLabel, TRANSACTION_TYPE_LABELS } from "@/components/transactions/category";
 import { duration, PRESSED_OPACITY } from "@/constants/motion";
@@ -18,7 +17,7 @@ import { useFormatRM } from "@/hooks/use-format-rm";
 import { INFLOW_TRANSACTION_TYPES, TransactionInterface } from "@/interface/transaction";
 import { captureMode } from "@/modules/transaction-capture";
 import { useDeleteTransaction, useGetTransactions } from "@/services/transaction";
-import { useAttentionTransactions, useLinkableAccounts } from "@/services/transaction-capture";
+import { useLinkableAccounts } from "@/services/transaction-capture";
 import { Ionicons } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
@@ -36,7 +35,6 @@ export function Transactions() {
   const [setupVisible, setSetupVisible] = useState(false);
   const canCapture = captureMode() != null;
 
-  const { data: attention = [] } = useAttentionTransactions();
   const { data: accounts = [] } = useLinkableAccounts();
   const accountNames = useMemo(
     () => new Map(accounts.map((a) => [a.allocation_id, a.display_name])),
@@ -133,8 +131,6 @@ export function Transactions() {
         contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}
         showsVerticalScrollIndicator={false}
       >
-        <AttentionSection items={attention} onOpen={openEdit} />
-
         {hasData ? (
           <>
             <FlowCarousel

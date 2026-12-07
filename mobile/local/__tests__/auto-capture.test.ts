@@ -35,7 +35,6 @@ import {
   setDefaultAllocation,
 } from "../asset-service";
 import {
-  backfillAccounts,
   getLinkableAccounts,
   learnAccountRule,
   paymentLine,
@@ -163,34 +162,52 @@ describe("finding the account", () => {
     expect(findAccountHint("You paid RM8.00 to Kopi Kenangan.")).toBeNull();
   });
 
-  test("one account named like the app is a match; two are not", async () => {
+  test("the account named after the app, including apps not called by the bank's name", async () => {
     const maybank = await account("Maybank Savings", 1000, "Maybank");
-    await account("CIMB Current", 500);
-    expect(await suggestAccount("my.maybank", null, "Maybank (dev)", { allowNameGuess: true })).toEqual({
-      allocation_id: maybank,
-      via: "name",
-    });
-    expect(await suggestAccount("x", null, "MAE", { allowNameGuess: true })).toBeNull();
-    await account("Maybank Current", 300);
-    expect(await suggestAccount("my.maybank", null, "Maybank", { allowNameGuess: true })).toBeNull();
-    expect(await suggestAccount("my.maybank", null, "Maybank Savings", { allowNameGuess: false })).toBeNull();
+    const tng = await account("Touch 'n Go eWallet", 50);
+    const cimb = await account("CIMB Current", 500);
+    const match = (app: string, label: string) => suggestAccount(app, null, label);
+    expect(await match("my.maybank", "Maybank (dev)")).toEqual({ allocation_id: maybank, via: "name" });
+    expect(await match("com.maybank2u.life", "MAE")).toEqual({ allocation_id: maybank, via: "name" });
+    expect(await match("my.com.tngdigital.ewallet", "TNG eWallet")).toEqual({ allocation_id: tng, via: "name" });
+    expect(await match("com.cimb.octo", "CIMB OCTO")).toEqual({ allocation_id: cimb, via: "name" });
+    // Apple Pay names the card.
+    expect(await suggestAccount("apple_pay", null, "Maybank Visa")).toEqual({ allocation_id: maybank, via: "name" });
   });
 
-  test("learned rules: exact card, unknown card from a multi-card app, generic", async () => {
-    const savings = await account("Savings", 1000);
+  test("no account named after the app: the one used last, else the first added", async () => {
+    const maybank = await account("Maybank Savings", 1000);
+    const cimb = await account("CIMB Current", 500);
+    expect(await suggestAccount("com.grabtaxi.passenger", null, "Grab")).toEqual({ allocation_id: maybank, via: "fallback" });
+    await createTransaction({ type: "expense", amount: 5, allocation_id: cimb });
+    expect(await suggestAccount("com.grabtaxi.passenger", null, "Grab")).toEqual({ allocation_id: cimb, via: "fallback" });
+  });
+
+  test("two accounts named after the app: the one used last", async () => {
+    await account("Maybank Savings", 1000);
+    const current = await account("Maybank Current", 300);
+    await createTransaction({ type: "expense", amount: 5, allocation_id: current });
+    expect(await suggestAccount("com.maybank2u.life", null, "MAE")).toEqual({ allocation_id: current, via: "name" });
+  });
+
+  test("no accounts at all: nothing to link", async () => {
+    expect(await suggestAccount("com.maybank2u.life", null, "MAE")).toBeNull();
+  });
+
+  test("learned rules beat names: exact card first, then the app's general rule", async () => {
+    const savings = await account("Maybank Savings", 1000);
     const current = await account("Current", 1000);
-    await learnAccountRule("bank.app", "1155", savings);
-    expect(await suggestAccount("bank.app", "1155", null, { allowNameGuess: false })).toEqual({ allocation_id: savings, via: "rule" });
-    // Card the user never linked, from an app with a linked card: don't guess.
-    expect(await suggestAccount("bank.app", "9999", null, { allowNameGuess: false })).toBeNull();
-    // No card named: the app's only learned account.
-    expect(await suggestAccount("bank.app", null, null, { allowNameGuess: false })).toEqual({ allocation_id: savings, via: "rule" });
-    await learnAccountRule("bank.app", "4321", current);
-    expect(await suggestAccount("bank.app", null, null, { allowNameGuess: false })).toBeNull();
-    // Rules pointing at a deleted allocation are ignored.
+    await learnAccountRule("bank.app", "1155", current);
+    expect(await suggestAccount("bank.app", "1155", "Maybank")).toEqual({ allocation_id: current, via: "rule" });
+    // A card with no rule of its own: the app's only learned account.
+    expect(await suggestAccount("bank.app", "9999", "Maybank")).toEqual({ allocation_id: current, via: "rule" });
+    await learnAccountRule("bank.app", "4321", savings);
+    // Two cards taught to different accounts and no general rule: fall back to the name.
+    expect(await suggestAccount("bank.app", null, "Maybank")).toEqual({ allocation_id: savings, via: "name" });
+    // Rules pointing at a deleted allocation are ignored: the app's one remaining rule applies.
     const db = await getDb();
     await db.runAsync("DELETE FROM asset_allocations WHERE id = ?", current);
-    expect(await suggestAccount("bank.app", "4321", null, { allowNameGuess: false })).toBeNull();
+    expect(await suggestAccount("bank.app", "1155", "Maybank")).toEqual({ allocation_id: savings, via: "rule" });
   });
 });
 
@@ -206,7 +223,6 @@ describe("recording captured payments", () => {
       allocation_id: maybank,
       capture_app: "my.maybank",
       capture_hint: "1155",
-      attention: null,
     });
     expect(await balance(maybank)).toBe(954.1);
   });
@@ -228,45 +244,67 @@ describe("recording captured payments", () => {
     expect(await cat("You have received RM5,200.00 from ACME SDN BHD for salary.", 60)).toEqual(["income", "salary"]);
   });
 
-  test("no confident account: recorded unlinked and flagged, balance untouched", async () => {
+  test("an app with no account of its own still moves an account (the one used last)", async () => {
     const maybank = await account("Maybank Savings", 1000);
-    const t = await capture(alert("com.mae", "MAE", "You paid RM12.00 to SHOP A."));
-    expect(t).toMatchObject({ allocation_id: null, applied_delta: null, attention: "needs_account" });
-    expect(await balance(maybank)).toBe(1000);
+    const t = await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM12.00 to SHOP A."));
+    expect(t).toMatchObject({ allocation_id: maybank, applied_delta: -12 });
+    expect(await balance(maybank)).toBe(988);
   });
 
-  test("linking one teaches the rest from that app and card", async () => {
+  test("moving one to the right account teaches that app and card", async () => {
     const maybank = await account("Maybank Savings", 1000);
+    const cimb = await account("CIMB Current", 500);
     const a = await capture(alert("com.mae", "MAE", "You have spent RM10.00 at SHOP A with card ending 1155."));
-    const b = await capture(alert("com.mae", "MAE", "You have spent RM20.00 at SHOP B with card ending 1155.", 30));
-    const other = await capture(alert("com.mae", "MAE", "You have spent RM5.00 at SHOP C with card ending 7777.", 30));
+    expect(a!.allocation_id).toBe(maybank);
 
-    await updateTransaction(a!.id, { allocation_id: maybank, attention: null });
-    await learnAccountRule("com.mae", "1155", maybank);
-    expect(await backfillAccounts("com.mae")).toBe(1);
+    await updateTransaction(a!.id, { allocation_id: cimb });
+    await learnAccountRule("com.mae", "1155", cimb);
+    expect(await balance(maybank)).toBe(1000);
+    expect(await balance(cimb)).toBe(490);
 
-    expect(await getTransactionById(b!.id)).toMatchObject({ allocation_id: maybank, attention: null });
-    expect(await getTransactionById(other!.id)).toMatchObject({ allocation_id: null, attention: "needs_account" });
-    expect(await balance(maybank)).toBe(970);
-
-    // Next alert from that card is linked on arrival.
     const next = await capture(alert("com.mae", "MAE", "You have spent RM1.00 at SHOP D with card ending 1155.", 30));
-    expect(next).toMatchObject({ allocation_id: maybank, attention: null });
+    expect(next!.allocation_id).toBe(cimb);
   });
 
-  test("money out and the same amount in, minutes apart: both flagged as a possible transfer", async () => {
-    await account("Maybank Savings", 1000, "Maybank");
-    await account("Touch 'n Go eWallet", 50, "Touch 'n Go");
+  test("money out and the same amount into another account, minutes apart: one transfer", async () => {
+    const maybank = await account("Maybank Savings", 1000, "Maybank");
+    const tng = await account("Touch 'n Go eWallet", 50);
     const out = await capture(alert("my.maybank", "Maybank", "You have transferred RM100.00 to Touch 'n Go eWallet."));
-    const into = await capture(alert("tng", "Touch 'n Go", "Reload of RM100.00 received from MAYBANK.", 2));
-    expect(into!.attention).toBe("possible_transfer");
-    expect((await getTransactionById(out!.id))!.attention).toBe("possible_transfer");
+    const into = await capture(alert("tng", "TNG eWallet", "Reload of RM100.00 received from MAYBANK.", 2));
+    expect(into!.id).toBe(out!.id);
+    expect(await getTransactionById(out!.id)).toMatchObject({
+      type: "transfer",
+      category: null,
+      allocation_id: maybank,
+      to_allocation_id: tng,
+      description: "Touch 'n Go eWallet",
+    });
+    expect(await balance(maybank)).toBe(900);
+    expect(await balance(tng)).toBe(150);
+    const db = await getDb();
+    expect((await db.getFirstAsync<{ n: number }>("SELECT COUNT(*) AS n FROM transactions"))!.n).toBe(1);
   });
 
-  test("the same payment alerted by two apps is flagged as a possible duplicate", async () => {
+  test("a transfer joins whichever side comes first", async () => {
+    const maybank = await account("Maybank Savings", 1000, "Maybank");
+    const tng = await account("Touch 'n Go eWallet", 50);
+    const into = await capture(alert("tng", "TNG eWallet", "Reload of RM100.00 received from MAYBANK."));
+    await capture(alert("my.maybank", "Maybank", "You have transferred RM100.00 to Touch 'n Go eWallet.", 1));
+    expect(await getTransactionById(into!.id)).toMatchObject({
+      type: "transfer",
+      allocation_id: maybank,
+      to_allocation_id: tng,
+      description: "Touch 'n Go eWallet",
+    });
+    expect(await balance(maybank)).toBe(900);
+    expect(await balance(tng)).toBe(150);
+  });
+
+  test("the same payment alerted by two apps is recorded once", async () => {
+    const maybank = await account("Maybank Savings", 1000);
     await capture(alert("bank", "Bank", "You have spent RM33.00 at SHOP X with card ending 1155."));
-    const second = await capture(alert("wallet", "Wallet", "You paid RM33.00 to SHOP X.", 1));
-    expect(second!.attention).toBe("possible_duplicate");
+    expect(await capture(alert("wallet", "Wallet", "You paid RM33.00 to SHOP X.", 1))).toBeNull();
+    expect(await balance(maybank)).toBe(967);
   });
 
   test("the user's own category for a merchant beats the keyword guess", async () => {
@@ -275,12 +313,6 @@ describe("recording captured payments", () => {
     await updateTransaction(first!.id, { category: "family" });
     const again = await capture(alert("w", "Wallet", "You paid RM9.00 to Kopi Corner. Ref 2", 30));
     expect(again!.category).toBe("family");
-  });
-
-  test("a credit-card alert is never linked by name guess", async () => {
-    await account("Maybank Savings", 1000, "Maybank");
-    const t = await capture(alert("my.maybank", "Maybank", "Your Maybank credit card ending 1155 was charged RM60.00 at SHOP Y."));
-    expect(t).toMatchObject({ allocation_id: null, attention: "needs_account" });
   });
 });
 
@@ -342,10 +374,10 @@ describe("default (payment) line", () => {
     await learnAccountRule("com.mae", "4321", fund.id);
     await setDefaultAllocation(fund.id);
 
-    expect((await suggestAccount("com.mae", "1155", null, { allowNameGuess: false }))!.allocation_id).toBe(fund.id);
+    expect((await suggestAccount("com.mae", "1155", null))!.allocation_id).toBe(fund.id);
     await setDefaultAllocation(main.id);
-    expect((await suggestAccount("com.mae", "1155", null, { allowNameGuess: false }))!.allocation_id).toBe(main.id);
-    expect((await suggestAccount("com.mae", "4321", null, { allowNameGuess: false }))!.allocation_id).toBe(fund.id);
+    expect((await suggestAccount("com.mae", "1155", null))!.allocation_id).toBe(main.id);
+    expect((await suggestAccount("com.mae", "4321", null))!.allocation_id).toBe(fund.id);
   });
 
   test("picker names: the default line by the account's name, other lines with their label", async () => {

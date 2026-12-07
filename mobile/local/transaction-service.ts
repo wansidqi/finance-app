@@ -1,6 +1,5 @@
 import {
   balanceDelta,
-  TransactionAttention,
   TransactionCategory,
   TransactionInterface,
   TransactionType,
@@ -27,7 +26,6 @@ interface TransactionRow {
   capture_source: string | null;
   capture_app: string | null;
   capture_hint: string | null;
-  attention: string | null;
   created_at: string;
   updated_at: string | null;
 }
@@ -50,7 +48,6 @@ function rowToDto(row: TransactionRow): TransactionInterface {
     capture_source: row.capture_source ?? null,
     capture_app: row.capture_app ?? null,
     capture_hint: row.capture_hint ?? null,
-    attention: (row.attention ?? null) as TransactionAttention | null,
     created_at: row.created_at,
     updated_at: row.updated_at ?? undefined,
   };
@@ -86,7 +83,6 @@ export type CreateTransactionInput = {
   capture_source?: string | null;
   capture_app?: string | null;
   capture_hint?: string | null;
-  attention?: TransactionAttention | null;
 };
 
 function validate(data: CreateTransactionInput): void {
@@ -154,8 +150,8 @@ export async function createTransaction(data: CreateTransactionInput): Promise<T
   const result = await db.runAsync(
     `INSERT INTO transactions
        (type, amount, occurred_at, description, note, tax_relief_category, assessment_year, category,
-        allocation_id, to_allocation_id, capture_source, capture_app, capture_hint, attention)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        allocation_id, to_allocation_id, capture_source, capture_app, capture_hint)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     data.type,
     data.amount,
     data.occurred_at ?? new Date().toISOString(),
@@ -169,7 +165,6 @@ export async function createTransaction(data: CreateTransactionInput): Promise<T
     data.capture_source ?? null,
     data.capture_app ?? null,
     data.capture_hint ?? null,
-    data.attention ?? null,
   );
   const id = result.lastInsertRowId;
   const none = { line: null, applied: null };
@@ -206,7 +201,6 @@ export async function updateTransaction(
     category: pick("category", existing.category),
     allocation_id: pick("allocation_id", existing.allocation_id),
     to_allocation_id: pick("to_allocation_id", existing.to_allocation_id),
-    attention: pick("attention", existing.attention),
   };
   validate(merged);
 
@@ -227,7 +221,6 @@ export async function updateTransaction(
   setField("category", categoryFor(merged));
   setField("allocation_id", merged.allocation_id ?? null);
   setField("to_allocation_id", toLineFor(merged));
-  setField("attention", merged.attention ?? null);
 
   await db.runAsync(`UPDATE transactions SET ${set.join(", ")} WHERE id = ?`, ...params, id);
 
@@ -259,13 +252,4 @@ export async function deleteTransaction(id: number): Promise<void> {
     await adjustAllocationBalance(existing.to_allocation_id, -existing.to_applied_delta);
   }
   await deleteReceiptsByTransaction(id);
-}
-
-/** Automatically recorded transactions that want a look, newest first. */
-export async function getAttentionTransactions(): Promise<TransactionInterface[]> {
-  const db = await getDb();
-  const rows = await db.getAllAsync<TransactionRow>(
-    "SELECT * FROM transactions WHERE attention IS NOT NULL ORDER BY occurred_at DESC, id DESC",
-  );
-  return rows.map(rowToDto);
 }

@@ -22,7 +22,7 @@ export const useGetTransactions = () => {
 
 /** Everything a transaction change can affect, including linked account balances. */
 export function invalidateTransactionQueries(queryClient: QueryClient) {
-  // Also covers ["transactions", "attention"].
+  // Also covers every ["transactions", ...] query.
   queryClient.invalidateQueries({ queryKey: TRANSACTIONS_KEY });
   // A transaction's tax-relief tag/amount/year can change here too, so any
   // Tax Relief screen showing a summary for an affected year needs to refetch.

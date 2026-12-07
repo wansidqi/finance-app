@@ -25,7 +25,6 @@ function txn(partial: Partial<TransactionInterface> & Pick<TransactionInterface,
     capture_source: null,
     capture_app: null,
     capture_hint: null,
-    attention: null,
     ...partial,
   };
 }

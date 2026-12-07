@@ -121,9 +121,9 @@ function IosSetup() {
 function AccountMatchingNote() {
   return (
     <Body>
-      The first time a bank or card can&apos;t be matched to one of your accounts, the payment is recorded without
-      changing any balance and shows under Needs a look. Pick the account once and later payments from it are
-      matched automatically.
+      Each payment goes to the account named after the bank or card (MAE goes to your Maybank account), else
+      the account you used last. If one lands in the wrong account, edit it and pick the right one: later
+      payments from that bank or card follow your choice.
     </Body>
   );
 }

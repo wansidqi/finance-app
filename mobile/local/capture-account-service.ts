@@ -1,5 +1,4 @@
 import { getDb } from "./db";
-import { updateTransaction } from "./transaction-service";
 
 /** A cash allocation a transaction can move: one line of an account. */
 export type LinkableAccount = {
@@ -93,96 +92,148 @@ export async function learnAccountRule(sourceApp: string, hint: string | null, a
   );
 }
 
-export type AccountMatch = { allocation_id: number; via: "rule" | "name" };
-
-// Words in an app or card name that say nothing about which bank it is.
-const GENERIC_WORDS = /\b(dev|ewallet|e-wallet|wallet|bank|banking|berhad|bhd|mobile|online|app|my|the|visa|mastercard|debit|card)\b/gi;
+export type AccountMatch = { allocation_id: number; via: "rule" | "name" | "fallback" };
 
 /**
- * Which account line a captured payment belongs to, or null when it can't be
- * told with confidence (it is then recorded without one and flagged).
+ * Bank and e-wallet apps by what their app or card is called on the phone
+ * (often not the bank's name: Maybank's app is MAE, Touch 'n Go's is TNG
+ * eWallet), and what an account for it is likely called (compared with
+ * letters and digits only: "Touch 'n Go" → "touchngo").
+ */
+const PROVIDERS: { app: RegExp; names: string[] }[] = [
+  { app: /maybank|\bmae\b|m2u/i, names: ["maybank", "mae"] },
+  { app: /cimb|\bocto\b/i, names: ["cimb"] },
+  { app: /touch ?'?n ?go|\btng|tngdigital/i, names: ["touchngo", "tng"] },
+  { app: /public ?bank|\bpbe\b|pb ?engage/i, names: ["publicbank", "pbe"] },
+  { app: /\brhb/i, names: ["rhb"] },
+  { app: /hong ?leong|\bhlb\b/i, names: ["hongleong", "hlb"] },
+  { app: /ambank|amonline/i, names: ["ambank"] },
+  { app: /bank ?islam|\bbimb\b/i, names: ["bankislam", "bimb"] },
+  { app: /\bbsn\b|mybsn/i, names: ["bsn"] },
+  { app: /rakyat/i, names: ["rakyat"] },
+  { app: /muamalat/i, names: ["muamalat"] },
+  { app: /affin/i, names: ["affin"] },
+  { app: /alliance/i, names: ["alliance"] },
+  { app: /\buob\b/i, names: ["uob"] },
+  { app: /ocbc/i, names: ["ocbc"] },
+  { app: /hsbc/i, names: ["hsbc"] },
+  { app: /standard ?chartered|\bscb\b/i, names: ["standardchartered"] },
+  { app: /gx ?bank/i, names: ["gxbank"] },
+  { app: /aeon ?bank/i, names: ["aeonbank"] },
+  { app: /boost/i, names: ["boost"] },
+  { app: /bigpay/i, names: ["bigpay"] },
+  { app: /shopee/i, names: ["shopeepay", "shopee"] },
+  { app: /grab/i, names: ["grab"] },
+  { app: /setel/i, names: ["setel"] },
+  { app: /tabung ?haji/i, names: ["tabunghaji"] },
+];
+
+// Words in an app or card name that say nothing about which bank it is.
+const GENERIC_WORDS = /\b(dev|ewallet|e-wallet|wallet|bank|banking|berhad|bhd|mobile|online|app|my|the|visa|mastercard|debit|credit|card)\b/gi;
+
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * Which account line a captured payment goes to. Always one, as long as the
+ * user has an account at all: a wrong pick is fixed by editing the
+ * transaction, which also teaches the app for next time.
  *
  * 1. A rule learned from the user's own choices for this app + card digits.
- *    An alert naming a card the user hasn't linked yet, from an app that has
- *    other cards linked, is NOT guessed: it may be a different account.
- * 2. Otherwise, the one account whose name or platform contains the app's name
- *    ("CIMB OCTO" → "CIMB Current"), when exactly one does — its default line.
+ * 2. The account named after the app or card ("MAE" → "Maybank Savings",
+ *    "CIMB OCTO" → "CIMB Current"), its default line.
+ * 3. Otherwise the account used most recently, else the first one added.
  */
 export async function suggestAccount(
   sourceApp: string | null,
   hint: string | null,
   sourceLabel: string | null,
-  options: { allowNameGuess: boolean },
 ): Promise<AccountMatch | null> {
   const accounts = await getLinkableAccounts();
+  if (accounts.length === 0) return null;
 
-  if (sourceApp) {
-    const db = await getDb();
-    const rules = (
-      await db.getAllAsync<Rule>(
-        "SELECT source_app, account_hint, allocation_id, asset_id FROM capture_account_rules WHERE source_app = ?",
-        sourceApp,
-      )
-    )
-      .map((r) => ({ ...r, target: ruleTarget(accounts, r) }))
-      .filter((r): r is typeof r & { target: number } => r.target != null);
+  const ruled = sourceApp ? await ruleMatch(accounts, sourceApp, hint) : null;
+  if (ruled != null) return { allocation_id: ruled, via: "rule" };
 
-    if (rules.length > 0) {
-      const generic = rules.find((r) => r.account_hint === "");
-      if (hint) {
-        const exact = rules.find((r) => r.account_hint === hint);
-        if (exact) return { allocation_id: exact.target, via: "rule" };
-        if (rules.some((r) => r.account_hint !== "")) return null;
-        return generic ? { allocation_id: generic.target, via: "rule" } : null;
-      }
-      if (generic) return { allocation_id: generic.target, via: "rule" };
-      const targets = new Set(rules.map((r) => r.target));
-      return targets.size === 1 ? { allocation_id: rules[0].target, via: "rule" } : null;
-    }
+  const named = namedAccounts(accounts, sourceApp, sourceLabel);
+  if (named.length > 0) {
+    const assetId = named.length === 1 ? named[0] : ((await mostRecentAccount(accounts, named)) ?? named[0]);
+    const line = paymentLine(accounts, assetId);
+    if (line) return { allocation_id: line.allocation_id, via: "name" };
   }
 
-  if (!options.allowNameGuess || !sourceLabel) return null;
-  const token = sourceLabel
+  const fallbackAsset = (await mostRecentAccount(accounts)) ?? firstAdded(accounts);
+  const line = paymentLine(accounts, fallbackAsset);
+  return line ? { allocation_id: line.allocation_id, via: "fallback" } : null;
+}
+
+/** The line a rule for this app + card gives, if any. A card with its own rule wins over the app's general one. */
+async function ruleMatch(accounts: LinkableAccount[], sourceApp: string, hint: string | null): Promise<number | null> {
+  const db = await getDb();
+  const rules = (
+    await db.getAllAsync<Rule>(
+      "SELECT source_app, account_hint, allocation_id, asset_id FROM capture_account_rules WHERE source_app = ?",
+      sourceApp,
+    )
+  )
+    .map((r) => ({ ...r, target: ruleTarget(accounts, r) }))
+    .filter((r): r is typeof r & { target: number } => r.target != null);
+  if (rules.length === 0) return null;
+
+  if (hint) {
+    const exact = rules.find((r) => r.account_hint === hint);
+    if (exact) return exact.target;
+  }
+  const generic = rules.find((r) => r.account_hint === "");
+  if (generic) return generic.target;
+  const targets = new Set(rules.map((r) => r.target));
+  return targets.size === 1 ? rules[0].target : null;
+}
+
+/** Accounts (asset ids) whose name or platform names the app or card the alert came from. */
+function namedAccounts(accounts: LinkableAccount[], sourceApp: string | null, sourceLabel: string | null): number[] {
+  const accountText = (a: LinkableAccount) => squash(`${a.account_name} ${a.account_platform ?? ""}`);
+  const matching = (names: string[]) => [
+    ...new Set(accounts.filter((a) => names.some((n) => accountText(a).includes(n))).map((a) => a.asset_id)),
+  ];
+
+  const said = `${sourceLabel ?? ""} ${sourceApp ?? ""}`;
+  const provider = PROVIDERS.find((p) => p.app.test(said));
+  if (provider) {
+    const found = matching(provider.names);
+    if (found.length > 0) return found;
+  }
+
+  // An app not on the list: its first meaningful word ("Kenanga Digital" → "kenanga").
+  const token = (sourceLabel ?? "")
     .replace(/\[[^\]]*\]|\([^)]*\)/g, " ")
     .replace(GENERIC_WORDS, " ")
     .toLowerCase()
     .split(/[^a-z0-9']+/)
+    .map(squash)
     .find((w) => w.length >= 3);
-  if (!token) return null;
+  return token ? matching([token]) : [];
+}
 
-  const matchingAccounts = new Set(
-    accounts
-      .filter((a) => `${a.account_name} ${a.account_platform ?? ""}`.toLowerCase().includes(token))
-      .map((a) => a.asset_id),
+/** Of these accounts (default: all), the one a transaction was last recorded against. */
+async function mostRecentAccount(accounts: LinkableAccount[], among?: number[]): Promise<number | null> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ allocation_id: number }>(
+    `SELECT allocation_id FROM transactions WHERE allocation_id IS NOT NULL
+     ORDER BY occurred_at DESC, id DESC LIMIT 50`,
   );
-  if (matchingAccounts.size !== 1) return null;
-  const line = paymentLine(accounts, [...matchingAccounts][0]);
-  return line ? { allocation_id: line.allocation_id, via: "name" } : null;
+  for (const r of rows) {
+    const assetId = accounts.find((a) => a.allocation_id === r.allocation_id)?.asset_id;
+    if (assetId != null && (!among || among.includes(assetId))) return assetId;
+  }
+  return null;
+}
+
+function firstAdded(accounts: LinkableAccount[]): number {
+  return Math.min(...accounts.map((a) => a.asset_id));
 }
 
 /** The allocation a rule points at now: the account's current payment line, or the exact line taught. */
 function ruleTarget(accounts: LinkableAccount[], rule: Rule): number | null {
   if (rule.asset_id != null) return paymentLine(accounts, rule.asset_id)?.allocation_id ?? null;
   return accounts.some((a) => a.allocation_id === rule.allocation_id) ? rule.allocation_id : null;
-}
-
-/**
- * After the user links an account for one captured transaction: links every
- * other one from the same app still waiting for an account, where the rules
- * now give a confident match. Returns how many were linked.
- */
-export async function backfillAccounts(sourceApp: string): Promise<number> {
-  const db = await getDb();
-  const waiting = await db.getAllAsync<{ id: number; capture_hint: string | null }>(
-    "SELECT id, capture_hint FROM transactions WHERE attention = 'needs_account' AND allocation_id IS NULL AND capture_app = ?",
-    sourceApp,
-  );
-  let linked = 0;
-  for (const t of waiting) {
-    const match = await suggestAccount(sourceApp, t.capture_hint, null, { allowNameGuess: false });
-    if (!match) continue;
-    await updateTransaction(t.id, { allocation_id: match.allocation_id, attention: null });
-    linked++;
-  }
-  return linked;
 }
