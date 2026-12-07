@@ -8,7 +8,11 @@ import { CAN_RESTORE_OTHER_ENVIRONMENTS } from "@/services/backup";
 import { useAvailableBackups, useRestoreBackup } from "@/services/backup-hooks";
 import { parseBackupFilename } from "@/services/backup-naming";
 import { Ionicons } from "@expo/vector-icons";
+import { DEFAULT_DOCK_SLOTS, getDestination, tabHref } from "@/constants/destinations";
+import { getDockSlots } from "@/local/ui-settings-service";
+import { dockSlotsAtom } from "@/state/dock.state";
 import { useRouter } from "expo-router";
+import { useSetAtom } from "jotai";
 import { useState } from "react";
 import { ActivityIndicator, Modal, ScrollView, Switch, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 
@@ -39,6 +43,7 @@ export function RestoreModal({ visible, onClose }: Props) {
   const { data = [], isLoading, refetch, isRefetching } = useAvailableBackups(visible, includeOther);
   const { mutateAsync: restore, isPending } = useRestoreBackup();
   const router = useRouter();
+  const setDockSlots = useSetAtom(dockSlotsAtom);
   const { height } = useWindowDimensions();
 
   const [selected, setSelected] = useState<DriveBackupFile | null>(null);
@@ -72,7 +77,17 @@ export function RestoreModal({ visible, onClose }: Props) {
     setRestored(false);
     setRecoveryKey("");
     onClose();
-    router.replace("/(tabs)");
+    // The restored database carries its own tab bar layout.
+    getDockSlots()
+      .catch((err) => {
+        console.warn("Failed to reload tab bar layout", err);
+        return DEFAULT_DOCK_SLOTS;
+      })
+      .then((slots) => {
+        setDockSlots(slots);
+        if (router.canDismiss()) router.dismissAll();
+        router.navigate(tabHref(getDestination(slots[0])?.tab ?? "index"));
+      });
   };
 
   return (

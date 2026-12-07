@@ -13,11 +13,12 @@ import { useFonts } from "expo-font";
 import { router, Stack, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { useAtom } from "jotai";
+import { useAtom, useSetAtom } from "jotai";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ThemeVeil } from "@/components/theme-veil";
 import { applyPalette, isLightColor, syncCssVariables } from "@/constants/themes";
-import { getThemeSettings } from "@/local/ui-settings-service";
+import { getDockSlots, getThemeSettings } from "@/local/ui-settings-service";
+import { dockSlotsAtom } from "@/state/dock.state";
 import { customThemeAtom, themeIdAtom, themeReopen } from "@/state/theme.state";
 import { AppState, AppStateStatus, Platform } from "react-native";
 import "react-native-reanimated";
@@ -71,6 +72,7 @@ export default function RootLayout() {
   pathnameRef.current = pathname;
   const [themeId, setThemeIdAtom] = useAtom(themeIdAtom);
   const [custom, setCustomAtom] = useAtom(customThemeAtom);
+  const setDockSlots = useSetAtom(dockSlotsAtom);
   const themeKey = themeId === "custom" ? `custom-${JSON.stringify(custom)}` : themeId;
   const [themeLoaded, setThemeLoaded] = useState(false);
   const appliedTheme = useRef<string | null>(null);
@@ -84,16 +86,19 @@ export default function RootLayout() {
   // CSS variables notify subscribed components, so they are synced from event
   // handlers / promise callbacks (here and in the theme screens), never render.
   useEffect(() => {
-    getThemeSettings()
+    const theme = getThemeSettings()
       .then((t) => {
         applyPalette(t.themeId, t.custom);
         syncCssVariables();
         setCustomAtom(t.custom);
         setThemeIdAtom(t.themeId);
       })
-      .catch((err) => console.warn("Failed to load theme", err))
-      .finally(() => setThemeLoaded(true));
-  }, [setThemeIdAtom, setCustomAtom]);
+      .catch((err) => console.warn("Failed to load theme", err));
+    const dock = getDockSlots()
+      .then(setDockSlots)
+      .catch((err) => console.warn("Failed to load tab bar layout", err));
+    Promise.all([theme, dock]).finally(() => setThemeLoaded(true));
+  }, [setThemeIdAtom, setCustomAtom, setDockSlots]);
 
   useEffect(() => {
     if (!themeReopen.pending) return;
@@ -101,7 +106,8 @@ export default function RootLayout() {
     // Router state lives above the remounted tree and usually survives it, so
     // the Theme screen is typically still open; pushing again would stack a
     // duplicate (needing two back presses) and replay the slide-in as a second blink.
-    if (pathnameRef.current.startsWith("/theme")) return;
+    // "/tab-theme" is the Theme screen pinned to the tab bar.
+    if (pathnameRef.current.startsWith("/theme") || pathnameRef.current === "/tab-theme") return;
     const t = setTimeout(() => router.push("/theme"), 100);
     return () => clearTimeout(t);
   }, [themeKey]);
@@ -180,6 +186,12 @@ export default function RootLayout() {
                   <Stack.Screen name="tax-relief" options={{ headerShown: false }} />
                   <Stack.Screen name="theme" options={{ headerShown: false }} />
                   <Stack.Screen name="theme-custom" options={{ headerShown: false }} />
+                  <Stack.Screen name="dock-settings" options={{ headerShown: false }} />
+                  {/* Pushed versions of tab screens, opened from More when not pinned. */}
+                  <Stack.Screen name="home" options={{ headerShown: false }} />
+                  <Stack.Screen name="activity" options={{ headerShown: false }} />
+                  <Stack.Screen name="commitments" options={{ headerShown: false }} />
+                  <Stack.Screen name="zakat" options={{ headerShown: false }} />
                 </Stack>
                 <StatusBar style={isLight ? "dark" : "light"} />
               </Fragment>

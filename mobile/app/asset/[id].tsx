@@ -22,7 +22,8 @@ import {
   useGetAssets,
   useUpdateAsset,
 } from "@/services/asset";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useDestinationNav } from "@/hooks/use-destination-nav";
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -40,7 +41,7 @@ function formatHistoryStamp(recordedAt: string): string {
 
 export default function AssetDetailPage() {
   const { id } = useLocalSearchParams();
-  const router = useRouter();
+  const nav = useDestinationNav();
   const { data: assets, isLoading } = useGetAssets();
   const asset = assets?.find((a) => a.id === Number(id));
   const { data: allocations } = useGetAllocations(Number(id));
@@ -73,7 +74,7 @@ export default function AssetDetailPage() {
   return (
     <ScreenFrame
       title="Account details"
-      onBack={() => router.navigate("/(tabs)")}
+      onBack={nav.back}
       dock={false}
       right={
         <IconButton

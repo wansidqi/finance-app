@@ -1,5 +1,6 @@
 import { Plate } from "@/components/silver/plate";
 import { ScreenFrame } from "@/components/silver/screen-frame";
+import { PushedScreen } from "@/components/silver/screen-mode";
 import { haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
 import { transitionTheme } from "@/constants/theme-transition";
@@ -11,7 +12,15 @@ import { useRouter } from "expo-router";
 import { useAtom } from "jotai";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 
-export default function ThemeScreen() {
+export default function ThemeRoute() {
+  return (
+    <PushedScreen>
+      <ThemeScreen />
+    </PushedScreen>
+  );
+}
+
+export function ThemeScreen() {
   const router = useRouter();
   const [themeId, setThemeIdAtom] = useAtom(themeIdAtom);
   const [custom] = useAtom(customThemeAtom);

@@ -20,7 +20,8 @@ import {
   useUpdateLiabilityById,
 } from "@/services/liability";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useDestinationNav } from "@/hooks/use-destination-nav";
+import { useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -38,13 +39,13 @@ const CATEGORIES = ["DEBT", "COMMITMENT"];
 
 export default function LiabilityDetailPage() {
   const { id } = useLocalSearchParams();
-  const router = useRouter();
+  const nav = useDestinationNav();
   const { data: liability, isLoading } = useGetLiabilitiesById(id as string);
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
 
   if (!id) return null;
 
-  const goBack = () => router.navigate("/(tabs)/liability");
+  const goBack = nav.back;
 
   if (isLoading)
     return (

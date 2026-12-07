@@ -1,4 +1,6 @@
 import { palette, CONTENT_INSET } from "@/constants/palette";
+import { useDestinationNav } from "@/hooks/use-destination-nav";
+import { useScreenMode } from "./screen-mode";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { ReactNode } from "react";
@@ -9,6 +11,9 @@ import { Veins } from "./veins";
 
 /** Bottom padding a scrolling list needs to clear the floating dock. */
 export const DOCK_CLEARANCE = 112;
+
+/** Height of the dock's row of tabs, above the bottom safe-area inset. */
+export const DOCK_BAR_HEIGHT = 64;
 
 type Props = {
   title: string;
@@ -30,9 +35,17 @@ type Props = {
  * lift at the top, a wordmark row, an optional verdict, and the engraved spine.
  * Children are laid out at CONTENT_INSET from the left, clear of the spine.
  */
-export function ScreenFrame({ title, onBack, right, hero, spine = false, dock = true, children }: Props) {
+export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = false, dock: dockProp = true, children }: Props) {
   const insets = useSafeAreaInsets();
   const headerTop = insets.top + 4;
+  const mode = useScreenMode();
+  const nav = useDestinationNav();
+  // A configurable destination follows how it is shown, not how it was written:
+  // as a tab it has no back control and sits above the bar; pushed, it gets a back control.
+  const onBack = mode === "tab" ? undefined : (onBackProp ?? (mode === "pushed" ? nav.back : undefined));
+  const dock = mode === "tab" ? true : mode === "pushed" ? false : dockProp;
+  // Screens built as pushed pages pad their lists for no bar; keep their ends clear of it.
+  const barReserve = mode === "tab" && !dockProp ? DOCK_BAR_HEIGHT + insets.bottom : 0;
   return (
     <View className="flex-1 bg-ground">
       <LinearGradient
@@ -72,7 +85,9 @@ export function ScreenFrame({ title, onBack, right, hero, spine = false, dock = 
         {hero ? <View className="pb-2 pr-5 pt-3" style={{ paddingLeft: CONTENT_INSET }}>{hero}</View> : null}
       </View>
       {spine && <Spine top={headerTop + 52} bottom={dock ? 104 + insets.bottom : 24} />}
-      <View className="flex-1">{children}</View>
+      <View className="flex-1" style={barReserve ? { paddingBottom: barReserve } : undefined}>
+        {children}
+      </View>
     </View>
   );
 }

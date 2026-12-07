@@ -2,6 +2,7 @@ import { HeroCard } from "@/components/silver/hero-card";
 import { IconButton } from "@/components/silver/icon-button";
 import { Plate } from "@/components/silver/plate";
 import { ScreenFrame } from "@/components/silver/screen-frame";
+import { PushedScreen } from "@/components/silver/screen-mode";
 import { SilverButton } from "@/components/silver/silver-button";
 import { VerdictFigure } from "@/components/silver/verdict-figure";
 import { MeasureList, MeasureRow } from "@/components/silver/measure";
@@ -32,7 +33,15 @@ function csvEscape(value: string): string {
   return `"${value.replace(/"/g, '""')}"`;
 }
 
-export default function TaxReliefScreen() {
+export default function TaxReliefRoute() {
+  return (
+    <PushedScreen>
+      <TaxReliefScreen />
+    </PushedScreen>
+  );
+}
+
+export function TaxReliefScreen() {
   const router = useRouter();
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
   const [year, setYear] = useState(new Date().getFullYear());

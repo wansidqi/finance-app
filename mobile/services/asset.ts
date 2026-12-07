@@ -13,7 +13,7 @@ import {
   updateAsset as localUpdateAsset,
 } from "@/local/asset-service";
 import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import { useDestinationNav } from "@/hooks/use-destination-nav";
 
 /** Everything derived from accounts/allocations: lists, details, allocations, history, zakat. */
 const invalidateAll = (queryClient: QueryClient) => {
@@ -139,7 +139,7 @@ export const useUpdateAsset = () => {
 
 export const useDeleteAsset = (id: any) => {
   const queryClient = useQueryClient();
-  const router = useRouter();
+  const nav = useDestinationNav();
 
   return useMutation({
     mutationFn: async () => {
@@ -147,7 +147,7 @@ export const useDeleteAsset = (id: any) => {
     },
     onSuccess: () => {
       invalidateAll(queryClient);
-      router.push("/(tabs)");
+      nav.back();
     },
   });
 };

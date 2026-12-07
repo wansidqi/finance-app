@@ -1,3 +1,4 @@
+import { parseDockSlots } from "@/constants/destinations";
 import { parseCustom, type CustomTheme } from "@/constants/themes";
 import { getDb } from "./db";
 
@@ -29,6 +30,24 @@ export async function setThemeSettings(id: string, custom?: CustomTheme): Promis
        updated_at = CURRENT_TIMESTAMP`,
     id,
     custom ? JSON.stringify(custom) : null,
+  );
+}
+
+export async function getDockSlots(): Promise<string[]> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<{ dock_slots: string | null }>("SELECT dock_slots FROM ui_settings WHERE id = 1");
+  return parseDockSlots(row?.dock_slots);
+}
+
+export async function setDockSlots(slots: string[]): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(
+    `INSERT INTO ui_settings (id, dock_slots, updated_at)
+     VALUES (1, ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(id) DO UPDATE SET
+       dock_slots = excluded.dock_slots,
+       updated_at = CURRENT_TIMESTAMP`,
+    JSON.stringify(slots),
   );
 }
 

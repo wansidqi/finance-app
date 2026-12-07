@@ -19,7 +19,7 @@ import {
 } from "@/services/state-location";
 import { useGetZakatCategories, useSetHaulStart, useUpdateZakatTracker } from "@/services/zakat";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useDestinationNav } from "@/hooks/use-destination-nav";
 import { useMemo, useState } from "react";
 import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import { EditPaidDateModal } from "./edit-paid-date-modal";
@@ -78,7 +78,7 @@ const isDueCat = (c: ZakatTrackerDto) =>
   c.haul_status === "DUE" || c.haul_status === "OVERDUE";
 
 export function ZakatTrackerScreen() {
-  const router = useRouter();
+  const nav = useDestinationNav();
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
   const { data: zakatData, isLoading, isError } = useGetZakatCategories();
   const updateTracker = useUpdateZakatTracker();
@@ -199,10 +199,7 @@ export function ZakatTrackerScreen() {
      UI
   ============================ */
 
-  const goBack = () => {
-    if (router.canGoBack()) router.back();
-    else router.replace("/(tabs)");
-  };
+  const goBack = nav.back;
 
   if (isLoading) {
     return (

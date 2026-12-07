@@ -7,7 +7,7 @@ import {
   updateLiability as localUpdateLiability,
 } from "@/local/liability-service";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import { useDestinationNav } from "@/hooks/use-destination-nav";
 
 export const useGetLiabilities = () => {
   return useQuery({
@@ -41,14 +41,14 @@ export const useCreateLiability = () => {
 
 export const useDeleteLiability = (id: any) => {
   const queryClient = useQueryClient();
-  const router = useRouter();
+  const nav = useDestinationNav();
   return useMutation({
     mutationFn: async () => {
       return localDeleteLiability(Number(id));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["liabilities"] });
-      router.push("/(tabs)/liability");
+      nav.back();
     },
   });
 };

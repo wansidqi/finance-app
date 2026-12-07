@@ -1,5 +1,10 @@
 import { MoreSheet } from "@/components/silver/more-sheet";
 import { QuickAdd } from "@/components/silver/quick-add";
+import { DOCK_BAR_HEIGHT } from "@/components/silver/screen-frame";
+import { getDestination, type Destination } from "@/constants/destinations";
+import { dockSlotsAtom } from "@/state/dock.state";
+import { TabActions } from "@react-navigation/native";
+import { useAtomValue } from "jotai";
 import { duration, easeOut, haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
@@ -8,13 +13,6 @@ import { useEffect, useState } from "react";
 import { InteractionManager, Pressable, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
-type Meta = { label: string; icon: keyof typeof Ionicons.glyphMap; iconFocused: keyof typeof Ionicons.glyphMap };
-const META: Record<string, Meta> = {
-  index: { label: "Home", icon: "home-outline", iconFocused: "home" },
-  transactions: { label: "Activity", icon: "swap-horizontal-outline", iconFocused: "swap-horizontal" },
-  liability: { label: "Commitment", icon: "card-outline", iconFocused: "card" },
-};
 
 /** Which add form the centre "+" opens on each page. */
 const ADD_MODE: Record<string, "transaction" | "asset" | "commitment"> = {
@@ -41,29 +39,37 @@ function TabIcon({ focused, name, outline }: { focused: boolean; name: keyof typ
   );
 }
 
-const BAR_HEIGHT = 64;
+const BAR_HEIGHT = DOCK_BAR_HEIGHT;
 const ADD_SIZE = 56;
 
 /**
- * Full-width bottom bar: icon-over-label tabs with a raised round "add
- * transaction" button in the middle. It is a standard tab bar underneath
- * (selected state, accessible names, tab events). The hidden zakat-tracker
- * route is not listed and shows no bar.
+ * Full-width bottom bar: three user-arranged tabs (More > Customize tab bar)
+ * around a raised round "add" button, then a fixed More button. Every slot is
+ * a real tab (selected state, accessible names, tab events).
  */
 export function Dock({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const slotIds = useAtomValue(dockSlotsAtom);
   const [addVisible, setAddVisible] = useState(false);
   const [moreVisible, setMoreVisible] = useState(false);
   const reduce = useReducedMotion();
   const addScale = useSharedValue(1);
   const addStyle = useAnimatedStyle(() => ({ transform: [{ scale: addScale.value }] }));
   const currentName = state.routes[state.index]?.name ?? "";
-  const routes = state.routes.filter((r) => META[r.name]);
-  // Hidden routes (e.g. zakat-tracker) are pushed-style screens: no dock.
-  if (!META[state.routes[state.index]?.name]) return null;
+  const slots = slotIds.map(getDestination).filter((d): d is Destination => !!d);
+  const pinned = slots.some((d) => d.tab === currentName);
+  const firstTab = slots[0]?.tab;
 
-  const left = routes.slice(0, 2);
-  const right = routes.slice(2);
+  // The current tab was just unpinned (e.g. from the settings screen above it):
+  // move to the first slot so the user never lands on a tab with no bar.
+  useEffect(() => {
+    if (!pinned && firstTab) navigation.dispatch(TabActions.jumpTo(firstTab));
+  }, [pinned, firstTab, navigation]);
+
+  if (!pinned) return null;
+
+  const left = slots.slice(0, 2);
+  const right = slots.slice(2);
 
   const renderMore = () => (
     <Pressable
@@ -90,17 +96,18 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
     </Pressable>
   );
 
-  const renderTab = (route: (typeof routes)[number]) => {
-    const meta = META[route.name];
-    const focused = state.routes[state.index]?.key === route.key;
+  const renderTab = (dest: Destination) => {
+    const route = state.routes.find((r) => r.name === dest.tab);
+    const focused = !!route && state.routes[state.index]?.key === route.key;
     return (
       <Pressable
-        key={route.key}
+        key={dest.id}
         accessibilityRole="tab"
-        accessibilityLabel={meta.label}
+        accessibilityLabel={dest.label}
         accessibilityState={{ selected: focused }}
         onPress={() => {
           haptic.select();
+          if (!route) return;
           const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
           if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
         }}
@@ -113,7 +120,7 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
           opacity: pressed ? PRESSED_OPACITY : 1,
         })}
       >
-        <TabIcon focused={focused} name={meta.iconFocused} outline={meta.icon} />
+        <TabIcon focused={focused} name={dest.iconFocused} outline={dest.icon} />
         <Text
           maxFontSizeMultiplier={1.2}
           numberOfLines={1}
@@ -124,7 +131,7 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
             color: focused ? palette.verdigrisLt : palette.inkSoft,
           }}
         >
-          {meta.label}
+          {dest.short}
         </Text>
       </Pressable>
     );

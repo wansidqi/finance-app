@@ -276,6 +276,7 @@ CREATE TABLE IF NOT EXISTS ui_settings (
   hide_amounts INTEGER NOT NULL DEFAULT 0,
   theme_id TEXT NOT NULL DEFAULT 'teal',
   custom_theme TEXT NULL,
+  dock_slots TEXT NULL,
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
@@ -629,6 +630,11 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     run: async (db) => {
       await db.execAsync(GOALS_DDL);
     },
+  },
+  {
+    // User-arranged tab bar slots (More > Customize tab bar), stored as JSON.
+    version: 21,
+    run: (db) => ensureColumn(db, "ui_settings", "dock_slots", "dock_slots TEXT"),
   },
 ];
 

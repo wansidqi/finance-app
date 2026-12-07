@@ -1,26 +1,32 @@
 import { haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
+import { DESTINATIONS } from "@/constants/destinations";
+import { dockSlotsAtom } from "@/state/dock.state";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter, type Href } from "expo-router";
+import { useAtomValue } from "jotai";
 import { useEffect, useRef } from "react";
 import { Animated, Modal, PanResponder, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type Item = { label: string; hint: string; icon: keyof typeof Ionicons.glyphMap; href: Href };
 
-const ITEMS: Item[] = [
-  { label: "Savings goals", hint: "Targets backed by your account balances", icon: "flag-outline", href: "/goals" },
-  { label: "Zakat Tracker", hint: "Nisab, haul and what is due", icon: "moon-outline", href: "/(tabs)/zakat-tracker" },
-  { label: "Reminders", hint: "Payments and zakat dates", icon: "notifications-outline", href: "/reminders" },
-  { label: "Document vault", hint: "Receipts and private documents", icon: "lock-closed-outline", href: "/document-vault" },
-  { label: "Tax relief", hint: "LHDN relief tracking", icon: "receipt-outline", href: "/tax-relief" },
-  { label: "Theme", hint: "Choose the app colours", icon: "color-palette-outline", href: "/theme" },
-  { label: "Backup and settings", hint: "Encrypted backup and preferences", icon: "settings-outline", href: "/backup" },
-];
+const CUSTOMIZE: Item = {
+  label: "Customize tab bar",
+  hint: "Choose and arrange the tab bar shortcuts",
+  icon: "options-outline",
+  href: "/dock-settings",
+};
 
-/** Bottom sheet listing every feature that has no tab of its own. */
+/** Bottom sheet listing every destination not pinned to the tab bar. */
 export function MoreSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const router = useRouter();
+  const slots = useAtomValue(dockSlotsAtom);
+  const items: Item[] = [
+    // Pushed versions: opened from here they get a back button and no tab bar.
+    ...DESTINATIONS.filter((d) => !slots.includes(d.id)).map((d) => ({ label: d.label, hint: d.hint, icon: d.icon, href: d.href })),
+    CUSTOMIZE,
+  ];
   const insets = useSafeAreaInsets();
   const translateY = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
@@ -74,7 +80,7 @@ export function MoreSheet({ visible, onClose }: { visible: boolean; onClose: () 
             />
             <Text style={{ fontSize: 18, fontWeight: "600", color: palette.inkBright, marginBottom: 6, paddingHorizontal: 4 }}>More</Text>
           </View>
-          {ITEMS.map((item) => (
+          {items.map((item) => (
             <Pressable
               key={item.label}
               accessibilityRole="button"
