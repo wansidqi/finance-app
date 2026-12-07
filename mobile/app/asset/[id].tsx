@@ -18,7 +18,6 @@ import { AssetCategory, AssetInterface } from "@/interface/asset";
 import {
   useDeleteAsset,
   useGetAllocations,
-  useGetAssetHistory,
   useGetAssets,
   useUpdateAsset,
 } from "@/services/asset";
@@ -30,14 +29,6 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 const INPUT =
   "min-h-[48px] rounded-xl border border-ink-soft bg-ground px-3 font-sans text-[15px] leading-[22px] text-ink focus:border-verdigris-lt";
-
-/** SQLite CURRENT_TIMESTAMP is UTC without a zone suffix; parse as UTC and show date + time. */
-function formatHistoryStamp(recordedAt: string): string {
-  const raw = String(recordedAt);
-  const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : `${raw.replace(" ", "T")}Z`);
-  if (Number.isNaN(d.getTime())) return raw;
-  return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-}
 
 export default function AssetDetailPage() {
   const { id } = useLocalSearchParams();
@@ -128,7 +119,6 @@ export function AssetCard(asset: AssetInterface) {
 
   const { mutateAsync: updateAsset } = useUpdateAsset();
   const { mutateAsync: deleteAsset } = useDeleteAsset(id);
-  const { data: history } = useGetAssetHistory(id);
 
   const [isEdit, setIsEdit] = useState(false);
   const [nameText, setNameText] = useState(name);
@@ -232,31 +222,6 @@ export function AssetCard(asset: AssetInterface) {
                   style={{ minHeight: 56, textAlignVertical: "top" }}
                 />
               </View>
-            </View>
-          )}
-
-          {/* History */}
-          {!isEdit && (
-            <View className="mt-1 pt-3" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
-              <Text className="mb-2 font-sans-semibold text-[14px] leading-5 text-ink">History</Text>
-              {!history || history.length === 0 ? (
-                <Text className="font-sans text-[13px] leading-[18px] text-ink-soft">
-                  No changes recorded yet. Updates to value will appear here.
-                </Text>
-              ) : (
-                [...history]
-                  .sort((a, b) => String(b.recorded_at).localeCompare(String(a.recorded_at)) || b.id - a.id)
-                  .map((h) => (
-                    <View key={h.id} className="flex-row items-center justify-between py-1">
-                      <Text className="font-sans text-[13px] leading-[18px] text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
-                        {formatHistoryStamp(h.recorded_at)}
-                      </Text>
-                      <Text className="font-sans-semibold text-[13px] leading-[18px] text-ink" style={{ fontVariant: ["tabular-nums"] }}>
-                        {h.price !== null && h.price !== undefined ? formatRM(h.price, { decimals: true }) : "-"}
-                      </Text>
-                    </View>
-                  ))
-              )}
             </View>
           )}
 
