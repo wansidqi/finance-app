@@ -453,7 +453,9 @@ export function Asset() {
                   onIndexChange={setFrontIndex}
                 />
                 {frontCard && (
-                  <AccountActivity assetId={frontCard.assetId} accountName={frontCard.name}
+                  <AccountActivity
+                    assetId={frontCard.assetId}
+                    accountName={frontCard.name}
                     onOpen={openTransaction}
                     onViewAll={() => nav.open("activity")}
                   />
