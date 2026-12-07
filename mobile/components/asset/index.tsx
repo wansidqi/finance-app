@@ -2,6 +2,7 @@ import { AddAssetModal } from "@/components/asset/add-asset";
 import { AccountCarousel, AccountCardData } from "@/components/asset/account-carousel";
 import { AccountList } from "@/components/asset/account-list";
 import { AccountActivity } from "@/components/asset/account-activity";
+import { DueRepeats } from "@/components/transactions/repeats";
 import { AddTransactionModal } from "@/components/transactions/add-transaction-modal";
 import { TransactionInterface } from "@/interface/transaction";
 import { Ionicons } from "@expo/vector-icons";
@@ -410,6 +411,8 @@ export function Asset() {
                 </View>
               </Plate>
             )}
+
+            <DueRepeats className="mt-7" />
 
             <View className="mb-2 mt-7 flex-row items-center justify-between">
               <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">Accounts</Text>

@@ -10,6 +10,8 @@ import { paymentLine } from "@/local/capture-account-service";
 import { useLinkableAccounts } from "@/services/transaction-capture";
 import { AmountField } from "@/components/silver/amount-field";
 import { Dropdown, DropdownOption } from "@/components/silver/dropdown";
+import { SwitchRow } from "@/components/silver/switch-row";
+import { useRepeatMonthly } from "@/services/recurring";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { fieldClass, labelClass } from "@/components/silver/field-styles";
 import { Sheet } from "@/components/silver/sheet";
@@ -69,6 +71,8 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
   const [description, setDescription] = useState("");
   const [note, setNote] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
+  // New transactions only: also repeat it every month from its date.
+  const [repeat, setRepeat] = useState(false);
   const [taxReliefCategory, setTaxReliefCategory] = useState<TaxReliefCategoryKey | null>(null);
   const [assessmentYear, setAssessmentYear] = useState("");
   // The linked line; for a transfer, its From line.
@@ -83,6 +87,7 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
 
   const { mutateAsync: createTransaction, isPending: isCreating } = useCreateTransaction();
   const { mutateAsync: updateTransaction, isPending: isUpdating } = useUpdateTransaction();
+  const { mutateAsync: repeatMonthly } = useRepeatMonthly();
   const { mutateAsync: deleteTransaction } = useDeleteTransaction();
   const { error, isVisible, hideError, showError } = useErrorModal();
 
@@ -105,6 +110,7 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
     setToAccountId(transaction?.to_allocation_id != null ? String(transaction.to_allocation_id) : NO_ACCOUNT);
     setNote(transaction?.note ?? "");
     setNoteOpen(!!transaction?.note);
+    setRepeat(false);
     setTaxReliefCategory((transaction?.tax_relief_category as TaxReliefCategoryKey | null) ?? null);
     setAssessmentYear(transaction?.assessment_year ? String(transaction.assessment_year) : "");
     setDraftTransactionId(null);
@@ -163,11 +169,13 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
     try {
       if (isEditing) {
         await updateTransaction({ id: transaction.id, data });
-      } else if (draftTransactionId != null) {
-        // A receipt was already attached, which created this row — finalize it.
-        await updateTransaction({ id: draftTransactionId, data });
       } else {
-        await createTransaction(data);
+        // A receipt already attached created the row: finalize it.
+        const saved =
+          draftTransactionId != null
+            ? await updateTransaction({ id: draftTransactionId, data })
+            : await createTransaction(data);
+        if (repeat && saved) await repeatMonthly(saved);
       }
       unsavedDraft.current = null;
       haptic.success();
@@ -327,6 +335,21 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
           )}
           {accountEffect && (
             <Text className="-mt-2 mb-4 font-sans text-[13px] leading-5 text-ink-soft">{accountEffect}</Text>
+          )}
+
+          {!isEditing && (
+            <View className="mb-4">
+              <SwitchRow
+                title="Repeat monthly"
+                description={
+                  repeat && occurredDate
+                    ? `Due again on day ${occurredDate.getDate()} of each month. You confirm each one before it's recorded.`
+                    : "For salary, a monthly transfer or a subscription."
+                }
+                value={repeat}
+                onValueChange={setRepeat}
+              />
+            </View>
           )}
 
           <View className="mb-4">

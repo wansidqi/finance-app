@@ -10,6 +10,7 @@ import { SilverButton } from "@/components/silver/silver-button";
 import { FlowCarousel } from "@/components/transactions/flow-carousel";
 import { AddTransactionModal } from "@/components/transactions/add-transaction-modal";
 import { CaptureSetupSheet } from "@/components/transactions/capture-setup-sheet";
+import { DueRepeats, RepeatList } from "@/components/transactions/repeats";
 import { categoryLabel, TRANSACTION_TYPE_LABELS } from "@/components/transactions/category";
 import { duration, PRESSED_OPACITY } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
@@ -141,6 +142,8 @@ export function Transactions() {
               formatAmount={(n) => formatRM(n, { decimals: true })}
             />
 
+            <DueRepeats className="mt-7" />
+
             <View className="mb-2 mt-7 flex-row items-baseline justify-between">
               <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">All transactions</Text>
               <Text className="font-sans text-[13px] leading-5 text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
@@ -172,6 +175,8 @@ export function Transactions() {
                 </View>
               ))}
             </Plate>
+
+            <RepeatList className="mt-7" />
           </>
         ) : (
           !isLoading && (
