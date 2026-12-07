@@ -109,10 +109,11 @@ function check(
   if (recorded?.category !== undefined && t.category !== recorded.category) {
     problems.push(`category ${t.category ?? "none"}, want ${recorded.category ?? "none"}`);
   }
-  if (problems.length) return { ok: false, note: problems.join("; ") };
-
   const name = (id: number | null) => (id != null ? accountNames.get(id) : null) ?? "no account";
   const where = t.type === "transfer" ? `${name(t.allocation_id)} → ${name(t.to_allocation_id)}` : name(t.allocation_id);
+  if (recorded?.account !== undefined && where !== recorded.account) problems.push(`in ${where}, want ${recorded.account}`);
+  if (problems.length) return { ok: false, note: problems.join("; ") };
+
   return { ok: true, note: `→ ${where}` };
 }
 

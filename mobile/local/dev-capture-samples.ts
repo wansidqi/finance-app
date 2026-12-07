@@ -22,6 +22,8 @@ export type CaptureSample = {
     category?: TransactionCategory | null;
     /** The description it ends up with, where not the merchant (the in side of a transfer joins the out side). */
     description?: string;
+    /** The account (line, as the pickers name it) it should land in: "From → To" for a transfer. */
+    account?: string;
   };
 };
 
@@ -55,33 +57,34 @@ export function androidSamples(ref: string): CaptureSample[] {
   return [
     {
       label: "Salary RM3,000 into Maybank",
-      event: android("Maybank", `Salary credit: You have received RM3,000.00 from EMPLOYER SDN BHD. Ref ${ref}`),
+      event: android("Maybank", `Salary credit: You have received RM3,000 from EMPLOYER SDN BHD. Ref ${ref}`),
       expect: { type: "income", amount: 3000, merchant: "EMPLOYER SDN BHD" },
-      recorded: { category: "salary" },
+      recorded: { category: "salary", account: "Maybank Savings" },
     },
     {
       label: "House rent RM500 from CIMB",
-      event: android("CIMB", `You have transferred RM500.00 to EN AHMAD (HOUSE RENT). Ref ${ref}`),
+      event: android("CIMB", `You have transferred RM500 to EN AHMAD (HOUSE RENT). Ref ${ref}`),
       expect: { type: "expense", amount: 500, merchant: "EN AHMAD" },
+      recorded: { account: "CIMB Current" },
     },
     {
       label: "Groceries from Maybank",
-      event: android("Maybank", `You have spent RM45.90 at TESCO SETIA ALAM with card ending 1155. Ref ${ref}`),
-      expect: { type: "expense", amount: 45.9, merchant: "TESCO SETIA ALAM" },
-      recorded: { category: "groceries" },
+      event: android("Maybank", `You have spent RM46 at TESCO SETIA ALAM with card ending 1155. Ref ${ref}`),
+      expect: { type: "expense", amount: 46, merchant: "TESCO SETIA ALAM" },
+      recorded: { category: "groceries", account: "Maybank Savings" },
     },
     {
       label: "RM100 for parents: Maybank side (out)",
-      event: android("Maybank", `You have transferred RM100.00 to Touch 'n Go eWallet. Ref ${ref}`),
+      event: android("Maybank", `You have transferred RM100 to Touch 'n Go eWallet. Ref ${ref}`),
       expect: { type: "expense", amount: 100, merchant: "Touch 'n Go eWallet" },
-      recorded: { type: "transfer" },
+      recorded: { type: "transfer", account: "Maybank Savings → Touch 'n Go eWallet" },
     },
     {
       label: "RM100 for parents: Touch 'n Go side (in)",
-      event: android("Touch 'n Go", `Reload of RM100.00 received from MAYBANK. Ref ${ref}`),
+      event: android("Touch 'n Go", `Reload of RM100 received from MAYBANK. Ref ${ref}`),
       expect: { type: "income", amount: 100, merchant: "MAYBANK" },
       // Joins the Maybank side: one transfer, Maybank → Touch 'n Go.
-      recorded: { type: "transfer", description: "Touch 'n Go eWallet" },
+      recorded: { type: "transfer", description: "Touch 'n Go eWallet", account: "Maybank Savings → Touch 'n Go eWallet" },
     },
     {
       label: "Promo (skip)",
@@ -96,19 +99,19 @@ export function iosSamples(): CaptureSample[] {
   return [
     {
       label: "7-Eleven (Maybank Visa)",
-      event: applePay("Maybank Visa", "RM18.40", "7-Eleven"),
-      expect: { type: "expense", amount: 18.4, merchant: "7-Eleven" },
+      event: applePay("Maybank Visa", "RM18", "7-Eleven"),
+      expect: { type: "expense", amount: 18, merchant: "7-Eleven" },
       recorded: { category: "groceries" },
     },
     {
       label: "AEON BIG (CIMB Mastercard)",
-      event: applePay("CIMB Mastercard", "RM156.30", "AEON BIG"),
-      expect: { type: "expense", amount: 156.3, merchant: "AEON BIG" },
+      event: applePay("CIMB Mastercard", "RM156", "AEON BIG"),
+      expect: { type: "expense", amount: 156, merchant: "AEON BIG" },
       recorded: { category: "groceries" },
     },
     {
       label: "Petronas (Maybank Visa)",
-      event: applePay("Maybank Visa", "MYR 80.00", "PETRONAS"),
+      event: applePay("Maybank Visa", "MYR 80", "PETRONAS"),
       expect: { type: "expense", amount: 80, merchant: "PETRONAS" },
       recorded: { category: "transport" },
     },
