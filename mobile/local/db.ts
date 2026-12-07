@@ -560,6 +560,27 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     version: 17,
     run: migrateToAllocationModel,
   },
+  {
+    // Value history used to snapshot on every account edit even when the total
+    // was unchanged, leaving consecutive duplicate rows. Drop any row whose
+    // price equals the previous row's (same account, by time then id).
+    // Idempotent: a second run finds nothing left to delete.
+    version: 18,
+    run: async (db) => {
+      await db.runAsync(
+        `DELETE FROM asset_value_history
+         WHERE price IS NOT NULL AND id IN (
+           SELECT h.id FROM asset_value_history h
+           WHERE ABS(h.price - COALESCE((
+             SELECT p.price FROM asset_value_history p
+             WHERE p.asset_id = h.asset_id
+               AND (p.recorded_at < h.recorded_at OR (p.recorded_at = h.recorded_at AND p.id < h.id))
+             ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1
+           ), -1e18)) < 0.005
+         )`,
+      );
+    },
+  },
 ];
 
 /** The schema version this build of the app understands — a restored backup newer than this can't be safely opened. */

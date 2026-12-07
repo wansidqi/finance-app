@@ -195,7 +195,7 @@ describe("history and cascade", () => {
     await updateAllocation(al.id, { is_mine: false });
     await deleteAllocation(al.id);
     const prices = (await getAssetHistory(a.id)).map((h) => h.price).reverse();
-    expect(prices).toEqual([100, 125, 140, 100, 100]);
+    expect(prices).toEqual([100, 125, 140, 100]); // unchanged totals are not re-recorded
   });
 
   test("deleteAsset removes allocations, legacy items and history", async () => {
@@ -249,7 +249,7 @@ describe("zakat from allocations", () => {
 });
 
 test("schema version", async () => {
-  expect(CURRENT_SCHEMA_VERSION).toBe(17);
+  expect(CURRENT_SCHEMA_VERSION).toBe(18);
   const db = await getDb();
   const [{ user_version }] = await db.getAllAsync<{ user_version: number }>("PRAGMA user_version");
   expect(user_version).toBe(CURRENT_SCHEMA_VERSION);

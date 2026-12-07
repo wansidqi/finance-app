@@ -48,6 +48,11 @@ jest.mock("expo-sqlite", () => {
     INSERT INTO assets (id, category, name) VALUES (6,'CASH','Empty account');
     -- 7 inactive account is left alone
     INSERT INTO assets (id, category, name, price, status) VALUES (7,'CASH','Closed',77,'INACTIVE');
+    -- history with consecutive duplicates (migration 18 collapses them); asset 2 is a separate account
+    INSERT INTO asset_value_history (asset_id, price, recorded_at) VALUES
+      (1,1000,'2026-01-01T00:00:00.000Z'), (1,1000,'2026-01-02T00:00:00.000Z'),
+      (1,1500,'2026-01-03T00:00:00.000Z'), (1,1500,'2026-01-03T00:00:00.000Z'),
+      (1,1000,'2026-01-04T00:00:00.000Z'), (2,1000,'2026-01-02T00:00:00.000Z');
     PRAGMA user_version = 16;
   `);
   return {
@@ -132,11 +137,20 @@ test("is_calculate = 0 becomes non-zakatable; zakat per category matches the old
   expect(value("GOLD")).toBe(3600); // Jewellery excluded (is_calculate = 0)
 });
 
+test("migration 18 drops consecutive duplicate history rows per account, keeping value changes", async () => {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ asset_id: number; price: number }>(
+    "SELECT asset_id, price FROM asset_value_history ORDER BY asset_id, recorded_at, id",
+  );
+  expect(rows.filter((r) => r.asset_id === 1).map((r) => r.price)).toEqual([1000, 1500, 1000]);
+  expect(rows.filter((r) => r.asset_id === 2).map((r) => r.price)).toEqual([1000]);
+});
+
 test("legacy columns and asset_items are left in place; version bumped; null-price account has no allocation", async () => {
   const db = await getDb();
-  expect(CURRENT_SCHEMA_VERSION).toBe(17);
+  expect(CURRENT_SCHEMA_VERSION).toBe(18);
   const [{ user_version }] = await db.getAllAsync<{ user_version: number }>("PRAGMA user_version");
-  expect(user_version).toBe(17);
+  expect(user_version).toBe(18);
   expect((await db.getAllAsync("SELECT id FROM asset_items"))).toHaveLength(4);
   expect((await db.getFirstAsync<{ price: number }>("SELECT price FROM assets WHERE id = 2"))!.price).toBe(100);
   expect(await db.getAllAsync("SELECT id FROM asset_allocations WHERE asset_id = 6")).toHaveLength(0);

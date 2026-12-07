@@ -30,6 +30,14 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 const INPUT =
   "min-h-[48px] rounded-xl border border-ink-soft bg-ground px-3 font-sans text-[15px] leading-[22px] text-ink focus:border-verdigris-lt";
 
+/** SQLite CURRENT_TIMESTAMP is UTC without a zone suffix; parse as UTC and show date + time. */
+function formatHistoryStamp(recordedAt: string): string {
+  const raw = String(recordedAt);
+  const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : `${raw.replace(" ", "T")}Z`);
+  if (Number.isNaN(d.getTime())) return raw;
+  return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+}
+
 export default function AssetDetailPage() {
   const { id } = useLocalSearchParams();
   const router = useRouter();
@@ -236,11 +244,11 @@ export function AssetCard(asset: AssetInterface) {
                 </Text>
               ) : (
                 [...history]
-                  .sort((a, b) => String(b.recorded_at).localeCompare(String(a.recorded_at)))
+                  .sort((a, b) => String(b.recorded_at).localeCompare(String(a.recorded_at)) || b.id - a.id)
                   .map((h) => (
                     <View key={h.id} className="flex-row items-center justify-between py-1">
                       <Text className="font-sans text-[13px] leading-[18px] text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
-                        {new Date(h.recorded_at).toLocaleDateString()}
+                        {formatHistoryStamp(h.recorded_at)}
                       </Text>
                       <Text className="font-sans-semibold text-[13px] leading-[18px] text-ink" style={{ fontVariant: ["tabular-nums"] }}>
                         {h.price !== null && h.price !== undefined ? formatRM(h.price, { decimals: true }) : "-"}

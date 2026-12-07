@@ -127,6 +127,13 @@ async function recordEffectiveHistory(assetId: number): Promise<void> {
   const mine = (await loadAllocations(assetId, await goldPricePerGram())).filter((a) => a.is_mine);
   const price = mine.reduce((s, a) => s + a.amount, 0);
   const quantity = mine.length === 1 ? mine[0].quantity : null;
+  // Skip no-op snapshots (e.g. editing a label or toggling a non-counted
+  // allocation) so the history only lists real value changes.
+  const last = await db.getFirstAsync<{ price: number | null }>(
+    "SELECT price FROM asset_value_history WHERE asset_id = ? ORDER BY recorded_at DESC, id DESC LIMIT 1",
+    assetId,
+  );
+  if (last && last.price !== null && Math.abs(last.price - price) < 0.005) return;
   await db.runAsync(
     "INSERT INTO asset_value_history (asset_id, quantity, price) VALUES (?, ?, ?)",
     assetId,
