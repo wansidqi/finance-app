@@ -1,4 +1,3 @@
-import { EngravedBar } from "@/components/silver/engraved-bar";
 import { Veins } from "@/components/silver/veins";
 import { duration, easeOut } from "@/constants/motion";
 import { palette } from "@/constants/palette";
@@ -15,29 +14,25 @@ import Animated, {
 
 const BAR_W = 200;
 const BAR_H = 10;
-const NISAB_X = Math.round(BAR_W * 0.72);
 
 /**
  * Launch screen, drawn in code: blackened ground, gold veins across
  * the marbled ground, and the wordmark over an engraved bar measuring out to its
- * nisab line. One fade-in and one measure-out, no loops.
+ * full width. One fade-in and one measure-out, no loops.
  */
 export function SplashScreen() {
   const reduced = useReducedMotion();
   const opacity = useSharedValue(reduced ? 1 : 0);
   const measure = useSharedValue(reduced ? 1 : 0);
-  const line = useSharedValue(reduced ? 1 : 0);
 
   useEffect(() => {
     if (reduced) return;
     opacity.value = withTiming(1, { duration: duration.slow, easing: easeOut });
     measure.value = withDelay(120, withTiming(1, { duration: duration.focal, easing: easeOut }));
-    line.value = withDelay(120 + duration.focal, withTiming(1, { duration: duration.base, easing: easeOut }));
-  }, [reduced, opacity, measure, line]);
+  }, [reduced, opacity, measure]);
 
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
   const clip = useAnimatedStyle(() => ({ width: BAR_W * measure.value }));
-  const lineStyle = useAnimatedStyle(() => ({ opacity: line.value }));
 
   return (
     <View className="flex-1 items-center justify-center bg-ground">
@@ -55,16 +50,12 @@ export function SplashScreen() {
         </Text>
         <View style={{ width: BAR_W, height: BAR_H, marginTop: 20 }}>
           <Animated.View style={[{ height: BAR_H, overflow: "hidden" }, clip]}>
-            <EngravedBar width={BAR_W} height={BAR_H} tone="ok" />
-          </Animated.View>
-          <Animated.View
-            pointerEvents="none"
-            style={[{ position: "absolute", left: NISAB_X, top: -6 }, lineStyle]}
-          >
             <LinearGradient
-              colors={["rgba(224,169,74,0)", palette.gold, "rgba(224,169,74,0)"]}
-              locations={[0, 0.5, 1]}
-              style={{ width: 2, height: BAR_H + 12, borderRadius: 1 }}
+              colors={[palette.barOkFrom, palette.verdigrisLt, palette.gold]}
+              locations={[0, 0.55, 1]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={{ width: BAR_W, height: BAR_H, borderRadius: BAR_H / 2 }}
             />
           </Animated.View>
         </View>
