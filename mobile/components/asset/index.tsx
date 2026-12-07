@@ -320,7 +320,6 @@ export function Asset() {
             onPress={() => setHideAmounts(!hideAmounts)}
           />
           <SeedButton kind="assets" />
-          <IconButton icon="add" label="Add account" onPress={openAddModal} />
         </>
       }
     >

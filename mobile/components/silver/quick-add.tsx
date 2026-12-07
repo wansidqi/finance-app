@@ -21,12 +21,21 @@ const MODES: { value: Mode; label: string }[] = [
 ];
 
 /**
- * The centre "+" popup. Opens on Transaction; the strip under the title
+ * The centre "+" popup. Opens on the form for the current page (Home → asset,
+ * Activity → transaction, Commitment → commitment); the strip under the title
  * switches to the asset or commitment form. Each form is the app's existing
  * add sheet — only one is open at a time.
  */
-export function QuickAdd({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const [mode, setMode] = useState<Mode>("transaction");
+export function QuickAdd({
+  visible,
+  onClose,
+  initialMode = "transaction",
+}: {
+  visible: boolean;
+  onClose: () => void;
+  initialMode?: Mode;
+}) {
+  const [mode, setMode] = useState<Mode>(initialMode);
   const insets = useSafeAreaInsets();
   const reduce = useReducedMotion();
   const { gesture: dragGesture, style: dragStyle } = useSheetDrag(visible, onClose);
@@ -41,10 +50,10 @@ export function QuickAdd({ visible, onClose }: { visible: boolean; onClose: () =
 
   const pillStyle = useAnimatedStyle(() => ({ transform: [{ translateX: index.value * segWidth }] }));
 
-  // Always start on Transaction when reopened.
+  // Start on the form that matches the page the popup was opened from.
   useEffect(() => {
-    if (visible) setMode("transaction");
-  }, [visible]);
+    if (visible) setMode(initialMode);
+  }, [visible, initialMode]);
 
   const switcher = (
     <View

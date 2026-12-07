@@ -16,6 +16,13 @@ const META: Record<string, Meta> = {
   liability: { label: "Commitment", icon: "card-outline", iconFocused: "card" },
 };
 
+/** Which add form the centre "+" opens on each page. */
+const ADD_MODE: Record<string, "transaction" | "asset" | "commitment"> = {
+  index: "asset",
+  transactions: "transaction",
+  liability: "commitment",
+};
+
 /** Icon that lifts slightly when its tab becomes active. */
 function TabIcon({ focused, name, outline }: { focused: boolean; name: keyof typeof Ionicons.glyphMap; outline: keyof typeof Ionicons.glyphMap }) {
   const reduce = useReducedMotion();
@@ -50,6 +57,7 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
   const reduce = useReducedMotion();
   const addScale = useSharedValue(1);
   const addStyle = useAnimatedStyle(() => ({ transform: [{ scale: addScale.value }] }));
+  const currentName = state.routes[state.index]?.name ?? "";
   const routes = state.routes.filter((r) => META[r.name]);
   // Hidden routes (e.g. zakat-tracker) are pushed-style screens: no dock.
   if (!META[state.routes[state.index]?.name]) return null;
@@ -147,7 +155,7 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
           <View style={{ width: ADD_SIZE + 20, height: BAR_HEIGHT, alignItems: "center" }}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Add transaction"
+              accessibilityLabel="Add"
               onPressIn={() => {
                 addScale.value = withTiming(reduce ? 1 : 0.88, { duration: duration.fast, easing: easeOut });
               }}
@@ -188,7 +196,7 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
         </View>
       </View>
 
-      <QuickAdd visible={addVisible} onClose={() => setAddVisible(false)} />
+      <QuickAdd visible={addVisible} onClose={() => setAddVisible(false)} initialMode={ADD_MODE[currentName] ?? "transaction"} />
       <MoreSheet visible={moreVisible} onClose={() => setMoreVisible(false)} />
     </>
   );

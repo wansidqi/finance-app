@@ -14,7 +14,6 @@ import { useFormatRM } from "@/hooks/use-format-rm";
 import { TransactionInterface, TransactionType } from "@/interface/transaction";
 import { useDeleteTransaction, useGetTransactions } from "@/services/transaction";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
@@ -22,7 +21,6 @@ import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-nati
 const INFLOW_TYPES: TransactionType[] = ["income", "dividend", "interest", "investment_sale"];
 
 export function Transactions() {
-  const router = useRouter();
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
   const { data: transactions = [], isLoading } = useGetTransactions();
 
@@ -99,8 +97,6 @@ export function Transactions() {
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
-          <IconButton icon="ribbon-outline" label="Tax relief" onPress={() => router.push("/tax-relief")} />
-          <IconButton icon="add" label="Add transaction" onPress={openAdd} />
         </>
       }
     >

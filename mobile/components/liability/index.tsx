@@ -87,7 +87,6 @@ export function Liability() {
             onPress={() => setHideAmounts(!hideAmounts)}
           />
           <SeedButton kind="liabilities" />
-          <IconButton icon="add" label="Add liability" onPress={() => setModalVisible(true)} />
         </>
       }
     >
