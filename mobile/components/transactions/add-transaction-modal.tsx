@@ -4,9 +4,12 @@ import { useErrorModal } from "@/components/modal/useErrorModal";
 import { ReceiptsSection } from "@/components/transactions/receipts-section";
 import { TaxReliefPicker } from "@/components/transactions/tax-relief-picker";
 import { TaxReliefCategoryKey } from "@/interface/tax-relief";
-import { SpendingCategory, TransactionInterface, TransactionType } from "@/interface/transaction";
+import { balanceDelta, TransactionCategory, TransactionInterface, TransactionType } from "@/interface/transaction";
 import { useCreateTransaction, useDeleteTransaction, useUpdateTransaction } from "@/services/transaction";
+import { useLinkableAccounts } from "@/services/transaction-capture";
 import { AmountField } from "@/components/silver/amount-field";
+import { Dropdown, DropdownOption } from "@/components/silver/dropdown";
+import { useFormatRM } from "@/hooks/use-format-rm";
 import { fieldClass, labelClass } from "@/components/silver/field-styles";
 import { Sheet } from "@/components/silver/sheet";
 import { SheetHost } from "@/components/silver/sheet-host";
@@ -16,12 +19,29 @@ import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { CategoryIconPicker, IconOption } from "./category-icon-picker";
 import {
+  categoryLabel,
+  INCOME_CATEGORIES,
+  INCOME_CATEGORY_ICONS,
+  INCOME_CATEGORY_LABELS,
   SPENDING_CATEGORIES,
+  SPENDING_CATEGORY_ICONS,
   SPENDING_CATEGORY_LABELS,
   TRANSACTION_TYPE_LABELS,
   TRANSACTION_TYPES,
 } from "./category";
+
+const EXPENSE_OPTIONS: IconOption<TransactionCategory>[] = SPENDING_CATEGORIES.map((c) => ({
+  value: c,
+  icon: SPENDING_CATEGORY_ICONS[c],
+  label: SPENDING_CATEGORY_LABELS[c],
+}));
+const INCOME_OPTIONS: IconOption<TransactionCategory>[] = INCOME_CATEGORIES.map((c) => ({
+  value: c,
+  icon: INCOME_CATEGORY_ICONS[c],
+  label: INCOME_CATEGORY_LABELS[c],
+}));
 
 type Props = {
   visible: boolean;
@@ -33,11 +53,16 @@ type Props = {
   embedded?: boolean;
 };
 
+/** Dropdown value for "not linked to an account". */
+const NO_ACCOUNT = "none";
+
 export function AddTransactionModal({ visible, onClose, transaction, switcher, embedded }: Props) {
   const isEditing = !!transaction;
+  const { formatRM } = useFormatRM();
+  const { data: accounts = [] } = useLinkableAccounts();
 
   const [type, setType] = useState<TransactionType>("expense");
-  const [category, setCategory] = useState<SpendingCategory | null>(null);
+  const [category, setCategory] = useState<TransactionCategory | null>(null);
   const [amount, setAmount] = useState("");
   const [occurredDate, setOccurredDate] = useState<Date | null>(null);
   const [description, setDescription] = useState("");
@@ -45,6 +70,9 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
   const [noteOpen, setNoteOpen] = useState(false);
   const [taxReliefCategory, setTaxReliefCategory] = useState<TaxReliefCategoryKey | null>(null);
   const [assessmentYear, setAssessmentYear] = useState("");
+  // The linked line; for a transfer, its From line.
+  const [accountId, setAccountId] = useState<string>(NO_ACCOUNT);
+  const [toAccountId, setToAccountId] = useState<string>(NO_ACCOUNT);
   // Set only in the "Add" flow, the moment a receipt is attached before the
   // transaction has otherwise been saved — see ensureDraftTransaction below.
   const [draftTransactionId, setDraftTransactionId] = useState<number | null>(null);
@@ -72,6 +100,8 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
     setCategory(transaction?.category ?? null);
     setAmount(transaction ? String(transaction.amount) : "");
     setDescription(transaction?.description ?? "");
+    setAccountId(transaction?.allocation_id != null ? String(transaction.allocation_id) : NO_ACCOUNT);
+    setToAccountId(transaction?.to_allocation_id != null ? String(transaction.to_allocation_id) : NO_ACCOUNT);
     setNote(transaction?.note ?? "");
     setNoteOpen(!!transaction?.note);
     setTaxReliefCategory((transaction?.tax_relief_category as TaxReliefCategoryKey | null) ?? null);
@@ -84,7 +114,9 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
     const isoDate = occurredDate ? calendarDateToIso(occurredDate) : null;
     const numericAmount = Number(amount);
     const isExpense = type === "expense";
+    const isTransfer = type === "transfer";
     const parsedAssessmentYear = Number(assessmentYear);
+    const line = (id: string) => (id === NO_ACCOUNT ? null : Number(id));
 
     return {
       isoDate,
@@ -95,10 +127,14 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
         occurred_at: isoDate ?? undefined,
         description: description.trim() || null,
         note: note.trim() || null,
-        category: isExpense ? category : null,
+        category: isTransfer ? null : category,
         tax_relief_category: isExpense ? taxReliefCategory : null,
         assessment_year:
           isExpense && taxReliefCategory && parsedAssessmentYear > 0 ? parsedAssessmentYear : null,
+        allocation_id: line(accountId),
+        to_allocation_id: isTransfer ? line(toAccountId) : null,
+        // Saving after a look settles whatever the transaction was flagged for.
+        attention: null,
       },
     };
   };
@@ -143,9 +179,45 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
     }
   };
 
+  const accountOptions: DropdownOption<string>[] = [
+    { value: NO_ACCOUNT, label: "Not linked" },
+    ...accounts.map((a) => ({ value: String(a.allocation_id), label: a.display_name })),
+  ];
+  const isTransfer = type === "transfer";
+  // A transfer's two sides: pick each line; the To list leaves out the From line.
+  const pickLine: DropdownOption<string> = { value: NO_ACCOUNT, label: "Choose a line" };
+  const fromOptions = [pickLine, ...accountOptions.slice(1)];
+  const toOptions = [pickLine, ...accountOptions.slice(1).filter((o) => o.value !== accountId)];
+
+  // Spell out what saving does to the balance, so linking is never a surprise.
+  const linked = accounts.find((a) => String(a.allocation_id) === accountId);
+  const linkedTo = isTransfer ? accounts.find((a) => String(a.allocation_id) === toAccountId) : undefined;
+  const numeric = Number(amount);
+  const money = formatRM(numeric, { decimals: true });
+  const accountEffect =
+    numeric > 0
+      ? [
+          linked && `${linked.display_name} goes ${balanceDelta(type, numeric) > 0 ? "up" : "down"} by ${money}`,
+          linkedTo && `${linkedTo.display_name} goes up by ${money}`,
+        ]
+          .filter(Boolean)
+          .join("\n") || null
+      : null;
+
+  const changeType = (t: TransactionType) => {
+    if (t === type) return;
+    setType(t);
+    // Expense and income categories mean different things; a transfer has none.
+    setCategory(null);
+    if (t !== "transfer") setToAccountId(NO_ACCOUNT);
+  };
+
+  const categoryOptions = type === "income" ? INCOME_OPTIONS : EXPENSE_OPTIONS;
+
   const isSaving = isCreating || isUpdating;
   const isoPreview = occurredDate ? calendarDateToIso(occurredDate) : null;
-  const isComplete = !!amount && Number(amount) > 0 && !!isoPreview;
+  const transferReady = !isTransfer || (accountId !== NO_ACCOUNT && toAccountId !== NO_ACCOUNT && accountId !== toAccountId);
+  const isComplete = !!amount && Number(amount) > 0 && !!isoPreview && transferReady;
 
   return (
     <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
@@ -172,27 +244,23 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
           keyboardShouldPersistTaps="handled"
         >
           <Text className={labelClass}>Type</Text>
-          <ChipStrip
-            options={TRANSACTION_TYPES}
-            labels={TRANSACTION_TYPE_LABELS}
-            value={type}
-            onChange={setType}
-            resetKey={visible}
-            accessibilityLabel="Type"
-          />
+          <TypeSwitch value={type} onChange={changeType} />
 
-          {type === "expense" && (
+          {!isTransfer && (
             <View className="mt-4">
-              <Text className={labelClass}>Category</Text>
-              <ChipStrip
-                options={SPENDING_CATEGORIES}
-                labels={SPENDING_CATEGORY_LABELS}
+              <Text className={labelClass}>
+                Category
+                <Text className="font-sans text-ink-soft">
+                  {category ? ` · ${categoryLabel(type, category)}` : " · hold an icon to see its name"}
+                </Text>
+              </Text>
+              <CategoryIconPicker
+                options={categoryOptions}
                 value={category}
                 // Tapping the selected category again clears it ("Others" in Reports).
                 onChange={(c) => setCategory((prev) => (prev === c ? null : c))}
                 allowDeselect
-                resetKey={visible}
-                accessibilityLabel="Spending category"
+                accessibilityLabel={type === "income" ? "Income category" : "Spending category"}
               />
             </View>
           )}
@@ -207,10 +275,37 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
             </View>
           </View>
 
+          {isTransfer ? (
+            <>
+              <Dropdown
+                label="From"
+                value={accountId}
+                options={fromOptions}
+                onChange={(id) => {
+                  setAccountId(id);
+                  if (id === toAccountId) setToAccountId(NO_ACCOUNT);
+                }}
+                resetKey={visible}
+              />
+              <Dropdown label="To" value={toAccountId} options={toOptions} onChange={setToAccountId} resetKey={visible} />
+            </>
+          ) : (
+            <Dropdown
+              label="Account (optional)"
+              value={accountId}
+              options={accountOptions}
+              onChange={setAccountId}
+              resetKey={visible}
+            />
+          )}
+          {accountEffect && (
+            <Text className="-mt-2 mb-4 font-sans text-[13px] leading-5 text-ink-soft">{accountEffect}</Text>
+          )}
+
           <View className="mb-4">
             <Text className={labelClass}>Description (optional)</Text>
             <TextInput
-              placeholder="e.g., Salary, Groceries"
+              placeholder={isTransfer ? "e.g., Top up, Monthly savings" : "e.g., Salary, Groceries"}
               value={description}
               onChangeText={setDescription}
               placeholderTextColor={palette.inkFaint}
@@ -270,83 +365,45 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
   );
 }
 
-/**
- * One scrolling line of chips: every option is a single tap, and the strip
- * never unfolds and pushes the form down like a dropdown. Scrolls the selected
- * chip into view whenever the sheet opens.
- */
-function ChipStrip<T extends string>({
-  options,
-  labels,
-  value,
-  onChange,
-  resetKey,
-  accessibilityLabel,
-  allowDeselect = false,
-}: {
-  options: T[];
-  labels: Record<T, string>;
-  value: T | null;
-  onChange: (t: T) => void;
-  resetKey: unknown;
-  accessibilityLabel: string;
-  /** Tapping the selected chip calls onChange again (to clear it) instead of doing nothing. */
-  allowDeselect?: boolean;
-}) {
-  const scrollRef = useRef<ScrollView>(null);
-  const offsets = useRef<Partial<Record<T, number>>>({});
+const TYPE_ICONS: Record<TransactionType, keyof typeof Ionicons.glyphMap> = {
+  income: "arrow-down",
+  expense: "arrow-up",
+  transfer: "swap-horizontal",
+};
 
-  useEffect(() => {
-    const x = value == null ? 0 : offsets.current[value];
-    if (x != null) scrollRef.current?.scrollTo({ x: Math.max(0, x - 24), animated: false });
-    // Only on open; scrolling under the user's finger as they pick would fight them.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resetKey]);
-
+/** Income / Expense / Transfer: three equal segments, every option one tap. */
+function TypeSwitch({ value, onChange }: { value: TransactionType; onChange: (t: TransactionType) => void }) {
   return (
-    <ScrollView
-      ref={scrollRef}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      accessibilityRole="radiogroup"
-      accessibilityLabel={accessibilityLabel}
-      contentContainerStyle={{ gap: 8 }}
-    >
-      {options.map((t) => {
+    <View accessibilityRole="radiogroup" accessibilityLabel="Type" className="flex-row gap-2">
+      {TRANSACTION_TYPES.map((t) => {
         const selected = t === value;
         return (
           <TouchableOpacity
             key={t}
             activeOpacity={PRESSED_OPACITY}
-            onLayout={(e) => {
-              offsets.current[t] = e.nativeEvent.layout.x;
-              // First layout of the selected chip (sheet just opened): bring it into view.
-              if (selected && e.nativeEvent.layout.x > 0) {
-                scrollRef.current?.scrollTo({ x: Math.max(0, e.nativeEvent.layout.x - 24), animated: false });
-              }
-            }}
             onPress={() => {
-              if (selected && !allowDeselect) return;
+              if (selected) return;
               haptic.select();
               onChange(t);
             }}
             accessibilityRole="radio"
             accessibilityState={{ selected }}
-            accessibilityLabel={labels[t]}
-            className={`min-h-[44px] items-center justify-center rounded-full border px-4 ${
+            accessibilityLabel={TRANSACTION_TYPE_LABELS[t]}
+            className={`min-h-[44px] flex-1 flex-row items-center justify-center gap-1.5 rounded-full border px-2 ${
               selected ? "border-verdigris-lt bg-verdigris-deep" : "border-verdigris-deep"
             }`}
           >
+            <Ionicons name={TYPE_ICONS[t]} size={15} color={selected ? palette.inkBright : palette.inkSoft} />
             <Text
               maxFontSizeMultiplier={1.3}
+              numberOfLines={1}
               className={`text-[14px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink"}`}
             >
-              {labels[t]}
+              {TRANSACTION_TYPE_LABELS[t]}
             </Text>
           </TouchableOpacity>
         );
       })}
-    </ScrollView>
+    </View>
   );
 }

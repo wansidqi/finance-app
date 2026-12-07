@@ -25,6 +25,7 @@ import "react-native-reanimated";
 
 import { BackupForegroundSync } from "@/components/backup/backup-foreground-sync";
 import { PrivacySync } from "@/components/privacy/privacy-sync";
+import { TransactionCaptureSync } from "@/components/transactions/capture-sync";
 import { PaymentReminderSync } from "@/components/reminders/reminder-sync";
 import { SplashScreen as AppSplashScreen } from "@/components/splash-screen";
 import { ZakatReminderSync } from "@/components/zakat/reminder-sync";
@@ -169,6 +170,7 @@ export default function RootLayout() {
                 <PaymentReminderSync />
                 <BackupForegroundSync />
                 <PrivacySync />
+                <TransactionCaptureSync />
                 <Stack screenOptions={{ contentStyle: { backgroundColor: palette.ground } }}>
                   <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                   <Stack.Screen

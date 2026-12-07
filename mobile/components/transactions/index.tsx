@@ -1,3 +1,4 @@
+import { CaptureTestButton } from "@/components/dev/capture-test-button";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
@@ -8,18 +9,22 @@ import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
 import { SilverButton } from "@/components/silver/silver-button";
 import { FlowCarousel } from "@/components/transactions/flow-carousel";
 import { AddTransactionModal } from "@/components/transactions/add-transaction-modal";
-import { SPENDING_CATEGORY_LABELS, TRANSACTION_TYPE_LABELS } from "@/components/transactions/category";
+import { AttentionSection } from "@/components/transactions/attention-section";
+import { CaptureSetupSheet } from "@/components/transactions/capture-setup-sheet";
+import { categoryLabel, TRANSACTION_TYPE_LABELS } from "@/components/transactions/category";
 import { duration, PRESSED_OPACITY } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
-import { TransactionInterface, TransactionType } from "@/interface/transaction";
+import { INFLOW_TRANSACTION_TYPES, TransactionInterface } from "@/interface/transaction";
+import { captureMode } from "@/modules/transaction-capture";
 import { useDeleteTransaction, useGetTransactions } from "@/services/transaction";
+import { useAttentionTransactions, useLinkableAccounts } from "@/services/transaction-capture";
 import { Ionicons } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 
-const INFLOW_TYPES: TransactionType[] = ["income", "dividend", "interest", "investment_sale"];
+const INFLOW_TYPES = INFLOW_TRANSACTION_TYPES;
 
 export function Transactions() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
@@ -28,6 +33,15 @@ export function Transactions() {
   const [addVisible, setAddVisible] = useState(false);
   const [editingTxn, setEditingTxn] = useState<TransactionInterface | null>(null);
   const [deletingTxnId, setDeletingTxnId] = useState<number | null>(null);
+  const [setupVisible, setSetupVisible] = useState(false);
+  const canCapture = captureMode() != null;
+
+  const { data: attention = [] } = useAttentionTransactions();
+  const { data: accounts = [] } = useLinkableAccounts();
+  const accountNames = useMemo(
+    () => new Map(accounts.map((a) => [a.allocation_id, a.display_name])),
+    [accounts],
+  );
 
   const { error, isVisible, hideError, showError } = useErrorModal();
   const { mutateAsync: deleteTransaction, isPending: isDeleting } = useDeleteTransaction();
@@ -36,6 +50,8 @@ export function Transactions() {
     let inSum = 0;
     let outSum = 0;
     for (const t of transactions) {
+      // A transfer moves money between the user's own lines: neither in nor out.
+      if (t.type === "transfer") continue;
       if (INFLOW_TYPES.includes(t.type)) inSum += t.amount;
       else outSum += t.amount;
     }
@@ -82,6 +98,11 @@ export function Transactions() {
     setAddVisible(true);
   };
 
+  const openEdit = (txn: TransactionInterface) => {
+    setEditingTxn(txn);
+    setAddVisible(true);
+  };
+
   const hasData = !isLoading && transactions.length > 0;
   // Sign sits between the "RM" mark and the digits; the hidden mask is left as is.
   const netAmount = hideAmounts
@@ -93,6 +114,10 @@ export function Transactions() {
       title="Transactions"
       right={
         <>
+          {canCapture && <CaptureTestButton />}
+          {canCapture && (
+            <IconButton icon="flash-outline" label="Capture payments automatically" onPress={() => setSetupVisible(true)} />
+          )}
           <IconButton
             icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
@@ -108,6 +133,8 @@ export function Transactions() {
         contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}
         showsVerticalScrollIndicator={false}
       >
+        <AttentionSection items={attention} onOpen={openEdit} />
+
         {hasData ? (
           <>
             <FlowCarousel
@@ -140,10 +167,9 @@ export function Transactions() {
                       key={txn.id}
                       index={index}
                       transaction={txn}
-                      onPress={() => {
-                        setEditingTxn(txn);
-                        setAddVisible(true);
-                      }}
+                      accountName={txn.allocation_id != null ? accountNames.get(txn.allocation_id) : undefined}
+                      toAccountName={txn.to_allocation_id != null ? accountNames.get(txn.to_allocation_id) : undefined}
+                      onPress={() => openEdit(txn)}
                       onDelete={() => setDeletingTxnId(txn.id)}
                     />
                   ))}
@@ -157,8 +183,15 @@ export function Transactions() {
               <Text className="font-sans text-[14px] leading-5 text-ink-soft">
                 Income and expenses you record will appear here.
               </Text>
-              <View className="mt-3">
+              <View className="mt-3 gap-2">
                 <SilverButton label="Add a transaction" variant="secondary" onPress={openAdd} />
+                {canCapture && (
+                  <SilverButton
+                    label="Capture payments automatically"
+                    variant="text"
+                    onPress={() => setSetupVisible(true)}
+                  />
+                )}
               </View>
             </Plate>
           )
@@ -170,6 +203,8 @@ export function Transactions() {
         onClose={() => setAddVisible(false)}
         transaction={editingTxn}
       />
+
+      <CaptureSetupSheet visible={setupVisible} onClose={() => setSetupVisible(false)} />
 
       <ConfirmDeleteModal
         visible={deletingTxnId != null}
@@ -185,11 +220,17 @@ export function Transactions() {
 
 function TransactionListItem({
   transaction,
+  accountName,
+  toAccountName,
   index,
   onPress,
   onDelete,
 }: {
   transaction: TransactionInterface;
+  /** Linked account (a transfer's From line), if any. */
+  accountName?: string;
+  /** A transfer's To line. */
+  toAccountName?: string;
   index: number;
   onPress: () => void;
   onDelete: () => void;
@@ -197,9 +238,21 @@ function TransactionListItem({
   const { formatRM } = useFormatRM();
   const reduced = useReducedMotion();
   const { type, amount, description, note, category } = transaction;
+  const isTransfer = type === "transfer";
   const label = description || TRANSACTION_TYPE_LABELS[type];
-  const subtitle = category ? `${TRANSACTION_TYPE_LABELS[type]} · ${SPENDING_CATEGORY_LABELS[category]}` : TRANSACTION_TYPE_LABELS[type];
-  const sign = INFLOW_TYPES.includes(type) ? "+" : "-";
+  const subtitle = [
+    isTransfer
+      ? `${accountName ?? "?"} → ${toAccountName ?? "?"}`
+      : category
+        ? categoryLabel(type, category)
+        : TRANSACTION_TYPE_LABELS[type],
+    isTransfer ? null : accountName,
+    transaction.capture_source ? "Auto" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // A transfer is neither money in nor out, so it carries no sign.
+  const sign = isTransfer ? "" : INFLOW_TYPES.includes(type) ? "+" : "-";
 
   return (
     <Animated.View

@@ -2,12 +2,11 @@ import { IconButton } from "@/components/silver/icon-button";
 import { Plate } from "@/components/silver/plate";
 import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
 import { SilverButton } from "@/components/silver/silver-button";
-import { SPENDING_CATEGORY_LABELS } from "@/components/transactions/category";
+import { INCOME_CATEGORY_LABELS, SPENDING_CATEGORY_LABELS } from "@/components/transactions/category";
 import { haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useDestinationNav } from "@/hooks/use-destination-nav";
 import { useFormatRM } from "@/hooks/use-format-rm";
-import { SpendingCategory } from "@/interface/transaction";
 import {
   buildHistory,
   buildMonthReport,
@@ -47,16 +46,11 @@ const MAX_SLICES = 5;
 const HISTORY_MONTHS = 6;
 
 const EXPENSE_LABELS: Record<ExpenseSliceKey, string> = {
-  ...(SPENDING_CATEGORY_LABELS as Record<SpendingCategory, string>),
+  ...SPENDING_CATEGORY_LABELS,
   commitments: "Commitments",
-  zakat: "Zakat",
 };
 
-const INCOME_LABELS: Record<IncomeSliceKey, string> = {
-  income: "Salary & income",
-  dividend: "Dividends",
-  interest: "Interest",
-};
+const INCOME_LABELS: Record<IncomeSliceKey, string> = INCOME_CATEGORY_LABELS;
 
 /**
  * Series colours in fixed order, drawn from the active theme so charts follow
@@ -124,7 +118,7 @@ export function Reports() {
     }
     if (tab === "income") {
       return {
-        slices: paint(report.income.slices, null),
+        slices: paint(foldSlices(report.income.slices, MAX_SLICES, "other" as IncomeSliceKey), "other"),
         labels: INCOME_LABELS as Record<string, string>,
         total: report.income.total,
         totalLabel: "Total income",
