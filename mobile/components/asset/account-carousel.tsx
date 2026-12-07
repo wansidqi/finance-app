@@ -1,0 +1,293 @@
+import { Plate } from "@/components/silver/plate";
+import { VerdictFigure } from "@/components/silver/verdict-figure";
+import { haptic } from "@/constants/motion";
+import { categoryColor, CONTENT_INSET, palette } from "@/constants/palette";
+import { useFormatRM } from "@/hooks/use-format-rm";
+import { AssetCategory } from "@/interface/asset";
+import { Ionicons } from "@expo/vector-icons";
+import { memo, useState } from "react";
+import { Pressable, Text, TextStyle, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import Animated, {
+  Extrapolation,
+  interpolate,
+  runOnJS,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  SharedValue,
+} from "react-native-reanimated";
+
+export type AccountCardData = {
+  assetId: number;
+  name: string;
+  platform: string | null;
+  /** Value of the account's is_mine allocations, all categories. */
+  total: number;
+  zakatableTotal: number;
+  notMineTotal: number;
+  profitPercent: number | null;
+  allocationCount: number;
+  categories: AssetCategory[];
+};
+
+const CATEGORY_LABEL: Record<AssetCategory, string> = {
+  CASH: "Cash",
+  GOLD: "Gold",
+  CRYPTO: "Crypto",
+  STOCK: "Stocks",
+};
+
+const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
+/** Horizontal offset of each card behind the front one. */
+const STEP = 14;
+const CARD_H = 196;
+const SHADOW_PAD = 12;
+const MAX_DOTS = 7;
+/** Cards deeper than this fade out of the stack. */
+const VISIBLE_DEPTH = 2;
+
+type Props = {
+  cards: AccountCardData[];
+  onOpen: (assetId: number) => void;
+  onAddAllocation: (card: AccountCardData) => void;
+  onAddAccount: () => void;
+};
+
+/**
+ * Accounts as a stack of cards: the front card is full size and the next ones
+ * sit behind it, nudged right and shorter, each a little darker. Swiping slides
+ * the front card away and the next one comes forward. An invisible paging
+ * scroll view on top drives the animation and carries the taps.
+ */
+export function AccountCarousel({ cards, onOpen, onAddAllocation, onAddAccount }: Props) {
+  const { width } = useWindowDimensions();
+  const pageW = width - CONTENT_INSET * 2;
+  const cardW = pageW - STEP * VISIBLE_DEPTH;
+  const scrollX = useSharedValue(0);
+  const [index, setIndex] = useState(0);
+
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      scrollX.value = e.contentOffset.x;
+    },
+    onMomentumEnd: (e) => {
+      runOnJS(setIndex)(Math.round(e.contentOffset.x / pageW));
+    },
+  });
+
+  return (
+    <View>
+      <View style={{ height: CARD_H + SHADOW_PAD * 2 }}>
+        {/* Visual stack (not touchable). */}
+        <View pointerEvents="none" style={{ position: "absolute", top: SHADOW_PAD, left: 0, width: pageW, height: CARD_H }}>
+          {cards.map((card, i) =>
+            // Only the cards around the front one are mounted; the rest are not visible anyway.
+            i < index - 1 || i > index + VISIBLE_DEPTH + 2 ? null : (
+              <StackedCard key={card.assetId} i={i} count={cards.length} pageW={pageW} scrollX={scrollX} width={cardW}>
+                <AccountCard card={card} />
+              </StackedCard>
+            ),
+          )}
+        </View>
+
+        {/* Paging layer: one transparent page per card, holding the taps. */}
+        <Animated.ScrollView
+          horizontal
+          pagingEnabled
+          decelerationRate="fast"
+          bounces={false}
+          overScrollMode="never"
+          showsHorizontalScrollIndicator={false}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={{ position: "absolute", top: 0, left: 0, width: pageW, height: CARD_H + SHADOW_PAD * 2 }}
+          accessibilityLabel={`${cards.length} accounts. Swipe for more.`}
+        >
+          {cards.map((card) => (
+            <View key={card.assetId} style={{ width: pageW, height: CARD_H + SHADOW_PAD * 2, paddingTop: SHADOW_PAD }}>
+              <Pressable
+                onPress={() => onOpen(card.assetId)}
+                accessibilityRole="button"
+                accessibilityLabel={`${card.name}, ${card.allocationCount} allocations`}
+                style={{ width: cardW, height: CARD_H }}
+              />
+              <TouchableOpacity
+                onPress={() => onAddAllocation(card)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={`Add allocation to ${card.name}`}
+                className="absolute h-9 w-9 items-center justify-center rounded-full"
+                style={{ top: SHADOW_PAD + 14, left: cardW - 18 - 36 }}
+              />
+            </View>
+          ))}
+        </Animated.ScrollView>
+      </View>
+
+      <View className="mt-1 flex-row items-center justify-center gap-2" style={{ minHeight: 44 }}>
+        {cards.length > MAX_DOTS ? (
+          <Text className="font-sans-medium text-[13px] leading-5 text-ink-soft" style={TABULAR}>
+            {index + 1} / {cards.length}
+          </Text>
+        ) : (
+          cards.map((card, i) => (
+            <View
+              key={card.assetId}
+              style={{
+                height: 8,
+                width: i === index ? 26 : 8,
+                borderRadius: 4,
+                backgroundColor: i === index ? palette.gold : palette.hairline,
+              }}
+            />
+          ))
+        )}
+        <TouchableOpacity
+          onPress={() => {
+            haptic.select();
+            onAddAccount();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Add an account"
+          hitSlop={8}
+          className="h-8 w-8 items-center justify-center rounded-full"
+          style={{ borderWidth: 1, borderColor: palette.hairline }}
+        >
+          <Ionicons name="add" size={18} color={palette.inkSoft} />
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+function StackedCard({
+  i,
+  count,
+  pageW,
+  scrollX,
+  width,
+  children,
+}: {
+  i: number;
+  count: number;
+  pageW: number;
+  scrollX: SharedValue<number>;
+  width: number;
+  children: React.ReactNode;
+}) {
+  const style = useAnimatedStyle(() => {
+    // 0 = this card is in front, 1 = swiped away, -n = n cards behind the front.
+    const pos = scrollX.value / pageW - i;
+    const depth = Math.max(-pos, 0);
+    const away = Math.min(Math.max(pos, 0), 1);
+    return {
+      transform: [
+        { translateX: depth * STEP - away * pageW },
+        { scaleY: 1 - Math.min(depth, VISIBLE_DEPTH + 1) * 0.08 },
+      ],
+      opacity: interpolate(depth, [0, VISIBLE_DEPTH, VISIBLE_DEPTH + 1], [1, 1, 0], Extrapolation.CLAMP),
+    };
+  });
+  const scrim = useAnimatedStyle(() => {
+    const depth = Math.min(Math.max(-(scrollX.value / pageW - i), 0), VISIBLE_DEPTH + 1);
+    return { opacity: depth * 0.22 };
+  });
+  return (
+    <Animated.View
+      // Cache each card as a texture so moving/scaling it never re-draws gradients, shadows or text.
+      renderToHardwareTextureAndroid
+      shouldRasterizeIOS
+      style={[{ position: "absolute", top: 0, left: 0, width, height: CARD_H, zIndex: count - i }, style]}
+    >
+      {children}
+      <Animated.View
+        pointerEvents="none"
+        style={[{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: 20, backgroundColor: "#000" }, scrim]}
+      />
+    </Animated.View>
+  );
+}
+
+const AccountCard = memo(function AccountCard({ card }: { card: AccountCardData }) {
+  const { formatRM } = useFormatRM();
+  const { name, platform, total, zakatableTotal, notMineTotal, profitPercent, allocationCount, categories } = card;
+  const notZakatable = total - zakatableTotal;
+  const empty = allocationCount === 0;
+
+  const caption = [
+    platform?.trim() || null,
+    profitPercent !== null ? `${profitPercent >= 0 ? "+" : "−"}${Math.abs(profitPercent).toFixed(1)}%` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <Plate padded={false}>
+      <View
+        style={{
+          height: CARD_H,
+          paddingHorizontal: 18,
+          paddingTop: 16,
+          paddingBottom: 14,
+          justifyContent: "space-between",
+        }}
+      >
+        <View className="flex-row items-start justify-between">
+          <View className="flex-1 pr-3">
+            <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright" numberOfLines={1}>
+              {name}
+            </Text>
+            {caption !== "" && (
+              <Text className="font-sans text-[13px] leading-5 text-ink-soft" style={TABULAR} numberOfLines={1}>
+                {caption}
+              </Text>
+            )}
+          </View>
+          <View
+            className="h-9 w-9 items-center justify-center rounded-full"
+            style={{ borderWidth: 1, borderColor: palette.hairline }}
+          >
+            <Ionicons name="add" size={18} color={palette.ink} />
+          </View>
+        </View>
+
+        <View className="my-3">
+          <VerdictFigure amount={formatRM(total, { decimals: true })} size={32} />
+          <View className="mt-1.5 flex-row items-center gap-2" style={{ minHeight: 16 }}>
+            {empty ? (
+              <Text className="font-sans text-[12px] leading-4 text-ink-soft">No allocations yet</Text>
+            ) : (
+              categories.map((c) => (
+                <View key={c} className="flex-row items-center gap-1">
+                  <View
+                    style={{ backgroundColor: categoryColor(c), borderWidth: 1, borderColor: palette.hairline }}
+                    className="h-2.5 w-2.5 rounded-full"
+                  />
+                  <Text className="font-sans text-[12px] leading-4 text-ink-soft">{CATEGORY_LABEL[c]}</Text>
+                </View>
+              ))
+            )}
+          </View>
+        </View>
+
+        <View className="flex-row pt-3" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
+          <View className="flex-1">
+            <Text className="font-sans text-[12px] leading-4 text-ink-soft">Zakatable</Text>
+            <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
+              {formatRM(zakatableTotal)}
+            </Text>
+          </View>
+          <View style={{ width: 1, backgroundColor: palette.hairlineSoft, marginVertical: 2 }} />
+          <View className="flex-1 pl-4">
+            <Text className="font-sans text-[12px] leading-4 text-ink-soft">
+              {notMineTotal > 0 && notZakatable <= 0 ? "Held for others" : "Not zakatable"}
+            </Text>
+            <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
+              {formatRM(notMineTotal > 0 && notZakatable <= 0 ? notMineTotal : notZakatable)}
+            </Text>
+          </View>
+        </View>
+      </View>
+    </Plate>
+  );
+});
