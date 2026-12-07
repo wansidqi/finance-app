@@ -187,7 +187,7 @@ export function Asset() {
     return [...byCategory.values()].sort((a, b) => b.total - a.total);
   }, [allocationRows]);
 
-  // One card per account, biggest first; accounts without allocations go last.
+  // One card per account, in the order they were created (oldest first).
   const accountCards = useMemo<AccountCardData[]>(() => {
     const byAccount = new Map<number, AllocationRow[]>();
     for (const row of allocationRows ?? []) {
@@ -195,7 +195,8 @@ export function Asset() {
       if (list) list.push(row);
       else byAccount.set(row.asset_id, [row]);
     }
-    return (assets ?? [])
+    return [...(assets ?? [])]
+      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id)
       .map((account) => {
         const list = byAccount.get(account.id) ?? [];
         const mine = list.filter((a) => a.is_mine);
@@ -213,8 +214,7 @@ export function Asset() {
           allocationCount: list.length,
           categories: [...new Set(mine.map((a) => a.category))],
         };
-      })
-      .sort((a, b) => Number(b.allocationCount > 0) - Number(a.allocationCount > 0) || b.total - a.total);
+      });
   }, [assets, allocationRows]);
 
   const totalMine = sections.reduce((sum, s) => sum + s.total, 0);

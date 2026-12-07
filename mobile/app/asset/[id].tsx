@@ -23,7 +23,7 @@ import {
 } from "@/services/asset";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 const INPUT =
@@ -181,23 +181,45 @@ export function AssetCard(asset: AssetInterface) {
       <Plate>
         <View className="py-1">
           {/* Name */}
-          <View className="mb-3">
-            <BooleanRenderer
-              condition={isEdit}
-              editOff={<Text className="font-sans-semibold text-[15px] leading-5 text-ink">{name}</Text>}
-              editOn={
-                <>
-                  <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">Name</Text>
-                  <TextInput
-                    value={nameText}
-                    onChangeText={setNameText}
-                    placeholder="Account name"
-                    placeholderTextColor={palette.inkFaint}
-                    className={INPUT}
-                  />
-                </>
-              }
-            />
+          <View className="mb-3 flex-row items-start justify-between gap-3">
+            <View className="flex-1">
+              <BooleanRenderer
+                condition={isEdit}
+                editOff={<Text className="font-sans-semibold text-[15px] leading-5 text-ink">{name}</Text>}
+                editOn={
+                  <>
+                    <Text className="mb-1.5 font-sans-semibold text-[12px] leading-4 text-ink-soft">Name</Text>
+                    <TextInput
+                      value={nameText}
+                      onChangeText={setNameText}
+                      placeholder="Account name"
+                      placeholderTextColor={palette.inkFaint}
+                      className={INPUT}
+                    />
+                  </>
+                }
+              />
+            </View>
+            {!isEdit && (
+              <View className="flex-row items-center gap-4">
+                <TouchableOpacity
+                  onPress={() => setIsEdit(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit account"
+                  hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+                >
+                  <Text className="font-sans-semibold text-[13px] leading-5 text-verdigris-lt">Edit</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setShowDeleteConfirm(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete account"
+                  hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+                >
+                  <Text className="font-sans-semibold text-[13px] leading-5 text-ink-soft">Delete</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
 
           {/* Legacy platform (read-only, only if set) */}
@@ -292,19 +314,10 @@ export function AssetCard(asset: AssetInterface) {
           )}
 
           {/* Actions */}
-          {isEdit ? (
+          {isEdit && (
             <View className="mt-4 gap-3">
               <SilverButton label="Save" variant="primary" full onPress={save} />
               <SilverButton label="Cancel" variant="secondary" full onPress={resetEdit} />
-            </View>
-          ) : (
-            <View className="mt-4 flex-row gap-3">
-              <View className="flex-1">
-                <SilverButton label="Edit" variant="primary" full onPress={() => setIsEdit(true)} />
-              </View>
-              <View className="flex-1">
-                <SilverButton label="Delete" variant="danger" full onPress={() => setShowDeleteConfirm(true)} />
-              </View>
             </View>
           )}
         </View>

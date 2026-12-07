@@ -274,7 +274,7 @@ const AccountCard = memo(function AccountCard({ card }: { card: AccountCardData 
           <View className="flex-1">
             <Text className="font-sans text-[12px] leading-4 text-ink-soft">Zakatable</Text>
             <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
-              {formatRM(zakatableTotal)}
+              {formatRM(zakatableTotal, { decimals: true })}
             </Text>
           </View>
           <View style={{ width: 1, backgroundColor: palette.hairlineSoft, marginVertical: 2 }} />
@@ -283,7 +283,7 @@ const AccountCard = memo(function AccountCard({ card }: { card: AccountCardData 
               {notMineTotal > 0 && notZakatable <= 0 ? "Held for others" : "Not zakatable"}
             </Text>
             <Text className="mt-0.5 font-sans-semibold text-[15px] leading-5 text-ink" style={TABULAR}>
-              {formatRM(notMineTotal > 0 && notZakatable <= 0 ? notMineTotal : notZakatable)}
+              {formatRM(notMineTotal > 0 && notZakatable <= 0 ? notMineTotal : notZakatable, { decimals: true })}
             </Text>
           </View>
         </View>

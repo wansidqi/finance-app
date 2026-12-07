@@ -103,7 +103,7 @@ export function DetailAllocations({ asset }: { asset: { id: number; name: string
             const mine = a.is_mine;
             const profit =
               a.cost_basis !== null && a.cost_basis > 0 ? ((a.amount - a.cost_basis) / a.cost_basis) * 100 : null;
-            const qty = a.quantity !== null ? `${a.quantity}${a.unit ? ` ${a.unit}` : ""}` : null;
+            const qty = a.quantity !== null && a.category !== "CASH" ?`${a.quantity}${a.unit ? ` ${a.unit}` : ""}` : null;
             return (
               <View
                 key={a.id}
@@ -116,7 +116,7 @@ export function DetailAllocations({ asset }: { asset: { id: number; name: string
                   </Text>
                   <View className="mt-1 flex-row flex-wrap items-center gap-1.5">
                     <Tag dot={categoryColor(a.category)}>{CATEGORY_LABEL[a.category]}</Tag>
-                    {!mine && <Tag>Not mine</Tag>}
+                    {!mine && a.is_zakatable && <Tag>Not mine</Tag>}
                     {!a.is_zakatable && <Tag>Not zakatable</Tag>}
                   </View>
                   {(qty || profit !== null) && (
@@ -127,28 +127,30 @@ export function DetailAllocations({ asset }: { asset: { id: number; name: string
                     </Text>
                   )}
                 </View>
-                <Text
-                  className={`font-sans-semibold text-[14px] leading-5 ${mine ? "text-ink" : "text-ink-soft"}`}
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {formatRM(a.amount, { decimals: true })}
-                </Text>
-                <TouchableOpacity
-                  onPress={() => openEdit(a)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Edit ${nameOf(a)}`}
-                  className="min-h-[44px] justify-center px-1"
-                >
-                  <Text className="font-sans-semibold text-[13px] leading-[18px] text-verdigris-lt">Edit</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => setToDelete(a)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Delete ${nameOf(a)}`}
-                  className="min-h-[44px] justify-center px-1"
-                >
-                  <Text className="font-sans-semibold text-[13px] leading-[18px] text-ink-soft">Delete</Text>
-                </TouchableOpacity>
+                <View className="items-end">
+                  <Text
+                    className={`font-sans-semibold text-[14px] leading-5 ${mine ? "text-ink" : "text-ink-soft"}`}
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {formatRM(a.amount, { decimals: true })}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => openEdit(a)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Edit ${nameOf(a)}`}
+                    hitSlop={{ top: 6, bottom: 2, left: 12, right: 0 }}
+                  >
+                    <Text className="font-sans-semibold text-[13px] leading-[18px] text-verdigris-lt">Edit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => setToDelete(a)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete ${nameOf(a)}`}
+                    hitSlop={{ top: 2, bottom: 6, left: 12, right: 0 }}
+                  >
+                    <Text className="font-sans-semibold text-[13px] leading-[18px] text-ink-soft">Delete</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             );
           })

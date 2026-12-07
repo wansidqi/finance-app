@@ -27,7 +27,7 @@ export function AllocationList({
                 <Text className="shrink font-sans text-[13px] leading-5 text-ink" numberOfLines={1}>
                   {title}
                 </Text>
-                {!a.is_mine && (
+                {!a.is_mine && a.is_zakatable && (
                   <View className="ml-2 rounded-full px-2" style={{ borderWidth: 1, borderColor: palette.hairline }}>
                     <Text className="font-sans text-[11px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
                       Not mine
