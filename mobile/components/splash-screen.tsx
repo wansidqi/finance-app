@@ -12,7 +12,6 @@ import Animated, {
   withDelay,
   withTiming,
 } from "react-native-reanimated";
-import Svg, { Line } from "react-native-svg";
 
 const BAR_W = 200;
 const BAR_H = 10;
@@ -62,17 +61,11 @@ export function SplashScreen() {
             pointerEvents="none"
             style={[{ position: "absolute", left: NISAB_X, top: -6 }, lineStyle]}
           >
-            <Svg width={2} height={BAR_H + 12}>
-              <Line
-                x1={1}
-                y1={0}
-                x2={1}
-                y2={BAR_H + 12}
-                stroke={palette.gold}
-                strokeWidth={1}
-                strokeDasharray="3 3"
-              />
-            </Svg>
+            <LinearGradient
+              colors={["rgba(224,169,74,0)", palette.gold, "rgba(224,169,74,0)"]}
+              locations={[0, 0.5, 1]}
+              style={{ width: 2, height: BAR_H + 12, borderRadius: 1 }}
+            />
           </Animated.View>
         </View>
         <Text
