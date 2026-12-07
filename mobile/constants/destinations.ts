@@ -47,6 +47,16 @@ export const DESTINATIONS: Destination[] = [
     href: "/commitments",
   },
   {
+    id: "reports",
+    label: "Reports",
+    short: "Reports",
+    hint: "Monthly spending, income and savings",
+    icon: "pie-chart-outline",
+    iconFocused: "pie-chart",
+    tab: "tab-reports",
+    href: "/reports",
+  },
+  {
     id: "goals",
     label: "Savings goals",
     short: "Goals",

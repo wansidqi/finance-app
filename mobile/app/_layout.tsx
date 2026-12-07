@@ -192,6 +192,7 @@ export default function RootLayout() {
                   <Stack.Screen name="activity" options={{ headerShown: false }} />
                   <Stack.Screen name="commitments" options={{ headerShown: false }} />
                   <Stack.Screen name="zakat" options={{ headerShown: false }} />
+                  <Stack.Screen name="reports" options={{ headerShown: false }} />
                 </Stack>
                 <StatusBar style={isLight ? "dark" : "light"} />
               </Fragment>

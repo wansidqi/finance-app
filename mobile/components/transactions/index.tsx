@@ -8,7 +8,7 @@ import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
 import { SilverButton } from "@/components/silver/silver-button";
 import { FlowCarousel } from "@/components/transactions/flow-carousel";
 import { AddTransactionModal } from "@/components/transactions/add-transaction-modal";
-import { TRANSACTION_TYPE_LABELS } from "@/components/transactions/category";
+import { SPENDING_CATEGORY_LABELS, TRANSACTION_TYPE_LABELS } from "@/components/transactions/category";
 import { duration, PRESSED_OPACITY } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
@@ -196,8 +196,9 @@ function TransactionListItem({
 }) {
   const { formatRM } = useFormatRM();
   const reduced = useReducedMotion();
-  const { type, amount, description, note } = transaction;
+  const { type, amount, description, note, category } = transaction;
   const label = description || TRANSACTION_TYPE_LABELS[type];
+  const subtitle = category ? `${TRANSACTION_TYPE_LABELS[type]} · ${SPENDING_CATEGORY_LABELS[category]}` : TRANSACTION_TYPE_LABELS[type];
   const sign = INFLOW_TYPES.includes(type) ? "+" : "-";
 
   return (
@@ -216,9 +217,7 @@ function TransactionListItem({
       >
         <View className="flex-1">
           <Text className="font-sans-semibold text-[15px] leading-5 text-ink">{label}</Text>
-          <Text className="mt-0.5 font-sans text-[14px] leading-5 text-ink-soft">
-            {TRANSACTION_TYPE_LABELS[type]}
-          </Text>
+          <Text className="mt-0.5 font-sans text-[14px] leading-5 text-ink-soft">{subtitle}</Text>
           {note && (
             <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
               {note}

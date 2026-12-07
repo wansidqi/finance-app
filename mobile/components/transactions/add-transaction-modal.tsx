@@ -4,7 +4,7 @@ import { useErrorModal } from "@/components/modal/useErrorModal";
 import { ReceiptsSection } from "@/components/transactions/receipts-section";
 import { TaxReliefPicker } from "@/components/transactions/tax-relief-picker";
 import { TaxReliefCategoryKey } from "@/interface/tax-relief";
-import { TransactionInterface, TransactionType } from "@/interface/transaction";
+import { SpendingCategory, TransactionInterface, TransactionType } from "@/interface/transaction";
 import { useCreateTransaction, useDeleteTransaction, useUpdateTransaction } from "@/services/transaction";
 import { AmountField } from "@/components/silver/amount-field";
 import { fieldClass, labelClass } from "@/components/silver/field-styles";
@@ -16,7 +16,12 @@ import { palette } from "@/constants/palette";
 import { Ionicons } from "@expo/vector-icons";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
-import { TRANSACTION_TYPE_LABELS, TRANSACTION_TYPES } from "./category";
+import {
+  SPENDING_CATEGORIES,
+  SPENDING_CATEGORY_LABELS,
+  TRANSACTION_TYPE_LABELS,
+  TRANSACTION_TYPES,
+} from "./category";
 
 type Props = {
   visible: boolean;
@@ -32,6 +37,7 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
   const isEditing = !!transaction;
 
   const [type, setType] = useState<TransactionType>("expense");
+  const [category, setCategory] = useState<SpendingCategory | null>(null);
   const [amount, setAmount] = useState("");
   const [occurredDate, setOccurredDate] = useState<Date | null>(null);
   const [description, setDescription] = useState("");
@@ -63,6 +69,7 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
     setOccurredDate(transaction ? isoToCalendarDate(transaction.occurred_at) : today());
 
     setType(transaction?.type ?? "expense");
+    setCategory(transaction?.category ?? null);
     setAmount(transaction ? String(transaction.amount) : "");
     setDescription(transaction?.description ?? "");
     setNote(transaction?.note ?? "");
@@ -88,6 +95,7 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
         occurred_at: isoDate ?? undefined,
         description: description.trim() || null,
         note: note.trim() || null,
+        category: isExpense ? category : null,
         tax_relief_category: isExpense ? taxReliefCategory : null,
         assessment_year:
           isExpense && taxReliefCategory && parsedAssessmentYear > 0 ? parsedAssessmentYear : null,
@@ -163,8 +171,31 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
           style={{ flex: 1 }}
           keyboardShouldPersistTaps="handled"
         >
-          <Text className={labelClass}>Category</Text>
-          <TypeStrip value={type} onChange={setType} resetKey={visible} />
+          <Text className={labelClass}>Type</Text>
+          <ChipStrip
+            options={TRANSACTION_TYPES}
+            labels={TRANSACTION_TYPE_LABELS}
+            value={type}
+            onChange={setType}
+            resetKey={visible}
+            accessibilityLabel="Type"
+          />
+
+          {type === "expense" && (
+            <View className="mt-4">
+              <Text className={labelClass}>Category</Text>
+              <ChipStrip
+                options={SPENDING_CATEGORIES}
+                labels={SPENDING_CATEGORY_LABELS}
+                value={category}
+                // Tapping the selected category again clears it ("Others" in Reports).
+                onChange={(c) => setCategory((prev) => (prev === c ? null : c))}
+                allowDeselect
+                resetKey={visible}
+                accessibilityLabel="Spending category"
+              />
+            </View>
+          )}
 
           <View className="mb-4 mt-4 flex-row gap-3">
             <View className="flex-1">
@@ -240,24 +271,33 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
 }
 
 /**
- * Transaction category as one scrolling line of chips: every option is a single
- * tap, and the strip never unfolds and pushes the form down like a dropdown.
- * Scrolls the selected chip into view whenever the sheet opens.
+ * One scrolling line of chips: every option is a single tap, and the strip
+ * never unfolds and pushes the form down like a dropdown. Scrolls the selected
+ * chip into view whenever the sheet opens.
  */
-function TypeStrip({
+function ChipStrip<T extends string>({
+  options,
+  labels,
   value,
   onChange,
   resetKey,
+  accessibilityLabel,
+  allowDeselect = false,
 }: {
-  value: TransactionType;
-  onChange: (t: TransactionType) => void;
+  options: T[];
+  labels: Record<T, string>;
+  value: T | null;
+  onChange: (t: T) => void;
   resetKey: unknown;
+  accessibilityLabel: string;
+  /** Tapping the selected chip calls onChange again (to clear it) instead of doing nothing. */
+  allowDeselect?: boolean;
 }) {
   const scrollRef = useRef<ScrollView>(null);
-  const offsets = useRef<Partial<Record<TransactionType, number>>>({});
+  const offsets = useRef<Partial<Record<T, number>>>({});
 
   useEffect(() => {
-    const x = offsets.current[value];
+    const x = value == null ? 0 : offsets.current[value];
     if (x != null) scrollRef.current?.scrollTo({ x: Math.max(0, x - 24), animated: false });
     // Only on open; scrolling under the user's finger as they pick would fight them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -270,10 +310,10 @@ function TypeStrip({
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       accessibilityRole="radiogroup"
-      accessibilityLabel="Category"
+      accessibilityLabel={accessibilityLabel}
       contentContainerStyle={{ gap: 8 }}
     >
-      {TRANSACTION_TYPES.map((t) => {
+      {options.map((t) => {
         const selected = t === value;
         return (
           <TouchableOpacity
@@ -287,13 +327,13 @@ function TypeStrip({
               }
             }}
             onPress={() => {
-              if (selected) return;
+              if (selected && !allowDeselect) return;
               haptic.select();
               onChange(t);
             }}
             accessibilityRole="radio"
             accessibilityState={{ selected }}
-            accessibilityLabel={TRANSACTION_TYPE_LABELS[t]}
+            accessibilityLabel={labels[t]}
             className={`min-h-[44px] items-center justify-center rounded-full border px-4 ${
               selected ? "border-verdigris-lt bg-verdigris-deep" : "border-verdigris-deep"
             }`}
@@ -302,7 +342,7 @@ function TypeStrip({
               maxFontSizeMultiplier={1.3}
               className={`text-[14px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink"}`}
             >
-              {TRANSACTION_TYPE_LABELS[t]}
+              {labels[t]}
             </Text>
           </TouchableOpacity>
         );

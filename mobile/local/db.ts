@@ -191,6 +191,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   note TEXT NULL,
   tax_relief_category TEXT NULL,
   assessment_year INTEGER NULL,
+  category TEXT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
@@ -635,6 +636,12 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     // User-arranged tab bar slots (More > Customize tab bar), stored as JSON.
     version: 21,
     run: (db) => ensureColumn(db, "ui_settings", "dock_slots", "dock_slots TEXT"),
+  },
+  {
+    // Spending category on expenses (Reports). Existing rows stay NULL and
+    // show as "Others" until the user tags them.
+    version: 22,
+    run: (db) => ensureColumn(db, "transactions", "category", "category TEXT"),
   },
 ];
 

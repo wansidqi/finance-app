@@ -1,0 +1,132 @@
+import { TransactionInterface } from "@/interface/transaction";
+import {
+  buildHistory,
+  buildMonthReport,
+  foldSlices,
+  shiftMonth,
+  uncategorisedCount,
+  zakatPaidInYear,
+} from "../report";
+
+let nextId = 1;
+function txn(partial: Partial<TransactionInterface> & Pick<TransactionInterface, "type" | "amount">): TransactionInterface {
+  return {
+    id: nextId++,
+    occurred_at: new Date(2026, 11, 5, 12).toISOString(),
+    description: null,
+    note: null,
+    tax_relief_category: null,
+    assessment_year: null,
+    category: null,
+    ...partial,
+  };
+}
+
+const at = (year: number, month: number, day = 10) => new Date(year, month, day, 12).toISOString();
+const DEC = { year: 2026, month: 11 };
+
+describe("shiftMonth", () => {
+  it("crosses year boundaries both ways", () => {
+    expect(shiftMonth({ year: 2026, month: 0 }, -1)).toEqual({ year: 2025, month: 11 });
+    expect(shiftMonth({ year: 2026, month: 11 }, 1)).toEqual({ year: 2027, month: 0 });
+    expect(shiftMonth({ year: 2026, month: 5 }, -18)).toEqual({ year: 2024, month: 11 });
+  });
+});
+
+describe("buildMonthReport", () => {
+  const data = [
+    txn({ type: "expense", amount: 200, category: "food" }),
+    txn({ type: "expense", amount: 50 }), // untagged -> other
+    txn({ type: "debt_payment", amount: 450 }),
+    txn({ type: "zakat_payment", amount: 100 }),
+    txn({ type: "income", amount: 5000 }),
+    txn({ type: "dividend", amount: 120 }),
+    txn({ type: "investment_purchase", amount: 1000 }),
+    txn({ type: "investment_sale", amount: 300 }),
+    txn({ type: "expense", amount: 999, category: "food", occurred_at: at(2026, 10) }), // other month
+  ];
+  const r = buildMonthReport(data, DEC);
+
+  it("groups expenses by category, commitments and zakat, largest first", () => {
+    expect(r.expenses.total).toBe(800);
+    expect(r.expenses.slices.map((s) => [s.key, s.amount])).toEqual([
+      ["commitments", 450],
+      ["food", 200],
+      ["zakat", 100],
+      ["other", 50],
+    ]);
+    expect(r.expenses.slices[0].share).toBeCloseTo(450 / 800);
+  });
+
+  it("counts income, dividends and interest but not investment sales as income", () => {
+    expect(r.income.total).toBe(5120);
+    expect(r.income.slices.map((s) => s.key)).toEqual(["income", "dividend"]);
+  });
+
+  it("splits savings into invested (net of sales) and kept", () => {
+    expect(r.savings).toEqual({ income: 5120, expenses: 800, invested: 700, net: 4320, kept: 3620 });
+  });
+
+  it("ignores other months", () => {
+    expect(r.transactionCount).toBe(8);
+  });
+
+  it("never reports negative investing when sales exceed purchases", () => {
+    const s = buildMonthReport([txn({ type: "investment_sale", amount: 500 })], DEC).savings;
+    expect(s.invested).toBe(0);
+  });
+});
+
+describe("foldSlices", () => {
+  const s = (key: string, amount: number) => ({ key, amount, share: amount / 100 });
+
+  it("leaves short lists alone but moves Others last", () => {
+    expect(foldSlices([s("other", 60), s("food", 40)], 5, "other").map((x) => x.key)).toEqual(["food", "other"]);
+  });
+
+  it("folds the tail and any existing Others into one last slice", () => {
+    const out = foldSlices([s("a", 30), s("b", 20), s("other", 15), s("c", 15), s("d", 10), s("e", 10)], 4, "other");
+    expect(out.map((x) => [x.key, x.amount])).toEqual([
+      ["a", 30],
+      ["b", 20],
+      ["c", 15],
+      ["other", 35],
+    ]);
+    expect(out[3].share).toBeCloseTo(0.35);
+  });
+});
+
+describe("buildHistory", () => {
+  it("returns oldest-first months, including empty ones", () => {
+    const data = [
+      txn({ type: "income", amount: 3000, occurred_at: at(2026, 11) }),
+      txn({ type: "expense", amount: 400, occurred_at: at(2026, 11) }),
+      txn({ type: "expense", amount: 250, occurred_at: at(2026, 9) }),
+      txn({ type: "expense", amount: 9, occurred_at: at(2026, 5) }), // outside the window
+    ];
+    const h = buildHistory(data, DEC, 3);
+    expect(h.map((p) => [p.month, p.income, p.expenses])).toEqual([
+      [9, 0, 250],
+      [10, 0, 0],
+      [11, 3000, 400],
+    ]);
+  });
+});
+
+describe("zakat and categorisation helpers", () => {
+  const data = [
+    txn({ type: "zakat_payment", amount: 300, occurred_at: at(2026, 2) }),
+    txn({ type: "zakat_payment", amount: 200, occurred_at: at(2025, 2) }),
+    txn({ type: "expense", amount: 10 }),
+    txn({ type: "expense", amount: 10, category: "transport" }),
+    txn({ type: "income", amount: 10 }),
+  ];
+
+  it("sums zakat paid in a calendar year", () => {
+    expect(zakatPaidInYear(data, 2026)).toBe(300);
+  });
+
+  it("counts only untagged expenses in the month", () => {
+    expect(uncategorisedCount(data, DEC)).toBe(1);
+  });
+});

@@ -1,4 +1,4 @@
-import { TransactionInterface, TransactionType } from "@/interface/transaction";
+import { SpendingCategory, TransactionInterface, TransactionType } from "@/interface/transaction";
 import { SQLiteBindValue } from "expo-sqlite";
 import { getDb } from "./db";
 import { deleteReceiptsByTransaction } from "./receipt-service";
@@ -12,6 +12,7 @@ interface TransactionRow {
   note: string | null;
   tax_relief_category: string | null;
   assessment_year: number | null;
+  category: string | null;
   created_at: string;
   updated_at: string | null;
 }
@@ -26,6 +27,7 @@ function rowToDto(row: TransactionRow): TransactionInterface {
     note: row.note,
     tax_relief_category: row.tax_relief_category,
     assessment_year: row.assessment_year,
+    category: (row.category ?? null) as SpendingCategory | null,
     created_at: row.created_at,
     updated_at: row.updated_at ?? undefined,
   };
@@ -53,10 +55,16 @@ type CreateInput = {
   note?: string | null;
   tax_relief_category?: string | null;
   assessment_year?: number | null;
+  category?: SpendingCategory | null;
 };
 
 function validate(data: CreateInput): void {
   if (!data.amount || data.amount <= 0) throw new Error("amount must be greater than zero");
+}
+
+/** Only expenses carry a spending category; every other type stores NULL. */
+function categoryFor(data: CreateInput): SpendingCategory | null {
+  return data.type === "expense" ? (data.category ?? null) : null;
 }
 
 export async function createTransaction(data: CreateInput): Promise<TransactionInterface> {
@@ -65,8 +73,8 @@ export async function createTransaction(data: CreateInput): Promise<TransactionI
   const db = await getDb();
   const result = await db.runAsync(
     `INSERT INTO transactions
-       (type, amount, occurred_at, description, note, tax_relief_category, assessment_year)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       (type, amount, occurred_at, description, note, tax_relief_category, assessment_year, category)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     data.type,
     data.amount,
     data.occurred_at ?? new Date().toISOString(),
@@ -74,6 +82,7 @@ export async function createTransaction(data: CreateInput): Promise<TransactionI
     data.note ?? null,
     data.tax_relief_category ?? null,
     data.assessment_year ?? null,
+    categoryFor(data),
   );
 
   const created = await getTransactionById(result.lastInsertRowId);
@@ -99,6 +108,7 @@ export async function updateTransaction(
     tax_relief_category:
       data.tax_relief_category !== undefined ? data.tax_relief_category : existing.tax_relief_category,
     assessment_year: data.assessment_year !== undefined ? data.assessment_year : existing.assessment_year,
+    category: data.category !== undefined ? data.category : existing.category,
   };
   validate(merged);
 
@@ -116,6 +126,7 @@ export async function updateTransaction(
   setField("note", merged.note ?? null);
   setField("tax_relief_category", merged.tax_relief_category ?? null);
   setField("assessment_year", merged.assessment_year ?? null);
+  setField("category", categoryFor(merged));
 
   await db.runAsync(`UPDATE transactions SET ${set.join(", ")} WHERE id = ?`, ...params, id);
 

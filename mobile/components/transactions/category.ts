@@ -1,4 +1,35 @@
-import { TransactionType } from "@/interface/transaction";
+import { SpendingCategory, TransactionType } from "@/interface/transaction";
+
+/** Spending categories for expenses, in picker order; "other" is always last. */
+export const SPENDING_CATEGORIES: SpendingCategory[] = [
+  "food",
+  "groceries",
+  "transport",
+  "bills",
+  "shopping",
+  "health",
+  "education",
+  "family",
+  "entertainment",
+  "travel",
+  "giving",
+  "other",
+];
+
+export const SPENDING_CATEGORY_LABELS: Record<SpendingCategory, string> = {
+  food: "Food & drinks",
+  groceries: "Groceries",
+  transport: "Transport",
+  bills: "Bills & utilities",
+  shopping: "Shopping",
+  health: "Health",
+  education: "Education",
+  family: "Family & kids",
+  entertainment: "Entertainment",
+  travel: "Travel",
+  giving: "Sadaqah & gifts",
+  other: "Others",
+};
 
 export const TRANSACTION_TYPES: TransactionType[] = [
   "income",
