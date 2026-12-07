@@ -10,7 +10,7 @@ import { PlusJakartaSans_600SemiBold } from "@expo-google-fonts/plus-jakarta-san
 import { PlusJakartaSans_700Bold } from "@expo-google-fonts/plus-jakarta-sans/700Bold";
 import { palette } from "@/constants/palette";
 import { useFonts } from "expo-font";
-import { router, Stack } from "expo-router";
+import { router, Stack, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useAtom } from "jotai";
@@ -66,6 +66,9 @@ export const unstable_settings = {
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient());
   const [isReady, setIsReady] = useState(false);
+  const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
   const [themeId, setThemeIdAtom] = useAtom(themeIdAtom);
   const [custom, setCustomAtom] = useAtom(customThemeAtom);
   const themeKey = themeId === "custom" ? `custom-${JSON.stringify(custom)}` : themeId;
@@ -95,6 +98,10 @@ export default function RootLayout() {
   useEffect(() => {
     if (!themeReopen.pending) return;
     themeReopen.pending = false;
+    // Router state lives above the remounted tree and usually survives it, so
+    // the Theme screen is typically still open; pushing again would stack a
+    // duplicate (needing two back presses) and replay the slide-in as a second blink.
+    if (pathnameRef.current.startsWith("/theme")) return;
     const t = setTimeout(() => router.push("/theme"), 100);
     return () => clearTimeout(t);
   }, [themeKey]);
