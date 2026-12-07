@@ -79,9 +79,6 @@ export async function runCaptureTest(mode: CaptureTestMode, platform: "android" 
     const was = before.get(name);
     lines.push(`${name}: ${was == null ? "new" : money(was)} → ${money(after)}`);
   }
-  if (mode === "notification") {
-    lines.push("", "Real alerts all come from this app, so they can't be told apart by bank: they all go to one account.");
-  }
   return { passed, total: samples.length, lines };
 }
 

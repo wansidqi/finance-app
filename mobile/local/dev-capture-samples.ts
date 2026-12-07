@@ -27,12 +27,26 @@ export type CaptureSample = {
   };
 };
 
+// One app per bank, like real bank apps, so an account learned for one fake bank doesn't catch the others.
+const fakeApp = (bank: string) => ({
+  app: `dev.fake.${bank.toLowerCase().replace(/[^a-z0-9]+/g, "")}`,
+  appLabel: `${bank} (dev)`,
+});
+
+/**
+ * A fake alert posted as a real notification reaches the listener as this
+ * app's own: give it back the bank its title names ("[Dev] CIMB"), as the
+ * queue mode does, so it is matched to an account like a real bank's alert.
+ */
+export function asFakeBankAlert<E extends { source: string; title?: string | null; app?: string | null; appLabel?: string | null }>(event: E): E {
+  if (!__DEV__ || event.source !== "android_notification" || !event.title?.startsWith(DEV_TITLE_PREFIX)) return event;
+  return { ...event, ...fakeApp(event.title.slice(DEV_TITLE_PREFIX.length).trim()) };
+}
+
 function android(bank: string, text: string): CaptureSample["event"] {
   return {
     source: "android_notification",
-    // One app per bank, like real bank apps, so an account learned for one fake bank doesn't catch the others.
-    app: `dev.fake.${bank.toLowerCase().replace(/[^a-z0-9]+/g, "")}`,
-    appLabel: `${bank} (dev)`,
+    ...fakeApp(bank),
     title: `${DEV_TITLE_PREFIX}${bank}`,
     text,
   };

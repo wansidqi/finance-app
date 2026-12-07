@@ -2,6 +2,7 @@ import { TransactionInterface } from "@/interface/transaction";
 import { getLinkableAccounts, learnAccountRule } from "@/local/capture-account-service";
 import { parseCapturedEvent } from "@/local/capture-parser";
 import { linkWaitingCaptures, recordCapture } from "@/local/capture-recorder";
+import { asFakeBankAlert } from "@/local/dev-capture-samples";
 import { ackQueue, peekQueue } from "@/modules/transaction-capture";
 import { useQuery } from "@tanstack/react-query";
 
@@ -29,7 +30,7 @@ export function ingestCapturedEvents(): Promise<number> {
         // Oldest first, so a transfer's second half finds its first half.
         for (const event of [...events].sort((a, b) => a.postedAt - b.postedAt)) {
           try {
-            const parsed = parseCapturedEvent(event);
+            const parsed = parseCapturedEvent(asFakeBankAlert(event));
             if (parsed && (await recordCapture(event.source, parsed))) recorded++;
             handled.push(event.id);
           } catch (err) {
