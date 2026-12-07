@@ -39,9 +39,41 @@ CREATE TABLE IF NOT EXISTS asset_items (
 CREATE INDEX IF NOT EXISTS idx_asset_items_asset ON asset_items(asset_id);
 `;
 
+// Savings goals. A goal never stores a "saved" amount: it RESERVES part of one
+// or more allocations (goal_sources), and its progress is derived from what
+// those allocations actually hold right now (see local/goal-service.ts).
+// earmark_amount NULL = "whatever is left in this allocation".
+const GOALS_DDL = `
+CREATE TABLE IF NOT EXISTS goals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  icon TEXT NULL,
+  target_amount REAL NOT NULL,
+  target_date TEXT NULL,
+  note TEXT NULL,
+  priority INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ACTIVE',
+  completed_amount REAL NULL,
+  completed_at TEXT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NULL
+);
+CREATE TABLE IF NOT EXISTS goal_sources (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  goal_id INTEGER NOT NULL,
+  allocation_id INTEGER NOT NULL,
+  earmark_amount REAL NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (goal_id, allocation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_goal_sources_goal ON goal_sources(goal_id);
+CREATE INDEX IF NOT EXISTS idx_goal_sources_allocation ON goal_sources(allocation_id);
+`;
+
 const SCHEMA = `
 ${ALLOCATIONS_DDL}
 ${ITEMS_DDL}
+${GOALS_DDL}
 CREATE TABLE IF NOT EXISTS assets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NULL,
@@ -589,6 +621,13 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
       if (cols.some((c) => c.name === "goal")) {
         await db.execAsync("ALTER TABLE assets DROP COLUMN goal");
       }
+    },
+  },
+  {
+    // Savings goals backed by reservations on allocations.
+    version: 20,
+    run: async (db) => {
+      await db.execAsync(GOALS_DDL);
     },
   },
 ];

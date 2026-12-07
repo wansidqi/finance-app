@@ -175,6 +175,7 @@ export default function RootLayout() {
                   />
                   <Stack.Screen name="backup" options={{ headerShown: false }} />
                   <Stack.Screen name="reminders" options={{ headerShown: false }} />
+                  <Stack.Screen name="goals" options={{ headerShown: false }} />
                   <Stack.Screen name="document-vault" options={{ headerShown: false }} />
                   <Stack.Screen name="tax-relief" options={{ headerShown: false }} />
                   <Stack.Screen name="theme" options={{ headerShown: false }} />

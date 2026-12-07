@@ -22,6 +22,8 @@ const invalidateAll = (queryClient: QueryClient) => {
     predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("assets/"),
   });
   queryClient.invalidateQueries({ queryKey: ["zakat-categories"] });
+  // Goal progress is derived from allocation values.
+  queryClient.invalidateQueries({ queryKey: ["goals"] });
 };
 
 export const useGetAssets = () => {

@@ -351,6 +351,11 @@ export async function updateAsset(
 export async function deleteAsset(id: number): Promise<void> {
   const db = await getDb();
   await db.runAsync("DELETE FROM asset_value_history WHERE asset_id = ?", id);
+  // Goal reservations on this account's allocations go with them.
+  await db.runAsync(
+    "DELETE FROM goal_sources WHERE allocation_id IN (SELECT id FROM asset_allocations WHERE asset_id = ?)",
+    id,
+  );
   await db.runAsync("DELETE FROM asset_allocations WHERE asset_id = ?", id);
   await db.runAsync("DELETE FROM asset_items WHERE asset_id = ?", id);
   await db.runAsync("DELETE FROM assets WHERE id = ?", id);
@@ -471,6 +476,7 @@ export async function deleteAllocation(id: number): Promise<void> {
     id,
   );
   if (!existing) return;
+  await db.runAsync("DELETE FROM goal_sources WHERE allocation_id = ?", id);
   await db.runAsync("DELETE FROM asset_allocations WHERE id = ?", id);
   await recordEffectiveHistory(existing.asset_id);
 }

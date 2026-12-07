@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 type Item = { label: string; hint: string; icon: keyof typeof Ionicons.glyphMap; href: Href };
 
 const ITEMS: Item[] = [
+  { label: "Savings goals", hint: "Targets backed by your account balances", icon: "flag-outline", href: "/goals" },
   { label: "Zakat Tracker", hint: "Nisab, haul and what is due", icon: "moon-outline", href: "/(tabs)/zakat-tracker" },
   { label: "Reminders", hint: "Payments and zakat dates", icon: "notifications-outline", href: "/reminders" },
   { label: "Document vault", hint: "Receipts and private documents", icon: "lock-closed-outline", href: "/document-vault" },
