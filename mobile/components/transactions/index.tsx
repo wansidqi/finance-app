@@ -2,6 +2,7 @@ import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
 import { IconButton } from "@/components/silver/icon-button";
+import { PageAddButton } from "@/components/silver/page-add";
 import { Plate } from "@/components/silver/plate";
 import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
 import { SilverButton } from "@/components/silver/silver-button";
@@ -97,6 +98,7 @@ export function Transactions() {
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
+          <PageAddButton label="Add transaction" onPress={openAdd} />
         </>
       }
     >

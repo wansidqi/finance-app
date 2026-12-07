@@ -5,7 +5,7 @@ import { HeroCard } from "@/components/silver/hero-card";
 import { Plate } from "@/components/silver/plate";
 import { ScreenFrame } from "@/components/silver/screen-frame";
 import { Seal } from "@/components/silver/seal";
-import { IconButton } from "@/components/silver/icon-button";
+import { PageAddButton } from "@/components/silver/page-add";
 import { SilverButton } from "@/components/silver/silver-button";
 import { duration, easeOut, haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
@@ -123,7 +123,7 @@ export function Reminders() {
       title="Reminders"
       onBack={() => router.back()}
       dock={false}
-      right={<IconButton icon="add" label="Add reminder" onPress={openAdd} />}
+      right={<PageAddButton label="Add reminder" onPress={openAdd} keepInTab />}
     >
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
 

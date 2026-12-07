@@ -5,6 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { EditAmountFlow } from "@/components/asset/edit-amount";
 import { SeedButton } from "@/components/dev/seed-button";
 import { IconButton } from "@/components/silver/icon-button";
+import { PageAddButton } from "@/components/silver/page-add";
 import { Plate } from "@/components/silver/plate";
 import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
 import { SilverButton } from "@/components/silver/silver-button";
@@ -267,6 +268,7 @@ export function Asset() {
             onPress={() => setHideAmounts(!hideAmounts)}
           />
           <SeedButton />
+          <PageAddButton label="Add asset" onPress={openAddModal} />
         </>
       }
     >

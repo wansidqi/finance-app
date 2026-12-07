@@ -8,7 +8,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useMemo, useState } from "react";
 import { HeroCard } from "@/components/silver/hero-card";
-import { IconButton } from "@/components/silver/icon-button";
+import { PageAddButton } from "@/components/silver/page-add";
 import { Plate } from "@/components/silver/plate";
 import { Seal } from "@/components/silver/seal";
 import { useRouter } from "expo-router";
@@ -196,7 +196,7 @@ export function DocumentVault() {
       title="Document vault"
       onBack={() => router.back()}
       dock={false}
-      right={<IconButton icon="add" label="Add document" onPress={() => setModalVisible(true)} />}
+      right={<PageAddButton label="Add document" onPress={() => setModalVisible(true)} keepInTab />}
     >
       <ScrollView
         className="flex-1"

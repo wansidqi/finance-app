@@ -1,5 +1,5 @@
 import { MoreSheet } from "@/components/silver/more-sheet";
-import { QuickAdd } from "@/components/silver/quick-add";
+import { QuickAdd, type QuickAddMode } from "@/components/silver/quick-add";
 import { DOCK_BAR_HEIGHT } from "@/components/silver/screen-frame";
 import { getDestination, type Destination } from "@/constants/destinations";
 import { dockSlotsAtom } from "@/state/dock.state";
@@ -14,11 +14,12 @@ import { InteractionManager, Pressable, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-/** Which add form the centre "+" opens on each page. */
-const ADD_MODE: Record<string, "transaction" | "asset" | "commitment"> = {
+/** Which quick-add form the centre "+" starts on per page; others start on transaction (see page-add.tsx). */
+const ADD_MODE: Record<string, QuickAddMode> = {
   index: "asset",
   transactions: "transaction",
   liability: "commitment",
+  "tab-goals": "goal",
 };
 
 /** Icon that lifts slightly when its tab becomes active. */

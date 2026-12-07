@@ -2,6 +2,7 @@ import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
 import { HeroCard } from "@/components/silver/hero-card";
 import { IconButton } from "@/components/silver/icon-button";
+import { PageAddButton } from "@/components/silver/page-add";
 import { MeasureList, MeasureRow } from "@/components/silver/measure";
 import { Plate } from "@/components/silver/plate";
 import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
@@ -85,6 +86,7 @@ export function Liability() {
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
+          <PageAddButton label="Add commitment" onPress={() => setModalVisible(true)} />
         </>
       }
     >

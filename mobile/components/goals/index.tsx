@@ -4,6 +4,7 @@ import { useErrorModal } from "@/components/modal/useErrorModal";
 import { EngravedBar } from "@/components/silver/engraved-bar";
 import { HeroCard } from "@/components/silver/hero-card";
 import { IconButton } from "@/components/silver/icon-button";
+import { PageAddButton } from "@/components/silver/page-add";
 import { Plate } from "@/components/silver/plate";
 import { ScreenFrame } from "@/components/silver/screen-frame";
 import { SilverButton } from "@/components/silver/silver-button";
@@ -88,7 +89,7 @@ export function Goals() {
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
-          <IconButton icon="add" label="Add goal" onPress={openAdd} />
+          <PageAddButton label="Add goal" onPress={openAdd} />
         </View>
       }
     >

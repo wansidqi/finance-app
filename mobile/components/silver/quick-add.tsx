@@ -13,7 +13,8 @@ import { useSheetDrag } from "./sheet-host";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-type Mode = "transaction" | "asset" | "commitment" | "goal";
+export type QuickAddMode = "transaction" | "asset" | "commitment" | "goal";
+type Mode = QuickAddMode;
 
 const MODES: { value: Mode; label: string }[] = [
   { value: "transaction", label: "Transaction" },
