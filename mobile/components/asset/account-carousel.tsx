@@ -4,7 +4,7 @@ import { haptic } from "@/constants/motion";
 import { categoryColor, CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { AssetCategory } from "@/interface/asset";
-import { Ionicons } from "@expo/vector-icons";
+import { EditIcon } from "@/components/asset/edit-icon";
 import { memo, useCallback, useEffect, useState } from "react";
 import { Pressable, Text, TextStyle, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import Animated, {
@@ -322,17 +322,15 @@ const AccountCard = memo(function AccountCard({
 
         {!empty && amountCy !== null && (
           <View
-            className="absolute items-center justify-center rounded-full"
+            className="absolute items-center justify-center"
             style={{
               width: EDIT_SIZE,
               height: EDIT_SIZE,
               top: amountCy - EDIT_SIZE / 2,
               right: EDIT_INSET,
-              borderWidth: 1,
-              borderColor: "rgba(255,255,255,0.5)",
             }}
           >
-            <Ionicons name="pencil-outline" size={16} color={ON_METAL} />
+            <EditIcon size={20} color={ON_METAL} />
           </View>
         )}
       </View>

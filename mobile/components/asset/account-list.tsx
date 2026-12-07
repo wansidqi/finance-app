@@ -3,7 +3,7 @@ import { haptic } from "@/constants/motion";
 import { categoryColor, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import type { AccountCardData } from "@/components/asset/account-carousel";
-import { Ionicons } from "@expo/vector-icons";
+import { EditIcon } from "@/components/asset/edit-icon";
 import { Pressable, Text, TextStyle, TouchableOpacity, View } from "react-native";
 
 const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
@@ -74,10 +74,9 @@ export function AccountList({ cards, onOpen, onEditAmount }: Props) {
                 hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel={`Edit amount of ${card.name}`}
-                className="mx-3 h-9 w-9 items-center justify-center rounded-full"
-                style={{ borderWidth: 1, borderColor: palette.hairline }}
+                className="mx-3 h-9 w-9 items-center justify-center"
               >
-                <Ionicons name="pencil-outline" size={16} color={palette.ink} />
+                <EditIcon size={20} color={palette.ink} strokeWidth={1.75} />
               </TouchableOpacity>
             ) : (
               <View className="mx-3 h-9 w-9" />
