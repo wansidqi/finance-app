@@ -258,6 +258,19 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
         >
           <Text className={labelClass}>Type</Text>
           <TypeSwitch value={type} onChange={changeType} />
+          {isTransfer && (
+            // Money sent to someone else leaves the user's money, so it's spending, not a transfer.
+            <Text className="mt-2 font-sans text-[13px] leading-5 text-ink-soft">
+              Between your own accounts.{" "}
+              <Text
+                className="font-sans-semibold text-verdigris-lt"
+                onPress={() => changeType("expense")}
+                accessibilityRole="button"
+              >
+                Sending to someone else? Add it as an expense.
+              </Text>
+            </Text>
+          )}
 
           {!isTransfer && (
             <View className="mt-4">
