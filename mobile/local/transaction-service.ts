@@ -60,9 +60,19 @@ function rowToDto(row: TransactionRow): TransactionInterface {
 
 export async function getAllTransactions(): Promise<TransactionInterface[]> {
   const db = await getDb();
-  const rows = await db.getAllAsync<TransactionRow>(
-    "SELECT * FROM transactions ORDER BY julianday(occurred_at) DESC, id DESC",
-  );
+  // Newest day first, then the most recently added first within a day. The time of
+  // day is deliberately ignored: a hand-added transaction is stored at the start of
+  // its day while a captured one carries its real time, so comparing times would
+  // always float captured ones above anything added by hand that day, whatever the
+  // order they were added in. The day is the local one, as the list groups by it.
+  const rows = await db.getAllAsync<TransactionRow>("SELECT * FROM transactions ORDER BY id DESC");
+  const dayOf = (iso: string) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? -Infinity : new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+  const days = new Map(rows.map((r) => [r.id, dayOf(r.occurred_at)]));
+  // Array.sort is stable, so the id order from the query holds inside each day.
+  rows.sort((a, b) => days.get(b.id)! - days.get(a.id)!);
   return rows.map(rowToDto);
 }
 
