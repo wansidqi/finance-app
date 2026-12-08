@@ -171,24 +171,55 @@ function IosSetup() {
       </Body>
       <AccountMatchingNote />
 
+      <Heading>Before you start</Heading>
+      <Body>
+        You need iOS 17 or later (Settings, General, About) and your bank card added to Apple Wallet. Shortcuts
+        finds this app&apos;s action once the app has been opened, which it now has.
+      </Body>
+
       <Heading>Set it up once</Heading>
-      <Step n={1}>Open the Shortcuts app, go to Automation and tap + (New Automation).</Step>
-      <Step n={2}>Choose Transaction. Select your cards, choose Run Immediately, then tap Next.</Step>
-      <Step n={3}>Tap New Blank Automation, add an action, search for Log Card Payment and add it.</Step>
+      <Step n={1}>Open Shortcuts and tap Automation at the bottom, then tap + (or New Automation).</Step>
+      <Step n={2}>Scroll down the list and choose Transaction.</Step>
+      <Step n={3}>Under Card, select the cards you pay with. Leave Merchant and Category as they are.</Step>
       <Step n={4}>
-        Tap Amount and pick Shortcut Input, then Amount. Do the same for Merchant (Merchant) and Card (Card or
-        Pass).
+        Choose Run Immediately, not Run After Confirmation, or every payment waits for a tap. Then tap Next.
       </Step>
-      <Step n={5}>Tap Done. Your next Apple Pay payment shows up here when you open the app.</Step>
+      <Step n={5}>Tap New Blank Automation, then Add Action. Search for Log Card Payment and tap it.</Step>
+      <Step n={6}>
+        Tap Amount and choose Shortcut Input. Then tap the blue Shortcut Input it puts there and change it to
+        Amount. This is the step most often missed: left as Shortcut Input, the amount comes through empty.
+      </Step>
+      <Step n={7}>Do the same for Merchant (choose Merchant) and Card (choose Card or Pass).</Step>
+      <Step n={8}>Tap Done.</Step>
 
       <View className="mt-3">
         <SilverButton label="Open Shortcuts" variant="primary" full onPress={() => Linking.openURL("shortcuts://")} />
       </View>
 
-      <Heading>Good to know</Heading>
+      <Heading>Check it works</Heading>
       <Body>
-        This only covers payments made with Apple Pay. Online banking, DuitNow, FPX and e-wallet payments still
-        need adding by hand.
+        Pay for something small with Apple Pay, then open this app. The payment is in Transactions, marked Auto.
+      </Body>
+
+      <Heading>If it doesn&apos;t work</Heading>
+      <Body>
+        Nothing shows up: open Shortcuts, Automation, and check the automation is there and set to Run
+        Immediately.
+      </Body>
+      <Body>
+        Log Card Payment isn&apos;t in the action search: close Shortcuts completely, open this app, then try
+        again. Restarting the iPhone also helps.
+      </Body>
+      <Body>
+        A payment appears with no amount or the wrong merchant: redo steps 6 and 7 so each field uses its own
+        part of Shortcut Input.
+      </Body>
+
+      <Heading>What it covers</Heading>
+      <Body>
+        Only payments made with Apple Pay: tapping your phone or watch, or Apple Pay in apps and on websites.
+        Maybank QR, DuitNow, FPX, online banking and e-wallet payments don&apos;t reach Shortcuts, so add those
+        by hand.
       </Body>
     </View>
   );

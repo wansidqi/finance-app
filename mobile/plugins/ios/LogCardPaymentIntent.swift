@@ -15,7 +15,7 @@ import Foundation
 struct LogCardPaymentIntent: AppIntent {
   static var title: LocalizedStringResource = "Log Card Payment"
   static var description = IntentDescription(
-    "Adds a card payment to Zakat Tracker's To review list. Use it in a Transaction automation."
+    "Records an Apple Pay payment in Zakat Tracker as a transaction. Use it in a Transaction automation."
   )
   static var openAppWhenRun: Bool = false
 
