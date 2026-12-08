@@ -25,6 +25,30 @@ class PaymentNotificationListener : NotificationListenerService() {
       ListenerLog.markConnected(applicationContext)
     } catch (_: Throwable) {
     }
+    catchUp()
+  }
+
+  /**
+   * Alerts posted while the listener was unbound are never delivered, but the
+   * ones still in the shade can be read now. Each goes through the same filter
+   * as a live alert; one already recorded is skipped by its fingerprint
+   * (local/pending-transaction-service.ts), which the capture log keeps for 90
+   * days, so only recent ones are looked at.
+   */
+  private fun catchUp() {
+    val active = try {
+      activeNotifications
+    } catch (_: Throwable) {
+      null
+    } ?: return
+    val since = System.currentTimeMillis() - CATCH_UP_WINDOW_MS
+    for (sbn in active.sortedBy { it.postTime }) {
+      if (sbn.postTime < since) continue
+      try {
+        handle(sbn)
+      } catch (_: Throwable) {
+      }
+    }
   }
 
   /**
@@ -126,6 +150,9 @@ class PaymentNotificationListener : NotificationListenerService() {
       } catch (_: Throwable) {
       }
     }
+
+    /** How far back catch-up reads the shade; well inside the 90 days duplicates are remembered. */
+    private const val CATCH_UP_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
 
     private val MONEY = Regex("""(?i)\b(RM|MYR)\s?\d""")
     const val DEV_TITLE_PREFIX = "[Dev] "

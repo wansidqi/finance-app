@@ -14,5 +14,18 @@
         <action android:name="android.service.notification.NotificationListenerService" />
       </intent-filter>
     </service>
+
+    <!--
+      An app update unbinds the listener and some phones (HyperOS, MIUI) never
+      bind it again until the app is opened. Android delivers this to the
+      updated app only, with no permission needed.
+    -->
+    <receiver
+      android:name="expo.modules.transactioncapture.PackageReplacedReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
   </application>
 </manifest>
