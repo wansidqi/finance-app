@@ -401,7 +401,7 @@ export const AccountCard = memo(function AccountCard({
 
         <View className="my-2" onLayout={(e) => setMidTop(e.nativeEvent.layout.y)}>
           <View onLayout={(e) => setFigureH(e.nativeEvent.layout.height)}>
-            <VerdictFigure amount={formatRM(total, { decimals: true })} size={32} color={ON_METAL} unitColor={ON_METAL_SOFT} />
+            <VerdictFigure amount={formatRM(total + notMineTotal, { decimals: true })} size={32} color={ON_METAL} unitColor={ON_METAL_SOFT} />
           </View>
           <View className="mt-1.5 flex-row items-center gap-2" style={{ minHeight: 16 }}>
             {empty ? (
