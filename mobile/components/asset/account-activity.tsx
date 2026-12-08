@@ -34,9 +34,15 @@ export function AccountActivity({
   accountName,
   onOpen,
   onViewAll,
+  title,
+  showMonth = false,
 }: {
   assetId: number;
   accountName: string;
+  /** Heading; defaults to the account's name. */
+  title?: string;
+  /** Adds "This month: in X, out Y" under the heading. */
+  showMonth?: boolean;
   onOpen: (txn: TransactionInterface) => void;
   onViewAll: () => void;
 }) {
@@ -78,17 +84,36 @@ export function AccountActivity({
   }, [transactions, lines, assetId]);
 
   const visible = rows.slice(0, MAX_ROWS);
+  const month = useMemo(() => {
+    const now = new Date();
+    let inflow = 0;
+    let outflow = 0;
+    for (const { txn, direction } of rows) {
+      const d = new Date(txn.occurred_at);
+      if (d.getFullYear() !== now.getFullYear() || d.getMonth() !== now.getMonth()) continue;
+      if (direction === 1) inflow += txn.amount;
+      else if (direction === -1) outflow += txn.amount;
+    }
+    return { inflow, outflow };
+  }, [rows]);
 
   return (
     <Animated.View key={assetId} entering={reduced ? undefined : FadeIn.duration(duration.base)} className="mt-5">
       <View className="mb-2 flex-row items-baseline justify-between">
         <Text className="mr-3 flex-1 font-sans-semibold text-[17px] leading-6 text-ink-bright" numberOfLines={1}>
-          {accountName}
+          {title ?? accountName}
         </Text>
         <Text className="font-sans text-[13px] leading-5 text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
           {rows.length === 1 ? "1 transaction" : `${rows.length} transactions`}
         </Text>
       </View>
+
+      {showMonth && rows.length > 0 && (
+        <Text className="-mt-1 mb-2 font-sans text-[13px] leading-5 text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
+          This month: in <Text className="font-sans-semibold text-verdigris-lt">{formatRM(month.inflow, { decimals: true })}</Text>
+          {"  ·  "}out <Text className="font-sans-semibold text-ink">{formatRM(month.outflow, { decimals: true })}</Text>
+        </Text>
+      )}
 
       <Plate>
         {rows.length === 0 ? (

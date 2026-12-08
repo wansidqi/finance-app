@@ -41,10 +41,11 @@ interface AllocationRow {
   note: string | null;
   is_default: number;
   created_at: string;
+  updated_at: string | null;
 }
 
 const ALLOCATION_COLUMNS =
-  "id, asset_id, label, category, amount, quantity, unit, cost_basis, is_zakatable, is_mine, use_live_gold_price, note, is_default, created_at";
+  "id, asset_id, label, category, amount, quantity, unit, cost_basis, is_zakatable, is_mine, use_live_gold_price, note, is_default, created_at, updated_at";
 
 /** Live-gold rule: quantity (grams) x price per gram. */
 function liveGoldValue(live: boolean, quantity: number | null, gramPrice: number): number | null {
@@ -68,6 +69,7 @@ function rowToAllocation(r: AllocationRow, gramPrice: number): AssetAllocation {
     note: r.note,
     is_default: !!r.is_default,
     created_at: r.created_at,
+    updated_at: r.updated_at ?? null,
   };
 }
 

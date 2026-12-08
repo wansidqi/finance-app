@@ -57,4 +57,6 @@ export interface AssetAllocation {
    */
   is_default: boolean;
   created_at: string;
+  /** Last time the value or settings changed; null if never edited. */
+  updated_at: string | null;
 }

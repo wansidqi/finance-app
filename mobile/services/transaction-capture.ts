@@ -1,5 +1,5 @@
 import { TransactionInterface } from "@/interface/transaction";
-import { getLinkableAccounts, learnAccountRule } from "@/local/capture-account-service";
+import { getCaptureRulesForAccount, getLinkableAccounts, learnAccountRule } from "@/local/capture-account-service";
 import { parseCapturedEvent } from "@/local/capture-parser";
 import { linkWaitingCaptures, recordCapture } from "@/local/capture-recorder";
 import { asFakeBankAlert } from "@/local/dev-capture-samples";
@@ -50,6 +50,12 @@ export function ingestCapturedEvents(): Promise<number> {
 }
 
 /** Cash allocations a transaction can be linked to. */
+export const useAccountCaptureRules = (assetId: number) =>
+  useQuery({
+    queryKey: ["assets/capture-rules", assetId],
+    queryFn: () => getCaptureRulesForAccount(assetId),
+  });
+
 export const useLinkableAccounts = () =>
   useQuery({ queryKey: LINKABLE_ACCOUNTS_KEY, queryFn: getLinkableAccounts });
 

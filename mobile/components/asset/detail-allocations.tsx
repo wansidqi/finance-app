@@ -1,3 +1,4 @@
+import { AllocationDetailSheet } from "@/components/asset/allocation-detail-sheet";
 import { AllocationSheet } from "@/components/asset/allocation-sheet";
 import { CATEGORY_LABEL } from "@/components/asset/add-asset";
 import { DefaultLineTag } from "@/components/asset/default-line";
@@ -10,7 +11,8 @@ import { categoryColor, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { AssetAllocation } from "@/interface/asset";
 import { useDeleteAllocation, useGetAllocations } from "@/services/asset";
-import { useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import { useRef, useState } from "react";
 import { Text, TouchableOpacity, View } from "react-native";
 
 const chipBorder = { borderColor: palette.hairline };
@@ -37,6 +39,14 @@ export function DetailAllocations({ asset }: { asset: { id: number; name: string
   const [editing, setEditing] = useState<AssetAllocation | null>(null);
   const [toDelete, setToDelete] = useState<AssetAllocation | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [detail, setDetail] = useState<AssetAllocation | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Let the detail sheet finish closing before the next sheet or dialog opens.
+  const after = (fn: () => void) => {
+    setDetail(null);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(fn, 250);
+  };
 
   const nameOf = (a: AssetAllocation) => a.label?.trim() || asset.name;
 
@@ -65,7 +75,7 @@ export function DetailAllocations({ asset }: { asset: { id: number; name: string
   };
 
   return (
-    <View className="mb-6">
+    <View className="mb-9">
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <ConfirmDeleteModal
         title="Delete allocation"
@@ -74,6 +84,13 @@ export function DetailAllocations({ asset }: { asset: { id: number; name: string
         onCancel={() => setToDelete(null)}
         onConfirm={confirmDelete}
         isLoading={isDeleting}
+      />
+      <AllocationDetailSheet
+        allocation={detail}
+        accountName={asset.name}
+        onClose={() => setDetail(null)}
+        onEdit={(a) => after(() => openEdit(a))}
+        onDelete={(a) => after(() => setToDelete(a))}
       />
       <AllocationSheet
         visible={sheetOpen}
@@ -105,10 +122,19 @@ export function DetailAllocations({ asset }: { asset: { id: number; name: string
             const profit =
               a.cost_basis !== null && a.cost_basis > 0 ? ((a.amount - a.cost_basis) / a.cost_basis) * 100 : null;
             const qty = a.quantity !== null && a.category !== "CASH" ?`${a.quantity}${a.unit ? ` ${a.unit}` : ""}` : null;
+            const gain = a.cost_basis !== null && a.cost_basis > 0 ? a.amount - a.cost_basis : null;
+            const unitPrice = a.quantity && a.quantity > 0 && a.category !== "CASH" ? a.amount / a.quantity : null;
             return (
-              <View
+              <TouchableOpacity
                 key={a.id}
-                className="flex-row items-center gap-3 py-2"
+                onPress={() => {
+                  haptic.select();
+                  setDetail(a);
+                }}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`${nameOf(a)}, ${formatRM(a.amount, { decimals: true })}. Details`}
+                className="min-h-[56px] flex-row items-center gap-3 py-2.5"
                 style={i > 0 ? { borderTopWidth: 1, borderTopColor: palette.hairlineSoft } : undefined}
               >
                 <View className="flex-1">
@@ -121,39 +147,30 @@ export function DetailAllocations({ asset }: { asset: { id: number; name: string
                     {!mine && a.is_zakatable && <Tag>Not mine</Tag>}
                     {!a.is_zakatable && <Tag>Not zakatable</Tag>}
                   </View>
-                  {(qty || profit !== null) && (
-                    <Text className="mt-1 font-sans text-[12px] leading-4 text-ink-soft">
-                      {qty}
-                      {qty && profit !== null ? "  ·  " : ""}
-                      {profit !== null ? `${profit >= 0 ? "+" : "−"}${Math.abs(profit).toFixed(1)}%` : ""}
+                  {(qty || unitPrice !== null || gain !== null) && (
+                    <Text className="mt-1 font-sans text-[12px] leading-4 text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
+                      {[
+                        qty,
+                        unitPrice !== null ? `${formatRM(unitPrice, { decimals: true })} each` : null,
+                        gain !== null
+                          ? `${gain >= 0 ? "+" : "−"}${formatRM(Math.abs(gain), { decimals: true })}${
+                              profit !== null ? ` (${profit >= 0 ? "+" : "−"}${Math.abs(profit).toFixed(1)}%)` : ""
+                            }`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join("  ·  ")}
                     </Text>
                   )}
                 </View>
-                <View className="items-end">
-                  <Text
-                    className={`font-sans-semibold text-[14px] leading-5 ${mine ? "text-ink" : "text-ink-soft"}`}
-                    style={{ fontVariant: ["tabular-nums"] }}
-                  >
-                    {formatRM(a.amount, { decimals: true })}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => openEdit(a)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Edit ${nameOf(a)}`}
-                    hitSlop={{ top: 6, bottom: 2, left: 12, right: 0 }}
-                  >
-                    <Text className="font-sans-semibold text-[13px] leading-[18px] text-verdigris-lt">Edit</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => setToDelete(a)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Delete ${nameOf(a)}`}
-                    hitSlop={{ top: 2, bottom: 6, left: 12, right: 0 }}
-                  >
-                    <Text className="font-sans-semibold text-[13px] leading-[18px] text-ink-soft">Delete</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
+                <Text
+                  className={`font-sans-semibold text-[14px] leading-5 ${mine ? "text-ink" : "text-ink-soft"}`}
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {formatRM(a.amount, { decimals: true })}
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={palette.inkSoft} />
+              </TouchableOpacity>
             );
           })
         )}

@@ -231,3 +231,16 @@ function ruleTarget(accounts: LinkableAccount[], rule: Rule): number | null {
   if (rule.asset_id != null) return paymentLine(accounts, rule.asset_id)?.allocation_id ?? null;
   return accounts.some((a) => a.allocation_id === rule.allocation_id) ? rule.allocation_id : null;
 }
+
+export type AccountCaptureRule = { source_app: string; account_hint: string };
+
+/** Payment-alert rules that send an app's alerts to one of this account's lines. */
+export async function getCaptureRulesForAccount(assetId: number): Promise<AccountCaptureRule[]> {
+  const db = await getDb();
+  return db.getAllAsync<AccountCaptureRule>(
+    `SELECT source_app, account_hint FROM capture_account_rules
+     WHERE allocation_id IN (SELECT id FROM asset_allocations WHERE asset_id = ?)
+     ORDER BY source_app, account_hint`,
+    assetId,
+  );
+}

@@ -54,12 +54,24 @@ type Props = {
   switcher?: ReactNode;
   /** Rendered inside the quick-add popup's own Modal. */
   embedded?: boolean;
+  /** A new transaction starts as this type (e.g. a transfer from an account's screen). */
+  initialType?: TransactionType;
+  /** A new transaction starts linked to this account line (allocation id). */
+  initialAllocationId?: number | null;
 };
 
 /** Dropdown value for "not linked to an account". */
 const NO_ACCOUNT = "none";
 
-export function AddTransactionModal({ visible, onClose, transaction, switcher, embedded }: Props) {
+export function AddTransactionModal({
+  visible,
+  onClose,
+  transaction,
+  switcher,
+  embedded,
+  initialType,
+  initialAllocationId,
+}: Props) {
   const isEditing = !!transaction;
   const { formatRM } = useFormatRM();
   const { data: accounts = [] } = useLinkableAccounts();
@@ -102,11 +114,17 @@ export function AddTransactionModal({ visible, onClose, transaction, switcher, e
 
     setOccurredDate(transaction ? isoToCalendarDate(transaction.occurred_at) : today());
 
-    setType(transaction?.type ?? "expense");
+    setType(transaction?.type ?? initialType ?? "expense");
     setCategory(transaction?.category ?? null);
     setAmount(transaction ? String(transaction.amount) : "");
     setDescription(transaction?.description ?? "");
-    setAccountId(transaction?.allocation_id != null ? String(transaction.allocation_id) : NO_ACCOUNT);
+    setAccountId(
+      transaction?.allocation_id != null
+        ? String(transaction.allocation_id)
+        : !transaction && initialAllocationId != null
+          ? String(initialAllocationId)
+          : NO_ACCOUNT,
+    );
     setToAccountId(transaction?.to_allocation_id != null ? String(transaction.to_allocation_id) : NO_ACCOUNT);
     setNote(transaction?.note ?? "");
     setNoteOpen(!!transaction?.note);
