@@ -4,10 +4,12 @@ import { SilverButton } from "@/components/silver/silver-button";
 import { PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import {
+  CaptureHealth,
+  captureHealth,
   captureMode,
-  hasNotificationAccess,
   openAppSettings,
   openNotificationAccessSettings,
+  reconnectListener,
 } from "@/modules/transaction-capture";
 import { useEffect, useState } from "react";
 import { AppState, Linking, ScrollView, Text, TouchableOpacity, View, useWindowDimensions } from "react-native";
@@ -37,21 +39,67 @@ export function CaptureSetupSheet({ visible, onClose }: Props) {
 }
 
 function AndroidSetup({ visible }: { visible: boolean }) {
-  const [enabled, setEnabled] = useState(hasNotificationAccess);
+  const [health, setHealth] = useState<CaptureHealth>(captureHealth);
+  const [reconnecting, setReconnecting] = useState(false);
+  const enabled = health !== "no-access" && health !== "unsupported";
 
-  // The user grants access in system settings, then comes back.
+  // Access can be on while the system has dropped the listener, so check the real
+  // connection, not just the setting. Re-checked while open and on coming back from settings.
   useEffect(() => {
     if (!visible) return;
-    setEnabled(hasNotificationAccess());
+    const refresh = () => setHealth(captureHealth());
+    refresh();
+    const timer = setInterval(refresh, 2000);
     const sub = AppState.addEventListener("change", (s) => {
-      if (s === "active") setEnabled(hasNotificationAccess());
+      if (s === "active") refresh();
     });
-    return () => sub.remove();
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
   }, [visible]);
+
+  // Reconnecting is asynchronous: give the system a moment before saying it failed.
+  const reconnect = () => {
+    setReconnecting(true);
+    reconnectListener();
+    setTimeout(() => {
+      setHealth(captureHealth());
+      setReconnecting(false);
+    }, 2500);
+  };
 
   return (
     <View className="pb-2">
-      <StatusLine on={enabled} onLabel="On: payment alerts are being captured" offLabel="Off" />
+      <StatusLine
+        state={health === "connected" ? "on" : health === "disconnected" ? "warn" : "off"}
+        label={
+          health === "connected"
+            ? "Working: payment alerts are being captured"
+            : health === "disconnected"
+              ? reconnecting
+                ? "Reconnecting…"
+                : "Access is on, but not receiving alerts"
+              : "Off"
+        }
+      />
+      {health === "disconnected" && (
+        <>
+          <Body>
+            Android has disconnected the alert listener, which can happen after an app update or when the phone
+            saves battery. Payments are not captured until it reconnects.
+          </Body>
+          <View className="mb-3">
+            <SilverButton
+              label={reconnecting ? "Reconnecting…" : "Reconnect"}
+              variant="primary"
+              full
+              disabled={reconnecting}
+              onPress={reconnect}
+            />
+          </View>
+        </>
+      )}
       <Body>
         When your bank or e-wallet app (Maybank, CIMB, Touch &apos;n Go, Grab and others) sends a payment alert
         mentioning RM, it&apos;s recorded as a transaction straight away, and the matching account&apos;s balance
@@ -129,11 +177,12 @@ function AccountMatchingNote() {
   );
 }
 
-function StatusLine({ on, onLabel, offLabel }: { on: boolean; onLabel: string; offLabel: string }) {
+function StatusLine({ state, label }: { state: "on" | "warn" | "off"; label: string }) {
+  const color = state === "on" ? palette.verdigrisLt : state === "warn" ? palette.ember : palette.inkFaint;
   return (
     <View className="mb-3 flex-row items-center gap-2">
-      <View className="h-2 w-2 rounded-full" style={{ backgroundColor: on ? palette.verdigrisLt : palette.inkFaint }} />
-      <Text className="font-sans-semibold text-[14px] leading-5 text-ink">{on ? onLabel : offLabel}</Text>
+      <View className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+      <Text className="font-sans-semibold text-[14px] leading-5 text-ink">{label}</Text>
     </View>
   );
 }

@@ -36,6 +36,16 @@ class TransactionCaptureModule : Module() {
       enabled.split(":").any { ComponentName.unflattenFromString(it) == component }
     }
 
+    /** True while Android has the listener bound. Access can be on while this is false (it was dropped). */
+    Function("isListenerConnected") {
+      PaymentNotificationListener.connected
+    }
+
+    /** Asks Android to bind the listener again (no-op if access is off). */
+    Function("reconnectListener") {
+      PaymentNotificationListener.requestReconnect(context)
+    }
+
     Function("openNotificationAccessSettings") {
       val component = ComponentName(context, PaymentNotificationListener::class.java)
       // Android 11+ can open straight to this app's toggle; older versions get the list.

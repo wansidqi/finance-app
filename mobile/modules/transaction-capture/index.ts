@@ -31,6 +31,9 @@ export type CaptureMode = "notification" | "shortcut" | null;
 type NativeModule = {
   captureMode(): "notification" | "shortcut";
   hasNotificationAccess(): boolean;
+  // Added after the first release: absent on a build installed before them.
+  isListenerConnected?(): boolean;
+  reconnectListener?(): void;
   openNotificationAccessSettings(): void;
   openAppSettings(): void;
   peekQueue(): CapturedEvent[];
@@ -47,6 +50,31 @@ export function captureMode(): CaptureMode {
 
 export function hasNotificationAccess(): boolean {
   return native?.hasNotificationAccess() ?? false;
+}
+
+/**
+ * Android: whether the system has the alert listener bound right now. Access can
+ * be switched on while this is false, e.g. after an app update or when a battery
+ * manager killed the service; nothing is captured until it is bound again.
+ */
+export function isListenerConnected(): boolean {
+  if (native?.captureMode() !== "notification") return false;
+  // An older installed build has no connection check: judge by the access setting alone, as before.
+  return native.isListenerConnected ? native.isListenerConnected() : hasNotificationAccess();
+}
+
+/** Android: asks the system to bind the alert listener again. Safe to call any time. */
+export function reconnectListener(): void {
+  if (native?.captureMode() === "notification") native.reconnectListener?.();
+}
+
+export type CaptureHealth = "unsupported" | "no-access" | "connected" | "disconnected";
+
+/** What the capture setup should say: not available, access off, working, or on but not bound. */
+export function captureHealth(): CaptureHealth {
+  if (native?.captureMode() !== "notification") return "unsupported";
+  if (!hasNotificationAccess()) return "no-access";
+  return isListenerConnected() ? "connected" : "disconnected";
 }
 
 export function openNotificationAccessSettings(): void {

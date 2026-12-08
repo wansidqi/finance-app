@@ -1,6 +1,7 @@
 package expo.modules.transactioncapture
 
 import android.app.Notification
+import android.content.ComponentName
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.service.notification.NotificationListenerService
@@ -16,6 +17,21 @@ import java.util.UUID
  * (local/capture-parser.ts), where it is testable.
  */
 class PaymentNotificationListener : NotificationListenerService() {
+
+  /** Android bound this service: it is now receiving notifications. */
+  override fun onListenerConnected() {
+    connected = true
+  }
+
+  /**
+   * Android dropped the binding (an app update, a battery manager, a system
+   * hiccup) while notification access is still switched on. Nothing is
+   * delivered until it is bound again, so ask for that straight away.
+   */
+  override fun onListenerDisconnected() {
+    connected = false
+    requestReconnect(this)
+  }
 
   override fun onNotificationPosted(sbn: StatusBarNotification?) {
     if (sbn == null) return
@@ -80,6 +96,29 @@ class PaymentNotificationListener : NotificationListenerService() {
   }
 
   companion object {
+    /** True while Android has this service bound (same process as the app, so JS can read it). */
+    @Volatile
+    var connected = false
+
+    /**
+     * Asks Android to bind the service again. A plain rebind request is honoured only
+     * sometimes, so the component is also switched off and on, which makes it re-bind
+     * reliably. Does nothing useful if notification access itself is off.
+     */
+    fun requestReconnect(context: android.content.Context) {
+      val component = ComponentName(context, PaymentNotificationListener::class.java)
+      try {
+        NotificationListenerService.requestRebind(component)
+      } catch (_: Throwable) {
+      }
+      try {
+        val pm = context.packageManager
+        pm.setComponentEnabledSetting(component, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+        pm.setComponentEnabledSetting(component, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+      } catch (_: Throwable) {
+      }
+    }
+
     private val MONEY = Regex("""(?i)\b(RM|MYR)\s?\d""")
     const val DEV_TITLE_PREFIX = "[Dev] "
   }
