@@ -28,6 +28,9 @@ export function invalidateTransactionQueries(queryClient: QueryClient) {
   // Tax Relief screen showing a summary for an affected year needs to refetch.
   queryClient.invalidateQueries({ queryKey: ["tax-relief-summary"] });
   queryClient.invalidateQueries({ queryKey: ["tax-relief-transactions"] });
+  // A transaction counted toward a commitment or debt changes its balance when edited or deleted.
+  queryClient.invalidateQueries({ queryKey: ["liabilities"] });
+  queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("liabilities/") });
   // A linked transaction moves its account's balance (and so zakat and goals).
   invalidateAssetQueries(queryClient);
 }

@@ -9,7 +9,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDestinationNav } from "@/hooks/use-destination-nav";
 import { payLiability } from "@/local/commitment-payment";
-import { applyLiabilityMatch, undoLiabilityMatch } from "@/local/liability-matching";
+import { applyLiabilityMatch, canUndoLiabilityMatch, undoLiabilityMatch } from "@/local/liability-matching";
 import { invalidateTransactionQueries } from "./transaction";
 
 export const useGetLiabilities = () => {
@@ -90,6 +90,14 @@ export const usePayLiability = (id: number) => {
     },
   });
 };
+
+/** Whether a linked expense can be unlinked (payments logged before that was tracked cannot). */
+export const useCanUnlinkLiability = (transactionId: number | null | undefined) =>
+  useQuery({
+    queryKey: ["liabilities/unlinkable", transactionId],
+    queryFn: () => canUndoLiabilityMatch(transactionId as number),
+    enabled: transactionId != null,
+  });
 
 /** Counts a saved expense toward a commitment or debt, or takes that back. */
 export const useLiabilityMatch = () => {

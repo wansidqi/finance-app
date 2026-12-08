@@ -38,8 +38,8 @@ import { recordCapture } from "../capture-recorder";
 import { payLiability } from "../commitment-payment";
 import { getDb } from "../db";
 import { createLiability, getLiabilityById } from "../liability-service";
-import { applyLiabilityMatch, undoLiabilityMatch } from "../liability-matching";
-import { createTransaction, getAllTransactions, getTransactionById } from "../transaction-service";
+import { applyLiabilityMatch, canUndoLiabilityMatch, undoLiabilityMatch } from "../liability-matching";
+import { createTransaction, deleteTransaction, getAllTransactions, getTransactionById, updateTransaction } from "../transaction-service";
 
 async function reset() {
   const db = await getDb();
@@ -138,5 +138,59 @@ describe("counting an expense toward a commitment by hand", () => {
     await expect(applyLiabilityMatch(t.id, car.id)).rejects.toThrow();
     const income = await createTransaction({ type: "income", amount: 800 });
     await expect(applyLiabilityMatch(income.id, car.id)).rejects.toThrow();
+  });
+});
+
+describe("a counted payment stays true to its transaction", () => {
+  test("unlinking puts back the category and description it overwrote", async () => {
+    const car = await open("Car loan", "debt", 8000, 800);
+    const t = await createTransaction({ type: "expense", amount: 800, description: "Transfer to EN AHMAD", category: "shopping" as any });
+    await applyLiabilityMatch(t.id, car.id);
+    await undoLiabilityMatch(t.id);
+    expect(await getTransactionById(t.id)).toMatchObject({ liability_id: null, category: "shopping", description: "Transfer to EN AHMAD" });
+  });
+
+  test("a payment logged before links were tracked cannot be unlinked, and nothing changes", async () => {
+    const car = await open("Car loan", "debt", 7200, 800);
+    const t = await createTransaction({ type: "expense", amount: 800, liability_id: car.id });
+    expect(await canUndoLiabilityMatch(t.id)).toBe(false);
+    await expect(undoLiabilityMatch(t.id)).rejects.toThrow();
+    expect(await getTransactionById(t.id)).toMatchObject({ liability_id: car.id });
+    expect((await getLiabilityById(car.id))!.total_balance).toBe(7200);
+  });
+
+  test("deleting the transaction gives the balance back", async () => {
+    const car = await open("Car loan", "debt", 800, 800);
+    const t = await createTransaction({ type: "expense", amount: 800 });
+    await applyLiabilityMatch(t.id, car.id);
+    await deleteTransaction(t.id);
+    expect(await getLiabilityById(car.id)).toMatchObject({ total_balance: 800, status: "ACTIVE" });
+  });
+
+  test("changing the amount re-applies it, and undo still restores the original", async () => {
+    const car = await open("Car loan", "debt", 8000, 800);
+    const t = await createTransaction({ type: "expense", amount: 800, description: "Transfer" });
+    await applyLiabilityMatch(t.id, car.id);
+    await updateTransaction(t.id, { amount: 500 });
+    expect((await getLiabilityById(car.id))!.total_balance).toBe(7500);
+    await undoLiabilityMatch(t.id);
+    expect((await getLiabilityById(car.id))!.total_balance).toBe(8000);
+    expect(await getTransactionById(t.id)).toMatchObject({ description: "Transfer" });
+  });
+
+  test("no longer an expense: it stops counting", async () => {
+    const car = await open("Car loan", "debt", 8000, 800);
+    const t = await createTransaction({ type: "expense", amount: 800 });
+    await applyLiabilityMatch(t.id, car.id);
+    await updateTransaction(t.id, { type: "income" });
+    expect((await getLiabilityById(car.id))!.total_balance).toBe(8000);
+    expect(await getTransactionById(t.id)).toMatchObject({ liability_id: null });
+  });
+
+  test("all transactions list newest first, whatever the date format", async () => {
+    const a = await createTransaction({ type: "expense", amount: 1, occurred_at: "2026-12-05" });
+    const b = await createTransaction({ type: "expense", amount: 2, occurred_at: "2026-12-05T10:00:00.000Z" });
+    const c = await createTransaction({ type: "expense", amount: 3, occurred_at: "2026-12-06T08:00:00+08:00" });
+    expect((await getAllTransactions()).map((x) => x.id)).toEqual([c.id, b.id, a.id]);
   });
 });

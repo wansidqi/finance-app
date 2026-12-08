@@ -826,6 +826,11 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     version: 30,
     run: (db) => ensureColumn(db, "recurring_transactions", "frequency", "frequency TEXT NOT NULL DEFAULT 'MONTHLY'"),
   },
+  {
+    // The category and description a manual link overwrote, so unlinking can put them back.
+    version: 31,
+    run: (db) => ensureColumn(db, "liability_payments", "previous_fields", "previous_fields TEXT"),
+  },
 ];
 
 /** The schema version this build of the app understands — a restored backup newer than this can't be safely opened. */

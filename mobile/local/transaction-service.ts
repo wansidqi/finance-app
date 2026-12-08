@@ -7,6 +7,7 @@ import {
 import { SQLiteBindValue } from "expo-sqlite";
 import { adjustAllocationBalance } from "./asset-service";
 import { getDb } from "./db";
+import { resettleLiability, unsettleLiability } from "./liability-settlement";
 import { deleteReceiptsByTransaction } from "./receipt-service";
 
 interface TransactionRow {
@@ -60,7 +61,7 @@ function rowToDto(row: TransactionRow): TransactionInterface {
 export async function getAllTransactions(): Promise<TransactionInterface[]> {
   const db = await getDb();
   const rows = await db.getAllAsync<TransactionRow>(
-    "SELECT * FROM transactions ORDER BY occurred_at DESC, id DESC",
+    "SELECT * FROM transactions ORDER BY julianday(occurred_at) DESC, id DESC",
   );
   return rows.map(rowToDto);
 }
@@ -250,11 +251,23 @@ export async function updateTransaction(
     { line: toLineFor(merged), delta: sideDelta("to", merged.type, merged.amount) },
   );
 
+  // A payment counted toward a commitment follows the transaction: a new amount re-applies it, and it stops being one if it is no longer an expense.
+  if (existing.liability_id != null) {
+    if (merged.type !== "expense") {
+      await unsettleLiability(id);
+      await db.runAsync("UPDATE transactions SET liability_id = NULL WHERE id = ?", id);
+    } else if (merged.amount !== existing.amount) {
+      await resettleLiability(id, merged.amount, merged.occurred_at ?? existing.occurred_at);
+    }
+  }
+
   return getTransactionById(id);
 }
 
 export async function deleteTransaction(id: number): Promise<void> {
   const existing = await getTransactionById(id);
+  // Give back what it paid toward a commitment.
+  if (existing?.liability_id != null) await unsettleLiability(id);
   const db = await getDb();
   await db.runAsync("DELETE FROM transactions WHERE id = ?", id);
   if (existing?.allocation_id != null && existing.applied_delta != null) {

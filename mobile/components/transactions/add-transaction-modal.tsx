@@ -11,7 +11,7 @@ import { useLinkableAccounts } from "@/services/transaction-capture";
 import { AmountField } from "@/components/silver/amount-field";
 import { Dropdown, DropdownOption } from "@/components/silver/dropdown";
 import { SwitchRow } from "@/components/silver/switch-row";
-import { useGetLiabilities, useLiabilityMatch } from "@/services/liability";
+import { useCanUnlinkLiability, useGetLiabilities, useLiabilityMatch } from "@/services/liability";
 import { useRepeats, useRepeatTransaction } from "@/services/recurring";
 import { Frequency, FREQUENCIES, FREQUENCY_WORDS, formatDue, nextDue, today as ymdToday } from "@/local/recurring-service";
 import { useFormatRM } from "@/hooks/use-format-rm";
@@ -92,6 +92,7 @@ export function AddTransactionModal({
   const [payingId, setPayingId] = useState("none");
   const { data: liabilities = [] } = useGetLiabilities();
   const { pick: linkLiability, undo: unlinkLiability } = useLiabilityMatch();
+  const { data: canUnlink = false } = useCanUnlinkLiability(transaction?.liability_id != null ? transaction.id : null);
   const [taxReliefCategory, setTaxReliefCategory] = useState<TaxReliefCategoryKey | null>(null);
   const [assessmentYear, setAssessmentYear] = useState("");
   // The linked line; for a transfer, its From line.
@@ -207,10 +208,15 @@ export function AddTransactionModal({
           draftTransactionId != null
             ? await updateTransaction({ id: draftTransactionId, data })
             : await createTransaction(data);
-        if (repeat && saved) await repeatTransaction({ txn: saved, frequency });
+        // Saved now: if counting it toward a commitment fails, a retry updates this one instead of adding another.
+        if (saved && draftTransactionId == null) {
+          setDraftTransactionId(saved.id);
+          unsavedDraft.current = null;
+        }
         if (canLink && payingId !== "none" && saved) {
           await linkLiability.mutateAsync({ transactionId: saved.id, liabilityId: Number(payingId) });
         }
+        if (repeat && saved) await repeatTransaction({ txn: saved, frequency });
       }
       unsavedDraft.current = null;
       haptic.success();
@@ -389,6 +395,7 @@ export function AddTransactionModal({
               <Text className="flex-1 font-sans text-[14px] leading-5 text-ink-soft">
                 Counts toward {liabilities.find((l) => l.id === transaction.liability_id)?.name || "a commitment"}
               </Text>
+              {canUnlink && (
               <TouchableOpacity
                 activeOpacity={PRESSED_OPACITY}
                 accessibilityRole="button"
@@ -409,6 +416,7 @@ export function AddTransactionModal({
                   Unlink
                 </Text>
               </TouchableOpacity>
+              )}
             </View>
           )}
           {canLink && payingOptions.length > 1 && (

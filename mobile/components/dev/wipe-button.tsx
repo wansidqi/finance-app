@@ -26,8 +26,8 @@ export function WipeButton() {
       // Their reminders are gone, so their scheduled notifications go too.
       await syncReminderNotifications([]);
       await syncZakatReminders([]);
-      queryClient.clear();
-      await queryClient.invalidateQueries();
+      // Drops every cached result and refetches the ones on screen (clear() would leave mounted screens stale).
+      await queryClient.resetQueries();
       haptic.success();
       Alert.alert("All data deleted", `Removed ${rows} rows. Settings were kept.`);
     } catch (err: any) {
