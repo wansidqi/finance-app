@@ -107,7 +107,7 @@ export function MoveMoneySheet({ visible, onClose, asset, allocations }: Props) 
         onClose={onClose}
         footer={<SilverButton label={saving ? "Moving..." : "Move"} variant="primary" full disabled={disabled} onPress={save} />}
       >
-        <ScrollView style={{ maxHeight: 520 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <ScrollView style={{ maxHeight: 520 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           <View className="mb-4">
             <AmountField label="Amount" value={value} onChangeText={setValue} />
           </View>

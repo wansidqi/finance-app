@@ -133,7 +133,7 @@ export function AllocationSheet({ visible, onClose, asset, allocation, defaultCa
         <ScrollView
           style={{ maxHeight: 460 }}
           showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         >
           <View className="mb-4">
             <Text className={labelClass}>Label (optional)</Text>

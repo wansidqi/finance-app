@@ -48,7 +48,7 @@ export default function ThemeCustomScreen() {
       <ScrollView
         contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       >
         {/* Live preview of the draft */}
         <View style={{ backgroundColor: c.ground, borderRadius: 16, padding: 14, borderWidth: 1, borderColor: c.goldDeep }}>

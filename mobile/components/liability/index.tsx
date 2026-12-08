@@ -99,7 +99,7 @@ export function Liability() {
           className="flex-1"
           contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}
           showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         >
           {isLoading ? (
             <View className="pt-4">

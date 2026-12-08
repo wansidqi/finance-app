@@ -202,7 +202,7 @@ export function DocumentVault() {
         className="flex-1"
         contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       >
         <HeroCard>
           <Text className="font-sans-medium text-[14px] leading-5 text-ink">Documents</Text>

@@ -155,7 +155,7 @@ export function Backup() {
       <ScrollView
         contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       >
         {/* Headline: when the data was last backed up. */}
         <HeroCard>

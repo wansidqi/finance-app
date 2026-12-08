@@ -108,7 +108,7 @@ export function AddDebtModal({ visible, onClose, switcher, embedded, initialCate
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: 4 }}
               style={{ flex: 1 }}
-              keyboardShouldPersistTaps="handled"
+              keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
             >
               {/* Kind first: it decides which fields follow. Each option says what it means. */}
               <View className="mb-5">

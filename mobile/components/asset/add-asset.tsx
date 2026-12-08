@@ -145,7 +145,7 @@ export function AddAssetModal({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: 4 }}
               style={{ flex: 1 }}
-              keyboardShouldPersistTaps="handled"
+              keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
             >
               {/* Category: four equal choices in one row */}
               <View className="mb-5">

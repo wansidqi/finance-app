@@ -163,7 +163,7 @@ export function AddDocumentModal({ visible, onClose }: Props) {
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: 4 }}
               style={{ maxHeight: height * 0.66 }}
-              keyboardShouldPersistTaps="handled"
+              keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
             >
               <View className="mb-4">
                 <Text className={labelClass}>Name</Text>

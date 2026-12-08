@@ -5,6 +5,7 @@ import { createContext, ReactNode, useContext } from "react";
 import { GestureDetector, GestureType } from "react-native-gesture-handler";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { DismissKeyboard } from "./dismiss-keyboard";
 
 /** When provided (by the quick-add popup), dragging the sheet header moves the sheet and can dismiss it. */
 export const SheetDragContext = createContext<GestureType | null>(null);
@@ -73,7 +74,7 @@ export function Sheet({ title, subtitle, onClose, children, header, footer, fill
           },
         ]}
       />
-      <View
+      <DismissKeyboard
         style={[
           { paddingHorizontal: 22, paddingTop: fill ? 8 : 10, paddingBottom: insets.bottom + (fill ? 12 : 16) },
           fill && { flex: 1 },
@@ -122,7 +123,7 @@ export function Sheet({ title, subtitle, onClose, children, header, footer, fill
             {footer}
           </View>
         ) : null}
-      </View>
+      </DismissKeyboard>
     </View>
   );
 }

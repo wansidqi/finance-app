@@ -82,7 +82,7 @@ export function SetTotalSheet({ visible, onClose, asset, allocations }: Props) {
         onClose={onClose}
         footer={<SilverButton label={saving ? "Saving..." : "Save"} variant="primary" full disabled={disabled} onPress={save} />}
       >
-        <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           <View className="mb-4">
             <AmountField label="New total" value={value} onChangeText={setValue} />
           </View>

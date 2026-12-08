@@ -54,7 +54,7 @@ export function CategoryIconPicker<T extends string>({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         scrollEventThrottle={16}
         onScroll={(e) => (scrollX.current = e.nativeEvent.contentOffset.x)}
         contentContainerStyle={{ gap: 8 }}

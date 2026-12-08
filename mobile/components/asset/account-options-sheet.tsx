@@ -62,7 +62,7 @@ export function AccountOptionsSheet({ visible, onClose, asset, onDelete }: Props
         onClose={onClose}
         footer={<SilverButton label={saving ? "Saving..." : "Save"} variant="primary" full disabled={disabled} onPress={save} />}
       >
-        <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           <View className="mb-4">
             <Text className={labelClass}>Name</Text>
             <TextInput

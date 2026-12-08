@@ -231,7 +231,7 @@ export function GoalSheet({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingBottom: 8 }}
             style={{ flex: 1 }}
-            keyboardShouldPersistTaps="handled"
+            keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
           >
             {/* The goal */}
             <TextInput
@@ -246,7 +246,7 @@ export function GoalSheet({
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
+              keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
               className="mt-3"
               contentContainerStyle={{ gap: 8 }}
             >
@@ -634,7 +634,7 @@ function SourcePicker({
         </View>
       )}
 
-      <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         {options.length === 0 ? (
           <Text className="py-2 font-sans text-[14px] leading-5 text-ink-soft">
             {hasAccounts

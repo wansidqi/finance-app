@@ -316,7 +316,7 @@ export function AddTransactionModal({
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: 8 }}
           style={{ flex: 1 }}
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         >
           <Text className={labelClass}>Type</Text>
           <TypeSwitch value={type} onChange={changeType} />

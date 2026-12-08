@@ -69,7 +69,7 @@ export function RecoveryKeyModal({ visible, onClose }: Props) {
           <Sheet title="Recovery key" onClose={onClose}>
             <ScrollView
               showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
+              keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
               style={{ maxHeight: height * 0.62 }}
             >
               <Text className="font-sans-bold text-ember text-[17px] leading-6 mb-1">
