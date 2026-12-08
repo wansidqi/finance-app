@@ -9,6 +9,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDestinationNav } from "@/hooks/use-destination-nav";
 import { payLiability } from "@/local/commitment-payment";
+import { applyLiabilityMatch, undoLiabilityMatch } from "@/local/liability-matching";
 import { invalidateTransactionQueries } from "./transaction";
 
 export const useGetLiabilities = () => {
@@ -88,4 +89,22 @@ export const usePayLiability = (id: number) => {
       invalidateTransactionQueries(queryClient);
     },
   });
+};
+
+/** Counts a saved expense toward a commitment or debt, or takes that back. */
+export const useLiabilityMatch = () => {
+  const queryClient = useQueryClient();
+  const done = () => {
+    queryClient.invalidateQueries({ queryKey: ["liabilities"] });
+    queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("liabilities/") });
+    invalidateTransactionQueries(queryClient);
+  };
+  return {
+    pick: useMutation({
+      mutationFn: ({ transactionId, liabilityId }: { transactionId: number; liabilityId: number }) =>
+        applyLiabilityMatch(transactionId, liabilityId),
+      onSuccess: done,
+    }),
+    undo: useMutation({ mutationFn: (transactionId: number) => undoLiabilityMatch(transactionId), onSuccess: done }),
+  };
 };

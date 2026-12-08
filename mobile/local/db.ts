@@ -810,6 +810,16 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
       `);
     },
   },
+  {
+    // Which captured/recorded transaction a liability payment came from, and what it did to the
+    // balance, so a wrong match can be undone exactly (local/liability-matching.ts).
+    version: 29,
+    run: async (db) => {
+      await ensureColumn(db, "liability_payments", "transaction_id", "transaction_id INTEGER");
+      await ensureColumn(db, "liability_payments", "balance_applied", "balance_applied REAL");
+      await ensureColumn(db, "liability_payments", "closed", "closed INTEGER");
+    },
+  },
 ];
 
 /** The schema version this build of the app understands — a restored backup newer than this can't be safely opened. */

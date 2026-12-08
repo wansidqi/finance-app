@@ -11,6 +11,7 @@ import { useLinkableAccounts } from "@/services/transaction-capture";
 import { AmountField } from "@/components/silver/amount-field";
 import { Dropdown, DropdownOption } from "@/components/silver/dropdown";
 import { SwitchRow } from "@/components/silver/switch-row";
+import { useGetLiabilities, useLiabilityMatch } from "@/services/liability";
 import { useRepeatMonthly } from "@/services/recurring";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { fieldClass, labelClass } from "@/components/silver/field-styles";
@@ -85,6 +86,10 @@ export function AddTransactionModal({
   const [noteOpen, setNoteOpen] = useState(false);
   // New transactions only: also repeat it every month from its date.
   const [repeat, setRepeat] = useState(false);
+  /** An expense can count toward a commitment or debt: "none" or its id. */
+  const [payingId, setPayingId] = useState("none");
+  const { data: liabilities = [] } = useGetLiabilities();
+  const { pick: linkLiability, undo: unlinkLiability } = useLiabilityMatch();
   const [taxReliefCategory, setTaxReliefCategory] = useState<TaxReliefCategoryKey | null>(null);
   const [assessmentYear, setAssessmentYear] = useState("");
   // The linked line; for a transfer, its From line.
@@ -129,6 +134,7 @@ export function AddTransactionModal({
     setNote(transaction?.note ?? "");
     setNoteOpen(!!transaction?.note);
     setRepeat(false);
+    setPayingId("none");
     setTaxReliefCategory((transaction?.tax_relief_category as TaxReliefCategoryKey | null) ?? null);
     setAssessmentYear(transaction?.assessment_year ? String(transaction.assessment_year) : "");
     setDraftTransactionId(null);
@@ -187,6 +193,9 @@ export function AddTransactionModal({
     try {
       if (isEditing) {
         await updateTransaction({ id: transaction.id, data });
+        if (canLink && payingId !== "none") {
+          await linkLiability.mutateAsync({ transactionId: transaction.id, liabilityId: Number(payingId) });
+        }
       } else {
         // A receipt already attached created the row: finalize it.
         const saved =
@@ -194,6 +203,9 @@ export function AddTransactionModal({
             ? await updateTransaction({ id: draftTransactionId, data })
             : await createTransaction(data);
         if (repeat && saved) await repeatMonthly(saved);
+        if (canLink && payingId !== "none" && saved) {
+          await linkLiability.mutateAsync({ transactionId: saved.id, liabilityId: Number(payingId) });
+        }
       }
       unsavedDraft.current = null;
       haptic.success();
@@ -203,6 +215,16 @@ export function AddTransactionModal({
       showError(err?.response?.data ?? { message: err?.message ?? "Unknown error" });
     }
   };
+
+  // An expense can be counted toward a commitment or debt: that pays it down. Added or edited, until it is.
+  const isLinkedPayment = isEditing && type === "expense" && transaction.liability_id != null;
+  const canLink = type === "expense" && !isLinkedPayment;
+  const payingOptions: DropdownOption<string>[] = [
+    { value: "none", label: "None" },
+    ...liabilities
+      .filter((l) => l.status !== "INACTIVE")
+      .map((l) => ({ value: String(l.id), label: l.name || "Commitment" })),
+  ];
 
   const lineOf = (id: string) => accounts.find((a) => String(a.allocation_id) === id);
   const linked = lineOf(accountId);
@@ -353,6 +375,49 @@ export function AddTransactionModal({
           )}
           {accountEffect && (
             <Text className="-mt-2 mb-4 font-sans text-[13px] leading-5 text-ink-soft">{accountEffect}</Text>
+          )}
+          {isLinkedPayment && (
+            <View className="mb-4 flex-row items-center justify-between">
+              <Text className="flex-1 font-sans text-[14px] leading-5 text-ink-soft">
+                Counts toward {liabilities.find((l) => l.id === transaction.liability_id)?.name || "a commitment"}
+              </Text>
+              <TouchableOpacity
+                activeOpacity={PRESSED_OPACITY}
+                accessibilityRole="button"
+                accessibilityLabel="Stop counting this toward the commitment"
+                className="min-h-11 justify-center pl-4"
+                onPress={async () => {
+                  try {
+                    await unlinkLiability.mutateAsync(transaction.id);
+                    haptic.success();
+                    onClose();
+                  } catch (err: any) {
+                    haptic.error();
+                    showError({ message: err?.message ?? "Could not unlink" });
+                  }
+                }}
+              >
+                <Text className="font-sans-semibold text-[14px] leading-5 underline" style={{ color: palette.verdigrisLt }}>
+                  Unlink
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+          {canLink && payingOptions.length > 1 && (
+            <>
+              <Dropdown
+                label="Counts toward (optional)"
+                value={payingId}
+                options={payingOptions}
+                onChange={setPayingId}
+                resetKey={visible}
+              />
+              {payingId !== "none" && (
+                <Text className="-mt-2 mb-4 font-sans text-[13px] leading-5 text-ink-soft">
+                  Saving counts {money} toward it, and pays down its balance if it has one.
+                </Text>
+              )}
+            </>
           )}
 
           {!isEditing && (

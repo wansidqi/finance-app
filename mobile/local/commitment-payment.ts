@@ -1,8 +1,10 @@
+import type { LiabilityInterface } from "@/interface/liability";
 import type { TransactionInterface } from "@/interface/transaction";
 import { getLinkableAccounts, paymentLine } from "./capture-account-service";
 import { getDb } from "./db";
 import { getLiabilityById, updateLiability } from "./liability-service";
 import { findCapturedTwin, linkTransaction } from "./payment-matching";
+import { updateReminder } from "./reminder-service";
 import { createTransaction, getTransactionById, updateTransaction } from "./transaction-service";
 
 /**
@@ -45,21 +47,62 @@ export async function payLiability(
   }
   if (!txn) throw new Error("failed to record the payment");
 
-  const db = await getDb();
-  await db.runAsync(
-    "INSERT INTO liability_payments (liability_id, amount, paid_date) VALUES (?, ?, ?)",
-    liabilityId,
-    payment.amount,
-    paidAt,
-  );
-
-  const balance = liability.total_balance ?? 0;
-  const left = Math.max(0, balance - payment.amount);
-  await updateLiability(liabilityId, {
-    pay_from_asset_id: payment.assetId,
-    // Only something with a balance left is paid down (and closed at zero); rent and bills have none.
-    ...(balance > 0 ? { total_balance: left, ...(left === 0 ? { status: "INACTIVE" as const } : {}) } : {}),
-  });
+  await settleLiability(liability, payment.amount, paidAt, txn.id, payment.assetId);
 
   return (await getTransactionById(txn.id)) ?? txn;
+}
+
+/**
+ * What a payment does to the commitment itself: logs it and pays a debt's
+ * balance down (closing it at zero). Rent and bills have no balance, so only
+ * the log changes. What it did is stored with the log so it can be undone.
+ */
+export async function settleLiability(
+  liability: LiabilityInterface,
+  amount: number,
+  paidAt: string,
+  transactionId: number,
+  assetId?: number | null,
+): Promise<void> {
+  const balance = liability.total_balance ?? 0;
+  const left = Math.max(0, balance - amount);
+  const applied = balance > 0 ? balance - left : 0;
+  const closed = balance > 0 && left === 0;
+
+  const db = await getDb();
+  await db.runAsync(
+    "INSERT INTO liability_payments (liability_id, amount, paid_date, transaction_id, balance_applied, closed) VALUES (?, ?, ?, ?, ?, ?)",
+    liability.id,
+    amount,
+    paidAt,
+    transactionId,
+    applied,
+    closed ? 1 : 0,
+  );
+  await updateLiability(liability.id, {
+    ...(assetId !== undefined ? { pay_from_asset_id: assetId } : {}),
+    // Only something with a balance left is paid down (and closed at zero); rent and bills have none.
+    ...(balance > 0 ? { total_balance: left, ...(closed ? { status: "INACTIVE" as const } : {}) } : {}),
+  });
+}
+
+/** Takes back what settleLiability did for this transaction. Returns the liability it was, or null if none. */
+export async function unsettleLiability(transactionId: number): Promise<number | null> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<{ id: number; liability_id: number; balance_applied: number | null; closed: number | null }>(
+    "SELECT id, liability_id, balance_applied, closed FROM liability_payments WHERE transaction_id = ? ORDER BY id DESC LIMIT 1",
+    transactionId,
+  );
+  if (!row) return null;
+  const liability = await getLiabilityById(row.liability_id);
+  if (liability) {
+    const applied = row.balance_applied ?? 0;
+    await updateLiability(liability.id, {
+      ...(applied > 0 ? { total_balance: (liability.total_balance ?? 0) + applied } : {}),
+      ...(row.closed ? { status: "ACTIVE" as const } : {}),
+    });
+    if (row.closed && liability.reminder_id) await updateReminder(liability.reminder_id, { status: "ACTIVE" });
+  }
+  await db.runAsync("DELETE FROM liability_payments WHERE id = ?", row.id);
+  return row.liability_id;
 }
