@@ -20,8 +20,11 @@ type Props = {
   allocations: AssetAllocation[];
 };
 
-/** Lines that can take a difference: counted in the total and not valued by live gold price. */
-export const canTakeDifference = (a: AssetAllocation) => a.is_mine && !a.use_live_gold_price;
+/**
+ * Lines that can take a difference or be moved to and from: any line not valued by
+ * live gold price, including ones held for others (they are in the account's balance).
+ */
+export const canTakeDifference = (a: AssetAllocation) => !a.use_live_gold_price;
 
 /**
  * Set an account's total in one go. The person types what the account holds
@@ -37,7 +40,8 @@ export function SetTotalSheet({ visible, onClose, asset, allocations }: Props) {
   const [saving, setSaving] = useState(false);
 
   const current = useMemo(
-    () => allocations.filter((a) => a.is_mine).reduce((s, a) => s + a.amount, 0),
+    // What the account really holds, money held for others included.
+    () => allocations.reduce((s, a) => s + a.amount, 0),
     [allocations],
   );
   const targets = useMemo(() => allocations.filter(canTakeDifference), [allocations]);

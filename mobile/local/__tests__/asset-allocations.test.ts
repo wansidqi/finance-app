@@ -266,13 +266,20 @@ describe("setAccountTotal and reorderAssets", () => {
     expect((await getAssetById(a.id))!.price).toBe(182);
   });
 
-  test("a lower total takes from the line; not-mine lines are ignored in the sum and refused as target", async () => {
+  test("the total counts lines held for others too, and one of them can take the difference", async () => {
     const a = await createAsset({ name: "Luno", category: "CASH", amount: 100 });
     const held = await addAllocation({ asset_id: a.id, label: "Held", category: "CASH", amount: 40, is_zakatable: false, is_mine: false });
     const [first] = await getAllocations(a.id);
-    expect(await setAccountTotal(a.id, 70, first.id)).toBe(-30);
+    // The account holds 140 in all; setting 140 changes nothing.
+    expect(await setAccountTotal(a.id, 140, first.id)).toBe(0);
+    // 110 is 30 lower, taken from the chosen line. Net worth only counts the mine line.
+    expect(await setAccountTotal(a.id, 110, first.id)).toBe(-30);
     expect((await getAssetById(a.id))!.price).toBe(70);
-    await expect(setAccountTotal(a.id, 10, held.id)).rejects.toThrow();
+    // 100 is 10 lower again, this time taken from the held line.
+    expect(await setAccountTotal(a.id, 100, held.id)).toBe(-10);
+    const after = await getAllocations(a.id);
+    expect(after.find((x) => x.id === held.id)!.amount).toBe(30);
+    expect(after.find((x) => x.id === first.id)!.amount).toBe(70);
   });
 
   test("moveBetweenAllocations shifts money between lines and keeps the total", async () => {
@@ -289,7 +296,7 @@ describe("setAccountTotal and reorderAssets", () => {
     expect(await getAssetHistory(a.id)).toHaveLength(historyBefore);
   });
 
-  test("moveBetweenAllocations refuses overdraw, zero, same line, other accounts and not-mine lines", async () => {
+  test("moveBetweenAllocations refuses overdraw, zero, same line, other accounts", async () => {
     const a = await createAsset({ name: "A", category: "CASH", amount: 100 });
     const b = await addAllocation({ asset_id: a.id, label: "B", category: "CASH", amount: 10 });
     const held = await addAllocation({ asset_id: a.id, label: "Held", category: "CASH", amount: 40, is_zakatable: false, is_mine: false });
@@ -300,10 +307,21 @@ describe("setAccountTotal and reorderAssets", () => {
     await expect(moveBetweenAllocations(first.id, b.id, 0)).rejects.toThrow();
     await expect(moveBetweenAllocations(first.id, first.id, 1)).rejects.toThrow();
     await expect(moveBetweenAllocations(first.id, otherLine.id, 1)).rejects.toThrow();
-    await expect(moveBetweenAllocations(first.id, held.id, 1)).rejects.toThrow();
     const after = await getAllocations(a.id);
     expect(after.find((x) => x.id === first.id)!.amount).toBe(100);
     expect(after.find((x) => x.id === b.id)!.amount).toBe(10);
+    expect(after.find((x) => x.id === held.id)!.amount).toBe(40);
+  });
+
+  test("moveBetweenAllocations works between a line and one held for others", async () => {
+    const a = await createAsset({ name: "A", category: "CASH", amount: 100 });
+    const held = await addAllocation({ asset_id: a.id, label: "Held", category: "CASH", amount: 40, is_zakatable: false, is_mine: false });
+    const [first] = await getAllocations(a.id);
+    await moveBetweenAllocations(first.id, held.id, 25);
+    await moveBetweenAllocations(held.id, first.id, 5);
+    const after = await getAllocations(a.id);
+    expect(after.find((x) => x.id === first.id)!.amount).toBe(80);
+    expect(after.find((x) => x.id === held.id)!.amount).toBe(60);
   });
 
   test("reorderAssets stores the order on sort_order", async () => {

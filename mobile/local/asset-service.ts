@@ -553,8 +553,8 @@ export async function reorderAssets(ids: number[]): Promise<void> {
 
 /**
  * Sets an account's total to `newTotal` without the caller working out the
- * difference: the gap between the new total and what its counted (is_mine)
- * lines add up to now is put on the chosen line. Lines valued by live gold
+ * difference: the gap between the new total and what all its lines (held-for-others
+ * ones included) add up to now is put on the chosen line. Lines valued by live gold
  * price can't take it, since their value is derived. Returns the change in RM.
  */
 export async function setAccountTotal(assetId: number, newTotal: number, targetAllocationId: number): Promise<number> {
@@ -563,8 +563,8 @@ export async function setAccountTotal(assetId: number, newTotal: number, targetA
   const target = all.find((a) => a.id === targetAllocationId);
   if (!target) throw new Error("allocation not found in this account");
   if (target.use_live_gold_price) throw new Error("a live gold line can't take the difference");
-  if (!target.is_mine) throw new Error("the line must be counted in your total");
-  const current = all.filter((a) => a.is_mine).reduce((s, a) => s + a.amount, 0);
+  // Everything the account holds, money held for others included.
+  const current = all.reduce((s, a) => s + a.amount, 0);
   const delta = Math.round((newTotal - current) * 100) / 100;
   if (delta !== 0) await adjustAllocationBalance(targetAllocationId, delta);
   return delta;
@@ -573,8 +573,8 @@ export async function setAccountTotal(assetId: number, newTotal: number, targetA
 /**
  * Moves `amount` RM from one line of an account to another, e.g. from the
  * spending line to savings. Not a transaction: no money enters or leaves the
- * account, so its total stays the same. Both lines must be counted (is_mine)
- * and not valued by live gold price, and the source can't go below zero.
+ * account, so its balance stays the same. Either line may be held for others;
+ * neither may be valued by live gold price, and the source can't go below zero.
  */
 export async function moveBetweenAllocations(fromId: number, toId: number, amount: number): Promise<void> {
   const value = Math.round(amount * 100) / 100;
@@ -591,7 +591,6 @@ export async function moveBetweenAllocations(fromId: number, toId: number, amoun
   if (!from || !to) throw new Error("allocation not found");
   if (from.asset_id !== to.asset_id) throw new Error("both lines must be in the same account");
   if (from.use_live_gold_price || to.use_live_gold_price) throw new Error("a live gold line can't be moved to or from");
-  if (!from.is_mine || !to.is_mine) throw new Error("both lines must be counted in your total");
   if (value > Math.round(from.amount * 100) / 100) throw new Error("that's more than the line holds");
   // One statement, so both lines change together or not at all.
   await db.runAsync(
