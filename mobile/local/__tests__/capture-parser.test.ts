@@ -61,6 +61,13 @@ describe("parseCapturedEvent: Android alerts", () => {
     expect(r).toMatchObject({ type: "expense", amount: 1, merchant: "ALI BIN ABU" });
   });
 
+  test("Maybank2u Scan & Pay success is money out, to the merchant named", () => {
+    const r = parseCapturedEvent(
+      alert("Maybank2u: Scan & Pay", "Successful payment of RM 5.00 to MOSKA ENTERPRISE. REF: 378554123456"),
+    );
+    expect(r).toMatchObject({ type: "expense", amount: 5, merchant: "MOSKA ENTERPRISE" });
+  });
+
   test("Touch 'n Go money received is named by its sender, not 'check the transaction details'", () => {
     const r = parseCapturedEvent(
       alert("You've received money!", "ALI BIN ABU has transferred RM 1.00 to you. Tap here to check the transaction details."),
