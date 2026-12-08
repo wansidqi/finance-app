@@ -1,4 +1,5 @@
 import { AllocationSheet } from "@/components/asset/allocation-sheet";
+import { canMoveMoney, MoveMoneySheet } from "@/components/asset/move-money-sheet";
 import { canTakeDifference, SetTotalSheet } from "@/components/asset/set-total-sheet";
 import { Ionicons } from "@expo/vector-icons";
 import { CATEGORY_LABEL } from "@/components/asset/add-asset";
@@ -19,7 +20,7 @@ type FlowProps = {
   allocations: AssetAllocation[];
 };
 
-type Stage = "none" | "pick" | "edit" | "total";
+type Stage = "none" | "pick" | "edit" | "total" | "move";
 
 /**
  * Edit an account's amount. With one allocation it opens that allocation's edit
@@ -74,6 +75,7 @@ export function EditAmountFlow({ visible, onClose, asset, allocations }: FlowPro
   };
   const pick = (a: AssetAllocation) => goTo("edit", a);
   const canSetTotal = allocations.some(canTakeDifference);
+  const canMove = canMoveMoney(allocations);
 
   return (
     <>
@@ -94,6 +96,25 @@ export function EditAmountFlow({ visible, onClose, asset, allocations }: FlowPro
                   <Text className="font-sans-semibold text-[15px] leading-5 text-verdigris-lt">Set the account total</Text>
                   <Text className="font-sans text-[12px] leading-4 text-ink-soft">
                     Type the new total; the difference goes to one line
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={palette.verdigrisLt} />
+              </TouchableOpacity>
+            )}
+            {canMove && (
+              <TouchableOpacity
+                onPress={() => goTo("move")}
+                accessibilityRole="button"
+                accessibilityLabel="Move money between lines"
+                accessibilityHint="Moves an amount from one line to another; the total stays the same"
+                className="min-h-[56px] flex-row items-center gap-3 py-2"
+                style={{ borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
+              >
+                <Ionicons name="swap-horizontal-outline" size={20} color={palette.verdigrisLt} />
+                <View className="flex-1">
+                  <Text className="font-sans-semibold text-[15px] leading-5 text-verdigris-lt">Move money between lines</Text>
+                  <Text className="font-sans text-[12px] leading-4 text-ink-soft">
+                    The total stays the same; not counted as spending
                   </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={16} color={palette.verdigrisLt} />
@@ -136,6 +157,7 @@ export function EditAmountFlow({ visible, onClose, asset, allocations }: FlowPro
       </SheetHost>
 
       <SetTotalSheet visible={stage === "total"} onClose={end} asset={asset} allocations={allocations} />
+      <MoveMoneySheet visible={stage === "move"} onClose={end} asset={asset} allocations={allocations} />
 
       <AllocationSheet visible={stage === "edit"} onClose={end} asset={asset} allocation={editing} />
     </>

@@ -5,6 +5,7 @@ import { AccountSplit } from "@/components/asset/account-split";
 import { AccountTrend, parseStamp } from "@/components/asset/account-trend";
 import { AccountZakat } from "@/components/asset/account-zakat";
 import { DetailAllocations } from "@/components/asset/detail-allocations";
+import { canMoveMoney, MoveMoneySheet } from "@/components/asset/move-money-sheet";
 import { canTakeDifference, SetTotalSheet } from "@/components/asset/set-total-sheet";
 import { AccountOptionsSheet } from "@/components/asset/account-options-sheet";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
@@ -46,6 +47,7 @@ export default function AssetDetailPage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [totalOpen, setTotalOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
   const [txn, setTxn] = useState<TxnModal>({ open: false, txn: null });
 
   if (!id) return null;
@@ -73,6 +75,7 @@ export default function AssetDetailPage() {
   const cashLine =
     allocations.find((a) => a.is_default && a.category === "CASH") ?? allocations.find((a) => a.category === "CASH");
   const canSetTotal = allocations.some(canTakeDifference);
+  const canMove = canMoveMoney(allocations);
 
   const handleDelete = async () => {
     try {
@@ -135,8 +138,9 @@ export default function AssetDetailPage() {
 
           <AccountActions
             canSetTotal={canSetTotal}
-            onAddTransaction={() => setTxn({ open: true, txn: null, type: "expense" })}
             onSetTotal={() => setTotalOpen(true)}
+            canMoveMoney={canMove}
+            onMoveMoney={() => setMoveOpen(true)}
           />
 
           <View className="mb-9">
@@ -154,6 +158,7 @@ export default function AssetDetailPage() {
               title="Transactions"
               showMonth
               onOpen={(t) => setTxn({ open: true, txn: t })}
+              onAdd={() => setTxn({ open: true, txn: null, type: "expense" })}
               onViewAll={() => nav.open("activity")}
             />
           </View>
@@ -172,6 +177,12 @@ export default function AssetDetailPage() {
       <SetTotalSheet
         visible={totalOpen}
         onClose={() => setTotalOpen(false)}
+        asset={{ id: asset.id, name: asset.name }}
+        allocations={allocations}
+      />
+      <MoveMoneySheet
+        visible={moveOpen}
+        onClose={() => setMoveOpen(false)}
         asset={{ id: asset.id, name: asset.name }}
         allocations={allocations}
       />

@@ -1,3 +1,4 @@
+import { IconButton } from "@/components/silver/icon-button";
 import { Plate } from "@/components/silver/plate";
 import { categoryLabel, TRANSACTION_TYPE_LABELS } from "@/components/transactions/category";
 import { duration, PRESSED_OPACITY } from "@/constants/motion";
@@ -34,6 +35,7 @@ export function AccountActivity({
   accountName,
   onOpen,
   onViewAll,
+  onAdd,
   title,
   showMonth = false,
 }: {
@@ -45,6 +47,8 @@ export function AccountActivity({
   showMonth?: boolean;
   onOpen: (txn: TransactionInterface) => void;
   onViewAll: () => void;
+  /** Shows a "+" in the heading that adds a transaction to this account. */
+  onAdd?: () => void;
 }) {
   const { formatRM } = useFormatRM();
   const reduced = useReducedMotion();
@@ -99,13 +103,19 @@ export function AccountActivity({
 
   return (
     <Animated.View key={assetId} entering={reduced ? undefined : FadeIn.duration(duration.base)} className="mt-5">
-      <View className="mb-2 flex-row items-baseline justify-between">
+      <View className={`flex-row items-center justify-between ${onAdd ? "mb-1" : "mb-2"}`}>
         <Text className="mr-3 flex-1 font-sans-semibold text-[17px] leading-6 text-ink-bright" numberOfLines={1}>
           {title ?? accountName}
         </Text>
         <Text className="font-sans text-[13px] leading-5 text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
           {rows.length === 1 ? "1 transaction" : `${rows.length} transactions`}
         </Text>
+        {onAdd && (
+          // The round plate sits 5px inside its 44px hit area; pull it out so its edge lines up with the plate below.
+          <View className="ml-1" style={{ marginRight: -5 }}>
+            <IconButton icon="add" label="Add transaction" onPress={onAdd} />
+          </View>
+        )}
       </View>
 
       {showMonth && rows.length > 0 && (

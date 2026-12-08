@@ -569,3 +569,39 @@ export async function setAccountTotal(assetId: number, newTotal: number, targetA
   if (delta !== 0) await adjustAllocationBalance(targetAllocationId, delta);
   return delta;
 }
+
+/**
+ * Moves `amount` RM from one line of an account to another, e.g. from the
+ * spending line to savings. Not a transaction: no money enters or leaves the
+ * account, so its total stays the same. Both lines must be counted (is_mine)
+ * and not valued by live gold price, and the source can't go below zero.
+ */
+export async function moveBetweenAllocations(fromId: number, toId: number, amount: number): Promise<void> {
+  const value = Math.round(amount * 100) / 100;
+  if (!Number.isFinite(value) || value <= 0) throw new Error("amount must be more than zero");
+  if (fromId === toId) throw new Error("pick two different lines");
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ id: number; asset_id: number; amount: number; is_mine: number; use_live_gold_price: number }>(
+    "SELECT id, asset_id, amount, is_mine, use_live_gold_price FROM asset_allocations WHERE id IN (?, ?)",
+    fromId,
+    toId,
+  );
+  const from = rows.find((r) => r.id === fromId);
+  const to = rows.find((r) => r.id === toId);
+  if (!from || !to) throw new Error("allocation not found");
+  if (from.asset_id !== to.asset_id) throw new Error("both lines must be in the same account");
+  if (from.use_live_gold_price || to.use_live_gold_price) throw new Error("a live gold line can't be moved to or from");
+  if (!from.is_mine || !to.is_mine) throw new Error("both lines must be counted in your total");
+  if (value > Math.round(from.amount * 100) / 100) throw new Error("that's more than the line holds");
+  // One statement, so both lines change together or not at all.
+  await db.runAsync(
+    `UPDATE asset_allocations
+       SET amount = ROUND(amount + CASE WHEN id = ? THEN -? ELSE ? END, 2), updated_at = CURRENT_TIMESTAMP
+     WHERE id IN (?, ?)`,
+    fromId,
+    value,
+    value,
+    fromId,
+    toId,
+  );
+}

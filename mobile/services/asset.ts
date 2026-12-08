@@ -7,6 +7,7 @@ import {
   getAllocations,
   getAssetById,
   getAssetHistory,
+  moveBetweenAllocations,
   reorderAssets,
   setAccountTotal,
   setDefaultAllocation,
@@ -176,6 +177,14 @@ export const useSetAccountTotal = () => {
   return useMutation({
     mutationFn: (v: { assetId: number; total: number; allocationId: number }) =>
       setAccountTotal(v.assetId, v.total, v.allocationId),
+    onSuccess: () => invalidateAssetQueries(queryClient),
+  });
+};
+
+export const useMoveBetweenAllocations = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { fromId: number; toId: number; amount: number }) => moveBetweenAllocations(v.fromId, v.toId, v.amount),
     onSuccess: () => invalidateAssetQueries(queryClient),
   });
 };

@@ -31,6 +31,7 @@ import {
   getAllocations,
   getAssetById,
   getAssetHistory,
+  moveBetweenAllocations,
   reorderAssets,
   setAccountTotal,
   updateAllocation,
@@ -272,6 +273,37 @@ describe("setAccountTotal and reorderAssets", () => {
     expect(await setAccountTotal(a.id, 70, first.id)).toBe(-30);
     expect((await getAssetById(a.id))!.price).toBe(70);
     await expect(setAccountTotal(a.id, 10, held.id)).rejects.toThrow();
+  });
+
+  test("moveBetweenAllocations shifts money between lines and keeps the total", async () => {
+    const a = await createAsset({ name: "Maybank", category: "CASH", amount: 100, label: "Spend" });
+    const save = await addAllocation({ asset_id: a.id, label: "Save", category: "CASH", amount: 50 });
+    const [spend] = await getAllocations(a.id);
+    const historyBefore = (await getAssetHistory(a.id)).length;
+    await moveBetweenAllocations(spend.id, save.id, 30.5);
+    const after = await getAllocations(a.id);
+    expect(after.find((x) => x.id === spend.id)!.amount).toBe(69.5);
+    expect(after.find((x) => x.id === save.id)!.amount).toBe(80.5);
+    expect((await getAssetById(a.id))!.price).toBe(150);
+    // The total didn't change, so no new history point.
+    expect(await getAssetHistory(a.id)).toHaveLength(historyBefore);
+  });
+
+  test("moveBetweenAllocations refuses overdraw, zero, same line, other accounts and not-mine lines", async () => {
+    const a = await createAsset({ name: "A", category: "CASH", amount: 100 });
+    const b = await addAllocation({ asset_id: a.id, label: "B", category: "CASH", amount: 10 });
+    const held = await addAllocation({ asset_id: a.id, label: "Held", category: "CASH", amount: 40, is_zakatable: false, is_mine: false });
+    const other = await createAsset({ name: "Other", category: "CASH", amount: 5 });
+    const [first] = await getAllocations(a.id);
+    const [otherLine] = await getAllocations(other.id);
+    await expect(moveBetweenAllocations(b.id, first.id, 10.01)).rejects.toThrow();
+    await expect(moveBetweenAllocations(first.id, b.id, 0)).rejects.toThrow();
+    await expect(moveBetweenAllocations(first.id, first.id, 1)).rejects.toThrow();
+    await expect(moveBetweenAllocations(first.id, otherLine.id, 1)).rejects.toThrow();
+    await expect(moveBetweenAllocations(first.id, held.id, 1)).rejects.toThrow();
+    const after = await getAllocations(a.id);
+    expect(after.find((x) => x.id === first.id)!.amount).toBe(100);
+    expect(after.find((x) => x.id === b.id)!.amount).toBe(10);
   });
 
   test("reorderAssets stores the order on sort_order", async () => {
