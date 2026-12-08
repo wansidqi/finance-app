@@ -148,7 +148,7 @@ export function AccountActivity({
                   activeOpacity={PRESSED_OPACITY}
                   onPress={() => onOpen(txn)}
                   accessibilityRole="button"
-                  accessibilityLabel={`${label}, ${direction === 1 ? "in" : direction === -1 ? "out" : "moved"} ${formatRM(txn.amount)}. Edit`}
+                  accessibilityLabel={`${label}, ${direction === 1 ? "in" : direction === -1 ? "out" : "moved"} ${formatRM(txn.amount, { decimals: true })}. Edit`}
                   className="flex-row items-center py-2.5"
                   style={[
                     { minHeight: ROW_H },
@@ -168,7 +168,7 @@ export function AccountActivity({
                     style={{ fontVariant: ["tabular-nums"], color: direction === 1 ? palette.verdigrisLt : palette.ink }}
                   >
                     {sign}
-                    {formatRM(txn.amount)}
+                    {formatRM(txn.amount, { decimals: true })}
                   </Text>
                 </TouchableOpacity>
               );

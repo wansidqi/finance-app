@@ -18,10 +18,12 @@ export function useFormatRM() {
   ): string {
     if (hideAmounts && !options?.alwaysShow) return MASK;
 
-    const decimals = options?.decimals ?? false;
+    // Sen are always two digits: RM24.90, never RM24.9 or RM24.905. Without
+    // `decimals`, a whole amount stays short (RM25) for headline figures.
+    const decimals = (options?.decimals ?? false) || Math.round(value * 100) % 100 !== 0;
     return `RM${value.toLocaleString(
       undefined,
-      decimals ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : undefined,
+      decimals ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 },
     )}`;
   }
 

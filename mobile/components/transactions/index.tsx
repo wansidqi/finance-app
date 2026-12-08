@@ -276,7 +276,7 @@ export function Transactions() {
                         formatNet={(n) =>
                           hideAmounts
                             ? formatRM(Math.abs(n))
-                            : `${n > 0 ? "+" : n < 0 ? "-" : ""}${formatRM(Math.abs(n))}`
+                            : `${n > 0 ? "+" : n < 0 ? "-" : ""}${formatRM(Math.abs(n), { decimals: true })}`
                         }
                       />
                       {g.items.map(({ txn, index }) => (
@@ -669,7 +669,7 @@ function TransactionListItem({
           style={{ fontVariant: ["tabular-nums"] }}
         >
           {sign}
-          {formatRM(amount)}
+          {formatRM(amount, { decimals: true })}
         </Text>
       </TouchableOpacity>
       <TouchableOpacity

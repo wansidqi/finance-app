@@ -87,7 +87,7 @@ export function DueRepeats({ className = "" }: { className?: string }) {
                 </View>
                 <Text className="font-sans-semibold text-[15px] leading-5 text-ink" style={{ fontVariant: ["tabular-nums"] }}>
                   {d.sign}
-                  {formatRM(r.amount)}
+                  {formatRM(r.amount, { decimals: true })}
                 </Text>
               </View>
               <View className="mt-2 flex-row items-center gap-2">
@@ -187,7 +187,7 @@ export function RepeatList({ className = "", bare = false }: { className?: strin
               <View className="flex-1 pr-3">
                 <Text className="font-sans-semibold text-[15px] leading-5 text-ink" numberOfLines={1}>
                   {d.title} · {d.sign}
-                  {formatRM(r.amount)}
+                  {formatRM(r.amount, { decimals: true })}
                 </Text>
                 <Text className="mt-0.5 font-sans text-[13px] leading-5 text-ink-soft" numberOfLines={2}>
                   {FREQUENCY_WORDS[r.frequency].label} · next {formatDue(r.next_due)} · {d.detail}
