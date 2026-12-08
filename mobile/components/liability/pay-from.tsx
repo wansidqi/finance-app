@@ -14,7 +14,8 @@ export function PayFromDropdown({
   onChange,
   resetKey,
 }: {
-  value: number | null;
+  /** undefined = nothing chosen yet; null = deliberately no account. */
+  value: number | null | undefined;
   onChange: (assetId: number | null) => void;
   resetKey?: unknown;
 }) {
@@ -30,13 +31,15 @@ export function PayFromDropdown({
     return [{ value: NONE, label: "No account (balance unchanged)" }, ...accounts];
   }, [lines]);
 
-  // An account deleted since it was chosen falls back to none.
-  const current = value != null && options.some((o) => o.value === String(value)) ? String(value) : NONE;
+  // Nothing chosen (or the chosen account was deleted) shows the placeholder.
+  const current = value === null ? NONE : value !== undefined && options.some((o) => o.value === String(value)) ? String(value) : "";
 
   return (
     <Dropdown
       label="Pay from"
       value={current}
+      placeholder="Select account"
+      compact
       options={options}
       onChange={(v) => onChange(v === NONE ? null : Number(v))}
       resetKey={resetKey}

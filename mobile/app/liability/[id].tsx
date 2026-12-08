@@ -178,6 +178,7 @@ export function LiabilityCard(liability: LiabilityInterface) {
     monthly_payment?.toString() || "",
   );
   const [isPaying, setIsPaying] = useState(false);
+  const [showPay, setShowPay] = useState(true);
   const [isEdit, setIsEdit] = useState(false);
   const editAnimRef = useRef(new Animated.Value(0)).current;
   const [editLiability, setEditLiability] = useState<
@@ -207,7 +208,7 @@ export function LiabilityCard(liability: LiabilityInterface) {
 
   const { mutateAsync: updateLiability } = useUpdateLiabilityById(id);
   const { mutateAsync: payLiability } = usePayLiability(id);
-  const [payFrom, setPayFrom] = useState<number | null>(liability.pay_from_asset_id ?? null);
+  const [payFrom, setPayFrom] = useState<number | null | undefined>(liability.pay_from_asset_id ?? undefined);
   const { mutateAsync: deleteLiability } = useDeleteLiability(id);
 
   const { error, isVisible, hideError, showError } = useErrorModal();
@@ -240,8 +241,10 @@ export function LiabilityCard(liability: LiabilityInterface) {
 
     try {
       setIsPaying(true);
+      if (payFrom === undefined) return;
       await payLiability({ amount, assetId: payFrom });
       setPaymentAmount(monthly_payment?.toString() || "");
+      setShowPay(false);
       settledOnce("Payment recorded in Activity");
     } catch (error: any) {
       haptic.error();
@@ -295,7 +298,7 @@ export function LiabilityCard(liability: LiabilityInterface) {
     }
   };
 
-  const payDisabled = isPaying || !Number(paymentAmount);
+  const payDisabled = isPaying || !Number(paymentAmount) || payFrom === undefined;
 
   const chip = (selected: boolean) =>
     `min-h-[44px] flex-1 items-center justify-center rounded-full border px-4 ${
@@ -589,47 +592,36 @@ export function LiabilityCard(liability: LiabilityInterface) {
           )}
 
           {/* Make Payment */}
-          {!isEdit && (
+          {!isEdit && !showPay && (
+            <View className="pt-4" style={ruleStyle}>
+              <SilverButton label="Make another payment" variant="secondary" full onPress={() => setShowPay(true)} />
+            </View>
+          )}
+          {!isEdit && showPay && (
             <View className="pt-4" style={ruleStyle}>
               <Text className="mb-3 font-sans-semibold text-[15px] leading-5 text-ink">
                 Make payment
               </Text>
-              <View className="flex-row items-center gap-2">
-                <MoneyInput
-                  value={paymentAmount}
-                  onChangeText={setPaymentAmount}
-                  placeholder="Amount (RM)"
-                  placeholderTextColor={palette.inkFaint}
-                  editable={!isPaying}
-                  selectionColor={palette.verdigrisLt}
-                  className={`flex-1 ${inputClass}`}
-                  style={{ fontVariant: ["tabular-nums"] }}
-                />
-                <TouchableOpacity
-                  onPress={() => setPaymentAmount(monthly_payment?.toString() || "0")}
-                  disabled={isPaying}
-                  activeOpacity={PRESSED_OPACITY}
-                  accessibilityRole="button"
-                  accessibilityLabel="Reset payment amount"
-                  className="min-h-11 justify-center px-3"
-                >
-                  <Text className="font-sans-semibold text-[15px] leading-5 underline" style={{ color: palette.gold }}>
-                    Reset
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              <View className="mt-4">
+              <View className="gap-2">
                 <PayFromDropdown value={payFrom} onChange={setPayFrom} />
-              </View>
-              <View>
-                <SilverButton
-                  label={isPaying ? "Paying..." : "Pay Now"}
-                  variant="primary"
-                  full
-                  disabled={payDisabled}
-                  onPress={() => handlePay(Number(paymentAmount))}
-                />
+                <View className="flex-row items-center gap-2">
+                  <MoneyInput
+                    value={paymentAmount}
+                    onChangeText={setPaymentAmount}
+                    placeholder="Amount (RM)"
+                    placeholderTextColor={palette.inkFaint}
+                    editable={!isPaying}
+                    selectionColor={palette.verdigrisLt}
+                    className={`flex-1 ${inputClass}`}
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  />
+                  <SilverButton
+                    label={isPaying ? "Paying..." : "Pay Now"}
+                    variant="primary"
+                    disabled={payDisabled}
+                    onPress={() => handlePay(Number(paymentAmount))}
+                  />
+                </View>
               </View>
             </View>
           )}

@@ -169,8 +169,8 @@ export function Liability() {
                           liability={liability}
                           onPress={() => open(liability)}
                           onError={showError}
-                          payOpen={false}
-                          onTogglePay={() => {}}
+                          payOpen={payOpenId === liability.id}
+                          onTogglePay={() => setPayOpenId(payOpenId === liability.id ? null : liability.id)}
                         />
                       ))}
                     </MeasureList>
@@ -238,7 +238,7 @@ function LiabilityListItem({
   );
   const [isPaying, setIsPaying] = useState(false);
   const { mutateAsync: payLiability } = usePayLiability(id);
-  const [payFrom, setPayFrom] = useState<number | null>(liability.pay_from_asset_id ?? null);
+  const [payFrom, setPayFrom] = useState<number | null | undefined>(liability.pay_from_asset_id ?? undefined);
 
   const handlePay = async () => {
     const amount = Number(paymentAmount);
@@ -246,9 +246,11 @@ function LiabilityListItem({
 
     try {
       setIsPaying(true);
+      if (payFrom === undefined) return;
       await payLiability({ amount, assetId: payFrom });
       setPaymentAmount(monthly_payment?.toString() || "");
       haptic.success();
+      if (payOpen) onTogglePay();
     } catch (err: any) {
       haptic.error();
       onError(
@@ -259,7 +261,7 @@ function LiabilityListItem({
     }
   };
 
-  const payDisabled = isPaying || !Number(paymentAmount);
+  const payDisabled = isPaying || !Number(paymentAmount) || payFrom === undefined;
 
   const categoryLabel = isCommitment ? "Commitment" : "Debt";
   const status = isCommitment
@@ -324,42 +326,22 @@ function LiabilityListItem({
       )}
 
       {(isCommitment || remainingMonths > 0) && payOpen && (
-        <View className="mb-2 mt-2 pt-3" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
-          <View className="mb-1 flex-row items-center justify-between">
-            <Text className="font-sans-semibold text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
-              Make payment
-            </Text>
-            <TouchableOpacity
-              onPress={() => setPaymentAmount(monthly_payment?.toString() || "0")}
-              disabled={isPaying}
-              activeOpacity={PRESSED_OPACITY}
-              accessibilityRole="button"
-              accessibilityLabel="Reset payment amount"
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-            >
-              <Text className="font-sans-semibold text-[13px] leading-4 underline" style={{ color: palette.gold }}>
-                Reset
-              </Text>
-            </TouchableOpacity>
-          </View>
-          <MoneyInput
-            value={paymentAmount}
-            onChangeText={setPaymentAmount}
-            placeholder="Amount (RM)"
-            placeholderTextColor={palette.inkFaint}
-            editable={!isPaying}
-            selectionColor={palette.verdigrisLt}
-            className="min-h-[48px] rounded-xl border border-ink-soft bg-ground px-3 font-sans text-[16px] leading-[22px] text-ink"
-            style={{ fontVariant: ["tabular-nums"] }}
-          />
-          <View className="mt-3">
-            <PayFromDropdown value={payFrom} onChange={setPayFrom} />
-          </View>
-          <View>
+        <View className="mb-2 gap-2">
+          <PayFromDropdown value={payFrom} onChange={setPayFrom} />
+          <View className="flex-row items-center gap-2">
+            <MoneyInput
+              value={paymentAmount}
+              onChangeText={setPaymentAmount}
+              placeholder="Amount (RM)"
+              placeholderTextColor={palette.inkFaint}
+              editable={!isPaying}
+              selectionColor={palette.verdigrisLt}
+              className="min-h-[48px] flex-1 rounded-xl border border-ink-soft bg-ground px-3 font-sans text-[16px] leading-[22px] text-ink"
+              style={{ fontVariant: ["tabular-nums"] }}
+            />
             <SilverButton
               label={isPaying ? "Paying..." : "Pay Now"}
               variant="primary"
-              full
               disabled={payDisabled}
               onPress={handlePay}
             />

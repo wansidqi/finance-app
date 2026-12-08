@@ -12,12 +12,16 @@ type Props<T extends string | null> = {
   value: T;
   options: DropdownOption<T>[];
   onChange: (value: T) => void;
+  /** Shown when no option matches the value. */
+  placeholder?: string;
+  /** Tight form: the label moves inside the field and the bottom margin goes. */
+  compact?: boolean;
   /** Changing this closes the list (e.g. when the parent modal reopens). */
   resetKey?: unknown;
 };
 
 /** Inline dropdown: a field that expands a list of options beneath it. */
-export function Dropdown<T extends string | null>({ label, value, options, onChange, resetKey }: Props<T>) {
+export function Dropdown<T extends string | null>({ label, value, options, onChange, placeholder, compact, resetKey }: Props<T>) {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -27,8 +31,8 @@ export function Dropdown<T extends string | null>({ label, value, options, onCha
   const current = options.find((o) => o.value === value);
 
   return (
-    <View className="mb-4">
-      <Text className={labelClass}>{label}</Text>
+    <View className={compact ? "" : "mb-4"}>
+      {!compact && <Text className={labelClass}>{label}</Text>}
       <TouchableOpacity activeOpacity={PRESSED_OPACITY}
         onPress={() => { haptic.select(); setOpen((o) => !o); }}
         accessibilityRole="button"
@@ -36,8 +40,12 @@ export function Dropdown<T extends string | null>({ label, value, options, onCha
         accessibilityState={{ expanded: open }}
         className={`${boxClass} justify-between`}
       >
-        <Text className="flex-1 font-sans text-[16px] leading-[22px] text-ink" numberOfLines={1}>
-          {current?.label ?? ""}
+        {compact && <Text className="mr-2 font-sans text-[14px] leading-5 text-ink-soft">{label}</Text>}
+        <Text
+          className={`flex-1 font-sans text-[16px] leading-[22px] ${current || !compact ? "text-ink" : "text-ink-faint"}`}
+          numberOfLines={1}
+        >
+          {current?.label ?? placeholder ?? ""}
         </Text>
         <Ionicons name={open ? "chevron-up" : "chevron-down"} size={18} color={palette.inkFaint} />
       </TouchableOpacity>
