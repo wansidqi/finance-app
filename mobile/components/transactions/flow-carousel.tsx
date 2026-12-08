@@ -44,7 +44,13 @@ export function FlowCarousel({ netAmount, netFlow, totalIn, totalOut, formatAmou
                 <VerdictFigure amount={netAmount} />
               </View>
               <Text className="mt-3 font-sans text-[14px] leading-5 text-ink">
-                {netFlow < 0 ? "More went out than came in." : "More came in than went out."}
+                {totalIn === 0 && totalOut === 0
+                  ? "Nothing came in or went out."
+                  : netFlow < 0
+                    ? "More went out than came in."
+                    : netFlow > 0
+                      ? "More came in than went out."
+                      : "What came in matched what went out."}
               </Text>
             </View>
 
@@ -81,7 +87,7 @@ export function FlowCarousel({ netAmount, netFlow, totalIn, totalOut, formatAmou
               height: 6,
               width: i === page ? 18 : 6,
               borderRadius: 3,
-              backgroundColor: i === page ? palette.gold : palette.hairline,
+              backgroundColor: i === page ? palette.verdigrisLt : palette.hairline,
             }}
           />
         ))}
