@@ -6,7 +6,6 @@ import { LinearGradient } from "expo-linear-gradient";
 import { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { DismissKeyboard } from "./dismiss-keyboard";
 import { Spine } from "./spine";
 import { Veins } from "./veins";
 
@@ -86,9 +85,9 @@ export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = fa
         {hero ? <View className="pb-2 pr-5 pt-3" style={{ paddingLeft: CONTENT_INSET }}>{hero}</View> : null}
       </View>
       {spine && <Spine top={headerTop + 52} bottom={dock ? 104 + insets.bottom : 24} />}
-      <DismissKeyboard style={[{ flex: 1 }, barReserve ? { paddingBottom: barReserve } : null]}>
+      <View className="flex-1" style={barReserve ? { paddingBottom: barReserve } : undefined}>
         {children}
-      </DismissKeyboard>
+      </View>
     </View>
   );
 }
