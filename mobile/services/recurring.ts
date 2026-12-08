@@ -2,7 +2,8 @@ import {
   getDueRepeats,
   getRepeats,
   recordRepeat,
-  repeatMonthly,
+  repeatTransaction,
+  type Frequency,
   skipRepeat,
   stopRepeat,
 } from "@/local/recurring-service";
@@ -24,10 +25,11 @@ export const useRepeats = () => useQuery({ queryKey: [...REPEATS_KEY, "all"], qu
 export const useDueRepeats = () =>
   useQuery({ queryKey: [...REPEATS_KEY, "due"], queryFn: () => getDueRepeats(), refetchOnWindowFocus: true });
 
-export const useRepeatMonthly = () => {
+export const useRepeatTransaction = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (txn: TransactionInterface) => repeatMonthly(txn),
+    mutationFn: ({ txn, frequency }: { txn: TransactionInterface; frequency: Frequency }) =>
+      repeatTransaction(txn, frequency),
     onSuccess: () => refresh(queryClient),
   });
 };
@@ -39,7 +41,7 @@ export const useRecordRepeat = () => {
 
 export const useSkipRepeat = () => {
   const queryClient = useQueryClient();
-  return useMutation({ mutationFn: (id: number) => skipRepeat(id), onSuccess: () => refresh(queryClient) });
+  return useMutation({ mutationFn: ({ id, all }: { id: number; all?: boolean }) => skipRepeat(id, all), onSuccess: () => refresh(queryClient) });
 };
 
 export const useStopRepeat = () => {

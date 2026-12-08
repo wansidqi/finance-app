@@ -12,9 +12,10 @@ import { AmountField } from "@/components/silver/amount-field";
 import { Dropdown, DropdownOption } from "@/components/silver/dropdown";
 import { SwitchRow } from "@/components/silver/switch-row";
 import { useGetLiabilities, useLiabilityMatch } from "@/services/liability";
-import { useRepeatMonthly } from "@/services/recurring";
+import { useRepeats, useRepeatTransaction } from "@/services/recurring";
+import { Frequency, FREQUENCIES, FREQUENCY_WORDS, formatDue, nextDue, today as ymdToday } from "@/local/recurring-service";
 import { useFormatRM } from "@/hooks/use-format-rm";
-import { fieldClass, labelClass } from "@/components/silver/field-styles";
+import { chipClass, chipTextClass, fieldClass, labelClass } from "@/components/silver/field-styles";
 import { Sheet } from "@/components/silver/sheet";
 import { SheetHost } from "@/components/silver/sheet-host";
 import { SilverButton } from "@/components/silver/silver-button";
@@ -84,8 +85,9 @@ export function AddTransactionModal({
   const [description, setDescription] = useState("");
   const [note, setNote] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
-  // New transactions only: also repeat it every month from its date.
+  // Also repeat it from its date: every day, week or month. Not for one that already repeats.
   const [repeat, setRepeat] = useState(false);
+  const [frequency, setFrequency] = useState<Frequency>("MONTHLY");
   /** An expense can count toward a commitment or debt: "none" or its id. */
   const [payingId, setPayingId] = useState("none");
   const { data: liabilities = [] } = useGetLiabilities();
@@ -104,7 +106,8 @@ export function AddTransactionModal({
 
   const { mutateAsync: createTransaction, isPending: isCreating } = useCreateTransaction();
   const { mutateAsync: updateTransaction, isPending: isUpdating } = useUpdateTransaction();
-  const { mutateAsync: repeatMonthly } = useRepeatMonthly();
+  const { mutateAsync: repeatTransaction } = useRepeatTransaction();
+  const { data: repeats = [] } = useRepeats();
   const { mutateAsync: deleteTransaction } = useDeleteTransaction();
   const { error, isVisible, hideError, showError } = useErrorModal();
 
@@ -134,6 +137,7 @@ export function AddTransactionModal({
     setNote(transaction?.note ?? "");
     setNoteOpen(!!transaction?.note);
     setRepeat(false);
+    setFrequency("MONTHLY");
     setPayingId("none");
     setTaxReliefCategory((transaction?.tax_relief_category as TaxReliefCategoryKey | null) ?? null);
     setAssessmentYear(transaction?.assessment_year ? String(transaction.assessment_year) : "");
@@ -192,7 +196,8 @@ export function AddTransactionModal({
 
     try {
       if (isEditing) {
-        await updateTransaction({ id: transaction.id, data });
+        const updated = await updateTransaction({ id: transaction.id, data });
+        if (canRepeat && repeat && updated) await repeatTransaction({ txn: updated, frequency });
         if (canLink && payingId !== "none") {
           await linkLiability.mutateAsync({ transactionId: transaction.id, liabilityId: Number(payingId) });
         }
@@ -202,7 +207,7 @@ export function AddTransactionModal({
           draftTransactionId != null
             ? await updateTransaction({ id: draftTransactionId, data })
             : await createTransaction(data);
-        if (repeat && saved) await repeatMonthly(saved);
+        if (repeat && saved) await repeatTransaction({ txn: saved, frequency });
         if (canLink && payingId !== "none" && saved) {
           await linkLiability.mutateAsync({ transactionId: saved.id, liabilityId: Number(payingId) });
         }
@@ -217,6 +222,9 @@ export function AddTransactionModal({
   };
 
   // An expense can be counted toward a commitment or debt: that pays it down. Added or edited, until it is.
+  const canRepeat = !isEditing || transaction.recurring_id == null;
+  const ownRepeat = isEditing && transaction.recurring_id != null ? repeats.find((r) => r.id === transaction.recurring_id) : undefined;
+  const nextRepeatText = occurredDate ? formatDue(nextDue(ymdToday(occurredDate), frequency, occurredDate.getDate())) : "";
   const isLinkedPayment = isEditing && type === "expense" && transaction.liability_id != null;
   const canLink = type === "expense" && !isLinkedPayment;
   const payingOptions: DropdownOption<string>[] = [
@@ -420,19 +428,53 @@ export function AddTransactionModal({
             </>
           )}
 
-          {!isEditing && (
+          {canRepeat && (
             <View className="mb-4">
               <SwitchRow
-                title="Repeat monthly"
+                title="Repeat"
                 description={
-                  repeat && occurredDate
-                    ? `Due again on day ${occurredDate.getDate()} of each month. You confirm each one before it's recorded.`
-                    : "For salary, a monthly transfer or a subscription."
+                  repeat
+                    ? "Choose how often. You confirm each one before it's recorded."
+                    : "For salary, a transfer, a subscription or a daily habit."
                 }
                 value={repeat}
                 onValueChange={setRepeat}
               />
+              {repeat && (
+                <>
+                  <View accessibilityRole="radiogroup" className="mt-2 flex-row gap-2">
+                    {FREQUENCIES.map((f) => (
+                      <TouchableOpacity
+                        key={f}
+                        activeOpacity={PRESSED_OPACITY}
+                        accessibilityRole="radio"
+                        accessibilityLabel={`Repeat ${FREQUENCY_WORDS[f].label.toLowerCase()}`}
+                        accessibilityState={{ selected: frequency === f }}
+                        onPress={() => {
+                          if (f !== frequency) haptic.select();
+                          setFrequency(f);
+                        }}
+                        className={chipClass(frequency === f)}
+                      >
+                        <Text maxFontSizeMultiplier={1.3} className={chipTextClass(frequency === f)}>
+                          {FREQUENCY_WORDS[f].label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  {nextRepeatText !== "" && (
+                    <Text className="mt-2 font-sans text-[13px] leading-5 text-ink-soft">
+                      Next one is due {nextRepeatText}.
+                    </Text>
+                  )}
+                </>
+              )}
             </View>
+          )}
+          {ownRepeat && (
+            <Text className="mb-4 font-sans text-[14px] leading-5 text-ink-soft">
+              Part of a {FREQUENCY_WORDS[ownRepeat.frequency].label.toLowerCase()} repeat. Stop it from Repeating on the Activity screen.
+            </Text>
           )}
 
           <View className="mb-4">

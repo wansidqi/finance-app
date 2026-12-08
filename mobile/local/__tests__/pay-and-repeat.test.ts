@@ -38,7 +38,7 @@ import { recordCapture } from "../capture-recorder";
 import { payLiability } from "../commitment-payment";
 import { getDb } from "../db";
 import { createLiability, getLiabilityById } from "../liability-service";
-import { getDueRepeats, nextMonthly, recordRepeat, repeatMonthly, skipRepeat, stopRepeat, getRepeats } from "../recurring-service";
+import { getDueRepeats, missedCount, nextDue, nextMonthly, recordRepeat, repeatMonthly, repeatTransaction, skipRepeat, stopRepeat, getRepeats } from "../recurring-service";
 import { createTransaction, getAllTransactions, getTransactionById } from "../transaction-service";
 
 async function reset() {
@@ -249,5 +249,46 @@ describe("monthly repeats", () => {
     expect(t).toMatchObject({ description: "Salary", recurring_id: r.id });
     expect(await getAllTransactions()).toHaveLength(2);
     expect(await balance(maybank.line)).toBe(7000);
+  });
+});
+
+describe("daily and weekly repeats", () => {
+  test("a day or a week on, across month and year ends", () => {
+    expect(nextDue("2026-12-31", "DAILY", 31)).toBe("2027-01-01");
+    expect(nextDue("2026-02-28", "DAILY", 28)).toBe("2026-03-01");
+    expect(nextDue("2026-12-28", "WEEKLY", 28)).toBe("2027-01-04");
+    expect(nextDue("2026-01-31", "MONTHLY", 31)).toBe("2026-02-28");
+  });
+
+  test("a weekly one is due a week after its own date and records on the due date", async () => {
+    const cimb = await account("CIMB Current", 1000, "CIMB");
+    const t = await createTransaction({ type: "expense", amount: 20, description: "Badminton", allocation_id: cimb.line, occurred_at: new Date(2026, 11, 7, 12).toISOString() });
+    const r = await repeatTransaction(t, "WEEKLY");
+    expect(r).toMatchObject({ frequency: "WEEKLY", next_due: "2026-12-14" });
+
+    const rec = await recordRepeat(r.id);
+    expect(rec).toMatchObject({ amount: 20, recurring_id: r.id });
+    expect((await getRepeats())[0].next_due).toBe("2026-12-21");
+  });
+
+  test("a daily one moves a day at a time, and skipping all clears what is waiting", async () => {
+    const t = await createTransaction({ type: "expense", amount: 5, occurred_at: new Date(2026, 11, 1, 12).toISOString() });
+    const r = await repeatTransaction(t, "DAILY");
+    expect(r.next_due).toBe("2026-12-02");
+    expect(missedCount(r, "2026-12-01")).toBe(0);
+    expect(missedCount(r, "2026-12-02")).toBe(1);
+    expect(missedCount(r, "2026-12-05")).toBe(4);
+
+    await skipRepeat(r.id);
+    expect((await getRepeats())[0].next_due).toBe("2026-12-03");
+    await skipRepeat(r.id, true);
+    const after = (await getRepeats())[0];
+    expect(missedCount(after)).toBe(0);
+    expect(after.next_due > new Date().toISOString().slice(0, 10)).toBe(true);
+  });
+
+  test("monthly stays the default", async () => {
+    const t = await createTransaction({ type: "income", amount: 3000, occurred_at: new Date(2026, 11, 25, 12).toISOString() });
+    expect(await repeatMonthly(t)).toMatchObject({ frequency: "MONTHLY", next_due: "2027-01-25" });
   });
 });

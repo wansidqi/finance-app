@@ -225,7 +225,7 @@ export function Transactions() {
 
 type ListKind = "all" | "repeating";
 
-/** All transactions, or the monthly repeats: two equal segments, like the Type switch when adding. */
+/** All transactions, or the repeats: two equal segments, like the Type switch when adding. */
 function ListSwitch({
   value,
   onChange,
@@ -237,7 +237,7 @@ function ListSwitch({
 }) {
   const items: { key: ListKind; label: string }[] = [
     { key: "all", label: "All transactions" },
-    { key: "repeating", label: "Repeating monthly" },
+    { key: "repeating", label: "Repeating" },
   ];
   return (
     <View accessibilityRole="tablist" className="mb-3 mt-7 flex-row gap-2">

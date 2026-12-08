@@ -4,17 +4,12 @@ import { duration, haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { INFLOW_TRANSACTION_TYPES } from "@/interface/transaction";
-import type { Repeat } from "@/local/recurring-service";
+import { FREQUENCY_WORDS, formatDue, missedCount, type Repeat } from "@/local/recurring-service";
 import { useDueRepeats, useRecordRepeat, useRepeats, useSkipRepeat, useStopRepeat } from "@/services/recurring";
 import { useLinkableAccounts } from "@/services/transaction-capture";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Text, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn, FadeOut, useReducedMotion } from "react-native-reanimated";
-
-function dueLabel(date: string): string {
-  const [y, m, d] = date.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("en-MY", { day: "numeric", month: "short" });
-}
 
 /** "Salary", and below it what it is and where it goes: "Income · Maybank Savings". */
 function useDescribe() {
@@ -33,9 +28,11 @@ function useDescribe() {
 }
 
 /**
- * Monthly repeats that have come due, each waiting for one tap: Record puts
- * it in the ledger on its due date (or takes over the bank alert already
- * captured for it), Skip moves it to next month. Nothing shows when none is due.
+ * Repeats that have come due, each waiting for one tap: Record puts it in
+ * the ledger on its due date (or takes over the bank alert already captured
+ * for it), Skip moves it to the next one. A daily or weekly repeat that was
+ * missed for a while says how many are waiting and can skip them all.
+ * Nothing shows when none is due.
  */
 export function DueRepeats({ className = "" }: { className?: string }) {
   const { data: due = [] } = useDueRepeats();
@@ -48,10 +45,10 @@ export function DueRepeats({ className = "" }: { className?: string }) {
 
   if (due.length === 0) return null;
 
-  const act = async (id: number, fn: (id: number) => Promise<unknown>) => {
+  const act = async (id: number, fn: () => Promise<unknown>) => {
     setBusy(id);
     try {
-      await fn(id);
+      await fn();
       haptic.success();
     } catch {
       haptic.error();
@@ -69,6 +66,8 @@ export function DueRepeats({ className = "" }: { className?: string }) {
       <Plate>
         {due.map((r, i) => {
           const d = describe(r);
+          const waiting = missedCount(r);
+          const unit = FREQUENCY_WORDS[r.frequency].unit;
           return (
             <Animated.View
               key={`${r.id}-${r.next_due}`}
@@ -83,7 +82,7 @@ export function DueRepeats({ className = "" }: { className?: string }) {
                     {d.title}
                   </Text>
                   <Text className="mt-0.5 font-sans text-[13px] leading-5 text-ink-soft" numberOfLines={1}>
-                    {d.detail} · due {dueLabel(r.next_due)}
+                    {d.detail} · due {formatDue(r.next_due)}
                   </Text>
                 </View>
                 <Text className="font-sans-semibold text-[15px] leading-5 text-ink" style={{ fontVariant: ["tabular-nums"] }}>
@@ -100,7 +99,7 @@ export function DueRepeats({ className = "" }: { className?: string }) {
                   <>
                     <TouchableOpacity
                       activeOpacity={PRESSED_OPACITY}
-                      onPress={() => act(r.id, record)}
+                      onPress={() => act(r.id, () => record(r.id))}
                       accessibilityRole="button"
                       accessibilityLabel={`Record ${d.title}`}
                       className="min-h-11 justify-center rounded-full px-4"
@@ -112,13 +111,24 @@ export function DueRepeats({ className = "" }: { className?: string }) {
                     </TouchableOpacity>
                     <TouchableOpacity
                       activeOpacity={PRESSED_OPACITY}
-                      onPress={() => act(r.id, skip)}
+                      onPress={() => act(r.id, () => skip({ id: r.id }))}
                       accessibilityRole="button"
-                      accessibilityLabel={`Skip ${d.title} this month`}
+                      accessibilityLabel={`Skip ${d.title} this ${unit}`}
                       className="min-h-11 justify-center px-3"
                     >
-                      <Text className="font-sans-semibold text-[14px] leading-5 text-ink-soft">Skip this month</Text>
+                      <Text className="font-sans-semibold text-[14px] leading-5 text-ink-soft">Skip this {unit}</Text>
                     </TouchableOpacity>
+                    {waiting > 1 && (
+                      <TouchableOpacity
+                        activeOpacity={PRESSED_OPACITY}
+                        onPress={() => act(r.id, () => skip({ id: r.id, all: true }))}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Skip all ${waiting} waiting for ${d.title}`}
+                        className="min-h-11 justify-center px-2"
+                      >
+                        <Text className="font-sans-semibold text-[14px] leading-5 text-ink-soft">Skip all {waiting}</Text>
+                      </TouchableOpacity>
+                    )}
                   </>
                 )}
               </View>
@@ -147,8 +157,8 @@ export function RepeatList({ className = "", bare = false }: { className?: strin
     return (
       <Plate>
         <Text className="font-sans text-[14px] leading-5 text-ink-soft">
-          Nothing repeats yet. Turn on Repeat monthly when you add a transaction, for salary, a monthly transfer
-          or a subscription.
+          Nothing repeats yet. Turn on Repeat when you add a transaction, for salary, a transfer, a subscription
+          or a daily habit.
         </Text>
       </Plate>
     );
@@ -158,7 +168,7 @@ export function RepeatList({ className = "", bare = false }: { className?: strin
     <View className={className}>
       {!bare && (
         <View className="mb-2 flex-row items-baseline justify-between">
-          <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">Repeating monthly</Text>
+          <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">Repeating</Text>
           <Text className="font-sans text-[13px] leading-5 text-ink-soft" style={{ fontVariant: ["tabular-nums"] }}>
             {repeats.length}
           </Text>
@@ -179,8 +189,8 @@ export function RepeatList({ className = "", bare = false }: { className?: strin
                   {d.title} · {d.sign}
                   {formatRM(r.amount)}
                 </Text>
-                <Text className="mt-0.5 font-sans text-[13px] leading-5 text-ink-soft" numberOfLines={1}>
-                  Next {dueLabel(r.next_due)} · {d.detail}
+                <Text className="mt-0.5 font-sans text-[13px] leading-5 text-ink-soft" numberOfLines={2}>
+                  {FREQUENCY_WORDS[r.frequency].label} · next {formatDue(r.next_due)} · {d.detail}
                 </Text>
               </View>
               <TouchableOpacity

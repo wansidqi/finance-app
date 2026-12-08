@@ -4,7 +4,17 @@ import { getDb } from "./db";
 import { findCapturedTwin, linkTransaction } from "./payment-matching";
 import { createTransaction, getTransactionById, updateTransaction } from "./transaction-service";
 
-/** A transaction that repeats every month on the same day. */
+export type Frequency = "DAILY" | "WEEKLY" | "MONTHLY";
+export const FREQUENCIES: Frequency[] = ["DAILY", "WEEKLY", "MONTHLY"];
+
+/** Words for each frequency: its chip ("Weekly"), what it repeats as ("week") and the skip button's period. */
+export const FREQUENCY_WORDS: Record<Frequency, { label: string; unit: string }> = {
+  DAILY: { label: "Daily", unit: "day" },
+  WEEKLY: { label: "Weekly", unit: "week" },
+  MONTHLY: { label: "Monthly", unit: "month" },
+};
+
+/** A transaction that repeats every day, every week (same weekday) or every month (same day). */
 export type Repeat = {
   id: number;
   type: TransactionType;
@@ -14,6 +24,7 @@ export type Repeat = {
   allocation_id: number | null;
   to_allocation_id: number | null;
   day_of_month: number;
+  frequency: Frequency;
   /** The next date it is due, YYYY-MM-DD. */
   next_due: string;
 };
@@ -36,6 +47,37 @@ export function nextMonthly(date: string, day: number): string {
   return ymd(ny, nm, Math.min(day, last));
 }
 
+/** "Mon, 15 Dec" for a YYYY-MM-DD date. */
+export function formatDue(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-MY", { weekday: "short", day: "numeric", month: "short" });
+}
+
+/** The date a day or a week later. */
+function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const next = new Date(y, m - 1, d + days);
+  return ymd(next.getFullYear(), next.getMonth() + 1, next.getDate());
+}
+
+/** The date after this one for a repeat of this frequency (day: the day of month a monthly one keeps). */
+export function nextDue(date: string, frequency: Frequency, day: number): string {
+  if (frequency === "DAILY") return addDays(date, 1);
+  if (frequency === "WEEKLY") return addDays(date, 7);
+  return nextMonthly(date, day);
+}
+
+/** How many of a repeat's dates have come (today or earlier) and are still waiting, counting its next due one. */
+export function missedCount(r: Pick<Repeat, "next_due" | "frequency" | "day_of_month">, on = today()): number {
+  let n = 0;
+  let d = r.next_due;
+  while (d <= on && n < 1000) {
+    n++;
+    d = nextDue(d, r.frequency, r.day_of_month);
+  }
+  return n;
+}
+
 /** Midday on that date, local time, as stored in transactions. */
 function dueInstant(date: string): string {
   const [y, m, d] = date.split("-").map(Number);
@@ -43,18 +85,18 @@ function dueInstant(date: string): string {
 }
 
 /**
- * Makes a transaction repeat monthly from its own date: the next one is due
- * a month later, on the same day of the month.
+ * Makes a transaction repeat from its own date: the next one is due a day, a
+ * week or a month later (a month keeps the same day of the month).
  */
-export async function repeatMonthly(txn: TransactionInterface): Promise<Repeat> {
+export async function repeatTransaction(txn: TransactionInterface, frequency: Frequency): Promise<Repeat> {
   const at = new Date(txn.occurred_at);
   const day = at.getDate();
   const first = today(at);
   const db = await getDb();
   const res = await db.runAsync(
     `INSERT INTO recurring_transactions
-       (type, amount, description, category, allocation_id, to_allocation_id, day_of_month, next_due)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (type, amount, description, category, allocation_id, to_allocation_id, day_of_month, frequency, next_due)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     txn.type,
     txn.amount,
     txn.description,
@@ -62,11 +104,14 @@ export async function repeatMonthly(txn: TransactionInterface): Promise<Repeat> 
     txn.allocation_id,
     txn.to_allocation_id,
     day,
-    nextMonthly(first, day),
+    frequency,
+    nextDue(first, frequency, day),
   );
   await linkTransaction(txn.id, { recurring_id: res.lastInsertRowId });
   return (await getRepeat(res.lastInsertRowId))!;
 }
+
+export const repeatMonthly = (txn: TransactionInterface) => repeatTransaction(txn, "MONTHLY");
 
 export async function getRepeat(id: number): Promise<Repeat | null> {
   const db = await getDb();
@@ -87,7 +132,7 @@ export async function getDueRepeats(on = today()): Promise<Repeat[]> {
 }
 
 /**
- * Records a due repeat on its due date, then moves it to next month. If the
+ * Records a due repeat on its due date, then moves it to the next one. If the
  * bank's alert for it was already captured, that transaction is used instead
  * of adding a second one.
  */
@@ -126,10 +171,15 @@ export async function recordRepeat(id: number): Promise<TransactionInterface> {
   return (await getTransactionById(txn.id)) ?? txn;
 }
 
-/** Skips this month's one: nothing is recorded, and it is next due a month later. */
-export async function skipRepeat(id: number): Promise<void> {
+/**
+ * Skips the due one: nothing is recorded, and it moves on to the next. With
+ * `all`, every one that has come and is still waiting is skipped.
+ */
+export async function skipRepeat(id: number, all = false): Promise<void> {
   const r = await getRepeat(id);
-  if (r) await advance(r);
+  if (!r) return;
+  const count = all ? missedCount(r) : 1;
+  for (let i = 0; i < Math.max(1, count); i++) await advance((await getRepeat(id))!);
 }
 
 /** Stops it repeating. Transactions already recorded from it stay. */
@@ -145,7 +195,7 @@ async function advance(r: Repeat) {
   const db = await getDb();
   await db.runAsync(
     "UPDATE recurring_transactions SET next_due = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-    nextMonthly(r.next_due, r.day_of_month),
+    nextDue(r.next_due, r.frequency, r.day_of_month),
     r.id,
   );
 }

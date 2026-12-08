@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS capture_account_rules (
 `;
 
 /**
- * A transaction that repeats monthly: salary, a transfer to savings, a
+ * A transaction that repeats daily, weekly or monthly: salary, a transfer to savings, a
  * subscription. When one falls due it waits for the user to record or skip
  * it (local/recurring-service.ts); either moves next_due on a month.
  */
@@ -132,6 +132,7 @@ CREATE TABLE IF NOT EXISTS recurring_transactions (
   allocation_id INTEGER NULL,
   to_allocation_id INTEGER NULL,
   day_of_month INTEGER NOT NULL,
+  frequency TEXT NOT NULL DEFAULT 'MONTHLY', -- DAILY | WEEKLY | MONTHLY
   next_due TEXT NOT NULL, -- YYYY-MM-DD
   status TEXT NOT NULL DEFAULT 'ACTIVE',
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -819,6 +820,11 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
       await ensureColumn(db, "liability_payments", "balance_applied", "balance_applied REAL");
       await ensureColumn(db, "liability_payments", "closed", "closed INTEGER");
     },
+  },
+  {
+    // Repeats were monthly only; they can now also be daily or weekly (existing ones stay monthly).
+    version: 30,
+    run: (db) => ensureColumn(db, "recurring_transactions", "frequency", "frequency TEXT NOT NULL DEFAULT 'MONTHLY'"),
   },
 ];
 
