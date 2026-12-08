@@ -188,13 +188,16 @@ describe("goal-service against SQLite", () => {
     expect(editingA[0]).toMatchObject({ reserved_by_others: 1500, free: 1500 });
   });
 
-  test("not-mine allocations can't back a goal", async () => {
+  test("a line not counted in net worth or zakat can still back a goal", async () => {
     const acc = await createAsset({ name: "Joint" });
-    const other = await addAllocation({ asset_id: acc.id, category: "CASH", amount: 900, is_mine: false });
-    expect(await getGoalSourceOptions()).toHaveLength(0);
-    await expect(
-      createGoal({ name: "X", target_amount: 100, sources: [{ allocation_id: other.id, earmark_amount: 100 }] }),
-    ).rejects.toThrow("not found");
+    const other = await addAllocation({ asset_id: acc.id, category: "CASH", amount: 900, is_zakatable: false, is_mine: false });
+    expect(await getGoalSourceOptions()).toHaveLength(1);
+    const goal = await createGoal({
+      name: "X",
+      target_amount: 1000,
+      sources: [{ allocation_id: other.id, earmark_amount: 400 }],
+    });
+    expect(goal.current).toBe(400);
   });
 
   test("validation", async () => {

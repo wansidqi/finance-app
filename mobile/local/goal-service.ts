@@ -64,8 +64,8 @@ function sortGoals(goals: Goal[]): Goal[] {
 
 /**
  * Pure: derives every goal's progress from the allocations backing it.
- * `allocations` holds only allocations that can back a goal (is_mine, on an
- * active account); a source whose allocation is absent counts as missing.
+ * `allocations` holds the allocations that can back a goal (any line on an
+ * account, including ones not counted in net worth or zakat); a source whose allocation is absent counts as missing.
  */
 export function computeGoalProgress(
   goals: Goal[],
@@ -140,7 +140,6 @@ async function loadBackingAllocations(): Promise<
   const all = await getAllAllocations();
   const map = new Map<number, BackingAllocation & { category: string }>();
   for (const a of all) {
-    if (!a.is_mine) continue;
     map.set(a.id, {
       value: a.amount,
       label: a.label || a.account_name,
