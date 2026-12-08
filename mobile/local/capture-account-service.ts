@@ -58,12 +58,11 @@ export async function getLinkableAccounts(): Promise<LinkableAccount[]> {
 /**
  * The line a payment for this account goes to: its default line, or — if the
  * default isn't a cash line that can move (e.g. ASB units, live gold) — its
- * first cash line of the user's own, else its first cash line. Null when the
- * account has no cash line at all.
+ * first cash line. Null when the account has no cash line at all.
  */
 export function paymentLine(accounts: LinkableAccount[], assetId: number): LinkableAccount | null {
   const lines = accounts.filter((a) => a.asset_id === assetId);
-  return lines.find((a) => a.is_default) ?? lines.find((a) => a.is_mine) ?? lines[0] ?? null;
+  return lines.find((a) => a.is_default) ?? lines[0] ?? null;
 }
 
 type Rule = { source_app: string; account_hint: string; allocation_id: number; asset_id: number | null };

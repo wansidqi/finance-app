@@ -445,6 +445,15 @@ describe("default (payment) line", () => {
     expect(paymentLine(lines, a.id)!.allocation_id).toBe(cash.id);
   });
 
+  test("a line not counted in net worth or zakat is picked like any other", async () => {
+    // The default is not cash, so the first cash line is used whether or not it is counted.
+    const a = await createAsset({ name: "ASB", category: "STOCK", amount: 5000 });
+    const held = await addAllocation({ asset_id: a.id, label: "Held", category: "CASH", amount: 50, is_zakatable: false, is_mine: false });
+    await addAllocation({ asset_id: a.id, label: "Mine", category: "CASH", amount: 50 });
+    const lines = await getLinkableAccounts();
+    expect(paymentLine(lines, a.id)!.allocation_id).toBe(held.id);
+  });
+
   test("a rule taught on the default line follows the default; one on another line stays there", async () => {
     const a = await createAsset({ name: "Maybank Savings", category: "CASH", amount: 1000 });
     const [main] = await getAllocations(a.id);
