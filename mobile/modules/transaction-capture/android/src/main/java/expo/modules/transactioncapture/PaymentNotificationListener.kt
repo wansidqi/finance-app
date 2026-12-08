@@ -21,6 +21,10 @@ class PaymentNotificationListener : NotificationListenerService() {
   /** Android bound this service: it is now receiving notifications. */
   override fun onListenerConnected() {
     connected = true
+    try {
+      ListenerLog.markConnected(applicationContext)
+    } catch (_: Throwable) {
+    }
   }
 
   /**
@@ -30,6 +34,10 @@ class PaymentNotificationListener : NotificationListenerService() {
    */
   override fun onListenerDisconnected() {
     connected = false
+    try {
+      ListenerLog.markDisconnected(applicationContext)
+    } catch (_: Throwable) {
+    }
     requestReconnect(this)
   }
 

@@ -34,6 +34,8 @@ type NativeModule = {
   // Added after the first release: absent on a build installed before them.
   isListenerConnected?(): boolean;
   reconnectListener?(): void;
+  listenerLog?(): RawListenerLog;
+  markListenerGapSeen?(): void;
   openNotificationAccessSettings(): void;
   openAppSettings(): void;
   peekQueue(): CapturedEvent[];
@@ -66,6 +68,37 @@ export function isListenerConnected(): boolean {
 /** Android: asks the system to bind the alert listener again. Safe to call any time. */
 export function reconnectListener(): void {
   if (native?.captureMode() === "notification") native.reconnectListener?.();
+}
+
+type RawListenerLog = { connectedAt: number; lostAt: number; gapFrom: number; gapTo: number; gapSeen: boolean };
+
+/**
+ * Android: the connection's recent history, kept across app restarts. Opening the
+ * app reconnects the listener, so a stretch it was down is only visible afterwards.
+ * Times are Dates; null when unknown or none.
+ */
+export type ListenerLog = {
+  /** When Android last connected the listener. */
+  connectedAt: Date | null;
+  /** The last stretch alerts were missed: `from` is null when the start isn't known. */
+  lastGap: { from: Date | null; to: Date } | null;
+  /** The user hasn't looked at the last gap yet. */
+  gapUnseen: boolean;
+};
+
+export function listenerLog(): ListenerLog | null {
+  if (native?.captureMode() !== "notification" || !native.listenerLog) return null;
+  const raw = native.listenerLog();
+  const at = (ms: number) => (ms > 0 ? new Date(ms) : null);
+  return {
+    connectedAt: at(raw.connectedAt),
+    lastGap: raw.gapTo > 0 ? { from: at(raw.gapFrom), to: new Date(raw.gapTo) } : null,
+    gapUnseen: raw.gapTo > 0 && !raw.gapSeen,
+  };
+}
+
+export function markListenerGapSeen(): void {
+  if (native?.captureMode() === "notification") native.markListenerGapSeen?.();
 }
 
 export type CaptureHealth = "unsupported" | "no-access" | "connected" | "disconnected";

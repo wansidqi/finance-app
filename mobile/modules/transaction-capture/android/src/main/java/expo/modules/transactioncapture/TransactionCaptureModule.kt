@@ -43,7 +43,17 @@ class TransactionCaptureModule : Module() {
 
     /** Asks Android to bind the listener again (no-op if access is off). */
     Function("reconnectListener") {
+      if (!PaymentNotificationListener.connected) ListenerLog.markFoundDisconnected(context)
       PaymentNotificationListener.requestReconnect(context)
+    }
+
+    /** When the listener last connected, whether it is down now, and the last stretch it was down. */
+    Function("listenerLog") {
+      ListenerLog.read(context)
+    }
+
+    Function("markListenerGapSeen") {
+      ListenerLog.markGapSeen(context)
     }
 
     Function("openNotificationAccessSettings") {
