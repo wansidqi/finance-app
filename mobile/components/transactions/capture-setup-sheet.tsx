@@ -7,6 +7,9 @@ import {
   CaptureHealth,
   captureHealth,
   captureMode,
+  ListenerLog,
+  listenerLog,
+  markListenerGapSeen,
   openAppSettings,
   openNotificationAccessSettings,
   reconnectListener,
@@ -40,6 +43,7 @@ export function CaptureSetupSheet({ visible, onClose }: Props) {
 
 function AndroidSetup({ visible }: { visible: boolean }) {
   const [health, setHealth] = useState<CaptureHealth>(captureHealth);
+  const [log, setLog] = useState<ListenerLog | null>(listenerLog);
   const [reconnecting, setReconnecting] = useState(false);
   const enabled = health !== "no-access" && health !== "unsupported";
 
@@ -47,8 +51,13 @@ function AndroidSetup({ visible }: { visible: boolean }) {
   // connection, not just the setting. Re-checked while open and on coming back from settings.
   useEffect(() => {
     if (!visible) return;
-    const refresh = () => setHealth(captureHealth());
+    const refresh = () => {
+      setHealth(captureHealth());
+      setLog(listenerLog());
+    };
     refresh();
+    // Seeing the sheet is seeing the gap: the dot on the header button goes.
+    markListenerGapSeen();
     const timer = setInterval(refresh, 2000);
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "active") refresh();
@@ -65,9 +74,12 @@ function AndroidSetup({ visible }: { visible: boolean }) {
     reconnectListener();
     setTimeout(() => {
       setHealth(captureHealth());
+      setLog(listenerLog());
       setReconnecting(false);
     }, 2500);
   };
+
+  const gap = log?.lastGap && Date.now() - log.lastGap.to.getTime() < GAP_SHOWN_MS ? log.lastGap : null;
 
   return (
     <View className="pb-2">
@@ -75,14 +87,30 @@ function AndroidSetup({ visible }: { visible: boolean }) {
         state={health === "connected" ? "on" : health === "disconnected" ? "warn" : "off"}
         label={
           health === "connected"
-            ? "Working: payment alerts are being captured"
+            ? "Connected: payment alerts are being captured"
             : health === "disconnected"
               ? reconnecting
                 ? "Reconnecting…"
-                : "Access is on, but not receiving alerts"
+                : "Not connected: access is on, but no alerts are arriving"
               : "Off"
         }
+        detail={health === "connected" && log?.connectedAt ? `Android connected it ${when(log.connectedAt)}` : null}
       />
+      {gap && health !== "disconnected" && (
+        <View
+          className="mb-3 rounded-[12px] px-3 py-2.5"
+          style={{ borderWidth: 1, borderColor: palette.hairline, backgroundColor: palette.ground }}
+          accessibilityRole="summary"
+        >
+          <Text className="font-sans-semibold text-[14px] leading-5 text-ink">Alerts were missed</Text>
+          <Text className="mt-0.5 font-sans text-[13px] leading-5 text-ink-soft">
+            {gap.from
+              ? `Not connected ${span(gap.from, gap.to)}.`
+              : `Not connected until ${when(gap.to)}, when the app reconnected it.`}{" "}
+            Payments made in that time weren&apos;t captured; add them by hand.
+          </Text>
+        </View>
+      )}
       {health === "disconnected" && (
         <>
           <Body>
@@ -177,12 +205,49 @@ function AccountMatchingNote() {
   );
 }
 
-function StatusLine({ state, label }: { state: "on" | "warn" | "off"; label: string }) {
+/** A missed stretch stays listed this long after it ended. */
+const GAP_SHOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
+const clock = (d: Date) => d.toLocaleTimeString("en-MY", { hour: "numeric", minute: "2-digit" }).toLowerCase();
+
+function dayName(d: Date): string {
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((startOf(new Date()) - startOf(d)) / 86_400_000);
+  if (days === 0) return "today";
+  if (days === 1) return "yesterday";
+  return `on ${d.toLocaleDateString("en-MY", { day: "numeric", month: "short" })}`;
+}
+
+/** "at 2:52 pm today", "at 9:10 pm yesterday", "at 2:52 pm on 5 Dec". */
+function when(d: Date): string {
+  return `at ${clock(d)} ${dayName(d)}`;
+}
+
+/** "from 2:36 pm to 2:52 pm today", or with both days when they differ. */
+function span(from: Date, to: Date): string {
+  const sameDay = dayName(from) === dayName(to);
+  return sameDay
+    ? `from ${clock(from)} to ${clock(to)} ${dayName(to)}`
+    : `from ${clock(from)} ${dayName(from)} to ${clock(to)} ${dayName(to)}`;
+}
+
+function StatusLine({
+  state,
+  label,
+  detail,
+}: {
+  state: "on" | "warn" | "off";
+  label: string;
+  detail?: string | null;
+}) {
   const color = state === "on" ? palette.verdigrisLt : state === "warn" ? palette.ember : palette.inkFaint;
   return (
-    <View className="mb-3 flex-row items-center gap-2">
-      <View className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
-      <Text className="font-sans-semibold text-[14px] leading-5 text-ink">{label}</Text>
+    <View className="mb-3 flex-row gap-2">
+      <View className="mt-1.5 h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+      <View className="flex-1">
+        <Text className="font-sans-semibold text-[14px] leading-5 text-ink">{label}</Text>
+        {detail ? <Text className="font-sans text-[13px] leading-5 text-ink-soft">{detail}</Text> : null}
+      </View>
     </View>
   );
 }

@@ -28,13 +28,13 @@ import { duration, haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { INFLOW_TRANSACTION_TYPES, TransactionInterface } from "@/interface/transaction";
-import { captureMode } from "@/modules/transaction-capture";
+import { captureHealth, captureMode, listenerLog } from "@/modules/transaction-capture";
 import { useDeleteTransaction, useGetTransactions } from "@/services/transaction";
 import { useLinkableAccounts } from "@/services/transaction-capture";
 import { useRepeats } from "@/services/recurring";
 import { Ionicons } from "@expo/vector-icons";
-import { useMemo, useState } from "react";
-import { ScrollView, Text, TouchableOpacity, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { AppState, ScrollView, Text, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 
 const INFLOW_TYPES = INFLOW_TRANSACTION_TYPES;
@@ -76,6 +76,7 @@ export function Transactions() {
   const [list, setList] = useState<ListKind>("all");
   const { data: repeats = [] } = useRepeats();
   const canCapture = captureMode() != null;
+  const captureIssue = useCaptureIssue(canCapture && !setupVisible);
 
   const { data: accounts = [] } = useLinkableAccounts();
   const accountNames = useMemo(
@@ -194,7 +195,18 @@ export function Transactions() {
         <>
           {canCapture && <CaptureTestButton />}
           {canCapture && (
-            <IconButton icon="flash-outline" label="Capture payments automatically" onPress={() => setSetupVisible(true)} />
+            <IconButton
+              icon="flash-outline"
+              label={
+                captureIssue === "disconnected"
+                  ? "Capture payments automatically: not connected"
+                  : captureIssue === "missed"
+                    ? "Capture payments automatically: some alerts were missed"
+                    : "Capture payments automatically"
+              }
+              alert={captureIssue != null}
+              onPress={() => setSetupVisible(true)}
+            />
           )}
           <IconButton
             icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
@@ -335,6 +347,33 @@ export function Transactions() {
       />
     </ScreenFrame>
   );
+}
+
+/**
+ * Android: whether the capture button should carry a dot. "disconnected" while
+ * alerts aren't arriving; "missed" after a stretch they weren't, until the user
+ * opens the sheet. Re-checked every few seconds and on returning to the app.
+ */
+function useCaptureIssue(active: boolean): "disconnected" | "missed" | null {
+  const [issue, setIssue] = useState<"disconnected" | "missed" | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const check = () => {
+      const health = captureHealth();
+      if (health === "disconnected") return setIssue("disconnected");
+      setIssue(health === "connected" && listenerLog()?.gapUnseen ? "missed" : null);
+    };
+    check();
+    const timer = setInterval(check, 4000);
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") check();
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [active]);
+  return issue;
 }
 
 /**

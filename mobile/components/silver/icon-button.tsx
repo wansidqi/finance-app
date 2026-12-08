@@ -11,13 +11,15 @@ type Props = {
   /** Skip the selection haptic for buttons that fire their own. */
   silent?: boolean;
   disabled?: boolean;
+  /** A small ember dot on the plate: something behind this button needs a look. Say what in `label`. */
+  alert?: boolean;
 };
 
 /**
  * Header icon button: a 34px round plate inside a 44px hit area. The single
  * implementation for every screen; do not hand-roll these.
  */
-export function IconButton({ icon, label, onPress, silent, disabled }: Props) {
+export function IconButton({ icon, label, onPress, silent, disabled, alert }: Props) {
   return (
     <Pressable
       onPress={() => {
@@ -45,6 +47,21 @@ export function IconButton({ icon, label, onPress, silent, disabled }: Props) {
         }}
       >
         <Ionicons name={icon} size={18} color={palette.ink} />
+        {alert && (
+          <View
+            style={{
+              position: "absolute",
+              top: -1,
+              right: -1,
+              width: 10,
+              height: 10,
+              borderRadius: 5,
+              backgroundColor: palette.ember,
+              borderWidth: 2,
+              borderColor: palette.ground,
+            }}
+          />
+        )}
       </View>
     </Pressable>
   );
