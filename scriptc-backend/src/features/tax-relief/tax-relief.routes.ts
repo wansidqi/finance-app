@@ -1,10 +1,13 @@
 import { Router } from "../../shared/http";
-import * as taxReliefController from "./tax-relief.controller";
+import * as c from "./tax-relief.controller";
 
 export const taxReliefRouter = new Router();
 
-taxReliefRouter.add("GET", "/", taxReliefController.list);
-taxReliefRouter.add("GET", "/:id", taxReliefController.getById);
-taxReliefRouter.add("POST", "/", taxReliefController.create);
-taxReliefRouter.add("PATCH", "/:id", taxReliefController.update);
-taxReliefRouter.add("DELETE", "/:id", taxReliefController.remove);
+taxReliefRouter.add("GET", "/sync", c.syncState);
+taxReliefRouter.add("POST", "/sync/dismiss", c.syncDismiss);
+taxReliefRouter.add("GET", "/years/:year/caps", c.caps);
+taxReliefRouter.add("PUT", "/years/:year/caps/:key", c.updateCap);
+taxReliefRouter.add("GET", "/years/:year/summary", c.summary);
+taxReliefRouter.add("GET", "/years/:year/transactions", c.transactions);
+taxReliefRouter.add("POST", "/years/:year/sync/check", c.syncCheck);
+taxReliefRouter.add("POST", "/years/:year/sync/apply", c.syncApply);

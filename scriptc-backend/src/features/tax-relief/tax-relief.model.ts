@@ -26,3 +26,17 @@ export const taxReliefCapsTable: TableDef = {
   UNIQUE KEY uq_0 (user_id, assessment_year, category_key)
 )`,
 };
+
+// Per-user state of the LHDN relief-page check (ported from mobile's lhdn_sync_state). Internal,
+// not exposed row-by-row: pending_diffs / last_unmatched are JSON text.
+export const lhdnSyncStateTable: TableDef = {
+  name: "lhdn_sync_state",
+  columns: [],
+  ddl: `CREATE TABLE IF NOT EXISTS lhdn_sync_state (
+  user_id VARCHAR(64) NOT NULL PRIMARY KEY,
+  last_checked_at VARCHAR(40) NULL,
+  pending_diffs TEXT NULL,
+  last_unmatched TEXT NULL,
+  last_error TEXT NULL
+)`,
+};

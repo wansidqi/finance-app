@@ -1,30 +1,40 @@
-import { HttpError } from "../../shared/errors";
 import { currentUserId } from "../../shared/auth";
-import { json, parseBody, parseId } from "../../shared/http";
+import { json, parseBody } from "../../shared/http";
 import type { Ctx, Result } from "../../shared/http";
 import * as taxReliefService from "./tax-relief.service";
 
-export async function list(ctx: Ctx): Promise<Result> {
-  return json(await taxReliefService.list(currentUserId(ctx)));
+function year(ctx: Ctx): number {
+  return taxReliefService.parseYear(ctx.params.year);
 }
 
-export async function getById(ctx: Ctx): Promise<Result> {
-  const row = await taxReliefService.getById(currentUserId(ctx), parseId(ctx));
-  if (!row) throw new HttpError(404, "tax_relief_caps not found");
-  return json(row);
+export async function caps(ctx: Ctx): Promise<Result> {
+  return json(await taxReliefService.getCapsForYear(currentUserId(ctx), year(ctx)));
 }
 
-export async function create(ctx: Ctx): Promise<Result> {
-  return json(await taxReliefService.create(currentUserId(ctx), parseBody(ctx)), 201);
+export async function updateCap(ctx: Ctx): Promise<Result> {
+  return json(await taxReliefService.updateCap(currentUserId(ctx), year(ctx), ctx.params.key, parseBody(ctx)));
 }
 
-export async function update(ctx: Ctx): Promise<Result> {
-  const row = await taxReliefService.update(currentUserId(ctx), parseId(ctx), parseBody(ctx));
-  if (!row) throw new HttpError(404, "tax_relief_caps not found");
-  return json(row);
+export async function summary(ctx: Ctx): Promise<Result> {
+  return json(await taxReliefService.getReliefSummary(currentUserId(ctx), year(ctx)));
 }
 
-export async function remove(ctx: Ctx): Promise<Result> {
-  await taxReliefService.remove(currentUserId(ctx), parseId(ctx));
-  return { status: 204 };
+export async function transactions(ctx: Ctx): Promise<Result> {
+  return json(await taxReliefService.getReliefTransactions(currentUserId(ctx), year(ctx)));
+}
+
+export async function syncState(ctx: Ctx): Promise<Result> {
+  return json(await taxReliefService.getSyncState(currentUserId(ctx)));
+}
+
+export async function syncCheck(ctx: Ctx): Promise<Result> {
+  return json(await taxReliefService.runAndRecordSyncCheck(currentUserId(ctx), year(ctx)));
+}
+
+export async function syncApply(ctx: Ctx): Promise<Result> {
+  return json(await taxReliefService.applySyncDiffs(currentUserId(ctx), year(ctx), parseBody(ctx)));
+}
+
+export async function syncDismiss(ctx: Ctx): Promise<Result> {
+  return json(await taxReliefService.dismissPendingDiffs(currentUserId(ctx)));
 }

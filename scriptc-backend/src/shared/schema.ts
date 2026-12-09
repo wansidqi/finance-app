@@ -14,7 +14,7 @@ import { paymentRemindersTable } from "../features/reminders/reminders.model";
 import { reminderNotificationSettingsTable } from "../features/reminders/reminders.model";
 import { receiptAttachmentsTable } from "../features/receipts/receipts.model";
 import { vaultDocumentsTable } from "../features/vault/vault.model";
-import { taxReliefCapsTable } from "../features/tax-relief/tax-relief.model";
+import { lhdnSyncStateTable, taxReliefCapsTable } from "../features/tax-relief/tax-relief.model";
 import { pendingTransactionsTable } from "../features/capture/capture.model";
 import { captureAccountRulesTable } from "../features/capture/capture.model";
 import { backupMetadataTable } from "../features/backup/backup.model";
@@ -41,6 +41,7 @@ export const allTables: TableDef[] = [
   receiptAttachmentsTable,
   vaultDocumentsTable,
   taxReliefCapsTable,
+  lhdnSyncStateTable,
   pendingTransactionsTable,
   captureAccountRulesTable,
   backupMetadataTable,

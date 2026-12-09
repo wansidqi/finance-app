@@ -325,3 +325,17 @@ Ported `mobile/local/zakat-service.ts` and the arithmetic half of `hijri.ts`.
 Differences / open: Hijri dates are always the tabular estimate (no JAKIM e-Solat lookup or `hijri_cache` yet, so a day or two off the sighted calendar); "now" is the server clock; the device's own `nisab_cache` (BNM gold price) is unused.
 
 Next: tax-relief â†’ capture â†’ backup/receipts/vault.
+
+## Phase 2f — tax relief
+
+Ported `mobile/local/tax-relief-service.ts` and `lhdn-relief-sync-service.ts`. The year is in the URL (the router has no query string).
+
+- `GET /api/tax-relief/years/:year/caps` — 12 categories; defaults seeded once per user and year, edited rows never overwritten. `PUT .../caps/:key` `{cap_amount}` edits one.
+- `GET .../summary` — claimed (sum of transactions tagged with the category and year), cap, remaining, over_cap. `GET .../transactions` — tagged transactions with receipt counts, for the evidence export.
+- LHDN sync, now server-side: `POST .../sync/check` scrapes hasil.gov.my and records diffs against the user's caps (never writes caps); `GET /sync` returns pending diffs, unmatched categories, last error and `due` (90 days); `POST .../sync/apply` `{category_keys}` applies a subset; `POST /sync/dismiss` clears them. A failed fetch is recorded and leaves earlier results alone.
+- New table `lhdn_sync_state` (per user). Generic caps CRUD removed.
+- The page parser is regex-free (`tax-relief.parser.ts`) for scriptc.
+
+Open: the live check against the real page reported PRS at 7,000 against the device default of 3,000 — check the page / anchor before trusting the default. The device's 90-day schedule becomes a client decision (`due`).
+
+Next: capture ? backup/receipts/vault.
