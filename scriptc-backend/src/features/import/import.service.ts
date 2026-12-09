@@ -1,0 +1,256 @@
+import * as crud from "../../shared/crud";
+import type { Row, TableDef } from "../../shared/crud";
+import { transaction } from "../../shared/db";
+import type { Q } from "../../shared/db";
+import { HttpError } from "../../shared/errors";
+import { base64Size } from "../../shared/blob";
+import { readBool, readString } from "../../shared/validate";
+import type { Body } from "../../shared/validate";
+import { SPECS, SINGLETONS, IGNORED } from "./import.tables";
+import type { Spec } from "./import.tables";
+
+// Moves a device's SQLite data into the server. The app reads each table with expo-sqlite and
+// POSTs the rows as JSON (device column names, BLOBs as base64). Ids are remapped: every row
+// gets a new server id, and references in later tables are rewritten through import_map.
+// Repeating an import (same source_id) skips rows already moved, so it is safe to retry,
+// to send tables in several requests (parents first) or to import again later.
+
+const MAX_WARNINGS = 50;
+
+// Thrown to roll the transaction back on a dry run; carries the finished report as JSON.
+class DryRunDone {
+  json: string;
+  constructor(json: string) {
+    this.json = json;
+  }
+}
+
+interface Counts {
+  imported: number;
+  already_imported: number;
+  merged: number;
+  skipped: number;
+}
+
+interface Run {
+  userId: string;
+  sourceId: string;
+  q: Q;
+  /** "table:deviceId" -> server id */
+  ids: Map<string, number>;
+  warnings: string[];
+  warned: number;
+}
+
+function warn(run: Run, msg: string): void {
+  run.warned++;
+  if (run.warnings.length < MAX_WARNINGS) run.warnings.push(msg);
+}
+
+function key(table: string, oldId: number): string {
+  return table + ":" + oldId;
+}
+
+async function remember(run: Run, table: string, oldId: number, newId: number): Promise<void> {
+  await run.q("INSERT INTO import_map (user_id, source_id, table_name, old_id, new_id) VALUES (?, ?, ?, ?, ?)", [run.userId, run.sourceId, table, oldId, newId]);
+  run.ids.set(key(table, oldId), newId);
+}
+
+/** A server row that already holds the same natural key (unique per user), or -1. */
+async function findExisting(run: Run, table: string, c: Record<string, unknown>): Promise<number> {
+  let sql = "";
+  let params: unknown[] = [];
+  if (table === "zakat_tracker") {
+    sql = "SELECT id FROM zakat_tracker WHERE user_id = ? AND category = ? LIMIT 1";
+    params = [run.userId, c.category];
+  } else if (table === "tax_relief_caps") {
+    sql = "SELECT id FROM tax_relief_caps WHERE user_id = ? AND assessment_year = ? AND category_key = ? LIMIT 1";
+    params = [run.userId, c.assessment_year, c.category_key];
+  } else if (table === "capture_account_rules") {
+    sql = "SELECT id FROM capture_account_rules WHERE user_id = ? AND source_app = ? AND account_hint = ? LIMIT 1";
+    params = [run.userId, c.source_app, c.account_hint];
+  } else if (table === "goal_sources") {
+    sql = "SELECT id FROM goal_sources WHERE user_id = ? AND goal_id = ? AND allocation_id = ? LIMIT 1";
+    params = [run.userId, c.goal_id, c.allocation_id];
+  } else if (table === "pending_transactions") {
+    sql = "SELECT id FROM pending_transactions WHERE user_id = ? AND fingerprint = ? LIMIT 1";
+    params = [run.userId, c.fingerprint];
+  } else {
+    return -1;
+  }
+  const rows = (await run.q(sql, params)) as Row[];
+  return rows.length > 0 ? (rows[0].id as number) : -1;
+}
+
+function hasBlob(t: TableDef): boolean {
+  for (const c of t.columns) if (c.kind === "blob") return true;
+  return false;
+}
+
+async function importTable(run: Run, spec: Spec, rows: unknown[]): Promise<Counts> {
+  const name = spec.table.name;
+  const counts: Counts = { imported: 0, already_imported: 0, merged: 0, skipped: 0 };
+  for (let i = 0; i < rows.length; i++) {
+    const where = name + "[" + i + "]";
+    const raw = rows[i];
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      warn(run, where + ": not an object");
+      counts.skipped++;
+      continue;
+    }
+    const row = raw as Record<string, unknown>;
+    const oldId = row.id;
+    if (typeof oldId !== "number" || !Number.isInteger(oldId)) {
+      warn(run, where + ": missing integer id");
+      counts.skipped++;
+      continue;
+    }
+    if (run.ids.has(key(name, oldId))) {
+      counts.already_imported++;
+      continue;
+    }
+
+    // Only writable columns travel; ids and user_id are the server's.
+    const copy: Record<string, unknown> = {};
+    for (const c of spec.table.columns) {
+      if (c.writable && row[c.name] !== undefined) copy[c.name] = row[c.name];
+    }
+
+    let skip = "";
+    for (const ref of spec.refs) {
+      const v = row[ref.col];
+      if (v === undefined || v === null) {
+        if (ref.required) skip = ref.col + " is empty";
+        continue;
+      }
+      const target = typeof v === "number" ? run.ids.get(key(ref.to, v)) : undefined;
+      if (target === undefined) {
+        if (ref.required) skip = ref.col + " " + v + " has no matching " + ref.to + " row";
+        else {
+          copy[ref.col] = null;
+          warn(run, where + ": " + ref.col + " " + v + " has no matching " + ref.to + " row, left empty");
+        }
+      } else {
+        copy[ref.col] = target;
+      }
+    }
+    if (skip !== "") {
+      warn(run, where + ": skipped, " + skip);
+      counts.skipped++;
+      continue;
+    }
+
+    const existing = await findExisting(run, name, copy);
+    if (existing > 0) {
+      await remember(run, name, oldId, existing);
+      counts.merged++;
+      continue;
+    }
+
+    try {
+      if (hasBlob(spec.table)) base64Size("data", copy.data);
+      const newId = await crud.insert(spec.table, run.userId, copy, run.q);
+      await remember(run, name, oldId, newId);
+      counts.imported++;
+    } catch (err: unknown) {
+      if (err instanceof HttpError) {
+        warn(run, where + ": skipped, " + err.message);
+        counts.skipped++;
+      } else {
+        throw err;
+      }
+    }
+  }
+  return counts;
+}
+
+async function importSingleton(run: Run, t: TableDef, rows: unknown[]): Promise<Counts> {
+  const counts: Counts = { imported: 0, already_imported: 0, merged: 0, skipped: 0 };
+  if (rows.length === 0) return counts;
+  if (run.ids.has(key(t.name, 1))) {
+    counts.already_imported++;
+    return counts;
+  }
+  const raw = rows[0];
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    warn(run, t.name + "[0]: not an object");
+    counts.skipped++;
+    return counts;
+  }
+  const row = raw as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+  for (const c of t.columns) {
+    if (c.writable && row[c.name] !== undefined) patch[c.name] = row[c.name];
+  }
+  try {
+    await run.q("INSERT IGNORE INTO ?? (user_id) VALUES (?)", [t.name, run.userId]);
+    const found = (await run.q("SELECT id FROM ?? WHERE user_id = ? LIMIT 1", [t.name, run.userId])) as Row[];
+    await crud.update(t, run.userId, found[0].id as number, patch, run.q);
+    await remember(run, t.name, 1, found[0].id as number);
+    counts.imported++;
+  } catch (err: unknown) {
+    if (err instanceof HttpError) {
+      warn(run, t.name + ": skipped, " + err.message);
+      counts.skipped++;
+    } else {
+      throw err;
+    }
+  }
+  return counts;
+}
+
+function tableRows(tables: Record<string, unknown>, name: string): unknown[] | null {
+  const v = tables[name];
+  if (v === undefined) return null;
+  if (!Array.isArray(v)) throw new HttpError(400, "tables." + name + " must be an array of rows");
+  return v;
+}
+
+/**
+ * body: { source_id, tables: { <device table>: [rows] }, dry_run? }.
+ * dry_run runs everything and rolls it back, so the counts are exact but nothing is kept.
+ */
+export async function importData(userId: string, d: Body): Promise<Row> {
+  const sourceId = readString(d, "source_id");
+  if (sourceId === undefined || sourceId === null || sourceId.trim() === "" || sourceId.length > 64) {
+    throw new HttpError(400, "source_id is required (1-64 characters, one per device)");
+  }
+  const dryRun = readBool(d, "dry_run") === true;
+  if (typeof d.tables !== "object" || d.tables === null || Array.isArray(d.tables)) throw new HttpError(400, "tables must be an object");
+  const tables = d.tables as Record<string, unknown>;
+
+  const known: string[] = IGNORED.slice();
+  for (const s of SPECS) known.push(s.table.name);
+  for (const t of SINGLETONS) known.push(t.name);
+  for (const k of Object.keys(tables)) {
+    if (known.indexOf(k) < 0) throw new HttpError(400, "unknown table " + k);
+  }
+
+  try {
+    const out = (await transaction(async (q) => {
+      const run: Run = { userId, sourceId, q, ids: new Map<string, number>(), warnings: [], warned: 0 };
+      const prior = (await q("SELECT table_name, old_id, new_id FROM import_map WHERE user_id = ? AND source_id = ?", [userId, sourceId])) as Row[];
+      for (const p of prior) run.ids.set(key(p.table_name as string, p.old_id as number), p.new_id as number);
+
+      const report: Record<string, Counts> = {};
+      for (const spec of SPECS) {
+        const rows = tableRows(tables, spec.table.name);
+        if (rows !== null) report[spec.table.name] = await importTable(run, spec, rows);
+      }
+      for (const t of SINGLETONS) {
+        const rows = tableRows(tables, t.name);
+        if (rows !== null) report[t.name] = await importSingleton(run, t, rows);
+      }
+      const ignored: string[] = [];
+      for (const k of IGNORED) if (tables[k] !== undefined) ignored.push(k);
+
+      const result: Row = { dry_run: dryRun, tables: report, ignored, warnings: run.warnings, warnings_total: run.warned };
+      if (dryRun) throw new DryRunDone(JSON.stringify(result));
+      return result;
+    })) as Row;
+    return out;
+  } catch (err: unknown) {
+    if (err instanceof DryRunDone) return JSON.parse(err.json) as Row;
+    throw err;
+  }
+}

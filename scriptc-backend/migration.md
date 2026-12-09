@@ -367,3 +367,24 @@ Ported from `mobile/local/{receipt,vault,backup}-service.ts`. Files travel as ba
 - Removed: generic list/PATCH on receipts, generic get/PATCH on backup history, generic PATCH on vault (now PUT).
 
 Next: data import from SQLite, then real auth.
+
+## Phase 3a — SQLite import
+
+`POST /api/import` moves one device's data into the server. The app reads its SQLite tables (expo-sqlite) and sends the rows as JSON in the device's own column names; BLOBs go as base64.
+
+```
+{ "source_id": "<one stable id per device>", "dry_run": false,
+  "tables": { "assets": [...], "asset_allocations": [...], "transactions": [...], ... } }
+```
+
+- **Ids are remapped.** Every row gets a new server id. A table `import_map (user, source_id, table, old_id, new_id)` records it, and references (asset_id, allocation_id, liability_id, recurring_id, transaction_id, goal_id, reminder_id, pay_from_asset_id...) are rewritten through it. Tables are processed parents first (`import.tables.ts`).
+- **Repeatable.** Rows already moved for that `source_id` are counted as `already_imported` and skipped, so a retry or a second run adds nothing. Tables may also arrive in several requests, parents first; the map is reloaded each time.
+- **Natural keys merge** instead of duplicating: zakat_tracker (category), tax_relief_caps (year, key), capture_account_rules (app, hint), goal_sources (goal, allocation), pending_transactions (fingerprint). The server's existing row wins and is not overwritten.
+- **Singletons** (ui_settings, backup_settings, reminder_notification_settings) are applied once per device and never overwrite later server edits.
+- **Dangling references** (the device has no foreign keys): an optional one becomes null, a required one skips the row; both are listed in `warnings`.
+- **Ledger untouched.** Rows are inserted as they are, `applied_delta` included, not replayed through the ledger, so balances equal the device's.
+- **Atomic, with a preview.** One database transaction; `dry_run: true` runs everything and rolls back, so the counts are exact and nothing is kept.
+- Ignored on purpose (caches/device state): hijri_cache, nisab_cache, nisab_state_*, nisab_rates_cache, user_location, lhdn_sync_state.
+- Not preserved: device `updated_at` (the server stamps its own); everything else, including `created_at`, is kept.
+
+Not done: the app-side exporter (read each table, POST in chunks, show the dry-run counts first) and a request body size limit.

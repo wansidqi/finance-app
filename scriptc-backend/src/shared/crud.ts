@@ -149,7 +149,8 @@ export async function getById(t: TableDef, userId: string, id: number, q: Q = qu
   return rows.length > 0 ? shape(t, rows[0]) : null;
 }
 
-export async function create(t: TableDef, userId: string, data: Record<string, unknown>, q: Q = query): Promise<Row | null> {
+/** INSERT one row and return its new id. Validates like create but does not read the row back. */
+export async function insert(t: TableDef, userId: string, data: Record<string, unknown>, q: Q = query): Promise<number> {
   const { cols, vals } = collect(t, data);
   for (const c of t.columns) {
     if (c.required && c.writable && data[c.name] === undefined) throw new HttpError(400, c.name + " is required");
@@ -165,7 +166,12 @@ export async function create(t: TableDef, userId: string, data: Record<string, u
   for (const v of vals) params.push(v.value);
   const sql = "INSERT INTO ?? (" + names.map(() => "??").join(", ") + ") VALUES (" + exprs.join(", ") + ")";
   const result = (await run(sql, [t.name as unknown].concat(names, params), q)) as { insertId: number };
-  return getById(t, userId, result.insertId, q);
+  return result.insertId;
+}
+
+export async function create(t: TableDef, userId: string, data: Record<string, unknown>, q: Q = query): Promise<Row | null> {
+  const id = await insert(t, userId, data, q);
+  return getById(t, userId, id, q);
 }
 
 export async function update(t: TableDef, userId: string, id: number, data: Record<string, unknown>, q: Q = query): Promise<Row | null> {
