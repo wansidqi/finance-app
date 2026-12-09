@@ -1,0 +1,87 @@
+name: iOS unsigned release build
+
+# Builds an UNSIGNED release .ipa on a macOS runner, for sideloading from
+# Windows with Sideloadly / AltStore (which re-sign it with your Apple ID).
+# Not for TestFlight or the App Store - those need a paid Apple Developer account.
+#
+# Run it manually: GitHub -> Actions -> "iOS unsigned release build" -> Run workflow.
+# Then download the "zakat-tracker-ios-unsigned" artifact from the finished run.
+#
+# Repo variables used (Settings -> Secrets and variables -> Actions -> Variables):
+#   EXPO_PUBLIC_API_URL, EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
+# They are baked into the JS bundle at build time (the EXPO_PUBLIC_ prefix means
+# they ship in the app anyway), so plain variables are fine - no secrets needed.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID }}
+      # Release build = production-style config; do NOT set APP_VARIANT=development.
+      CI: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install JS dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate the native iOS project
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: mobile/ios/Pods
+          key: pods-${{ runner.os }}-${{ hashFiles('mobile/ios/Podfile.lock') }}
+          restore-keys: pods-${{ runner.os }}-
+
+      - name: Install pods
+        run: cd ios && pod install
+
+      - name: Build unsigned Release .app
+        run: |
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          echo "Building $WORKSPACE, scheme $SCHEME"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package .ipa
+        run: |
+          APP=$(ls -d build/Build/Products/Release-iphoneos/*.app | head -n 1)
+          echo "Packaging $APP"
+          rm -rf Payload ZakatTracker-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry ZakatTracker-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zakat-tracker-ios-unsigned
+          path: mobile/ZakatTracker-unsigned.ipa
+          retention-days: 7
+          if-no-files-found: error
