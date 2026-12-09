@@ -1,0 +1,11 @@
+import { config } from "./config";
+import { MysqlPool, parseMysqlUrl } from "./mysql/client";
+
+// Own MySQL client (see ./mysql/client.ts). Use `??` for identifiers and `?`
+// for values; an object value expands to `a = 1, b = 2` for SET clauses.
+// SELECT -> Row[]; INSERT/UPDATE/DELETE/DDL -> { affectedRows, insertId }.
+const pool = new MysqlPool(parseMysqlUrl(config.databaseUrl), 4);
+
+export function query(sql: string, params: unknown[] = []): Promise<unknown> {
+  return pool.query(sql, params);
+}
