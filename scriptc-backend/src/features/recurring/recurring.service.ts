@@ -1,26 +1,179 @@
 import * as crud from "../../shared/crud";
 import type { Row } from "../../shared/crud";
+import { query, transaction } from "../../shared/db";
+import type { Q } from "../../shared/db";
+import { HttpError } from "../../shared/errors";
+import { readBool, readInt, readString } from "../../shared/validate";
+import type { Body } from "../../shared/validate";
+import { createWithin as createTransactionWithin, getById as getTransaction } from "../transactions/transactions.service";
 import { recurringTransactionsTable } from "./recurring.model";
 
-// No HTTP types here: services know nothing about requests/responses.
-// All queries are scoped by userId.
+// Ported from mobile/local/recurring-service.ts. A repeat is a transaction that comes back
+// every day, week (same weekday) or month (same day, clamped to short months). Dates are
+// plain YYYY-MM-DD strings. The server has no user timezone: "today" is the client's
+// X-Today header (YYYY-MM-DD), else the UTC date; a repeat is recorded at midday UTC.
 
-export function list(userId: string): Promise<Row[]> {
-  return crud.list(recurringTransactionsTable, userId);
+const FREQUENCIES = ["DAILY", "WEEKLY", "MONTHLY"];
+const DAY_MS = 86400000;
+const MAX_MISSED = 1000;
+
+function pad(n: number): string {
+  return n < 10 ? "0" + String(n) : String(n);
 }
 
-export function getById(userId: string, id: number): Promise<Row | null> {
-  return crud.getById(recurringTransactionsTable, userId, id);
+function ymd(y: number, m: number, d: number): string {
+  return String(y) + "-" + pad(m) + "-" + pad(d);
 }
 
-export function create(userId: string, data: Record<string, unknown>): Promise<Row | null> {
-  return crud.create(recurringTransactionsTable, userId, data);
+function validDate(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.UTC(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, Number(s.slice(8, 10)));
+  const back = new Date(t);
+  return ymd(back.getUTCFullYear(), back.getUTCMonth() + 1, back.getUTCDate()) === s;
 }
 
-export function update(userId: string, id: number, data: Record<string, unknown>): Promise<Row | null> {
-  return crud.update(recurringTransactionsTable, userId, id, data);
+export function todayUtc(): string {
+  const n = new Date();
+  return ymd(n.getUTCFullYear(), n.getUTCMonth() + 1, n.getUTCDate());
 }
 
-export function remove(userId: string, id: number): Promise<void> {
-  return crud.remove(recurringTransactionsTable, userId, id);
+/** The same day next month; a 31st falls on the month's last day when it is shorter. */
+export function nextMonthly(date: string, day: number): string {
+  const y = Number(date.slice(0, 4));
+  const m = Number(date.slice(5, 7));
+  const ny = m === 12 ? y + 1 : y;
+  const nm = m === 12 ? 1 : m + 1;
+  const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+  return ymd(ny, nm, Math.min(day, last));
+}
+
+function addDays(date: string, days: number): string {
+  const t = Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))) + days * DAY_MS;
+  const d = new Date(t);
+  return ymd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+}
+
+export function nextDue(date: string, frequency: string, day: number): string {
+  if (frequency === "DAILY") return addDays(date, 1);
+  if (frequency === "WEEKLY") return addDays(date, 7);
+  return nextMonthly(date, day);
+}
+
+/** How many of a repeat's dates have come (on or before `on`) and are still waiting. */
+export function missedCount(next: string, frequency: string, day: number, on: string): number {
+  let n = 0;
+  let d = next;
+  while (d <= on && n < MAX_MISSED) {
+    n++;
+    d = nextDue(d, frequency, day);
+  }
+  return n;
+}
+
+function today(on: string | undefined): string {
+  if (on === undefined) return todayUtc();
+  if (!validDate(on)) throw new HttpError(400, "X-Today must be YYYY-MM-DD");
+  return on;
+}
+
+/** Every repeat still running, soonest due first. */
+export async function list(userId: string): Promise<Row[]> {
+  return (await query("SELECT * FROM recurring_transactions WHERE user_id = ? AND status = 'ACTIVE' ORDER BY next_due, id", [userId]).then((r) => (r as Row[]).map((x) => crud.shape(recurringTransactionsTable, x))));
+}
+
+/** Repeats due today or earlier, waiting to be recorded or skipped. */
+export async function due(userId: string, on: string | undefined): Promise<Row[]> {
+  const day = today(on);
+  return (await list(userId)).filter((r) => (r.next_due as string) <= day);
+}
+
+export function getById(userId: string, id: number, q: Q = query): Promise<Row | null> {
+  return crud.getById(recurringTransactionsTable, userId, id, q);
+}
+
+/**
+ * Makes an existing transaction repeat from its own date: the next one is due a day, a week
+ * or a month later (a month keeps the same day of the month).
+ */
+export async function create(userId: string, data: Body): Promise<Row | null> {
+  const txnId = readInt(data, "transaction_id");
+  if (txnId === undefined || txnId === null) throw new HttpError(400, "transaction_id is required");
+  const freq = readString(data, "frequency");
+  const frequency = freq === undefined || freq === null ? "MONTHLY" : freq;
+  if (!FREQUENCIES.includes(frequency)) throw new HttpError(400, "frequency must be DAILY, WEEKLY or MONTHLY");
+  const txn = await getTransaction(userId, txnId);
+  if (txn === null) throw new HttpError(404, "transaction not found");
+  const at = txn.occurred_at as string;
+  const first = at.slice(0, 10);
+  const day = Number(first.slice(8, 10));
+  const id = (await transaction(async (q) => {
+    const row = await crud.create(recurringTransactionsTable, userId, {
+      type: txn.type,
+      amount: txn.amount,
+      description: txn.description,
+      category: txn.category,
+      allocation_id: txn.allocation_id,
+      to_allocation_id: txn.to_allocation_id,
+      day_of_month: day,
+      frequency,
+      next_due: nextDue(first, frequency, day),
+      status: "ACTIVE",
+    }, q);
+    const newId = row === null ? 0 : (row.id as number);
+    await q("UPDATE transactions SET recurring_id = ? WHERE id = ? AND user_id = ?", [newId, txnId, userId]);
+    return newId;
+  })) as number;
+  return getById(userId, id);
+}
+
+async function advance(q: Q, userId: string, r: Row): Promise<void> {
+  await q("UPDATE recurring_transactions SET next_due = ? WHERE id = ? AND user_id = ?", [
+    nextDue(r.next_due as string, r.frequency as string, r.day_of_month as number),
+    r.id,
+    userId,
+  ]);
+}
+
+/** Records a due repeat on its due date (midday UTC), then moves it to the next one. Null if it does not exist. */
+export async function record(userId: string, id: number): Promise<Row | null> {
+  const r = await getById(userId, id);
+  if (r === null) return null;
+  if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
+  const txnId = (await transaction(async (q) => {
+    const newId = await createTransactionWithin(q, userId, {
+      type: r.type,
+      amount: r.amount,
+      description: r.description,
+      category: r.category,
+      allocation_id: r.allocation_id,
+      to_allocation_id: r.to_allocation_id,
+      occurred_at: (r.next_due as string) + "T12:00:00.000Z",
+    }, null, id);
+    await advance(q, userId, r);
+    return newId;
+  })) as number;
+  return getTransaction(userId, txnId);
+}
+
+/** Skips the due one: nothing is recorded. With `all`, every date that has come and still waits is skipped. */
+export async function skip(userId: string, id: number, data: Body, on: string | undefined): Promise<Row | null> {
+  const r = await getById(userId, id);
+  if (r === null) return null;
+  if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
+  const all = readBool(data, "all") === true;
+  const count = all ? missedCount(r.next_due as string, r.frequency as string, r.day_of_month as number, today(on)) : 1;
+  await transaction(async (q) => {
+    let next = r.next_due as string;
+    for (let i = 0; i < Math.max(1, count); i++) next = nextDue(next, r.frequency as string, r.day_of_month as number);
+    await q("UPDATE recurring_transactions SET next_due = ? WHERE id = ? AND user_id = ?", [next, id, userId]);
+  });
+  return getById(userId, id);
+}
+
+/** Stops it repeating. Transactions already recorded from it stay. */
+export async function stop(userId: string, id: number): Promise<Row | null> {
+  const r = await getById(userId, id);
+  if (r === null) return null;
+  await query("UPDATE recurring_transactions SET status = 'STOPPED' WHERE id = ? AND user_id = ?", [id, userId]);
+  return getById(userId, id);
 }

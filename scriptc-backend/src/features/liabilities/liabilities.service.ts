@@ -116,7 +116,7 @@ export async function pay(userId: string, id: number, data: Body): Promise<Row |
       description: name !== "" ? name : isDebt ? "Debt payment" : "Commitment",
       category: isDebt ? "debt" : "bills",
       allocation_id: line,
-    }, id);
+    }, id, null);
     await settleLiability(q, userId, liability, amount, paidAt, newId, assetId, null);
     return newId;
   })) as number;

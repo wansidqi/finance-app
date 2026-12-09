@@ -17,7 +17,7 @@ import { transactionsTable } from "./transactions.model";
 // A payment counted toward a commitment (liability_id) follows its transaction: a new amount
 // re-applies it, it stops being one if it is no longer an expense, and deleting it gives the
 // payment back. Clients cannot set liability_id / recurring_id / capture_* here: Pay now
-// (liabilities.service) sets the first; recurring records and capture are not migrated yet.
+// (liabilities.service) sets the first and recording a repeat (recurring.service) the second; capture is not migrated yet.
 
 const TYPES = ["income", "expense", "transfer"];
 
@@ -141,8 +141,8 @@ export function getById(userId: string, id: number): Promise<Row | null> {
   return crud.getById(transactionsTable, userId, id);
 }
 
-/** Inserts inside a caller's transaction; liabilityId is set only by Pay now. Returns the new id. */
-export async function createWithin(q: Q, userId: string, data: Body, liabilityId: number | null): Promise<number> {
+/** Inserts inside a caller's transaction; liabilityId is set only by Pay now, recurringId only by recording a repeat. Returns the new id. */
+export async function createWithin(q: Q, userId: string, data: Body, liabilityId: number | null, recurringId: number | null): Promise<number> {
   const f = readFields(data, null);
   validate(f);
   const stored: Body = {
@@ -158,6 +158,7 @@ export async function createWithin(q: Q, userId: string, data: Body, liabilityId
   };
   if (f.occurred_at !== undefined) stored.occurred_at = f.occurred_at;
   if (liabilityId !== null) stored.liability_id = liabilityId;
+  if (recurringId !== null) stored.recurring_id = recurringId;
   const row = await crud.create(transactionsTable, userId, stored, q);
   const newId = row === null ? 0 : (row.id as number);
   const none = { line: null, applied: null };
@@ -167,7 +168,7 @@ export async function createWithin(q: Q, userId: string, data: Body, liabilityId
 }
 
 export async function create(userId: string, data: Body): Promise<Row | null> {
-  const id = (await transaction(async (q) => createWithin(q, userId, data, null))) as number;
+  const id = (await transaction(async (q) => createWithin(q, userId, data, null, null))) as number;
   return getById(userId, id);
 }
 

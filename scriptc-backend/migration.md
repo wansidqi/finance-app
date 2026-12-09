@@ -284,3 +284,17 @@ Deliberate differences: Pay now does not adopt an already-captured "twin" transa
 Verification: tsc clean, 42 tests (5 new) against MariaDB, scriptc coverage 1709/1709 (Date setters and `Date` in unions are unsupported, so recurrence works on epoch milliseconds), native binary checked over HTTP (balance 1000→700, line 500→200).
 
 Next: recurring (record/skip/rollover) → goals → zakat → tax-relief → capture (incl. twin matching for Pay now) → backup/receipts/vault.
+
+## Phase 2c: business logic — recurring (repeating) transactions
+
+Ported from `mobile/local/recurring-service.ts` (`features/recurring`).
+
+- `POST /api/recurring {transaction_id, frequency?}` makes a transaction repeat (DAILY / WEEKLY / MONTHLY, default MONTHLY); the next date is one step after the transaction's own date and the transaction is linked back (`recurring_id`). `GET /api/recurring` lists running repeats, `GET /api/recurring/due` those due today or earlier.
+- `POST /:id/record` creates the transaction on its due date (through the same ledger code, so the balance moves atomically) and advances the repeat; `POST /:id/skip {all?}` moves on without recording (all = every date that has come and still waits); `POST /:id/stop` ends it, recorded transactions stay. No raw PATCH/DELETE: it is a state machine.
+- Monthly keeps the day of month, clamped in short months (31 Jan → 28 Feb → 31 Mar).
+
+Deliberate differences: the server has no user timezone, so "today" is the `X-Today: YYYY-MM-DD` request header (else the UTC date) and a repeat is recorded at **midday UTC** (the device uses midday local time). Recording does not adopt an already-captured "twin" transaction (capture slice).
+
+Verification: tsc clean, 44 tests (2 new) against MariaDB, scriptc coverage 1796/1796, native binary checked over HTTP.
+
+Next: goals → zakat → tax-relief → capture (incl. twin matching for Pay now and repeats) → backup/receipts/vault.
