@@ -55,6 +55,12 @@ export async function markCaptureRecorded(id: number, transactionId: number): Pr
   );
 }
 
+/** A capture that was read but not turned into a transaction (no account of the user's). Kept only to block duplicates. */
+export async function markCaptureIgnored(id: number): Promise<void> {
+  const db = await getDb();
+  await db.runAsync("UPDATE pending_transactions SET status = 'ignored' WHERE id = ?", id);
+}
+
 /** Captures logged after the given id (dev capture test). */
 export async function getCapturesAfter(id: number): Promise<CaptureLogEntry[]> {
   const db = await getDb();

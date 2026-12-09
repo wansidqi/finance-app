@@ -160,9 +160,9 @@ test("migration 18 drops consecutive duplicate history rows per account, keeping
 
 test("legacy columns and asset_items are left in place; version bumped; null-price account has no allocation", async () => {
   const db = await getDb();
-  expect(CURRENT_SCHEMA_VERSION).toBe(31);
+  expect(CURRENT_SCHEMA_VERSION).toBe(32);
   const [{ user_version }] = await db.getAllAsync<{ user_version: number }>("PRAGMA user_version");
-  expect(user_version).toBe(31);
+  expect(user_version).toBe(32);
   expect((await db.getAllAsync("SELECT id FROM asset_items"))).toHaveLength(4);
   expect((await db.getFirstAsync<{ price: number }>("SELECT price FROM assets WHERE id = 2"))!.price).toBe(100);
   expect(await db.getAllAsync("SELECT id FROM asset_allocations WHERE asset_id = 6")).toHaveLength(0);

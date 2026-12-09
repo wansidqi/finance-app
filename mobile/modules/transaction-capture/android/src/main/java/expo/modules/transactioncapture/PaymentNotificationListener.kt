@@ -77,6 +77,7 @@ class PaymentNotificationListener : NotificationListenerService() {
   private fun handle(sbn: StatusBarNotification) {
     val notification = sbn.notification ?: return
     if (sbn.packageName == packageName && !isDevTestAlert(notification)) return
+    if (isIgnoredApp(sbn.packageName)) return
     if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
     // Ongoing ones are music players, downloads, navigation — never a payment alert.
     if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0) return
@@ -128,6 +129,34 @@ class PaymentNotificationListener : NotificationListenerService() {
   }
 
   companion object {
+    /**
+     * Apps that never send the user's own payment alerts: Google's (Gmail, Messages,
+     * Chat...), other mail clients and chat apps. A mail or message that merely
+     * mentions "RM50" is not a payment. Keep in step with IGNORED_APPS in
+     * local/capture-parser.ts, which also filters what is already queued.
+     */
+    private val IGNORED_PREFIXES = listOf(
+      "com.google.",
+      "com.android.mms",
+      "com.android.email",
+      "com.samsung.android.email",
+      "com.samsung.android.messaging",
+      "com.microsoft.office.outlook",
+      "com.yahoo.mobile.client.android.mail",
+      "ch.protonmail",
+      "com.whatsapp",
+      "org.telegram",
+      "com.facebook.orca",
+      "com.facebook.katana",
+      "com.instagram",
+      "com.twitter",
+      "com.linkedin",
+      "com.slack",
+      "com.discord",
+    )
+
+    fun isIgnoredApp(pkg: String): Boolean = IGNORED_PREFIXES.any { pkg.startsWith(it) }
+
     /** True while Android has this service bound (same process as the app, so JS can read it). */
     @Volatile
     var connected = false

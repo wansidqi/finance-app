@@ -831,6 +831,22 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     version: 31,
     run: (db) => ensureColumn(db, "liability_payments", "previous_fields", "previous_fields TEXT"),
   },
+  {
+    // Android alerts are only recorded when they belong to one of the user's accounts (capture-recorder.ts).
+    // Clears the ones recorded earlier with no account (mail apps, apps with no account, others' payments).
+    // Kept: anything the user touched (a note), a liability payment it settled, and Apple Pay captures.
+    version: 32,
+    run: async (db) => {
+      const unlinked = `capture_source = 'android_notification' AND allocation_id IS NULL AND to_allocation_id IS NULL
+        AND type != 'transfer' AND COALESCE(note, '') = ''
+        AND id NOT IN (SELECT transaction_id FROM liability_payments WHERE transaction_id IS NOT NULL)`;
+      await db.runAsync(
+        `UPDATE pending_transactions SET status = 'ignored', transaction_id = NULL
+         WHERE transaction_id IN (SELECT id FROM transactions WHERE ${unlinked})`,
+      );
+      await db.runAsync(`DELETE FROM transactions WHERE ${unlinked}`);
+    },
+  },
 ];
 
 /** The schema version this build of the app understands — a restored backup newer than this can't be safely opened. */

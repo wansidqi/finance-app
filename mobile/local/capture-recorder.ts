@@ -4,7 +4,7 @@ import { classifyCategory, guessCategory } from "./capture-classifier";
 import type { ParsedCapture } from "./capture-parser";
 import { getDb } from "./db";
 import { findPlannedTwin, markConfirmedByAlert } from "./payment-matching";
-import { logCapture, markCaptureRecorded } from "./pending-transaction-service";
+import { logCapture, markCaptureIgnored, markCaptureRecorded } from "./pending-transaction-service";
 import { createTransaction, updateTransaction } from "./transaction-service";
 
 /** Money out and the same amount in this close together is money moving between own accounts. */
@@ -25,8 +25,8 @@ const AWAITING_ACCOUNT = "needs_account";
  *   alert's own words (capture-classifier.ts); otherwise what the user last
  *   chose for this merchant, else (expenses) a keyword guess.
  * - Account: the user's account for that bank or app (capture-account-service.ts),
- *   and its balance moves. An app they keep no account for (Grab, say) gets
- *   none: it is listed, but no balance moves until they link it.
+ *   and its balance moves. An Android alert from an app they keep no
+ *   account for (Grab, say) is not saved; an Apple Pay run is, with no account.
  * - Money out of one account and the same amount into another within minutes
  *   becomes one transfer between them, so it isn't counted as spending and
  *   income.
@@ -38,8 +38,16 @@ export async function recordCapture(source: string, parsed: ParsedCapture): Prom
   const logId = await logCapture(source, parsed);
   if (logId == null) return null;
 
-  const type = parsed.type;
   const line = (await suggestAccount(parsed.source_app, parsed.account_hint, parsed.source_label))?.allocation_id ?? null;
+  // An Android alert is read and logged, but only becomes a transaction when it belongs to one of the
+  // user's accounts: one from an app they keep no account for (or that merely mentions an amount) is
+  // not saved. Apple Pay runs are the user's own taps, so they are kept even with no account.
+  if (line == null && source !== "ios_shortcut") {
+    await markCaptureIgnored(logId);
+    return null;
+  }
+
+  const type = parsed.type;
   const description = parsed.merchant ?? parsed.source_label;
 
   const related = await nearbyCaptures(parsed);
@@ -103,11 +111,6 @@ export async function recordCapture(source: string, parsed: ParsedCapture): Prom
     capture_app: parsed.source_app,
     capture_hint: parsed.account_hint,
   });
-  // With no account at all yet, it waits for the first one. An app with no
-  // account of its own (Grab, say) stays with none: the user links it if they want.
-  if (line == null && (await getLinkableAccounts()).length === 0) {
-    await (await getDb()).runAsync("UPDATE transactions SET attention = ? WHERE id = ?", AWAITING_ACCOUNT, created.id);
-  }
   await markCaptureRecorded(logId, created.id);
   return created;
 }

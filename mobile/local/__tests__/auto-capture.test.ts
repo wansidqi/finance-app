@@ -227,14 +227,16 @@ describe("recording captured payments", () => {
   });
 
   test("the same alert twice is recorded once", async () => {
-    const e = alert("w", "Wallet", "You paid RM8.00 to Kopi Kenangan. Ref 1");
+    await account("Kenanga Pay", 100);
+    const e = alert("kp", "Kenanga Pay", "You paid RM8.00 to Kopi Kenangan. Ref 1");
     expect(await capture(e)).not.toBeNull();
     expect(await capture(e)).toBeNull();
   });
 
   test("loans, zakat, dividends and salary get their category from the alert", async () => {
+    await account("Kenanga Pay", 1000);
     const cat = async (text: string, minutes: number) => {
-      const t = (await capture(alert("b", "Bank", text, minutes)))!;
+      const t = (await capture(alert("kp", "Kenanga Pay", text, minutes)))!;
       return [t.type, t.category];
     };
     expect(await cat("Payment of RM780.00 to PERODUA MYVI LOAN successful.", 0)).toEqual(["expense", "debt"]);
@@ -243,35 +245,39 @@ describe("recording captured payments", () => {
     expect(await cat("You have received RM5,200.00 from ACME SDN BHD for salary.", 60)).toEqual(["income", "salary"]);
   });
 
-  test("an app with no account of its own: listed with no account, no balance moves", async () => {
+  test("an app with no account of its own: not recorded at all", async () => {
     const maybank = await account("Maybank Savings", 1000);
-    const t = await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM12.00 to SHOP A."));
-    expect(t).toMatchObject({ type: "expense", amount: 12, allocation_id: null, applied_delta: null });
+    expect(await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM12.00 to SHOP A."))).toBeNull();
     expect(await balance(maybank)).toBe(1000);
-    // It isn't waiting for an account: adding one later doesn't pull it in.
-    await account("Grab", 50);
-    expect(await linkWaitingCaptures()).toBe(0);
-    expect((await getTransactionById(t!.id))!.allocation_id).toBeNull();
+    const db = await getDb();
+    expect(await db.getFirstAsync("SELECT id FROM transactions")).toBeNull();
   });
 
-  test("linking a Grab payment by hand teaches later Grab payments", async () => {
+  test("an Apple Pay run is kept even with no account to link it to", async () => {
+    const t = await capture({
+      id: "i", source: "ios_shortcut", app: "apple_pay", appLabel: "Visa 1234", merchant: "SHOP A", amount: "12.00", postedAt: clock,
+    } as CapturedEvent);
+    expect(t).toMatchObject({ type: "expense", amount: 12, allocation_id: null });
+  });
+
+  test("with no accounts at all nothing is recorded", async () => {
+    expect(await capture(alert("com.maybank2u.life", "MAE", "You paid RM12.00 to SHOP A."))).toBeNull();
+  });
+
+  test("alerts from Gmail and other Google or mail apps are ignored", () => {
+    const text = "You paid RM12.00 to SHOP A. Receipt attached.";
+    expect(parseCapturedEvent(alert("com.google.android.gm", "Gmail", text))).toBeNull();
+    expect(parseCapturedEvent(alert("com.google.android.apps.messaging", "Messages", text))).toBeNull();
+    expect(parseCapturedEvent(alert("com.microsoft.office.outlook", "Outlook", text))).toBeNull();
+    expect(parseCapturedEvent(alert("com.maybank2u.life", "MAE", text))).not.toBeNull();
+  });
+
+  test("a rule the user taught links an app that isn't named after any account", async () => {
     const tng = await account("Touch 'n Go eWallet", 100);
-    const first = await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM12.00 to SHOP A."));
-    await updateTransaction(first!.id, { allocation_id: tng });
     await learnAccountRule("com.grabtaxi.passenger", null, tng);
-    const next = await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM5.00 to SHOP B.", 30));
-    expect(next!.allocation_id).toBe(tng);
-    expect(await balance(tng)).toBe(83);
-  });
-
-  test("captured before any account, from an app none of them is: stops waiting, no account", async () => {
-    const early = await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM12.00 to SHOP A."));
-    const maybank = await account("Maybank Savings", 1000);
-    expect(await linkWaitingCaptures()).toBe(0);
-    await account("Grab", 50);
-    expect(await linkWaitingCaptures()).toBe(0);
-    expect((await getTransactionById(early!.id))!.allocation_id).toBeNull();
-    expect(await balance(maybank)).toBe(1000);
+    const t = await capture(alert("com.grabtaxi.passenger", "Grab", "You paid RM5.00 to SHOP B."));
+    expect(t!.allocation_id).toBe(tng);
+    expect(await balance(tng)).toBe(95);
   });
 
   test("moving one to the right account teaches that app and card", async () => {
@@ -353,24 +359,12 @@ describe("recording captured payments", () => {
     expect(await balance(maybank)).toBe(967);
   });
 
-  test("captured before there was any account: linked, and the balance moved, once there is one", async () => {
-    const early = await capture(alert("com.maybank2u.life", "MAE", "You paid RM12.00 to SHOP A."));
-    expect(early!.allocation_id).toBeNull();
-    expect(await linkWaitingCaptures()).toBe(0);
-
-    const maybank = await account("Maybank Savings", 1000);
-    expect(await linkWaitingCaptures()).toBe(1);
-    expect(await getTransactionById(early!.id)).toMatchObject({ allocation_id: maybank, applied_delta: -12 });
-    expect(await balance(maybank)).toBe(988);
-    expect(await linkWaitingCaptures()).toBe(0);
-  });
-
   test("one the user edited to have no account stays that way", async () => {
+    await account("Maybank Savings", 1000);
     const t = await capture(alert("com.maybank2u.life", "MAE", "You paid RM12.00 to SHOP A."));
     await updateTransaction(t!.id, { allocation_id: null, note: "cash" });
-    const maybank = await account("Maybank Savings", 1000);
     expect(await linkWaitingCaptures()).toBe(0);
-    expect(await balance(maybank)).toBe(1000);
+    expect((await getTransactionById(t!.id))!.allocation_id).toBeNull();
   });
 
   test("old flagged ones from the review screen get linked too", async () => {
@@ -388,10 +382,11 @@ describe("recording captured payments", () => {
   });
 
   test("the user's own category for a merchant beats the keyword guess", async () => {
-    const first = await capture(alert("w", "Wallet", "You paid RM9.00 to Kopi Corner."));
+    await account("Kenanga Pay", 100);
+    const first = await capture(alert("kp", "Kenanga Pay", "You paid RM9.00 to Kopi Corner."));
     expect(first!.category).toBe("food");
     await updateTransaction(first!.id, { category: "family" });
-    const again = await capture(alert("w", "Wallet", "You paid RM9.00 to Kopi Corner. Ref 2", 30));
+    const again = await capture(alert("kp", "Kenanga Pay", "You paid RM9.00 to Kopi Corner. Ref 2", 30));
     expect(again!.category).toBe("family");
   });
 });

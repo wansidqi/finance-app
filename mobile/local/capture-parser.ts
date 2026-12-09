@@ -53,6 +53,17 @@ const NOT_MERCHANT = /^(your|you|account|acc|a\/c|card|kad|akaun|anda|the|bank|w
 // Money in that opens with who sent it: "ALI BIN ABU has transferred RM 1.00 to you".
 const SENDER = /^\s*([A-Za-z][A-Za-z0-9&'@.\-/ ]{1,60}?)\s+(?:has|have)\s+(?:transferred|sent|paid)\b/im;
 
+/**
+ * Apps that never send the user's own payment alerts: Google's (Gmail, Messages,
+ * Chat...), other mail clients, chat apps. A mail or message that merely mentions
+ * "RM50" isn't a payment. Mirrors IGNORED_PREFIXES in PaymentNotificationListener.kt;
+ * this copy also covers alerts already in the queue.
+ */
+const IGNORED_APPS =
+  /^(com\.google\.|com\.android\.(mms|email)|com\.samsung\.android\.(email|messaging)|com\.microsoft\.office\.outlook|com\.yahoo\.mobile\.client\.android\.mail|ch\.protonmail|com\.whatsapp|org\.telegram|com\.facebook\.(orca|katana)|com\.instagram|com\.twitter|com\.linkedin|com\.slack|com\.discord)/i;
+
+export const isIgnoredApp = (app: string | null | undefined): boolean => !!app && IGNORED_APPS.test(app);
+
 /** "RM1,234.50", "MYR 12.5", "12.50" → number; null if there's no positive amount. */
 export function parseAmountText(text: string | undefined | null): number | null {
   if (!text) return null;
@@ -131,6 +142,8 @@ export function parseCapturedEvent(event: CapturedEvent): ParsedCapture | null {
       fingerprint: `ios|${amount.toFixed(2)}|${normalize(merchant ?? "")}|${minute}`,
     };
   }
+
+  if (isIgnoredApp(event.app)) return null;
 
   const body = [event.title, event.text].filter(Boolean).join("\n").trim();
   if (!body) return null;
