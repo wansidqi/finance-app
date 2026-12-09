@@ -147,12 +147,20 @@ class Cursor {
   }
 }
 
+export class MysqlError extends Error {
+  code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 function serverError(p: Buffer): Error {
   const c = new Cursor(p);
   c.skip(1);
   const code = c.u16();
   if (p[3] === 0x23) c.skip(6); // '#' + 5-char SQLSTATE
-  return new Error("MySQL error " + code + ": " + c.rest().toString("utf8"));
+  return new MysqlError(code, "MySQL error " + code + ": " + c.rest().toString("utf8"));
 }
 
 interface Column {

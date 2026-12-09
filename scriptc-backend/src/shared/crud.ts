@@ -1,48 +1,201 @@
 import { HttpError } from "./errors";
 import { query } from "./db";
+import { escapeId } from "./mysql/format";
+import { MysqlError } from "./mysql/client";
+
+// Column kinds, as the JSON API sees them:
+//   str/text  string          num  finite number        int   integer
+//   bool      true/false/0/1  (stored and returned as 0/1, like the device)
+//   ts        ISO-8601 UTC string <-> DATETIME(3)
+//   blob      base64 string   <-> LONGBLOB (never returned by list)
+export type Kind = "str" | "text" | "num" | "int" | "bool" | "ts" | "blob";
+
+export interface Column {
+  name: string;
+  kind: Kind;
+  /** NOT NULL with no default: must be present on create. */
+  required: boolean;
+  /** NULL is an acceptable value. */
+  nullable: boolean;
+  /** A client may set it (id, user_id and updated_at are server-managed). */
+  writable: boolean;
+}
 
 export interface TableDef {
   name: string;
-  /** Columns a client may set. Everything else in a request body is dropped. */
-  writable: string[];
+  columns: Column[];
   ddl: string;
+  /** One row per user (UNIQUE user_id): read with GET, written with PUT. */
+  singleton?: boolean;
 }
 
 export type Row = Record<string, unknown>;
 
-function pick(t: TableDef, data: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const key of t.writable) {
-    if (data[key] !== undefined) out[key] = data[key];
+const TS_RE = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}:\d{2})(?:\.(\d{1,3})\d*)?)?(Z|[+-]00:?00)?$/;
+const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** ISO-8601 (UTC) -> 'YYYY-MM-DD HH:MM:SS.mmm'. */
+function isoToDb(v: string): string | null {
+  const m = TS_RE.exec(v);
+  if (m === null) return null;
+  const time = m[2] === undefined ? "00:00:00" : m[2];
+  const ms = m[3] === undefined ? "000" : (m[3] + "00").slice(0, 3);
+  return m[1] + " " + time + "." + ms;
+}
+
+/** 'YYYY-MM-DD HH:MM:SS.mmm' -> 'YYYY-MM-DDTHH:MM:SS.mmmZ'. */
+function dbToIso(v: string): string {
+  const [date, rest] = v.split(" ");
+  if (rest === undefined) return v;
+  const [time, frac] = rest.split(".");
+  const ms = frac === undefined ? "000" : (frac + "000").slice(0, 3);
+  return date + "T" + time + "." + ms + "Z";
+}
+
+interface Coerced {
+  expr: string;
+  value: unknown;
+}
+
+function coerce(c: Column, v: unknown): Coerced {
+  if (v === null) {
+    if (!c.nullable) throw new HttpError(400, c.name + " cannot be null");
+    return { expr: "?", value: null };
   }
-  return out;
+  switch (c.kind) {
+    case "str":
+    case "text":
+      if (typeof v !== "string") throw new HttpError(400, c.name + " must be a string");
+      if (c.kind === "str" && v.length > 255) throw new HttpError(400, c.name + " is too long (max 255)");
+      return { expr: "?", value: v };
+    case "num":
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new HttpError(400, c.name + " must be a number");
+      return { expr: "?", value: v };
+    case "int":
+      if (typeof v !== "number" || !Number.isInteger(v)) throw new HttpError(400, c.name + " must be an integer");
+      return { expr: "?", value: v };
+    case "bool":
+      if (v === true || v === 1) return { expr: "?", value: 1 };
+      if (v === false || v === 0) return { expr: "?", value: 0 };
+      throw new HttpError(400, c.name + " must be a boolean");
+    case "ts": {
+      const db = typeof v === "string" ? isoToDb(v) : null;
+      if (db === null) throw new HttpError(400, c.name + " must be an ISO-8601 UTC timestamp");
+      return { expr: "?", value: db };
+    }
+    case "blob":
+      if (typeof v !== "string" || !B64_RE.test(v)) throw new HttpError(400, c.name + " must be a base64 string");
+      return { expr: "FROM_BASE64(?)", value: v };
+  }
+}
+
+function selectList(t: TableDef, withBlobs: boolean): string {
+  const parts: string[] = [];
+  for (const c of t.columns) {
+    const id = escapeId(c.name);
+    if (c.kind !== "blob") parts.push(id);
+    else if (withBlobs) parts.push("REPLACE(TO_BASE64(" + id + "), CHAR(10), '') AS " + id);
+  }
+  return parts.join(", ");
+}
+
+function shape(t: TableDef, row: Row): Row {
+  for (const c of t.columns) {
+    const v = row[c.name];
+    if (c.kind === "ts" && typeof v === "string") row[c.name] = dbToIso(v);
+  }
+  return row;
+}
+
+/** MySQL constraint errors are the client's fault, not a 500. */
+async function run(sql: string, params: unknown[]): Promise<unknown> {
+  try {
+    return await query(sql, params);
+  } catch (err: unknown) {
+    if (err instanceof MysqlError) {
+      if (err.code === 1062) throw new HttpError(409, "Already exists (unique constraint)");
+      if (err.code === 1048 || err.code === 1364 || err.code === 1406 || err.code === 1264 || err.code === 1265) {
+        throw new HttpError(400, "Invalid value: " + err.message);
+      }
+    }
+    throw err;
+  }
+}
+
+function writableColumns(t: TableDef): Column[] {
+  return t.columns.filter((c) => c.writable);
+}
+
+function collect(t: TableDef, data: Record<string, unknown>): { cols: Column[]; vals: Coerced[] } {
+  const cols: Column[] = [];
+  const vals: Coerced[] = [];
+  for (const c of writableColumns(t)) {
+    if (data[c.name] === undefined) continue;
+    cols.push(c);
+    vals.push(coerce(c, data[c.name]));
+  }
+  return { cols, vals };
 }
 
 export async function list(t: TableDef, userId: string): Promise<Row[]> {
-  return (await query("SELECT * FROM ?? WHERE user_id = ?", [t.name, userId])) as Row[];
+  const rows = (await run("SELECT " + selectList(t, false) + " FROM ?? WHERE user_id = ? ORDER BY id", [t.name, userId])) as Row[];
+  return rows.map((r) => shape(t, r));
 }
 
 export async function getById(t: TableDef, userId: string, id: number): Promise<Row | null> {
-  const rows = (await query("SELECT * FROM ?? WHERE id = ? AND user_id = ? LIMIT 1", [t.name, id, userId])) as Row[];
-  return rows.length > 0 ? rows[0] : null;
+  const rows = (await run("SELECT " + selectList(t, true) + " FROM ?? WHERE id = ? AND user_id = ? LIMIT 1", [t.name, id, userId])) as Row[];
+  return rows.length > 0 ? shape(t, rows[0]) : null;
 }
 
 export async function create(t: TableDef, userId: string, data: Record<string, unknown>): Promise<Row | null> {
-  const values = pick(t, data);
-  if (Object.keys(values).length === 0) throw new HttpError(400, "No valid fields in body");
-  values.user_id = userId;
-  const result = (await query("INSERT INTO ?? SET ?", [t.name, values])) as { insertId: number };
+  const { cols, vals } = collect(t, data);
+  for (const c of t.columns) {
+    if (c.required && c.writable && data[c.name] === undefined) throw new HttpError(400, c.name + " is required");
+  }
+  const names: unknown[] = ["user_id"];
+  const exprs: string[] = ["?"];
+  const params: unknown[] = [];
+  for (let i = 0; i < cols.length; i++) {
+    names.push(cols[i].name);
+    exprs.push(vals[i].expr);
+  }
+  params.push(userId);
+  for (const v of vals) params.push(v.value);
+  const sql = "INSERT INTO ?? (" + names.map(() => "??").join(", ") + ") VALUES (" + exprs.join(", ") + ")";
+  const result = (await run(sql, [t.name as unknown].concat(names, params))) as { insertId: number };
   return getById(t, userId, result.insertId);
 }
 
 export async function update(t: TableDef, userId: string, id: number, data: Record<string, unknown>): Promise<Row | null> {
-  const values = pick(t, data);
-  if (Object.keys(values).length > 0) {
-    await query("UPDATE ?? SET ? WHERE id = ? AND user_id = ?", [t.name, values, id, userId]);
+  const { cols, vals } = collect(t, data);
+  if (cols.length > 0) {
+    const sets: string[] = [];
+    const params: unknown[] = [t.name];
+    for (let i = 0; i < cols.length; i++) {
+      sets.push("?? = " + vals[i].expr);
+      params.push(cols[i].name);
+      params.push(vals[i].value);
+    }
+    params.push(id);
+    params.push(userId);
+    await run("UPDATE ?? SET " + sets.join(", ") + " WHERE id = ? AND user_id = ?", params);
   }
   return getById(t, userId, id);
 }
 
 export async function remove(t: TableDef, userId: string, id: number): Promise<void> {
-  await query("DELETE FROM ?? WHERE id = ? AND user_id = ?", [t.name, id, userId]);
+  await run("DELETE FROM ?? WHERE id = ? AND user_id = ?", [t.name, id, userId]);
+}
+
+/** Singleton tables: the row is created from column defaults on first read. */
+export async function getSingleton(t: TableDef, userId: string): Promise<Row> {
+  await run("INSERT IGNORE INTO ?? (user_id) VALUES (?)", [t.name, userId]);
+  const rows = (await run("SELECT " + selectList(t, true) + " FROM ?? WHERE user_id = ? LIMIT 1", [t.name, userId])) as Row[];
+  return shape(t, rows[0]);
+}
+
+export async function putSingleton(t: TableDef, userId: string, data: Record<string, unknown>): Promise<Row> {
+  const current = await getSingleton(t, userId);
+  const row = await update(t, userId, current.id as number, data);
+  return row === null ? current : row;
 }

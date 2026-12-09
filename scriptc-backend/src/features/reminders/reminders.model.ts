@@ -1,17 +1,65 @@
 import type { TableDef } from "../../shared/crud";
 
-// TODO: port the full column set from mobile/local/db.ts (see migration.md).
-// Column names are the DB names (snake_case) and are used as-is in the JSON API.
+// Ported from mobile/local/db.ts. Column names are the on-device names (snake_case) and
+// are used as-is in the JSON API. INTEGER ids/flags stay numbers; REAL -> DOUBLE;
+// ISO timestamps -> DATETIME(3) (converted at the API edge); BLOB -> base64 over the wire.
 export const paymentRemindersTable: TableDef = {
   name: "payment_reminders",
-  writable: ["title", "due_at", "recurrence"],
+  columns: [
+    { name: "id", kind: "int", required: false, nullable: false, writable: false },
+    { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
+    { name: "name", kind: "str", required: true, nullable: false, writable: true },
+    { name: "category", kind: "str", required: false, nullable: false, writable: true },
+    { name: "amount", kind: "num", required: false, nullable: false, writable: true },
+    { name: "recurrence", kind: "str", required: false, nullable: false, writable: true },
+    { name: "recurrence_interval_days", kind: "int", required: false, nullable: true, writable: true },
+    { name: "next_due_date", kind: "str", required: true, nullable: false, writable: true },
+    { name: "last_paid_date", kind: "str", required: false, nullable: true, writable: true },
+    { name: "note", kind: "text", required: false, nullable: true, writable: true },
+    { name: "status", kind: "str", required: false, nullable: false, writable: true },
+    { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
+  ],
   ddl: `CREATE TABLE IF NOT EXISTS payment_reminders (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  user_id VARCHAR(64) NOT NULL, -- no auth on-device today; required server-side
-  title VARCHAR(255) NOT NULL,
-  due_at DATETIME NOT NULL,
-  recurrence VARCHAR(20) NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  user_id VARCHAR(64) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  category VARCHAR(255) NOT NULL DEFAULT 'other',
+  amount DOUBLE NOT NULL DEFAULT 0,
+  recurrence VARCHAR(255) NOT NULL DEFAULT 'monthly',
+  recurrence_interval_days INT NULL,
+  next_due_date VARCHAR(255) NOT NULL,
+  last_paid_date VARCHAR(255) NULL,
+  note TEXT NULL,
+  status VARCHAR(255) NOT NULL DEFAULT 'ACTIVE',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_payment_reminders_user (user_id)
+)`,
+};
+
+export const reminderNotificationSettingsTable: TableDef = {
+  name: "reminder_notification_settings",
+  singleton: true,
+  columns: [
+    { name: "id", kind: "int", required: false, nullable: false, writable: false },
+    { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
+    { name: "mode", kind: "str", required: false, nullable: false, writable: true },
+    { name: "custom_offsets_days", kind: "text", required: false, nullable: true, writable: true },
+    { name: "custom_hour", kind: "int", required: false, nullable: true, writable: true },
+    { name: "custom_minute", kind: "int", required: false, nullable: true, writable: true },
+    { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
+  ],
+  ddl: `CREATE TABLE IF NOT EXISTS reminder_notification_settings (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id VARCHAR(64) NOT NULL,
+  mode VARCHAR(255) NOT NULL DEFAULT 'default',
+  custom_offsets_days TEXT NULL,
+  custom_hour INT NULL,
+  custom_minute INT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_user (user_id)
 )`,
 };

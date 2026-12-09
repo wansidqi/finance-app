@@ -1,16 +1,32 @@
 import type { TableDef } from "../../shared/crud";
 
-// TODO: port the full column set from mobile/local/db.ts (see migration.md).
-// Column names are the DB names (snake_case) and are used as-is in the JSON API.
+// Ported from mobile/local/db.ts. Column names are the on-device names (snake_case) and
+// are used as-is in the JSON API. INTEGER ids/flags stay numbers; REAL -> DOUBLE;
+// ISO timestamps -> DATETIME(3) (converted at the API edge); BLOB -> base64 over the wire.
 export const receiptAttachmentsTable: TableDef = {
   name: "receipt_attachments",
-  writable: ["transaction_id", "file_url"],
+  columns: [
+    { name: "id", kind: "int", required: false, nullable: false, writable: false },
+    { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
+    { name: "transaction_id", kind: "int", required: true, nullable: false, writable: true },
+    { name: "file_name", kind: "str", required: true, nullable: false, writable: true },
+    { name: "mime_type", kind: "str", required: true, nullable: false, writable: true },
+    { name: "size_bytes", kind: "int", required: true, nullable: false, writable: true },
+    { name: "data", kind: "blob", required: true, nullable: false, writable: true },
+    { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
+  ],
   ddl: `CREATE TABLE IF NOT EXISTS receipt_attachments (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  user_id VARCHAR(64) NOT NULL, -- no auth on-device today; required server-side
-  transaction_id INT NULL,
-  file_url VARCHAR(1024) NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  user_id VARCHAR(64) NOT NULL,
+  transaction_id INT NOT NULL,
+  file_name VARCHAR(255) NOT NULL,
+  mime_type VARCHAR(255) NOT NULL,
+  size_bytes INT NOT NULL,
+  data LONGBLOB NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_receipt_attachments_user (user_id),
+  KEY idx_0 (transaction_id)
 )`,
 };

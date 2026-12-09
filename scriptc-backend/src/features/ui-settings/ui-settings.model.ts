@@ -1,16 +1,30 @@
 import type { TableDef } from "../../shared/crud";
 
-// TODO: port the full column set from mobile/local/db.ts (see migration.md).
-// Column names are the DB names (snake_case) and are used as-is in the JSON API.
+// Ported from mobile/local/db.ts. Column names are the on-device names (snake_case) and
+// are used as-is in the JSON API. INTEGER ids/flags stay numbers; REAL -> DOUBLE;
+// ISO timestamps -> DATETIME(3) (converted at the API edge); BLOB -> base64 over the wire.
 export const uiSettingsTable: TableDef = {
   name: "ui_settings",
-  writable: ["setting_key", "setting_value"],
+  singleton: true,
+  columns: [
+    { name: "id", kind: "int", required: false, nullable: false, writable: false },
+    { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
+    { name: "hide_amounts", kind: "bool", required: false, nullable: false, writable: true },
+    { name: "theme_id", kind: "str", required: false, nullable: false, writable: true },
+    { name: "custom_theme", kind: "text", required: false, nullable: true, writable: true },
+    { name: "dock_slots", kind: "text", required: false, nullable: true, writable: true },
+    { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
+  ],
   ddl: `CREATE TABLE IF NOT EXISTS ui_settings (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  user_id VARCHAR(64) NOT NULL, -- no auth on-device today; required server-side
-  setting_key VARCHAR(100) NOT NULL,
-  setting_value TEXT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  user_id VARCHAR(64) NOT NULL,
+  hide_amounts TINYINT(1) NOT NULL DEFAULT 0,
+  theme_id VARCHAR(255) NOT NULL DEFAULT 'teal',
+  custom_theme TEXT NULL,
+  dock_slots TEXT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_user (user_id)
 )`,
 };

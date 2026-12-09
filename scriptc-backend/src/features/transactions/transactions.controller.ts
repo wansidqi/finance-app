@@ -15,7 +15,6 @@ export async function getById(ctx: Ctx): Promise<Result> {
 }
 
 export async function create(ctx: Ctx): Promise<Result> {
-  // TODO: validate body for transactions (unknown keys are already dropped by the service layer)
   return json(await transactionsService.create(currentUserId(ctx), parseBody(ctx)), 201);
 }
 

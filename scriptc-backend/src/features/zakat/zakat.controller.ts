@@ -10,18 +10,17 @@ export async function list(ctx: Ctx): Promise<Result> {
 
 export async function getById(ctx: Ctx): Promise<Result> {
   const row = await zakatService.getById(currentUserId(ctx), parseId(ctx));
-  if (!row) throw new HttpError(404, "zakat not found");
+  if (!row) throw new HttpError(404, "zakat_tracker not found");
   return json(row);
 }
 
 export async function create(ctx: Ctx): Promise<Result> {
-  // TODO: validate body for zakat (unknown keys are already dropped by the service layer)
   return json(await zakatService.create(currentUserId(ctx), parseBody(ctx)), 201);
 }
 
 export async function update(ctx: Ctx): Promise<Result> {
   const row = await zakatService.update(currentUserId(ctx), parseId(ctx), parseBody(ctx));
-  if (!row) throw new HttpError(404, "zakat not found");
+  if (!row) throw new HttpError(404, "zakat_tracker not found");
   return json(row);
 }
 

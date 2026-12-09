@@ -10,7 +10,7 @@ import { STATE_KEYS } from "./nisab.states";
 
 export const nisabStateRatesTable: TableDef = {
   name: "nisab_state_rates",
-  writable: [],
+  columns: [],
   ddl: `CREATE TABLE IF NOT EXISTS nisab_state_rates (
   state VARCHAR(50) PRIMARY KEY,
   zakat_agency VARCHAR(255) NOT NULL DEFAULT '',
@@ -25,7 +25,7 @@ export const nisabStateRatesTable: TableDef = {
 // Replaces the KV "nisab:meta:lastRefreshedMonth" key.
 export const nisabMetaTable: TableDef = {
   name: "nisab_meta",
-  writable: [],
+  columns: [],
   ddl: `CREATE TABLE IF NOT EXISTS nisab_meta (
   meta_key VARCHAR(100) PRIMARY KEY,
   meta_value VARCHAR(255) NOT NULL

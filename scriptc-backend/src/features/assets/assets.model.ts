@@ -1,17 +1,147 @@
 import type { TableDef } from "../../shared/crud";
 
-// TODO: port the full column set from mobile/local/db.ts (see migration.md).
-// Column names are the DB names (snake_case) and are used as-is in the JSON API.
+// Ported from mobile/local/db.ts. Column names are the on-device names (snake_case) and
+// are used as-is in the JSON API. INTEGER ids/flags stay numbers; REAL -> DOUBLE;
+// ISO timestamps -> DATETIME(3) (converted at the API edge); BLOB -> base64 over the wire.
 export const assetsTable: TableDef = {
   name: "assets",
-  writable: ["name", "type", "balance"],
+  columns: [
+    { name: "id", kind: "int", required: false, nullable: false, writable: false },
+    { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
+    { name: "platform", kind: "str", required: false, nullable: true, writable: true },
+    { name: "category", kind: "str", required: true, nullable: false, writable: true },
+    { name: "name", kind: "str", required: true, nullable: false, writable: true },
+    { name: "quantity", kind: "num", required: false, nullable: true, writable: true },
+    { name: "price", kind: "num", required: false, nullable: true, writable: true },
+    { name: "unit", kind: "str", required: false, nullable: true, writable: true },
+    { name: "cost_basis", kind: "num", required: false, nullable: true, writable: true },
+    { name: "note", kind: "text", required: false, nullable: true, writable: true },
+    { name: "is_calculate", kind: "bool", required: false, nullable: false, writable: true },
+    { name: "platform_total", kind: "num", required: false, nullable: true, writable: true },
+    { name: "use_live_gold_price", kind: "bool", required: false, nullable: false, writable: true },
+    { name: "status", kind: "str", required: false, nullable: false, writable: true },
+    { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
+  ],
   ddl: `CREATE TABLE IF NOT EXISTS assets (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  user_id VARCHAR(64) NOT NULL, -- no auth on-device today; required server-side
+  user_id VARCHAR(64) NOT NULL,
+  platform VARCHAR(255) NULL,
+  category VARCHAR(255) NOT NULL,
   name VARCHAR(255) NOT NULL,
-  type VARCHAR(50) NOT NULL,
-  balance DECIMAL(14,2) NOT NULL DEFAULT 0,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  quantity DOUBLE NULL,
+  price DOUBLE NULL,
+  unit VARCHAR(255) NULL,
+  cost_basis DOUBLE NULL,
+  note TEXT NULL,
+  is_calculate TINYINT(1) NOT NULL DEFAULT 1,
+  platform_total DOUBLE NULL,
+  use_live_gold_price TINYINT(1) NOT NULL DEFAULT 0,
+  status VARCHAR(255) NOT NULL DEFAULT 'ACTIVE',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_assets_user (user_id)
+)`,
+};
+
+export const assetAllocationsTable: TableDef = {
+  name: "asset_allocations",
+  columns: [
+    { name: "id", kind: "int", required: false, nullable: false, writable: false },
+    { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
+    { name: "asset_id", kind: "int", required: true, nullable: false, writable: true },
+    { name: "label", kind: "str", required: true, nullable: false, writable: true },
+    { name: "amount", kind: "num", required: true, nullable: false, writable: true },
+    { name: "is_mine", kind: "bool", required: false, nullable: false, writable: true },
+    { name: "category", kind: "str", required: false, nullable: true, writable: true },
+    { name: "quantity", kind: "num", required: false, nullable: true, writable: true },
+    { name: "unit", kind: "str", required: false, nullable: true, writable: true },
+    { name: "cost_basis", kind: "num", required: false, nullable: true, writable: true },
+    { name: "is_zakatable", kind: "bool", required: false, nullable: false, writable: true },
+    { name: "use_live_gold_price", kind: "bool", required: false, nullable: false, writable: true },
+    { name: "note", kind: "text", required: false, nullable: true, writable: true },
+    { name: "is_default", kind: "bool", required: false, nullable: false, writable: true },
+    { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
+  ],
+  ddl: `CREATE TABLE IF NOT EXISTS asset_allocations (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id VARCHAR(64) NOT NULL,
+  asset_id INT NOT NULL,
+  label VARCHAR(255) NOT NULL,
+  amount DOUBLE NOT NULL,
+  is_mine TINYINT(1) NOT NULL DEFAULT 1,
+  category VARCHAR(255) NULL,
+  quantity DOUBLE NULL,
+  unit VARCHAR(255) NULL,
+  cost_basis DOUBLE NULL,
+  is_zakatable TINYINT(1) NOT NULL DEFAULT 1,
+  use_live_gold_price TINYINT(1) NOT NULL DEFAULT 0,
+  note TEXT NULL,
+  is_default TINYINT(1) NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_asset_allocations_user (user_id),
+  KEY idx_0 (asset_id)
+)`,
+};
+
+export const assetItemsTable: TableDef = {
+  name: "asset_items",
+  columns: [
+    { name: "id", kind: "int", required: false, nullable: false, writable: false },
+    { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
+    { name: "asset_id", kind: "int", required: true, nullable: false, writable: true },
+    { name: "name", kind: "str", required: true, nullable: false, writable: true },
+    { name: "quantity", kind: "num", required: false, nullable: true, writable: true },
+    { name: "unit", kind: "str", required: false, nullable: true, writable: true },
+    { name: "value", kind: "num", required: false, nullable: true, writable: true },
+    { name: "cost_basis", kind: "num", required: false, nullable: true, writable: true },
+    { name: "use_live_gold_price", kind: "bool", required: false, nullable: false, writable: true },
+    { name: "note", kind: "text", required: false, nullable: true, writable: true },
+    { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
+  ],
+  ddl: `CREATE TABLE IF NOT EXISTS asset_items (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id VARCHAR(64) NOT NULL,
+  asset_id INT NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  quantity DOUBLE NULL,
+  unit VARCHAR(255) NULL,
+  value DOUBLE NULL,
+  cost_basis DOUBLE NULL,
+  use_live_gold_price TINYINT(1) NOT NULL DEFAULT 0,
+  note TEXT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_asset_items_user (user_id),
+  KEY idx_0 (asset_id)
+)`,
+};
+
+export const assetValueHistoryTable: TableDef = {
+  name: "asset_value_history",
+  columns: [
+    { name: "id", kind: "int", required: false, nullable: false, writable: false },
+    { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
+    { name: "asset_id", kind: "int", required: true, nullable: false, writable: true },
+    { name: "quantity", kind: "num", required: false, nullable: true, writable: true },
+    { name: "price", kind: "num", required: false, nullable: true, writable: true },
+    { name: "recorded_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
+  ],
+  ddl: `CREATE TABLE IF NOT EXISTS asset_value_history (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id VARCHAR(64) NOT NULL,
+  asset_id INT NOT NULL,
+  quantity DOUBLE NULL,
+  price DOUBLE NULL,
+  recorded_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_asset_value_history_user (user_id),
+  KEY idx_0 (asset_id)
 )`,
 };

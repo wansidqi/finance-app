@@ -205,3 +205,41 @@ Known gaps:
 - A NOT NULL violation currently returns 500 (it is logged as `MySQL error 1364`); it should map to 400.
 - Request bodies are not validated beyond "must be a JSON object" and the writable-column whitelist.
 - Date columns expect `YYYY-MM-DD HH:MM:SS` strings; ISO strings with `T`/`Z` are not converted yet.
+
+## Phase 1 of the real migration: on-device schemas ported, validated CRUD
+
+Source of truth: `mobile/local/db.ts` (`SCHEMA`). Models are now column-exact; the generator is no longer a skeleton.
+
+**Type mapping.** `INTEGER` → `INT`; `REAL` → `DOUBLE` (returns JS numbers, no DECIMAL strings); 0/1 flags → `TINYINT(1)` (API accepts `true/false/0/1`, returns `0/1` as the device does); `TEXT` → `VARCHAR(255)` for short fields, `TEXT` for notes/JSON; `BLOB` → `LONGBLOB` (base64 on the wire, omitted from list responses); `created_at`/`updated_at`/`occurred_at`/`recorded_at`/`paid_date` ISO strings → `DATETIME(3)`, converted at the API edge (date-only input becomes midnight UTC; non-UTC offsets are rejected). Date-like business fields (`next_due`, `last_paid_date`, `target_date`, `expiry_date`, …) stay verbatim strings so nothing is reinterpreted.
+
+**Changes vs the device.** Every table gets `user_id VARCHAR(64) NOT NULL` (the device's `user_id INTEGER NULL` was never wired). Device `UNIQUE`s become per-user (`zakat_tracker(user_id, category)`, `tax_relief_caps(user_id, assessment_year, category_key)`, `pending_transactions(user_id, fingerprint)`, `capture_account_rules(user_id, source_app, account_hint)`, `goal_sources(goal_id, allocation_id)`). No foreign keys (the device enforces none). `id` is server-assigned.
+
+**Tables ported (23), routes under `/api/<feature>`:**
+
+| Feature | Tables (route) |
+|---|---|
+| assets | `assets` (`/`), `asset_allocations` (`/allocations`), `asset_items` (`/items`), `asset_value_history` (`/value-history`) |
+| liabilities | `liabilities`, `liability_payments` (`/payments`) |
+| transactions | `transactions` |
+| recurring | `recurring_transactions` |
+| goals | `goals`, `goal_sources` (`/sources`) |
+| zakat | `zakat_tracker` |
+| reminders | `payment_reminders`, `reminder_notification_settings` (`/notification-settings`, singleton GET/PUT) |
+| receipts | `receipt_attachments` |
+| vault | `vault_documents` |
+| tax-relief | `tax_relief_caps` |
+| capture | `pending_transactions`, `capture_account_rules` (`/rules`) |
+| backup | `backup_metadata`, `backup_settings` (`/settings`, singleton GET/PUT) |
+| ui-settings | `ui_settings` (singleton GET/PUT) |
+
+**Deliberately not migrated (device-local caches/state):** `hijri_cache`, `nisab_cache`, `nisab_rates_cache`, `nisab_state_sync_state`, `user_location`, `lhdn_sync_state`. The device's `nisab_state_rates` is a client cache of the backend's own table of the same name, which already exists server-side.
+
+**Validation (replaces the old TODOs).** Per-column kind checks → 400 (required missing, wrong type, string > 255, bad base64/timestamp, `null` on NOT NULL). MySQL 1062 → 409; 1048/1364/1406/1264/1265 → 400. This closes the earlier gaps "NOT NULL → 500" and "ISO `T`/`Z` not converted".
+
+**Verified:** `tsc` clean; 30 tests (25 always-on + 5 new CRUD integration tests against MariaDB 11); `scriptc coverage --fail-on=blockers` 1093/1093 static (100%); native binary built and exercised over HTTP (defaults, unknown-key drop, 400/409, ISO round-trip, base64 blob round-trip, per-user isolation, singleton PUT, PATCH with `null`).
+
+**Not done yet:**
+1. Business logic in `mobile/local/*-service.ts`, still client-side: applying `applied_delta` to allocations on record, goal progress derivation, liability settlement/payment matching, recurring rollover, zakat haul logic, capture parsing/classification, tax-relief cap seeding. The API is storage-only today.
+2. Data import/sync SQLite → MySQL: needs an id-remap strategy (asset_id / allocation_id / transaction_id references), idempotency and conflict rules. Undecided: local-first sync vs server-first.
+3. Real auth (`x-user-id` is a placeholder) and cross-row ownership checks (an `asset_id` pointing at another user's asset is not verified).
+4. Payloads ≥ 16 MB (client packet limit) for receipts/vault; MySQL 8 / `caching_sha2_password` untested.

@@ -1,9 +1,17 @@
 import * as crud from "../../shared/crud";
 import type { Row } from "../../shared/crud";
-import { backupMetadataTable } from "./backup.model";
+import { backupMetadataTable, backupSettingsTable } from "./backup.model";
 
 // No HTTP types here: services know nothing about requests/responses.
 // All queries are scoped by userId.
+
+export function getBackupSettings(userId: string): Promise<Row> {
+  return crud.getSingleton(backupSettingsTable, userId);
+}
+
+export function putBackupSettings(userId: string, data: Record<string, unknown>): Promise<Row> {
+  return crud.putSingleton(backupSettingsTable, userId, data);
+}
 
 export function list(userId: string): Promise<Row[]> {
   return crud.list(backupMetadataTable, userId);

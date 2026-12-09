@@ -1,18 +1,58 @@
 import type { TableDef } from "../../shared/crud";
 
-// TODO: port the full column set from mobile/local/db.ts (see migration.md).
-// Column names are the DB names (snake_case) and are used as-is in the JSON API.
+// Ported from mobile/local/db.ts. Column names are the on-device names (snake_case) and
+// are used as-is in the JSON API. INTEGER ids/flags stay numbers; REAL -> DOUBLE;
+// ISO timestamps -> DATETIME(3) (converted at the API edge); BLOB -> base64 over the wire.
 export const transactionsTable: TableDef = {
   name: "transactions",
-  writable: ["type", "amount", "category", "occurred_at"],
+  columns: [
+    { name: "id", kind: "int", required: false, nullable: false, writable: false },
+    { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
+    { name: "type", kind: "str", required: true, nullable: false, writable: true },
+    { name: "amount", kind: "num", required: true, nullable: false, writable: true },
+    { name: "occurred_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "description", kind: "text", required: false, nullable: true, writable: true },
+    { name: "note", kind: "text", required: false, nullable: true, writable: true },
+    { name: "tax_relief_category", kind: "str", required: false, nullable: true, writable: true },
+    { name: "assessment_year", kind: "int", required: false, nullable: true, writable: true },
+    { name: "category", kind: "str", required: false, nullable: true, writable: true },
+    { name: "allocation_id", kind: "int", required: false, nullable: true, writable: true },
+    { name: "applied_delta", kind: "num", required: false, nullable: true, writable: true },
+    { name: "to_allocation_id", kind: "int", required: false, nullable: true, writable: true },
+    { name: "to_applied_delta", kind: "num", required: false, nullable: true, writable: true },
+    { name: "capture_source", kind: "str", required: false, nullable: true, writable: true },
+    { name: "capture_app", kind: "str", required: false, nullable: true, writable: true },
+    { name: "capture_hint", kind: "str", required: false, nullable: true, writable: true },
+    { name: "attention", kind: "str", required: false, nullable: true, writable: true },
+    { name: "liability_id", kind: "int", required: false, nullable: true, writable: true },
+    { name: "recurring_id", kind: "int", required: false, nullable: true, writable: true },
+    { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
+  ],
   ddl: `CREATE TABLE IF NOT EXISTS transactions (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  user_id VARCHAR(64) NOT NULL, -- no auth on-device today; required server-side
-  type VARCHAR(20) NOT NULL,
-  amount DECIMAL(14,2) NOT NULL,
-  category VARCHAR(100) NULL,
-  occurred_at DATETIME NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  user_id VARCHAR(64) NOT NULL,
+  type VARCHAR(255) NOT NULL,
+  amount DOUBLE NOT NULL,
+  occurred_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  description TEXT NULL,
+  note TEXT NULL,
+  tax_relief_category VARCHAR(255) NULL,
+  assessment_year INT NULL,
+  category VARCHAR(255) NULL,
+  allocation_id INT NULL,
+  applied_delta DOUBLE NULL,
+  to_allocation_id INT NULL,
+  to_applied_delta DOUBLE NULL,
+  capture_source VARCHAR(255) NULL,
+  capture_app VARCHAR(255) NULL,
+  capture_hint VARCHAR(255) NULL,
+  attention VARCHAR(255) NULL,
+  liability_id INT NULL,
+  recurring_id INT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_transactions_user (user_id),
+  KEY idx_0 (user_id, occurred_at)
 )`,
 };

@@ -1,17 +1,28 @@
 import type { TableDef } from "../../shared/crud";
 
-// TODO: port the full column set from mobile/local/db.ts (see migration.md).
-// Column names are the DB names (snake_case) and are used as-is in the JSON API.
+// Ported from mobile/local/db.ts. Column names are the on-device names (snake_case) and
+// are used as-is in the JSON API. INTEGER ids/flags stay numbers; REAL -> DOUBLE;
+// ISO timestamps -> DATETIME(3) (converted at the API edge); BLOB -> base64 over the wire.
 export const taxReliefCapsTable: TableDef = {
   name: "tax_relief_caps",
-  writable: ["year", "category", "cap_amount"],
+  columns: [
+    { name: "id", kind: "int", required: false, nullable: false, writable: false },
+    { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
+    { name: "assessment_year", kind: "int", required: true, nullable: false, writable: true },
+    { name: "category_key", kind: "str", required: true, nullable: false, writable: true },
+    { name: "cap_amount", kind: "num", required: true, nullable: false, writable: true },
+    { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
+    { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
+  ],
   ddl: `CREATE TABLE IF NOT EXISTS tax_relief_caps (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  user_id VARCHAR(64) NOT NULL, -- no auth on-device today; required server-side
-  year INT NOT NULL,
-  category VARCHAR(100) NOT NULL,
-  cap_amount DECIMAL(14,2) NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  user_id VARCHAR(64) NOT NULL,
+  assessment_year INT NOT NULL,
+  category_key VARCHAR(255) NOT NULL,
+  cap_amount DOUBLE NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_tax_relief_caps_user (user_id),
+  UNIQUE KEY uq_0 (user_id, assessment_year, category_key)
 )`,
 };
