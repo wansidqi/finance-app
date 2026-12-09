@@ -268,3 +268,19 @@ Ported from `mobile/local/asset-service.ts` and `mobile/local/transaction-servic
 **Verified:** `tsc` clean; 37 tests (7 new ledger integration tests, MariaDB 11: create/default/history, validation 400/404, expense/edit/line-change/delete reversal, income, transfer, deleted-line edge case, move/set-total/default/delete-account, cross-user isolation); `scriptc coverage` 1381/1381 (100%) after rewriting three constructs scriptc could not compile (generic closure `pick`, `Awaited<T>` in a generic `transaction<T>`, optional-capture receiver); native binary exercised over HTTP (balance 100 → 70 → 55 → 100, history 100/70/55/100, 400 on same-line move).
 
 **Next slices (in dependency order):** liabilities + reminders (Pay now, `settleLiability`/`unsettleLiability`, reminder recurrence/advance, `updateLiability` ↔ reminder pause/delete) → recurring (record/skip/rollover) → goals (derived progress from allocations) → zakat (haul, nisab, hijri) → tax-relief → capture (parser/classifier/recorder, account rules) → backup/receipts/vault specifics.
+
+## Phase 2b: business logic — reminders, commitments (liabilities) and Pay now
+
+Ported from `mobile/local/{reminder-service,reminder-recurrence,reminder-notification-settings-service,liability-service,liability-settlement,commitment-payment}.ts`.
+
+- **Reminders** (`features/reminders`): create/update/delete with validation (recurrence enum, positive custom interval, ISO-parsable due date, ACTIVE/PAUSED), per-reminder notification override (`custom` keeps sanitized offsets/hour/minute), derived `days_until_due / is_overdue / is_due_today`. Listing (and listing commitments) first rolls every overdue ACTIVE recurring reminder forward (UTC calendar maths, month-end clamped, capped at 1000 cycles). Notification settings use the device DTO (`mode`, `offsets_days`, `hour`, `minute`).
+- **Commitments** (`features/liabilities`): joined reminder due date/status, `remaining_month`; create can make the monthly "<name> Payment" reminder; `PATCH` with `status: INACTIVE` pauses it, `reminder_due_date: null` deletes it, a date moves or creates it; deleting a commitment deletes its reminder. All in one DB transaction.
+- **Pay now** `POST /api/liabilities/:id/pay {amount, asset_id?, paid_at?}`: one transaction records an expense on the account's payment line (default cash line that can move, else first cash line), logs a `liability_payments` row (`balance_applied`, `closed`) and pays a debt's balance down (closed at zero → INACTIVE + reminder paused). Anything not of category "commitment" is a debt (`debt`), the rest are `bills`.
+- **Transactions now follow their commitment**: editing a linked expense's amount re-settles it, turning it into a non-expense un-settles and unlinks it, deleting it gives the payment back (balance, status, reminder). The temporary 409 guard is gone.
+- `liability_payments` is read-only over the API (`GET /api/liabilities/payments[/:id]`); it is only written by Pay now, so balances cannot drift.
+
+Deliberate differences: Pay now does not adopt an already-captured "twin" transaction (that needs the capture slice); amounts are rounded to 2 dp when settling; `category` is required when creating a commitment (the device allowed ""); no gold/Hijri anything here; orphaned payment rows survive deleting a commitment (as on the device).
+
+Verification: tsc clean, 42 tests (5 new) against MariaDB, scriptc coverage 1709/1709 (Date setters and `Date` in unions are unsupported, so recurrence works on epoch milliseconds), native binary checked over HTTP (balance 1000→700, line 500→200).
+
+Next: recurring (record/skip/rollover) → goals → zakat → tax-relief → capture (incl. twin matching for Pay now) → backup/receipts/vault.
