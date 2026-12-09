@@ -1,0 +1,136 @@
+import Constants from "expo-constants";
+import * as SecureStore from "expo-secure-store";
+
+/**
+ * TEMPORARY: where the app reads its data from, plus the data server's address.
+ *
+ * Every `local/*-service.ts` function that owns app data starts with
+ * `if (isServerMode()) return remote...`, so flipping the choice moves all screens at once.
+ * Device-only things (theme and dock, Drive backup, nisab/Hijri/location caches, capture) stay local.
+ *
+ * The choice is kept in secure storage, not in the database: a switch kept in the database it
+ * switches away from would be carried along by a backup restore. It is mirrored in memory so
+ * `isServerMode()` can be synchronous; `initDataSource()` loads it once at startup.
+ */
+export type DataSource = "device" | "server";
+
+const SOURCE_KEY = "data_source_mode";
+const URL_KEY = "data_server_url";
+const HEALTH_TIMEOUT_MS = 5000;
+
+/** The build variant (`APP_VARIANT` at build time): "development", "server", or "" for preview/production. */
+export function appVariant(): string {
+  const v = (Constants.expoConfig?.extra as { appVariant?: string } | undefined)?.appVariant;
+  return v ?? "";
+}
+
+/** The temporary switch and address field are shown in the development, server and preview builds (not production). */
+export function dataSourceControlsVisible(): boolean {
+  const v = appVariant();
+  const extra = Constants.expoConfig?.extra as { dataServer?: boolean } | undefined;
+  return v === "development" || v === "server" || extra?.dataServer === true;
+}
+
+let current: DataSource = "device";
+const listeners = new Set<(mode: DataSource) => void>();
+
+/** True when screens should read and write the data server instead of this phone's SQLite. */
+export function isServerMode(): boolean {
+  return current === "server";
+}
+
+/** Subscribe to switches (the root layout refetches every query on one). Returns the unsubscribe. */
+export function onDataSourceChange(fn: (mode: DataSource) => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+/** Loads the saved choice into memory. Call once before the first screen reads data. */
+export async function initDataSource(): Promise<DataSource> {
+  current = (await SecureStore.getItemAsync(SOURCE_KEY)) === "server" ? "server" : "device";
+  return current;
+}
+
+export async function getDataSource(): Promise<DataSource> {
+  return current === "server" || (await SecureStore.getItemAsync(SOURCE_KEY)) === "server" ? "server" : "device";
+}
+
+export async function setDataSource(mode: DataSource): Promise<void> {
+  await SecureStore.setItemAsync(SOURCE_KEY, mode);
+  const changed = current !== mode;
+  current = mode;
+  if (changed) for (const fn of [...listeners]) fn(mode);
+}
+
+const BAD_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"];
+
+export class ServerUrlError extends Error {}
+
+/**
+ * Turns what was typed ("192.168.100.117:3000") into a base URL ("http://192.168.100.117:3000").
+ * localhost and loopback are rejected: on a phone they mean the phone itself, never the computer
+ * running the server, so use the computer's network (IP) address.
+ */
+export function normalizeServerUrl(input: string): string {
+  let text = input.trim();
+  if (text === "") throw new ServerUrlError("Enter the server address, for example 192.168.100.117:3000.");
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `http://${text}`;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new ServerUrlError("That is not a valid address.");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ServerUrlError("The address must start with http:// or https://.");
+  if (BAD_HOSTS.includes(url.hostname.toLowerCase())) {
+    throw new ServerUrlError("localhost only means this phone. Use your computer's IP address, for example 192.168.100.117.");
+  }
+  return `${url.protocol}//${url.host}`;
+}
+
+/** The address typed in the app, else the one baked into the build (`EXPO_PUBLIC_DATA_API_URL`), else null. */
+export async function getServerUrl(): Promise<string | null> {
+  const saved = await SecureStore.getItemAsync(URL_KEY);
+  if (saved) return saved;
+  const baked = process.env.EXPO_PUBLIC_DATA_API_URL;
+  return baked ? baked.replace(/\/+$/, "") : null;
+}
+
+/** Saves a typed address (validated) and returns it; an empty string clears it back to the baked-in one. */
+export async function setServerUrl(input: string): Promise<string | null> {
+  if (input.trim() === "") {
+    await SecureStore.deleteItemAsync(URL_KEY);
+    return getServerUrl();
+  }
+  const url = normalizeServerUrl(input);
+  await SecureStore.setItemAsync(URL_KEY, url);
+  return url;
+}
+
+export interface ServerCheck {
+  ok: boolean;
+  message: string;
+}
+
+/** Calls GET /health so a wrong address, a firewall or a stopped server shows up before any data moves. */
+export async function checkServer(baseUrl: string): Promise<ServerCheck> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
+  try {
+    const resp = await fetch(`${baseUrl.replace(/\/+$/, "")}/health`, { signal: controller.signal });
+    if (!resp.ok) return { ok: false, message: `The server answered ${resp.status}.` };
+    return { ok: true, message: "Server reachable." };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message:
+        err?.name === "AbortError"
+          ? "No answer. Check the IP address, that the server is running, and that the phone is on the same Wi-Fi."
+          : "Could not reach the server. Check the IP address and the port.",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

@@ -164,3 +164,32 @@ $env:APP_VARIANT="development"; npx expo start --dev-client --port 8081
   the build")
 - `production` — registered 2026-08-28, this is the one `preview` and
   `production` build profiles actually read from
+
+## The `server` build (third variant: preview, development, server)
+
+`APP_VARIANT=server` gives a preview-style (release) build that is meant to talk to the data server
+(`scriptc-backend`). It installs next to the other two.
+
+| Profile | Package / bundle id | App name | Scheme |
+| --- | --- | --- | --- |
+| `development` | `com.lumvyr.zakattracker.dev` | Zakat Tracker (Dev) | `zakattrackerdev` |
+| `preview`, `production` | `com.lumvyr.zakattracker` | Zakat Tracker | `zakattracker` |
+| `server` | `com.lumvyr.zakattracker.server` | Zakat Tracker (Server) | `zakattrackerserver` |
+
+- Local build: `powershell -File mobile/scripts/build-apk.ps1 -Env server [-ServerUrl http://<ip>:3000]`. The address is
+  `-ServerUrl`, else `EXPO_PUBLIC_DATA_API_URL`, else this computer's LAN IP (the adapter with a default gateway) + port 3000.
+  It is always an IP address: on a phone `localhost` is the phone. The script refuses localhost/127.x/0.0.0.0.
+- The address is baked into the build but can be changed in the app (Backup screen, "Data server" > Server address)
+  because a DHCP lease can change the computer's IP. Do not put `EXPO_PUBLIC_DATA_API_URL` or `APP_VARIANT` in `.env`.
+- The server must listen on the LAN (it binds all interfaces on `PORT`, default 3000), Windows Firewall must allow that
+  port, and the phone must be on the same Wi-Fi. Tailscale (`100.x`) addresses also work from a phone on the tailnet.
+- The server build allows plain `http://` (Android `usesCleartextTraffic` via `plugins/with-cleartext-traffic.js`; iOS
+  `NSAllowsLocalNetworking`). The other variants keep the platform defaults.
+- `eas.json` has a `server` profile too (internal APK, `APP_VARIANT=server`). Like development/preview, do not run it without
+  the owner's go-ahead.
+- **Google Sign-In / Drive backup in the server build needs its own Android OAuth client** for `com.lumvyr.zakattracker.server`
+  with the SHA-1 of whatever signs it (the local script signs with the EAS keystore, SHA-1 `51:84:6B:...:CD:F4:65:1B`). Until it is
+  added, Connect Google Drive fails with `DEVELOPER_ERROR`, as for the `.dev` package. Not created yet.
+- The "Data source (temporary)" switch and address field show in the development and server builds only
+  (`extra.appVariant` in `app.config.js`). For now the switch only records the choice (`local/data-source.ts`, secure storage);
+  every screen still reads this phone's SQLite.

@@ -3,6 +3,7 @@ import { currentUserId } from "../../shared/auth";
 import { json, parseBody, parseId } from "../../shared/http";
 import type { Ctx, Result } from "../../shared/http";
 import * as recurringService from "./recurring.service";
+import { parseOffset } from "../reports/reports.service";
 
 function found<T>(row: T | null): T {
   if (row === null) throw new HttpError(404, "recurring_transactions not found");
@@ -22,7 +23,7 @@ export async function getById(ctx: Ctx): Promise<Result> {
 }
 
 export async function create(ctx: Ctx): Promise<Result> {
-  return json(await recurringService.create(currentUserId(ctx), parseBody(ctx)), 201);
+  return json(await recurringService.create(currentUserId(ctx), parseBody(ctx), parseOffset(ctx.headers["x-tz-offset"])), 201);
 }
 
 export async function record(ctx: Ctx): Promise<Result> {

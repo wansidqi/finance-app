@@ -1,3 +1,5 @@
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/goals";
 import {
   Goal,
   GoalInput,
@@ -162,11 +164,13 @@ async function loadGoalsAndSources(): Promise<{ goals: Goal[]; sources: GoalSour
 
 /** Every goal with its progress, in list order (active by priority, then completed). */
 export async function getGoals(): Promise<GoalWithProgress[]> {
+  if (isServerMode()) return remote.getGoals();
   const { goals, sources } = await loadGoalsAndSources();
   return computeGoalProgress(goals, sources, await loadBackingAllocations());
 }
 
 export async function getGoalById(id: number): Promise<GoalWithProgress | null> {
+  if (isServerMode()) return remote.getGoalById(id);
   return (await getGoals()).find((g) => g.id === id) ?? null;
 }
 
@@ -176,6 +180,7 @@ export async function getGoalById(id: number): Promise<GoalWithProgress | null> 
  * don't count against it.
  */
 export async function getGoalSourceOptions(excludeGoalId?: number): Promise<GoalSourceOption[]> {
+  if (isServerMode()) return remote.getGoalSourceOptions(excludeGoalId);
   const { goals, sources } = await loadGoalsAndSources();
   const activeIds = new Set(goals.filter((g) => g.status === "ACTIVE").map((g) => g.id));
   const reserved = new Map<number, number>();
@@ -258,6 +263,7 @@ async function nextPriority(): Promise<number> {
 // --------------------------------------------------------------------- writes
 
 export async function createGoal(data: GoalInput): Promise<GoalWithProgress> {
+  if (isServerMode()) return remote.createGoal(data);
   const f = validateFields(data, false);
   const sources = await validateSources(data.sources ?? []);
   const db = await getDb();
@@ -278,6 +284,7 @@ export async function createGoal(data: GoalInput): Promise<GoalWithProgress> {
 
 /** Updates fields; when `sources` is given it replaces the goal's sources entirely. */
 export async function updateGoal(id: number, data: Partial<GoalInput>): Promise<GoalWithProgress> {
+  if (isServerMode()) return remote.updateGoal(id, data);
   const db = await getDb();
   const existing = await db.getFirstAsync<GoalRow>("SELECT * FROM goals WHERE id = ?", id);
   if (!existing) throw new Error("goal not found");
@@ -305,6 +312,7 @@ export async function updateGoal(id: number, data: Partial<GoalInput>): Promise<
 }
 
 export async function deleteGoal(id: number): Promise<void> {
+  if (isServerMode()) return remote.deleteGoal(id);
   const db = await getDb();
   await db.runAsync("DELETE FROM goal_sources WHERE goal_id = ?", id);
   await db.runAsync("DELETE FROM goals WHERE id = ?", id);
@@ -317,6 +325,7 @@ export async function deleteGoal(id: number): Promise<void> {
  * against the accounts.
  */
 export async function completeGoal(id: number): Promise<GoalWithProgress> {
+  if (isServerMode()) return remote.completeGoal(id);
   const goal = await getGoalById(id);
   if (!goal) throw new Error("goal not found");
   if (goal.status === "COMPLETED") return goal;
@@ -335,6 +344,7 @@ export async function completeGoal(id: number): Promise<GoalWithProgress> {
 
 /** Back to active, at the bottom of the list, with no sources (they were released). */
 export async function reopenGoal(id: number): Promise<GoalWithProgress> {
+  if (isServerMode()) return remote.reopenGoal(id);
   const db = await getDb();
   const existing = await db.getFirstAsync<GoalRow>("SELECT * FROM goals WHERE id = ?", id);
   if (!existing) throw new Error("goal not found");
@@ -350,6 +360,7 @@ export async function reopenGoal(id: number): Promise<GoalWithProgress> {
 
 /** Moves an active goal one place up (-1, funded sooner) or down (+1) in priority. */
 export async function moveGoal(id: number, direction: -1 | 1): Promise<void> {
+  if (isServerMode()) return remote.moveGoal(id, direction);
   const db = await getDb();
   const active = await db.getAllAsync<{ id: number }>(
     "SELECT id FROM goals WHERE status = 'ACTIVE' ORDER BY priority ASC, id ASC",

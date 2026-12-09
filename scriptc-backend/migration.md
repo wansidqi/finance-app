@@ -326,30 +326,30 @@ Differences / open: Hijri dates are always the tabular estimate (no JAKIM e-Sola
 
 Next: tax-relief â†’ capture â†’ backup/receipts/vault.
 
-## Phase 2f — tax relief
+## Phase 2f ï¿½ tax relief
 
 Ported `mobile/local/tax-relief-service.ts` and `lhdn-relief-sync-service.ts`. The year is in the URL (the router has no query string).
 
-- `GET /api/tax-relief/years/:year/caps` — 12 categories; defaults seeded once per user and year, edited rows never overwritten. `PUT .../caps/:key` `{cap_amount}` edits one.
-- `GET .../summary` — claimed (sum of transactions tagged with the category and year), cap, remaining, over_cap. `GET .../transactions` — tagged transactions with receipt counts, for the evidence export.
+- `GET /api/tax-relief/years/:year/caps` ï¿½ 12 categories; defaults seeded once per user and year, edited rows never overwritten. `PUT .../caps/:key` `{cap_amount}` edits one.
+- `GET .../summary` ï¿½ claimed (sum of transactions tagged with the category and year), cap, remaining, over_cap. `GET .../transactions` ï¿½ tagged transactions with receipt counts, for the evidence export.
 - LHDN sync, now server-side: `POST .../sync/check` scrapes hasil.gov.my and records diffs against the user's caps (never writes caps); `GET /sync` returns pending diffs, unmatched categories, last error and `due` (90 days); `POST .../sync/apply` `{category_keys}` applies a subset; `POST /sync/dismiss` clears them. A failed fetch is recorded and leaves earlier results alone.
 - New table `lhdn_sync_state` (per user). Generic caps CRUD removed.
 - The page parser is regex-free (`tax-relief.parser.ts`) for scriptc.
 
-Open: the live check against the real page reported PRS at 7,000 against the device default of 3,000 — check the page / anchor before trusting the default. The device's 90-day schedule becomes a client decision (`due`).
+Open: the live check against the real page reported PRS at 7,000 against the device default of 3,000 ï¿½ check the page / anchor before trusting the default. The device's 90-day schedule becomes a client decision (`due`).
 
 Next: capture ? backup/receipts/vault.
 
-## Phase 2g — capture
+## Phase 2g ï¿½ capture
 
 Ported `capture-parser`, `capture-classifier`, `capture-recorder`, `capture-account-service`, `pending-transaction-service`, `payment-matching` and `liability-matching`. The phone reads the alert and sends it; the server parses, classifies and records it.
 
-- `POST /api/capture/events` — one alert (`source`, `app`, `appLabel`, `title`, `text`, `postedAt`; iOS also `amount`, `merchant`). Returns `{status, transaction}`: `unreadable` (promo, TAC/OTP, failed, balance), `recorded`, or `skipped` (already captured, the same payment from a second app, confirmed a hand-recorded payment, or an app the user has no account for).
+- `POST /api/capture/events` ï¿½ one alert (`source`, `app`, `appLabel`, `title`, `text`, `postedAt`; iOS also `amount`, `merchant`). Returns `{status, transaction}`: `unreadable` (promo, TAC/OTP, failed, balance), `recorded`, or `skipped` (already captured, the same payment from a second app, confirmed a hand-recorded payment, or an app the user has no account for).
 - Recorder rules as on the device: category from the alert's words, else the user's last choice for the merchant, else a keyword guess; out of one account and into another within 10 minutes becomes one transfer; Apple Pay runs are kept even with no account.
 - Accounts: `GET /accounts`, `GET /accounts/:id/rules`, `POST /suggest`, `GET /rules`, `POST /rules/learn`, `DELETE /rules/:id`, `POST /link-waiting`. Log: `GET /log/last-id`, `GET /log/after/:id`, `POST /log/prune`. The generic CRUD on the log and rules is gone.
 - Twin matching, both ways: **Pay now** and **recording a repeat** now adopt an alert already captured (closing the caveat from 2b/2c), and an alert arriving after a hand-recorded payment confirms it.
 - `POST /api/liabilities/matches` `{transaction_id, liability_id}` counts an existing expense toward a commitment; `GET /matches/:id` says whether it can be undone; `DELETE /matches/:id` undoes it exactly.
-- `transactions.service` gained `updateWithin(q, …)` and capture fields on `createWithin`, so these run inside one database transaction.
+- `transactions.service` gained `updateWithin(q, ï¿½)` and capture fields on `createWithin`, so these run inside one database transaction.
 - The parser and classifier keep the device's regexes verbatim: scriptc compiles them (lookahead, `matchAll`) and the native binary gave the same results as the tests.
 
 Open: `recordCapture` is not one database transaction (as on the device); if it fails after logging, the log row stays `pending` for a retry. The native Android listener and iOS shortcut still need pointing at this endpoint (client work).
@@ -387,7 +387,13 @@ Next: data import from SQLite, then real auth.
 - Ignored on purpose (caches/device state): hijri_cache, nisab_cache, nisab_state_*, nisab_rates_cache, user_location, lhdn_sync_state.
 - Not preserved: device `updated_at` (the server stamps its own); everything else, including `created_at`, is kept.
 
-Not done: the app-side exporter (read each table, POST in chunks, show the dry-run counts first) and a request body size limit.
+Not done: a request body size limit. (The app-side exporter is done, see below.)
+
+### Phase 3a â€” app side (mobile)
+
+- `mobile/services/server-import.ts` reads each SQLite table and calls `POST /api/import` as described above: parents first, 500 rows per request, files (receipts, vault) one per request as base64, then the three settings tables. Files over 10 MB are skipped with a note. A preview is one dry-run request without files.
+- `mobile/local/server-import-state.ts` keeps this install's `source_id` in a new `server_import_state` table inside the database, so a backup restored onto another phone carries the same id and cannot be imported twice.
+- `mobile/components/backup/server-import-card.tsx` ("Data server" card on the Backup screen: Preview, Move data, per-table result). It only appears when `EXPO_PUBLIC_DATA_API_URL` is set; that is a different host from `EXPO_PUBLIC_API_URL` (the nisab worker). Unset, nothing changes in the app.
 
 ## Hand-off: what is NOT ported yet (scope: existing features only)
 
@@ -434,3 +440,76 @@ Verification: tsc clean, 9 new pure tests (periods, slices and savings split, ti
 - Verification: tsc clean, 3 new pure tests (14 keys match `STATE_KEYS`, only Perlis/Sarawak lack a source, lookup), full suite 73 passed / 44 skipped (DB tests need `MYSQL_TEST_URL`), `scriptc coverage` 3140/3140 static. The zakat DB integration tests were not run here; they seed the cache so they are unaffected in principle.
 
 Server-side ports are complete for the scope rule. Remaining: the mobile phase (stash pop, exporter, switching screens, capture endpoint, Backup screen text).
+
+### Mobile phase, first steps (uncommitted)
+
+- Backup screen text no longer claims "never sent to any Finance App server" when the Data server section is present: in the development and server builds it says only that section sends data there, on a button press. Other builds keep the old text.
+- Temporary data-source switch (`mobile/local/data-source.ts`, card in `components/backup/server-import-card.tsx`): This phone (SQLite) / Server, an editable server address (must be an IP or host, localhost/127.x/0.0.0.0 are refused because on a phone they mean the phone), and a "Save & test" that calls `GET /health`. **It only records the choice for now; screens still read SQLite** (item 3 is on hold).
+- Third build variant `server` (`com.lumvyr.zakattracker.server`, "Zakat Tracker (Server)"): `app.config.js`, `eas.json` profile, `scripts/build-apk.ps1 -Env server` (bakes `http://<LAN IP>:3000`), cleartext-HTTP plugin. Details and the missing Google OAuth client are in `mobile/env.md`.
+- Still on hold: pointing the Android listener / iOS shortcut at `POST /api/capture/events`, and making the screens read from the server.
+
+## Mobile phase, server mode for all screens (uncommitted)
+
+When the Backup screen toggle is set to Server, every exported function in the local/*-service.ts files starts with: if (isServerMode()) return remote.fn(...). The remote modules are in mobile/local/remote/ and have unit tests (mocked fetch) plus *.live.test.ts suites that run with LIVE_SERVER_URL=http://127.0.0.1:3000.
+
+Covered: assets, transactions, payment matching, recurring, liabilities (including Pay now), reminders and their notification settings, goals, zakat, tax relief, LHDN sync, receipts and vault.
+
+Stays local: capture (item 2, not wired), Google Drive backup, theme and dock.
+
+Not available in server mode (throws): createTransaction with liability_id, recurring_id or capture_* set; linkTransaction; markConfirmedByAlert.
+
+Server gaps to fix later:
+- POST /api/recurring takes the day of month and first due date from the UTC date. It should use x-tz-offset.
+- No endpoint sets a transaction's liability_id, recurring_id or capture_* fields, or adjusts a balance by a delta.
+- PATCH /api/assets/allocations/:id rejects amount 0.
+- No endpoint for a payment's previous_fields, no bulk receipt delete, and no read-only LHDN check.
+- Reminder status COMPLETED and a liability with no category are rejected by the server (the device allows both).
+
+Known differences: settleLiability, unsettleLiability and resettleLiability do nothing in server mode because the server settles inside the same transaction. Hijri dates use the server estimate. getAllTransactions re-sorts by the phone's local day.
+
+## Checklist for 2026-12-10
+
+Status as of 2026-12-09. [x] done, [ ] to do, [~] waiting on someone else.
+
+### Server to device (MySQL to SQLite), new direction to build
+Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST /api/import).
+- [ ] Decide the rule: replace the device data with the server's (simplest), or merge with conflict rules.
+- [ ] Server: add an export endpoint (GET /api/export) that returns the user's rows for every table, in the same shape the import reads.
+- [ ] Server: test that import then export gives back the same data (round trip), and cover it in the integration tests.
+- [ ] App: add services/server-export.ts that downloads the export and writes it into SQLite in one transaction.
+- [ ] App: take a safety snapshot of the device database first, like the pre-restore snapshot in the Drive restore flow.
+- [ ] App: add a "Copy server data to this device" action next to the existing import card on the Backup screen, with a confirm step.
+- [ ] Handle ids: the server import remaps ids, so the export must keep the mapping or the app must rebuild links (transactions to accounts, liabilities, repeats).
+- [ ] Decide what happens to local-only data (settings, Drive backups) on a replace. The import does not carry them.
+- [ ] Tests: unit test with mocked fetch, plus a live test against the running server.
+
+### Capture, on hold (item 2)
+- [ ] Wire the capture endpoints in the app (alerts, accounts, confirm).
+- [ ] Make createTransaction with capture_* fields, and markConfirmedByAlert, work in server mode.
+
+### Server gaps
+- [x] POST /api/recurring uses X-Tz-Offset for the day of month (done 2026-12-09).
+- [ ] Endpoint to set a transaction's liability_id, recurring_id or capture_* fields (needed for the throwing cases in server mode).
+- [ ] Endpoint to adjust a balance by a delta.
+- [ ] Endpoint for a payment's previous_fields.
+- [ ] Bulk receipt delete.
+- [ ] Read-only LHDN check that does not record the result.
+- [ ] Decide whether PATCH /api/assets/allocations/:id should accept amount 0 (it mirrors the device's validation now).
+- [ ] Decide whether the server should accept reminder status COMPLETED and a liability with no category, as the device does.
+- [ ] Real authentication instead of the x-user-id header.
+
+### Backup
+- [ ] Warn on the Backup screen that Drive backup and restore only cover the device while Server mode is on (or back up the server data instead).
+- [ ] Decide whether the app should use the server's backup-metadata endpoints.
+
+### Builds and checks
+- [~] Preview APK with the server feature (DATA_SERVER=1), building locally.
+- [ ] Install server_v1.0.0-2.apk and the new preview APK, then compare device data and server data on a phone.
+- [ ] Restart the backend so it runs the recurring-date fix.
+- [ ] Windows firewall rule for port 3000 (needs admin).
+- [~] Google OAuth client for com.lumvyr.zakattracker.server: DEVELOPER_ERROR may be propagation delay, retry later.
+- [ ] Run the EAS server and preview profiles only with your go-ahead.
+
+### Housekeeping
+- [ ] Commit the mobile server-mode work, seed.mjs, the build changes and these notes (nothing is committed yet).
+- [ ] Update mobile/env.md for the preview build's data-source switch (DATA_SERVER=1).

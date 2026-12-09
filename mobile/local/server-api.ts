@@ -1,0 +1,95 @@
+import { getServerUrl } from "./data-source";
+
+/**
+ * The one HTTP client the server-mode implementations (`local/remote/*.ts`) use.
+ *
+ * Headers sent on every call:
+ * - x-user-id: placeholder user (the server has no real auth yet); EXPO_PUBLIC_DATA_USER_ID overrides.
+ * - x-tz-offset: this phone's offset in minutes east of UTC (reports/calendar maths are done in the client's calendar).
+ * - x-today: the phone's local date, YYYY-MM-DD (recurring "due today").
+ * - x-state: the state detected from GPS (zakat nisab), when known.
+ */
+export class ServerApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ServerApiError";
+    this.status = status;
+  }
+}
+
+const TIMEOUT_MS = 30_000;
+let stateKey: string | null = null;
+let userIdOverride: string | null = null;
+
+/** Set by the nisab/state code once a state is known; sent as x-state. */
+export function setServerState(state: string | null): void {
+  stateKey = state;
+}
+
+/** Tests only: act as another user so seeded data is never touched. */
+export function setServerUserId(id: string | null): void {
+  userIdOverride = id;
+}
+
+export function serverUserId(): string {
+  return userIdOverride ?? process.env.EXPO_PUBLIC_DATA_USER_ID ?? "dev-user";
+}
+
+export function localToday(now = new Date()): string {
+  const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+export function tzOffsetMinutes(now = new Date()): number {
+  return -now.getTimezoneOffset();
+}
+
+export interface RequestOptions {
+  headers?: Record<string, string>;
+}
+
+/** JSON request. Resolves to the parsed body (undefined for 204). Throws ServerApiError with the server's message. */
+export async function serverRequest<T = any>(method: string, path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
+  const base = await getServerUrl();
+  if (!base) throw new ServerApiError(0, "No data server address is set. Enter your computer's IP address on the Backup screen.");
+  const headers: Record<string, string> = {
+    "x-user-id": serverUserId(),
+    "x-tz-offset": String(tzOffsetMinutes()),
+    "x-today": localToday(),
+    ...(stateKey ? { "x-state": stateKey } : {}),
+    ...(body !== undefined ? { "content-type": "application/json" } : {}),
+    ...opts.headers,
+  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let resp: Response;
+  try {
+    resp = await fetch(`${base.replace(/\/+$/, "")}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (err: any) {
+    throw new ServerApiError(0, err?.name === "AbortError" ? "The server took too long to answer." : "Could not reach the server.");
+  } finally {
+    clearTimeout(timer);
+  }
+  if (resp.status === 204) return undefined as T;
+  const text = await resp.text();
+  let json: any = undefined;
+  try {
+    json = text ? JSON.parse(text) : undefined;
+  } catch {
+    // not JSON
+  }
+  if (!resp.ok) throw new ServerApiError(resp.status, json?.error ?? `The server answered ${resp.status}.`);
+  return json as T;
+}
+
+export const serverGet = <T = any>(path: string, opts?: RequestOptions) => serverRequest<T>("GET", path, undefined, opts);
+export const serverPost = <T = any>(path: string, body?: unknown, opts?: RequestOptions) => serverRequest<T>("POST", path, body ?? {}, opts);
+export const serverPut = <T = any>(path: string, body: unknown, opts?: RequestOptions) => serverRequest<T>("PUT", path, body, opts);
+export const serverPatch = <T = any>(path: string, body: unknown, opts?: RequestOptions) => serverRequest<T>("PATCH", path, body, opts);
+export const serverDelete = <T = any>(path: string, opts?: RequestOptions) => serverRequest<T>("DELETE", path, undefined, opts);

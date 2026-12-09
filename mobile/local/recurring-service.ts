@@ -1,7 +1,9 @@
 import type { TransactionCategory, TransactionInterface, TransactionType } from "@/interface/transaction";
 import { getLinkableAccounts } from "./capture-account-service";
 import { getDb } from "./db";
+import { isServerMode } from "./data-source";
 import { findCapturedTwin, linkTransaction } from "./payment-matching";
+import * as remote from "./remote/recurring";
 import { createTransaction, getTransactionById, updateTransaction } from "./transaction-service";
 
 export type Frequency = "DAILY" | "WEEKLY" | "MONTHLY";
@@ -89,6 +91,7 @@ function dueInstant(date: string): string {
  * week or a month later (a month keeps the same day of the month).
  */
 export async function repeatTransaction(txn: TransactionInterface, frequency: Frequency): Promise<Repeat> {
+  if (isServerMode()) return remote.repeatTransaction(txn, frequency);
   const at = new Date(txn.occurred_at);
   const day = at.getDate();
   const first = today(at);
@@ -114,12 +117,14 @@ export async function repeatTransaction(txn: TransactionInterface, frequency: Fr
 export const repeatMonthly = (txn: TransactionInterface) => repeatTransaction(txn, "MONTHLY");
 
 export async function getRepeat(id: number): Promise<Repeat | null> {
+  if (isServerMode()) return remote.getRepeat(id);
   const db = await getDb();
   return db.getFirstAsync<Repeat>("SELECT * FROM recurring_transactions WHERE id = ?", id);
 }
 
 /** Every repeat still running, soonest due first. */
 export async function getRepeats(): Promise<Repeat[]> {
+  if (isServerMode()) return remote.getRepeats();
   const db = await getDb();
   return db.getAllAsync<Repeat>(
     "SELECT * FROM recurring_transactions WHERE status = 'ACTIVE' ORDER BY next_due, id",
@@ -128,6 +133,7 @@ export async function getRepeats(): Promise<Repeat[]> {
 
 /** Repeats due today or earlier, waiting to be recorded or skipped. */
 export async function getDueRepeats(on = today()): Promise<Repeat[]> {
+  if (isServerMode()) return remote.getDueRepeats(on);
   return (await getRepeats()).filter((r) => r.next_due <= on);
 }
 
@@ -137,6 +143,7 @@ export async function getDueRepeats(on = today()): Promise<Repeat[]> {
  * of adding a second one.
  */
 export async function recordRepeat(id: number): Promise<TransactionInterface> {
+  if (isServerMode()) return remote.recordRepeat(id);
   const r = await getRepeat(id);
   if (!r) throw new Error("repeat not found");
   const at = dueInstant(r.next_due);
@@ -176,6 +183,7 @@ export async function recordRepeat(id: number): Promise<TransactionInterface> {
  * `all`, every one that has come and is still waiting is skipped.
  */
 export async function skipRepeat(id: number, all = false): Promise<void> {
+  if (isServerMode()) return remote.skipRepeat(id, all);
   const r = await getRepeat(id);
   if (!r) return;
   const count = all ? missedCount(r) : 1;
@@ -184,6 +192,7 @@ export async function skipRepeat(id: number, all = false): Promise<void> {
 
 /** Stops it repeating. Transactions already recorded from it stay. */
 export async function stopRepeat(id: number): Promise<void> {
+  if (isServerMode()) return remote.stopRepeat(id);
   const db = await getDb();
   await db.runAsync(
     "UPDATE recurring_transactions SET status = 'STOPPED', updated_at = CURRENT_TIMESTAMP WHERE id = ?",

@@ -2,6 +2,8 @@ import { AssetAllocation, AssetCategory, AssetInterface } from "@/interface/asse
 import { SQLiteBindValue } from "expo-sqlite";
 import { getDb } from "./db";
 import { pricePerGram as goldPricePerGram } from "./nisab";
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/asset";
 
 // Model: Account (one `assets` row, a named place like Luno or Maybank) holds
 // ALLOCATIONS. The allocation is the single unit carrying value, category,
@@ -170,6 +172,7 @@ async function recordEffectiveHistory(assetId: number): Promise<void> {
 
 /** Value history for an account, newest first. */
 export async function getAssetHistory(assetId: number): Promise<AssetHistoryEntry[]> {
+  if (isServerMode()) return remote.getAssetHistory(assetId);
   const db = await getDb();
   return db.getAllAsync<AssetHistoryEntry>(
     "SELECT id, asset_id, quantity, price, recorded_at FROM asset_value_history WHERE asset_id = ? ORDER BY recorded_at DESC, id DESC",
@@ -178,6 +181,7 @@ export async function getAssetHistory(assetId: number): Promise<AssetHistoryEntr
 }
 
 export async function getAllAssets(): Promise<AssetInterface[]> {
+  if (isServerMode()) return remote.getAllAssets(goldPricePerGram);
   const db = await getDb();
   const rows = await db.getAllAsync<AssetRow>("SELECT * FROM assets WHERE status = 'ACTIVE'");
   const byAccount = groupByAccount(await loadAllocations(undefined, await goldPricePerGram()));
@@ -185,6 +189,7 @@ export async function getAllAssets(): Promise<AssetInterface[]> {
 }
 
 export async function getAssetById(id: number): Promise<AssetInterface | null> {
+  if (isServerMode()) return remote.getAssetById(id, goldPricePerGram);
   const db = await getDb();
   const row = await db.getFirstAsync<AssetRow>("SELECT * FROM assets WHERE id = ?", id);
   if (!row) return null;
@@ -304,6 +309,7 @@ export async function createAsset(data: {
   is_mine?: boolean;
   use_live_gold_price?: boolean;
 }): Promise<AssetInterface> {
+  if (isServerMode()) return remote.createAsset(data, goldPricePerGram);
   const name = (data.name ?? "").trim();
   if (!name) throw new Error("account name is required");
   const live = data.use_live_gold_price === true;
@@ -349,6 +355,7 @@ export async function updateAsset(
   id: number,
   data: { name?: string; platform?: string | null; note?: string | null },
 ): Promise<AssetInterface> {
+  if (isServerMode()) return remote.updateAsset(id, data, goldPricePerGram);
   const existing = await getAssetById(id);
   if (!existing) throw new Error("account not found");
 
@@ -376,6 +383,7 @@ export async function updateAsset(
 }
 
 export async function deleteAsset(id: number): Promise<void> {
+  if (isServerMode()) return remote.deleteAsset(id);
   const db = await getDb();
   await db.runAsync("DELETE FROM asset_value_history WHERE asset_id = ?", id);
   // Goal reservations on this account's allocations go with them.
@@ -414,6 +422,7 @@ async function loadAllocation(id: number): Promise<AssetAllocation | null> {
 
 /** Allocations of an account, oldest first. */
 export async function getAllocations(assetId: number): Promise<AssetAllocation[]> {
+  if (isServerMode()) return remote.getAllocations(assetId, goldPricePerGram);
   return loadAllocations(assetId, await goldPricePerGram());
 }
 
@@ -421,6 +430,7 @@ export async function getAllocations(assetId: number): Promise<AssetAllocation[]
 export async function getAllAllocations(): Promise<
   (AssetAllocation & { account_name: string; account_platform: string | null })[]
 > {
+  if (isServerMode()) return remote.getAllAllocations(goldPricePerGram);
   const db = await getDb();
   const accounts = await db.getAllAsync<{ id: number; name: string; platform: string | null }>(
     "SELECT id, name, platform FROM assets WHERE status = 'ACTIVE'",
@@ -437,6 +447,7 @@ export async function getAllAllocations(): Promise<
 }
 
 export async function addAllocation(data: AllocationInput & { asset_id: number }): Promise<AssetAllocation> {
+  if (isServerMode()) return remote.addAllocation(data, goldPricePerGram);
   const fields = validateAllocation(data);
   const db = await getDb();
   const account = await db.getFirstAsync<{ id: number }>("SELECT id FROM assets WHERE id = ?", data.asset_id);
@@ -453,6 +464,7 @@ export async function updateAllocation(
   id: number,
   data: Partial<AllocationInput>,
 ): Promise<AssetAllocation> {
+  if (isServerMode()) return remote.updateAllocation(id, data, goldPricePerGram);
   const db = await getDb();
   const existing = await db.getFirstAsync<AllocationRow>(
     `SELECT ${ALLOCATION_COLUMNS} FROM asset_allocations WHERE id = ?`,
@@ -505,6 +517,7 @@ export async function updateAllocation(
  * below: a balance is whatever the money says. Returns whether it applied.
  */
 export async function adjustAllocationBalance(id: number, delta: number): Promise<boolean> {
+  if (isServerMode()) return remote.adjustAllocationBalance(id, delta);
   if (!Number.isFinite(delta) || delta === 0) return false;
   const db = await getDb();
   const row = await db.getFirstAsync<{ asset_id: number; use_live_gold_price: number }>(
@@ -522,6 +535,7 @@ export async function adjustAllocationBalance(id: number, delta: number): Promis
 }
 
 export async function deleteAllocation(id: number): Promise<void> {
+  if (isServerMode()) return remote.deleteAllocation(id);
   const db = await getDb();
   const existing = await db.getFirstAsync<{ asset_id: number }>(
     "SELECT asset_id FROM asset_allocations WHERE id = ?",
@@ -537,6 +551,7 @@ export async function deleteAllocation(id: number): Promise<void> {
 
 /** Makes this allocation its account's default (payment) line. */
 export async function setDefaultAllocation(id: number): Promise<void> {
+  if (isServerMode()) return remote.setDefaultAllocation(id);
   const db = await getDb();
   const row = await db.getFirstAsync<{ asset_id: number }>("SELECT asset_id FROM asset_allocations WHERE id = ?", id);
   if (!row) throw new Error("allocation not found");
@@ -545,6 +560,7 @@ export async function setDefaultAllocation(id: number): Promise<void> {
 
 /** Saves the order of the account cards: `ids` first to last. */
 export async function reorderAssets(ids: number[]): Promise<void> {
+  if (isServerMode()) return remote.reorderAssets(ids);
   const db = await getDb();
   for (let i = 0; i < ids.length; i++) {
     await db.runAsync("UPDATE assets SET sort_order = ? WHERE id = ?", i, ids[i]);
@@ -558,6 +574,7 @@ export async function reorderAssets(ids: number[]): Promise<void> {
  * price can't take it, since their value is derived. Returns the change in RM.
  */
 export async function setAccountTotal(assetId: number, newTotal: number, targetAllocationId: number): Promise<number> {
+  if (isServerMode()) return remote.setAccountTotal(assetId, newTotal, targetAllocationId);
   if (!Number.isFinite(newTotal)) throw new Error("total must be a number");
   const all = await loadAllocations(assetId, await goldPricePerGram());
   const target = all.find((a) => a.id === targetAllocationId);
@@ -577,6 +594,7 @@ export async function setAccountTotal(assetId: number, newTotal: number, targetA
  * neither may be valued by live gold price, and the source can't go below zero.
  */
 export async function moveBetweenAllocations(fromId: number, toId: number, amount: number): Promise<void> {
+  if (isServerMode()) return remote.moveBetweenAllocations(fromId, toId, amount);
   const value = Math.round(amount * 100) / 100;
   if (!Number.isFinite(value) || value <= 0) throw new Error("amount must be more than zero");
   if (fromId === toId) throw new Error("pick two different lines");

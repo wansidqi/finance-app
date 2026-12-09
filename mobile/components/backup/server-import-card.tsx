@@ -1,0 +1,264 @@
+import { fieldClass, labelClass } from "@/components/silver/field-styles";
+import { Plate } from "@/components/silver/plate";
+import { SilverButton } from "@/components/silver/silver-button";
+import { SwitchRow } from "@/components/silver/switch-row";
+import { haptic } from "@/constants/motion";
+import { palette } from "@/constants/palette";
+import {
+  checkServer,
+  dataSourceControlsVisible,
+  DataSource,
+  getDataSource,
+  getServerUrl,
+  ServerUrlError,
+  setDataSource,
+  setServerUrl,
+} from "@/local/data-source";
+import { getLastImportAt } from "@/local/server-import-state";
+import { ImportProgress, ImportReport, previewImport, runImport } from "@/services/server-import";
+import { useEffect, useState } from "react";
+import { Text, TextInput, View } from "react-native";
+
+const LABELS: Record<string, string> = {
+  payment_reminders: "Reminders",
+  assets: "Accounts",
+  asset_allocations: "Account lines",
+  asset_items: "Items",
+  asset_value_history: "Value history",
+  liabilities: "Commitments & debts",
+  liability_payments: "Debt payments",
+  recurring_transactions: "Repeats",
+  transactions: "Transactions",
+  goals: "Goals",
+  goal_sources: "Goal sources",
+  pending_transactions: "Captured alerts",
+  capture_account_rules: "Capture rules",
+  receipt_attachments: "Receipts",
+  vault_documents: "Documents",
+  tax_relief_caps: "Tax relief caps",
+  zakat_tracker: "Zakat tracking",
+  backup_metadata: "Backup history",
+  ui_settings: "Appearance",
+  backup_settings: "Backup settings",
+  reminder_notification_settings: "Reminder alerts",
+};
+
+function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("en-MY", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function summary(report: ImportReport): { label: string; text: string }[] {
+  const out: { label: string; text: string }[] = [];
+  for (const [name, c] of Object.entries(report.tables)) {
+    const bits: string[] = [];
+    if (c.imported) bits.push(`${c.imported} ${report.dryRun ? "to add" : "added"}`);
+    if (c.already_imported) bits.push(`${c.already_imported} already there`);
+    if (c.merged) bits.push(`${c.merged} matched`);
+    if (c.skipped) bits.push(`${c.skipped} skipped`);
+    if (bits.length) out.push({ label: LABELS[name] ?? name, text: bits.join(", ") });
+  }
+  for (const [name, n] of Object.entries(report.filesToSend)) {
+    if (n) out.push({ label: LABELS[name] ?? name, text: `${n} to upload` });
+  }
+  return out;
+}
+
+/**
+ * TEMPORARY data-source switch, server address and "move this phone's data" tools.
+ * Shown in the development and server builds only.
+ */
+export function ServerImportCard() {
+  const [busy, setBusy] = useState<"preview" | "import" | null>(null);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  const [report, setReport] = useState<ImportReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [lastAt, setLastAt] = useState<string | null>(null);
+  const [source, setSource] = useState<DataSource>("device");
+  const [address, setAddress] = useState("");
+  const [savedUrl, setSavedUrl] = useState<string | null>(null);
+  const [check, setCheck] = useState<{ ok: boolean; message: string } | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    getLastImportAt().then(setLastAt).catch(() => {});
+    getDataSource().then(setSource).catch(() => {});
+    getServerUrl()
+      .then((u) => {
+        setSavedUrl(u);
+        setAddress(u ?? "");
+      })
+      .catch(() => {});
+  }, []);
+
+  if (!dataSourceControlsVisible()) return null;
+
+  /** Saves the typed address, then calls /health on it. Returns the saved address or null. */
+  const saveAddress = async (): Promise<string | null> => {
+    try {
+      const url = await setServerUrl(address);
+      setSavedUrl(url);
+      setAddress(url ?? "");
+      return url;
+    } catch (err: any) {
+      haptic.error();
+      setCheck({ ok: false, message: err instanceof ServerUrlError ? err.message : "Could not save the address." });
+      return null;
+    }
+  };
+
+  const onTest = async () => {
+    setChecking(true);
+    setCheck(null);
+    const url = await saveAddress();
+    if (url) {
+      const result = await checkServer(url);
+      setCheck(result);
+      if (result.ok) haptic.success();
+      else haptic.error();
+    }
+    setChecking(false);
+  };
+
+  const onToggle = async (useServer: boolean) => {
+    const next: DataSource = useServer ? "server" : "device";
+    if (next === "server" && !savedUrl) {
+      setCheck({ ok: false, message: "Enter and test the server address first." });
+      return;
+    }
+    await setDataSource(next);
+    setSource(next);
+    haptic.success();
+  };
+
+  const onPreview = async () => {
+    setBusy("preview");
+    setError(null);
+    try {
+      setReport(await previewImport());
+    } catch (err: any) {
+      haptic.error();
+      setError(err?.message ?? "Preview failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onImport = async () => {
+    setBusy("import");
+    setError(null);
+    setProgress(null);
+    try {
+      setReport(await runImport(setProgress));
+      setLastAt(await getLastImportAt());
+      haptic.success();
+    } catch (err: any) {
+      haptic.error();
+      setError(`${err?.message ?? "Import failed"} Nothing is lost; run it again to continue.`);
+    } finally {
+      setBusy(null);
+      setProgress(null);
+    }
+  };
+
+  const rows = report ? summary(report) : [];
+
+  return (
+    <>
+      <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright mb-3 mt-7">Data server</Text>
+      <Plate>
+        <Text className="font-sans-semibold text-[15px] leading-5 text-ink">Data source (temporary)</Text>
+        <Text className="mt-1 mb-3 font-sans text-[14px] leading-5 text-ink-soft">
+          On Server, every screen reads and writes the data server and this phone&apos;s own data is left untouched. Theme,
+          Drive backup and payment-alert capture stay on this phone. Use your computer&apos;s IP address; localhost on a
+          phone means the phone itself.
+        </Text>
+        <SwitchRow
+          title={source === "server" ? "Server" : "This phone (SQLite)"}
+          description={source === "server" ? "Switch back to this phone's own data" : "Switch to the data server"}
+          value={source === "server"}
+          onValueChange={onToggle}
+        />
+        <Text className={`${labelClass} mt-4`}>Server address</Text>
+        <TextInput
+          value={address}
+          onChangeText={setAddress}
+          placeholder="192.168.100.117:3000"
+          placeholderTextColor={palette.inkFaint}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          className={fieldClass}
+        />
+        <View className="mt-3 flex-row items-center gap-3">
+          <SilverButton
+            label={checking ? "Testing..." : "Save & test"}
+            variant="secondary"
+            onPress={onTest}
+            disabled={checking}
+          />
+        </View>
+        {check ? (
+          <Text className={`mt-2 font-sans text-[14px] leading-5 ${check.ok ? "text-ink" : "text-ember"}`}>
+            {check.message}
+          </Text>
+        ) : null}
+      </Plate>
+
+      <Plate className="mt-4">
+        <Text className="font-sans-semibold text-[15px] leading-5 text-ink">Move this phone&apos;s data to the server</Text>
+        <Text className="mt-1 font-sans text-[14px] leading-5 text-ink-soft">
+          Copies everything on this phone to your data server. It is safe to run again: anything already moved is not
+          added twice. Your data stays on this phone too.
+        </Text>
+        {lastAt ? (
+          <Text className="mt-2 font-sans text-[13px] leading-5 text-ink-soft">Last moved {formatDateTime(lastAt)}</Text>
+        ) : null}
+
+        <View className="mt-4 flex-row flex-wrap items-center gap-3">
+          <SilverButton
+            label={busy === "preview" ? "Checking..." : "Preview"}
+            variant="secondary"
+            onPress={onPreview}
+            disabled={busy !== null}
+          />
+          <SilverButton
+            label={busy === "import" ? "Moving..." : "Move data"}
+            onPress={onImport}
+            disabled={busy !== null}
+          />
+        </View>
+
+        {progress ? (
+          <Text className="mt-3 font-sans text-[14px] leading-5 text-ink">
+            {LABELS[progress.table] ?? progress.table}: {progress.done} of {progress.total}
+          </Text>
+        ) : null}
+
+        {error ? <Text className="mt-3 font-sans text-ember text-[14px] leading-5">{error}</Text> : null}
+
+        {report ? (
+          <View className="mt-4" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
+            <Text className="mt-3 font-sans-semibold text-[14px] leading-5 text-ink">
+              {report.dryRun ? "Preview (nothing was changed)" : "Done"}
+            </Text>
+            {rows.length === 0 ? (
+              <Text className="mt-1 font-sans text-[14px] leading-5 text-ink-soft">Nothing to move.</Text>
+            ) : (
+              rows.map((r) => (
+                <View key={r.label} className="mt-1 flex-row justify-between">
+                  <Text className="font-sans text-[14px] leading-5 text-ink">{r.label}</Text>
+                  <Text className="font-sans text-[14px] leading-5 text-ink-soft">{r.text}</Text>
+                </View>
+              ))
+            )}
+            {report.warningsTotal > 0 ? (
+              <Text className="mt-3 font-sans text-[13px] leading-5 text-ink-soft">
+                {report.warningsTotal} note{report.warningsTotal === 1 ? "" : "s"}, for example: {report.warnings[0]}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </Plate>
+    </>
+  );
+}

@@ -17,6 +17,7 @@ import { useAtom, useSetAtom } from "jotai";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ThemeVeil } from "@/components/theme-veil";
 import { applyPalette, isLightColor, syncCssVariables } from "@/constants/themes";
+import { initDataSource, onDataSourceChange } from "@/local/data-source";
 import { getDockSlots, getThemeSettings } from "@/local/ui-settings-service";
 import { dockSlotsAtom } from "@/state/dock.state";
 import { customThemeAtom, themeIdAtom, themeReopen } from "@/state/theme.state";
@@ -76,6 +77,7 @@ export default function RootLayout() {
   const setDockSlots = useSetAtom(dockSlotsAtom);
   const themeKey = themeId === "custom" ? `custom-${JSON.stringify(custom)}` : themeId;
   const [themeLoaded, setThemeLoaded] = useState(false);
+  const [sourceLoaded, setSourceLoaded] = useState(false);
   const appliedTheme = useRef<string | null>(null);
   // Apply before children render so they read the right palette.
   if (appliedTheme.current !== themeKey) {
@@ -100,6 +102,17 @@ export default function RootLayout() {
       .catch((err) => console.warn("Failed to load tab bar layout", err));
     Promise.all([theme, dock]).finally(() => setThemeLoaded(true));
   }, [setThemeIdAtom, setCustomAtom, setDockSlots]);
+
+  // Which data source to use must be known before the first screen reads anything.
+  useEffect(() => {
+    initDataSource()
+      .catch((err) => console.warn("Failed to load data source", err))
+      .finally(() => setSourceLoaded(true));
+    // Switching moves every screen to the other store: drop what was fetched from the old one.
+    return onDataSourceChange(() => {
+      queryClient.invalidateQueries();
+    });
+  }, [queryClient]);
 
   useEffect(() => {
     if (!themeReopen.pending) return;
@@ -163,7 +176,7 @@ export default function RootLayout() {
               colors: { ...(isLight ? DefaultTheme : DarkTheme).colors, background: palette.ground, card: palette.ground },
             }}
           >
-            {isReady && themeLoaded && (fontsLoaded || fontError) ? (
+            {isReady && themeLoaded && sourceLoaded && (fontsLoaded || fontError) ? (
               <Fragment key={themeKey}>
                 <ZakatReminderSync />
                 <StateNisabSync />

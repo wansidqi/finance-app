@@ -1,3 +1,5 @@
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/liabilities";
 import type { LiabilityInterface } from "@/interface/liability";
 import type { TransactionCategory } from "@/interface/transaction";
 import { getDb } from "./db";
@@ -20,6 +22,7 @@ export async function settleLiability(
   assetId?: number | null,
   previous?: PreviousFields,
 ): Promise<void> {
+  if (isServerMode()) return remote.settleLiability(liability, amount, paidAt, transactionId, assetId, previous);
   const balance = liability.total_balance ?? 0;
   const left = Math.max(0, balance - amount);
   const applied = balance > 0 ? balance - left : 0;
@@ -62,17 +65,20 @@ async function paymentFor(transactionId: number): Promise<PaymentRow | null> {
 
 /** Whether a transaction's payment was logged in a way that can be taken back (older ones were not). */
 export async function canUnsettle(transactionId: number): Promise<boolean> {
+  if (isServerMode()) return remote.canUnsettle(transactionId);
   return (await paymentFor(transactionId)) != null;
 }
 
 /** What linking this transaction overwrote, or null if nothing was kept. */
 export async function previousFieldsOf(transactionId: number): Promise<PreviousFields | null> {
+  if (isServerMode()) return remote.previousFieldsOf(transactionId);
   const row = await paymentFor(transactionId);
   return row?.previous_fields ? (JSON.parse(row.previous_fields) as PreviousFields) : null;
 }
 
 /** Takes back what settleLiability did for this transaction. Returns the liability it was, or null if none. */
 export async function unsettleLiability(transactionId: number): Promise<number | null> {
+  if (isServerMode()) return remote.unsettleLiability(transactionId);
   const row = await paymentFor(transactionId);
   if (!row) return null;
   const liability = await getLiabilityById(row.liability_id);
@@ -91,6 +97,7 @@ export async function unsettleLiability(transactionId: number): Promise<number |
 
 /** A linked expense's amount changed: give back the old payment and apply the new one. */
 export async function resettleLiability(transactionId: number, amount: number, paidAt: string): Promise<void> {
+  if (isServerMode()) return remote.resettleLiability(transactionId, amount, paidAt);
   const row = await paymentFor(transactionId);
   if (!row) return;
   const previous = row.previous_fields ? (JSON.parse(row.previous_fields) as PreviousFields) : undefined;

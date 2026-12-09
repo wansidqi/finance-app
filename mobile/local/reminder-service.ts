@@ -1,3 +1,5 @@
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/reminders";
 import { ReminderInterface, ReminderRecurrence } from "@/interface/reminder";
 import { SQLiteBindValue } from "expo-sqlite";
 import { clampHour, clampMinute, sanitizeOffsets } from "./reminder-notification-settings-service";
@@ -19,6 +21,7 @@ const MAX_CATCH_UP_CYCLES = 1000;
  * months) in one pass.
  */
 export async function advanceOverdueRecurringReminders(): Promise<void> {
+  if (isServerMode()) return remote.advanceOverdueRecurringReminders();
   const db = await getDb();
   const now = new Date();
   const rows = await db.getAllAsync<{
@@ -105,6 +108,7 @@ function rowToDto(row: ReminderRow, now: Date): ReminderInterface {
 }
 
 export async function getAllReminders(): Promise<ReminderInterface[]> {
+  if (isServerMode()) return remote.getAllReminders();
   await advanceOverdueRecurringReminders();
   const db = await getDb();
   const rows = await db.getAllAsync<ReminderRow>(
@@ -115,6 +119,7 @@ export async function getAllReminders(): Promise<ReminderInterface[]> {
 }
 
 export async function getReminderById(id: number): Promise<ReminderInterface | null> {
+  if (isServerMode()) return remote.getReminderById(id);
   const db = await getDb();
   const row = await db.getFirstAsync<ReminderRow>(
     "SELECT * FROM payment_reminders WHERE id = ?",
@@ -126,6 +131,7 @@ export async function getReminderById(id: number): Promise<ReminderInterface | n
 export async function createReminder(
   data: Partial<ReminderInterface>,
 ): Promise<ReminderInterface> {
+  if (isServerMode()) return remote.createReminder(data);
   if (!data.name) throw new Error("name is required");
   if (!data.next_due_date) throw new Error("next_due_date is required");
 
@@ -164,6 +170,7 @@ export async function updateReminder(
   id: number,
   data: Partial<ReminderInterface>,
 ): Promise<ReminderInterface | null> {
+  if (isServerMode()) return remote.updateReminder(id, data);
   const existing = await getReminderById(id);
   if (!existing) throw new Error("reminder not found");
 
@@ -212,6 +219,7 @@ export async function updateReminder(
 }
 
 export async function deleteReminder(id: number): Promise<void> {
+  if (isServerMode()) return remote.deleteReminder(id);
   const db = await getDb();
   // A liability may link to this reminder (see local/liability-service.ts) —
   // clear that reference first so it doesn't dangle if the reminder is
@@ -222,5 +230,6 @@ export async function deleteReminder(id: number): Promise<void> {
 
 /** Used internally when a liability is paid off (see local/liability-service.ts) — not user-facing. */
 export async function pauseReminder(id: number): Promise<ReminderInterface | null> {
+  if (isServerMode()) return remote.pauseReminder(id);
   return updateReminder(id, { status: "PAUSED" });
 }

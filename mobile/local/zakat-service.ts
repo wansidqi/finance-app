@@ -1,6 +1,8 @@
 import { PlatformShare, UpdateZakatTrackerRequest, ZakatTrackerDto } from "@/interface/zakat";
 import { getAllAllocations } from "./asset-service";
 import { getDb } from "./db";
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/zakat";
 import { addHijriYear, format as formatHijri } from "./hijri";
 import { resolveNisab } from "./nisab-resolver";
 
@@ -122,6 +124,7 @@ async function ensureTrackerRow(category: string): Promise<ZakatTrackerRow | nul
 }
 
 export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
+  if (isServerMode()) return remote.getAllCategories();
   // Zakat is aggregated from allocations: each carries its own category, and
   // only zakatable, is_mine ones count.
   const allocations = await getAllAllocations();
@@ -256,12 +259,14 @@ export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
  * last-paid date alone. Creates the tracker row if the category has none yet.
  */
 export async function setHaulStart(category: string, isoDate: string): Promise<void> {
+  if (isServerMode()) return remote.setHaulStart(category, isoDate);
   const key = category.toUpperCase();
   await ensureTrackerRow(key);
   await updateHaulStartDate(key, new Date(isoDate));
 }
 
 export async function upsertTracker(req: UpdateZakatTrackerRequest): Promise<void> {
+  if (isServerMode()) return remote.upsertTracker(req);
   const category = req.category.toUpperCase();
   const lastPaidDate = req.last_paid_date ?? null;
   const haulStart = lastPaidDate;

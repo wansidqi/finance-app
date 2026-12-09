@@ -374,6 +374,13 @@ CREATE TABLE IF NOT EXISTS asset_value_history (
 );
 CREATE INDEX IF NOT EXISTS idx_asset_value_history_asset ON asset_value_history(asset_id);
 
+-- Which device this is, as far as the data server knows (local/server-import-state.ts).
+CREATE TABLE IF NOT EXISTS server_import_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  source_id TEXT NOT NULL,
+  last_import_at TEXT NULL
+);
+
 CREATE TABLE IF NOT EXISTS backup_metadata (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   drive_file_id TEXT NULL,

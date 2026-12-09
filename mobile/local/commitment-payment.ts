@@ -1,3 +1,5 @@
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/liabilities";
 import type { TransactionInterface } from "@/interface/transaction";
 import { getLinkableAccounts, paymentLine } from "./capture-account-service";
 import { getLiabilityById } from "./liability-service";
@@ -16,6 +18,7 @@ export async function payLiability(
   liabilityId: number,
   payment: { amount: number; assetId: number | null; paidAt?: string },
 ): Promise<TransactionInterface> {
+  if (isServerMode()) return remote.payLiability(liabilityId, payment);
   const liability = await getLiabilityById(liabilityId);
   if (!liability) throw new Error("commitment not found");
   if (!(payment.amount > 0)) throw new Error("amount must be greater than zero");

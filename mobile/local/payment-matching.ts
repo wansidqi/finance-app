@@ -1,6 +1,8 @@
 import type { TransactionInterface, TransactionType } from "@/interface/transaction";
 import { getLinkableAccounts } from "./capture-account-service";
 import { getDb } from "./db";
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/payment-matching";
 import { getTransactionById } from "./transaction-service";
 
 /**
@@ -49,6 +51,7 @@ export async function findCapturedTwin(planned: {
   toAsset?: number | null;
   around: string;
 }): Promise<TransactionInterface | null> {
+  if (isServerMode()) return remote.findCapturedTwin(planned);
   const lines = await assetsByLine();
   const assetOf = (line: number | null) => (line != null ? (lines.get(line) ?? null) : null);
   const same = (line: number | null, asset: number | null) => line == null || asset == null || assetOf(line) === asset;
@@ -76,6 +79,7 @@ export async function findPlannedTwin(
   line: number | null,
   occurredAt: string,
 ): Promise<TransactionInterface | null> {
+  if (isServerMode()) return remote.findPlannedTwin(type, amount, line, occurredAt);
   const lines = await assetsByLine();
   const assetOf = (l: number | null) => (l != null ? (lines.get(l) ?? null) : null);
   const asset = assetOf(line);
@@ -99,6 +103,7 @@ export async function findPlannedTwin(
 
 /** Ties a transaction to the commitment or repeat it pays. */
 export async function linkTransaction(id: number, link: { liability_id?: number; recurring_id?: number }) {
+  if (isServerMode()) return remote.linkTransaction(id, link);
   const db = await getDb();
   if (link.liability_id != null) await db.runAsync("UPDATE transactions SET liability_id = ? WHERE id = ?", link.liability_id, id);
   if (link.recurring_id != null) await db.runAsync("UPDATE transactions SET recurring_id = ? WHERE id = ?", link.recurring_id, id);
@@ -106,6 +111,7 @@ export async function linkTransaction(id: number, link: { liability_id?: number;
 
 /** Notes that an alert confirmed this hand-recorded payment, so it shows as captured and takes no second alert. */
 export async function markConfirmedByAlert(id: number, source: string, app: string | null, hint: string | null) {
+  if (isServerMode()) return remote.markConfirmedByAlert(id, source, app, hint);
   const db = await getDb();
   await db.runAsync(
     `UPDATE transactions SET capture_source = COALESCE(capture_source, ?), capture_app = COALESCE(capture_app, ?),

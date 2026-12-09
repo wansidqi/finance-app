@@ -7,6 +7,8 @@ import {
 import { SQLiteBindValue } from "expo-sqlite";
 import { adjustAllocationBalance } from "./asset-service";
 import { getDb } from "./db";
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/transaction";
 import { resettleLiability, unsettleLiability } from "./liability-settlement";
 import { deleteReceiptsByTransaction } from "./receipt-service";
 
@@ -59,6 +61,7 @@ function rowToDto(row: TransactionRow): TransactionInterface {
 }
 
 export async function getAllTransactions(): Promise<TransactionInterface[]> {
+  if (isServerMode()) return remote.getAllTransactions();
   const db = await getDb();
   // Newest day first, then the most recently added first within a day. The time of
   // day is deliberately ignored: a hand-added transaction is stored at the start of
@@ -77,6 +80,7 @@ export async function getAllTransactions(): Promise<TransactionInterface[]> {
 }
 
 export async function getTransactionById(id: number): Promise<TransactionInterface | null> {
+  if (isServerMode()) return remote.getTransactionById(id);
   const db = await getDb();
   const row = await db.getFirstAsync<TransactionRow>("SELECT * FROM transactions WHERE id = ?", id);
   return row ? rowToDto(row) : null;
@@ -163,6 +167,7 @@ async function settleSide(
 }
 
 export async function createTransaction(data: CreateTransactionInput): Promise<TransactionInterface> {
+  if (isServerMode()) return remote.createTransaction(data);
   validate(data);
 
   const db = await getDb();
@@ -206,6 +211,7 @@ export async function updateTransaction(
   id: number,
   data: UpdateTransactionInput,
 ): Promise<TransactionInterface | null> {
+  if (isServerMode()) return remote.updateTransaction(id, data);
   const existing = await getTransactionById(id);
   if (!existing) throw new Error("transaction not found");
 
@@ -275,6 +281,7 @@ export async function updateTransaction(
 }
 
 export async function deleteTransaction(id: number): Promise<void> {
+  if (isServerMode()) return remote.deleteTransaction(id);
   const existing = await getTransactionById(id);
   // Give back what it paid toward a commitment.
   if (existing?.liability_id != null) await unsettleLiability(id);

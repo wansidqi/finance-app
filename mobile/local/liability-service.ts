@@ -1,3 +1,5 @@
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/liabilities";
 import { LiabilityInterface } from "@/interface/liability";
 import { SQLiteBindValue } from "expo-sqlite";
 import { getDb } from "./db";
@@ -61,6 +63,7 @@ function rowToDto(row: LiabilityRow): LiabilityInterface {
 }
 
 export async function getAllLiabilities(): Promise<LiabilityInterface[]> {
+  if (isServerMode()) return remote.getAllLiabilities();
   await advanceOverdueRecurringReminders();
   const db = await getDb();
   const rows = await db.getAllAsync<LiabilityRow>(
@@ -70,6 +73,7 @@ export async function getAllLiabilities(): Promise<LiabilityInterface[]> {
 }
 
 export async function getLiabilityById(id: number): Promise<LiabilityInterface | null> {
+  if (isServerMode()) return remote.getLiabilityById(id);
   await advanceOverdueRecurringReminders();
   const db = await getDb();
   const row = await db.getFirstAsync<LiabilityRow>(
@@ -82,6 +86,7 @@ export async function getLiabilityById(id: number): Promise<LiabilityInterface |
 export async function createLiability(
   data: Partial<LiabilityInterface>,
 ): Promise<LiabilityInterface> {
+  if (isServerMode()) return remote.createLiability(data);
   const db = await getDb();
   const result = await db.runAsync(
     `INSERT INTO liabilities (user_id, name, category, total_balance, monthly_payment, status)
@@ -116,6 +121,7 @@ export async function updateLiability(
   id: number,
   data: Partial<LiabilityInterface>,
 ): Promise<LiabilityInterface | null> {
+  if (isServerMode()) return remote.updateLiability(id, data);
   const existing = await getLiabilityById(id);
   if (!existing) throw new Error("liability not found");
 
@@ -171,6 +177,7 @@ export async function updateLiability(
 }
 
 export async function deleteLiability(id: number): Promise<void> {
+  if (isServerMode()) return remote.deleteLiability(id);
   const existing = await getLiabilityById(id);
   if (existing?.reminder_id) await deleteReminder(existing.reminder_id);
 

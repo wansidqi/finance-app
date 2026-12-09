@@ -97,7 +97,7 @@ export function getById(userId: string, id: number, q: Q = query): Promise<Row |
  * Makes an existing transaction repeat from its own date: the next one is due a day, a week
  * or a month later (a month keeps the same day of the month).
  */
-export async function create(userId: string, data: Body): Promise<Row | null> {
+export async function create(userId: string, data: Body, offsetMinutes: number = 0): Promise<Row | null> {
   const txnId = readInt(data, "transaction_id");
   if (txnId === undefined || txnId === null) throw new HttpError(400, "transaction_id is required");
   const freq = readString(data, "frequency");
@@ -106,7 +106,10 @@ export async function create(userId: string, data: Body): Promise<Row | null> {
   const txn = await getTransaction(userId, txnId);
   if (txn === null) throw new HttpError(404, "transaction not found");
   const at = txn.occurred_at as string;
-  const first = at.slice(0, 10);
+  // The repeat's day follows the phone's calendar, not UTC: shift the stored instant by the offset first.
+  const shifted = Date.UTC(Number(at.slice(0, 4)), Number(at.slice(5, 7)) - 1, Number(at.slice(8, 10)), Number(at.slice(11, 13)), Number(at.slice(14, 16))) + offsetMinutes * 60000;
+  const sd = new Date(shifted);
+  const first = ymd(sd.getUTCFullYear(), sd.getUTCMonth() + 1, sd.getUTCDate());
   const day = Number(first.slice(8, 10));
   const id = (await transaction(async (q) => {
     const row = await crud.create(recurringTransactionsTable, userId, {

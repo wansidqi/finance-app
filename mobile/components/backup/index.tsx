@@ -14,6 +14,7 @@ import {
   useUpdateBackupSettings,
 } from "@/services/backup-hooks";
 import { Ionicons } from "@expo/vector-icons";
+import { dataSourceControlsVisible } from "@/local/data-source";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -31,6 +32,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
+import { ServerImportCard } from "./server-import-card";
 import { RecoveryKeyModal } from "./recovery-key-modal";
 import { RestoreModal } from "./restore-modal";
 
@@ -193,7 +195,10 @@ export function Backup() {
             <>
               <Text className="mt-1 mb-4 font-sans text-ink-soft text-[14px] leading-5">
                 Connect your own Google account to back up your data to a private, hidden folder
-                in your Drive. Your data is never sent to any Finance App server.
+                in your Drive.{" "}
+                {dataSourceControlsVisible()
+                  ? "Your backup never goes to a Finance App server; only the Data server section below sends data there, and only when you press its buttons."
+                  : "Your data is never sent to any Finance App server."}
               </Text>
               <SilverButton
                 label={isConnecting ? "Connecting..." : "Connect Google Drive"}
@@ -272,6 +277,8 @@ export function Backup() {
         <Text className="mt-3 font-sans text-[12px] leading-4 text-ink-faint" maxFontSizeMultiplier={1.3}>
           Only the latest backup is kept; each new backup replaces the previous one.
         </Text>
+
+        <ServerImportCard />
       </ScrollView>
 
       <RestoreModal visible={restoreVisible} onClose={() => setRestoreVisible(false)} />

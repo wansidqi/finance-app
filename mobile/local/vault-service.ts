@@ -1,10 +1,13 @@
 import { VaultDocumentInterface } from "@/interface/document-vault";
 import { getDb } from "./db";
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/vault";
 
 const META_COLUMNS =
   "id, name, file_name, mime_type, size_bytes, expiry_date, note, folder, created_at, updated_at";
 
 export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
+  if (isServerMode()) return remote.getAllDocuments();
   const db = await getDb();
   return db.getAllAsync<VaultDocumentInterface>(
     `SELECT ${META_COLUMNS} FROM vault_documents ORDER BY created_at DESC, id DESC`,
@@ -15,6 +18,7 @@ export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
 export async function getVaultDocumentData(
   id: number,
 ): Promise<{ mime_type: string; file_name: string; data: Uint8Array } | null> {
+  if (isServerMode()) return remote.getVaultDocumentData(id);
   const db = await getDb();
   const row = await db.getFirstAsync<{ mime_type: string; file_name: string; data: Uint8Array }>(
     "SELECT mime_type, file_name, data FROM vault_documents WHERE id = ?",
@@ -32,6 +36,7 @@ export async function addVaultDocument(data: {
   note?: string | null;
   folder?: string | null;
 }): Promise<VaultDocumentInterface> {
+  if (isServerMode()) return remote.addVaultDocument(data);
   const db = await getDb();
   // `category` predates a UI simplification (search replaced category
   // browsing/filtering) but the column is still NOT NULL — kept as a
@@ -67,6 +72,7 @@ export async function updateVaultDocument(
     file?: { file_name: string; mime_type: string; bytes: Uint8Array } | null;
   },
 ): Promise<VaultDocumentInterface> {
+  if (isServerMode()) return remote.updateVaultDocument(id, data);
   const db = await getDb();
 
   if (data.file) {
@@ -106,6 +112,7 @@ export async function updateVaultDocument(
 }
 
 export async function deleteVaultDocument(id: number): Promise<void> {
+  if (isServerMode()) return remote.deleteVaultDocument(id);
   const db = await getDb();
   await db.runAsync("DELETE FROM vault_documents WHERE id = ?", id);
 }

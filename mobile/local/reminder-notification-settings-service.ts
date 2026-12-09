@@ -1,3 +1,5 @@
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/reminders";
 import { ReminderNotificationSettingsInterface } from "@/interface/reminder";
 import { getDb } from "./db";
 
@@ -53,6 +55,7 @@ function rowToSettings(row: SettingsRow | null): ReminderNotificationSettingsInt
 }
 
 export async function getReminderNotificationSettings(): Promise<ReminderNotificationSettingsInterface> {
+  if (isServerMode()) return remote.getReminderNotificationSettings();
   const db = await getDb();
   const row = await db.getFirstAsync<SettingsRow>(
     "SELECT mode, custom_offsets_days, custom_hour, custom_minute FROM reminder_notification_settings WHERE id = 1",
@@ -66,6 +69,7 @@ export async function setReminderNotificationSettings(
   hour: number,
   minute: number,
 ): Promise<ReminderNotificationSettingsInterface> {
+  if (isServerMode()) return remote.setReminderNotificationSettings(mode, offsetsDays, hour, minute);
   const db = await getDb();
   const cleanOffsets = sanitizeOffsets(offsetsDays);
   const cleanHour = clampHour(hour);

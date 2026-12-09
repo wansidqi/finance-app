@@ -17,6 +17,18 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "DATA_SERVER": "1"
+      }
+    },
+    "server": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "APP_VARIANT": "server"
       }
     },
     "preview-testflight": {
