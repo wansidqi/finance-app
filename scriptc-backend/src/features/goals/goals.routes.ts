@@ -3,14 +3,14 @@ import * as goalsController from "./goals.controller";
 
 export const goalsRouter = new Router();
 
-goalsRouter.add("GET", "/sources", goalsController.listGoalSources);
-goalsRouter.add("GET", "/sources/:id", goalsController.getByIdGoalSources);
-goalsRouter.add("POST", "/sources", goalsController.createGoalSources);
-goalsRouter.add("PATCH", "/sources/:id", goalsController.updateGoalSources);
-goalsRouter.add("DELETE", "/sources/:id", goalsController.removeGoalSources);
-
+// Sources are part of a goal (sent and returned inline), so there is no raw sources CRUD.
 goalsRouter.add("GET", "/", goalsController.list);
-goalsRouter.add("GET", "/:id", goalsController.getById);
+goalsRouter.add("GET", "/source-options", goalsController.sourceOptions);
 goalsRouter.add("POST", "/", goalsController.create);
+goalsRouter.add("GET", "/:id", goalsController.getById);
 goalsRouter.add("PATCH", "/:id", goalsController.update);
 goalsRouter.add("DELETE", "/:id", goalsController.remove);
+goalsRouter.add("GET", "/:id/source-options", goalsController.sourceOptionsFor);
+goalsRouter.add("POST", "/:id/complete", goalsController.complete);
+goalsRouter.add("POST", "/:id/reopen", goalsController.reopen);
+goalsRouter.add("POST", "/:id/move", goalsController.move);

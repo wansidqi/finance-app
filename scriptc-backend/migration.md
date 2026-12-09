@@ -298,3 +298,17 @@ Deliberate differences: the server has no user timezone, so "today" is the `X-To
 Verification: tsc clean, 44 tests (2 new) against MariaDB, scriptc coverage 1796/1796, native binary checked over HTTP.
 
 Next: goals → zakat → tax-relief → capture (incl. twin matching for Pay now and repeats) → backup/receipts/vault.
+
+## Phase 2d: business logic — goals (derived progress)
+
+Ported from `mobile/local/goal-service.ts` (`features/goals`). The progress maths is pure and lives in `goals.progress.ts`.
+
+- A goal stores no "saved" amount. It **reserves** part of one or more allocations (`goal_sources`) and progress is computed on every read from what those allocations hold now: fixed reservations are filled first by goal priority, then "whatever is left" ones; the reservation never changes, a gap shows as `shortfall`; a source whose allocation is gone is `missing`.
+- `GET /api/goals` (active by priority, then completed newest first, each with `sources`, `current`, `progress`, `shortfall`, `reached`), `GET /:id`, `POST /` and `PATCH /:id` (sources sent inline and replaced wholesale), `DELETE /:id` (priorities renumbered), `POST /:id/complete` (freezes `completed_amount`, releases sources), `POST /:id/reopen` (bottom of the list, no sources), `POST /:id/move {direction: -1|1}`, `GET /source-options` and `GET /:id/source-options` (free amount per allocation after other goals' reservations).
+- Raw `goal_sources` CRUD is gone: sources only change through their goal.
+
+Deliberate differences: validation errors are 400 (a completed goal's sources edit is 409); allocations backing a goal are those of ACTIVE accounts; live-gold lines use their stored amount (see Phase 2a).
+
+Verification: tsc clean, 47 tests (3 new, two of them pure) against MariaDB, scriptc coverage 1965/1965, native binary checked over HTTP.
+
+Next: zakat → tax-relief → capture → backup/receipts/vault.
