@@ -60,6 +60,8 @@ type Props = {
   initialType?: TransactionType;
   /** A new transaction starts linked to this account line (allocation id). */
   initialAllocationId?: number | null;
+  /** When editing, offers Delete in the footer (the caller confirms and removes it). */
+  onDelete?: () => void;
 };
 
 /** Dropdown value for "not linked to an account". */
@@ -73,6 +75,7 @@ export function AddTransactionModal({
   embedded,
   initialType,
   initialAllocationId,
+  onDelete,
 }: Props) {
   const isEditing = !!transaction;
   const { formatRM } = useFormatRM();
@@ -303,13 +306,18 @@ export function AddTransactionModal({
         onClose={onClose}
         header={isEditing ? undefined : switcher}
         footer={
-          <SilverButton
-            label={isSaving ? "Saving..." : isEditing ? "Save changes" : "Add transaction"}
-            variant="primary"
-            full
-            disabled={!isComplete || isSaving}
-            onPress={handleSave}
-          />
+          <View className="gap-2">
+            <SilverButton
+              label={isSaving ? "Saving..." : isEditing ? "Save changes" : "Add transaction"}
+              variant="primary"
+              full
+              disabled={!isComplete || isSaving}
+              onPress={handleSave}
+            />
+            {isEditing && onDelete ? (
+              <SilverButton label="Delete transaction" variant="danger" full onPress={onDelete} />
+            ) : null}
+          </View>
         }
       >
         <ScrollView

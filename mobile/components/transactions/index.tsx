@@ -7,11 +7,16 @@ import { PageAddButton } from "@/components/silver/page-add";
 import { Plate } from "@/components/silver/plate";
 import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
 import { SilverButton } from "@/components/silver/silver-button";
-import { FlowCarousel } from "@/components/transactions/flow-carousel";
+import { FlowSummary } from "@/components/transactions/flow-summary";
 import { AddTransactionModal } from "@/components/transactions/add-transaction-modal";
 import { CaptureSetupSheet } from "@/components/transactions/capture-setup-sheet";
 import { DueRepeats, RepeatList } from "@/components/transactions/repeats";
-import { categoryLabel, TRANSACTION_TYPE_LABELS } from "@/components/transactions/category";
+import {
+  categoryLabel,
+  INCOME_CATEGORY_ICONS,
+  SPENDING_CATEGORY_ICONS,
+  TRANSACTION_TYPE_LABELS,
+} from "@/components/transactions/category";
 import {
   inPeriod,
   monthHeading,
@@ -33,13 +38,15 @@ import { useDeleteTransaction, useGetTransactions } from "@/services/transaction
 import { useLinkableAccounts } from "@/services/transaction-capture";
 import { useRepeats } from "@/services/recurring";
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useMemo, useState } from "react";
+import { ReactNode, useEffect, useMemo, useState } from "react";
 import { AppState, ScrollView, Text, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 
 const INFLOW_TYPES = INFLOW_TRANSACTION_TYPES;
 /** Rows rendered before "Show more"; a year or everything can run to hundreds. */
 const PAGE_SIZE = 60;
+/** Opaque stand-in for the screen's top gradient, so a pinned heading hides the rows scrolling under it. */
+const STICKY_BG = "#072024";
 
 /** + for money in, - for money out, 0 for a transfer between the user's own lines. */
 function signedAmount(t: TransactionInterface): number {
@@ -188,6 +195,101 @@ export function Transactions() {
     ? formatRM(Math.abs(netFlow), { decimals: true })
     : `RM${netFlow < 0 ? "-" : ""}${formatRM(Math.abs(netFlow), { decimals: true }).replace(/^RM\s?/, "")}`;
 
+  // ScrollView children are built flat: sticky headings must be direct children of the scroll view.
+  const body: ReactNode[] = [];
+  const sticky: number[] = [];
+  if (hasData) {
+    body.push(
+      <View key="flow" className="mt-2">
+        <FlowSummary
+          netAmount={netAmount}
+          netFlow={netFlow}
+          totalIn={totalIn}
+          totalOut={totalOut}
+          formatAmount={(n) => formatRM(n, { decimals: true })}
+        />
+      </View>,
+      <DueRepeats key="due" className="mt-7" />,
+      <ListSwitch key="switch" value={list} onChange={setList} counts={{ all: inView.length, repeating: repeats.length }} />,
+    );
+    if (list === "repeating") {
+      body.push(<RepeatList key="repeats" bare />);
+    } else if (inView.length === 0) {
+      body.push(
+        <Plate key="empty">
+          <Text className="font-sans text-[14px] leading-5 text-ink-soft">Nothing recorded {emptyPhrase(period)}.</Text>
+          <View className="mt-3">
+            <SilverButton label="Add a transaction" variant="secondary" onPress={openAdd} />
+          </View>
+        </Plate>,
+      );
+    } else {
+      groups.forEach((g, gi) => {
+        const showNet = gi < groups.length - 1 || lastGroupComplete;
+        sticky.push(body.length);
+        body.push(
+          <GroupHeading
+            key={`h-${g.key}`}
+            label={g.label}
+            strong={byMonth}
+            first={gi === 0}
+            net={showNet ? g.net : null}
+            formatNet={(n) =>
+              hideAmounts
+                ? formatRM(Math.abs(n))
+                : `${n > 0 ? "+" : n < 0 ? "-" : ""}${formatRM(Math.abs(n), { decimals: true })}`
+            }
+          />,
+          // One plate per day/month: the list reads as short groups, not one long slab.
+          <Plate key={`p-${g.key}`} padded={false} radius={16}>
+            {g.items.map(({ txn, index }, i) => (
+              <TransactionListItem
+                key={txn.id}
+                index={index}
+                last={i === g.items.length - 1}
+                transaction={txn}
+                showDate={byMonth}
+                accountName={txn.allocation_id != null ? accountNames.get(txn.allocation_id) : undefined}
+                toAccountName={txn.to_allocation_id != null ? accountNames.get(txn.to_allocation_id) : undefined}
+                onPress={() => openEdit(txn)}
+              />
+            ))}
+          </Plate>,
+        );
+      });
+      if (visible.length < inView.length) {
+        body.push(
+          <View key="more" className="mt-5">
+            <SilverButton
+              label={`Show ${Math.min(PAGE_SIZE, inView.length - visible.length)} more`}
+              variant="secondary"
+              full
+              onPress={() => setShown((n) => n + PAGE_SIZE)}
+            />
+          </View>,
+        );
+      }
+    }
+  } else if (!isLoading) {
+    body.push(
+      <Plate key="intro">
+        <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+          Income and expenses you record will appear here.
+        </Text>
+        <View className="mt-3 gap-2">
+          <SilverButton label="Add a transaction" variant="secondary" onPress={openAdd} />
+          {canCapture && (
+            <SilverButton
+              label="Capture payments automatically"
+              variant="text"
+              onPress={() => setSetupVisible(true)}
+            />
+          )}
+        </View>
+      </Plate>,
+    );
+  }
+
   return (
     <ScreenFrame
       title="Transactions"
@@ -219,120 +321,39 @@ export function Transactions() {
     >
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
 
+      {/* The period stays pinned above the list, so the stretch of time on screen is never out of view. */}
+      {hasData && (
+        <View style={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 4 }}>
+          <PeriodBar
+            period={period}
+            onKind={changeKind}
+            onStep={step}
+            canBack={bounds.canBack}
+            canForward={bounds.canForward}
+            since={earliest}
+          />
+        </View>
+      )}
+
       <ScrollView
         contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}
         showsVerticalScrollIndicator={false}
+        stickyHeaderIndices={sticky}
       >
-        {hasData ? (
-          <>
-            <PeriodBar
-              period={period}
-              onKind={changeKind}
-              onStep={step}
-              canBack={bounds.canBack}
-              canForward={bounds.canForward}
-              since={earliest}
-            />
-
-            <View className="mt-4">
-              <FlowCarousel
-                netAmount={netAmount}
-                netFlow={netFlow}
-                totalIn={totalIn}
-                totalOut={totalOut}
-                formatAmount={(n) => formatRM(n, { decimals: true })}
-              />
-            </View>
-
-            <DueRepeats className="mt-7" />
-
-            <ListSwitch
-              value={list}
-              onChange={setList}
-              counts={{ all: inView.length, repeating: repeats.length }}
-            />
-            {list === "repeating" ? (
-              <RepeatList bare />
-            ) : inView.length === 0 ? (
-              <Plate>
-                <Text className="font-sans text-[14px] leading-5 text-ink-soft">
-                  Nothing recorded {emptyPhrase(period)}.
-                </Text>
-                <View className="mt-3">
-                  <SilverButton label="Add a transaction" variant="secondary" onPress={openAdd} />
-                </View>
-              </Plate>
-            ) : (
-              <Plate>
-                {groups.map((g, gi) => {
-                  const showNet = gi < groups.length - 1 || lastGroupComplete;
-                  return (
-                    <View key={g.key}>
-                      <GroupHeading
-                        label={g.label}
-                        strong={byMonth}
-                        first={gi === 0}
-                        net={showNet ? g.net : null}
-                        formatNet={(n) =>
-                          hideAmounts
-                            ? formatRM(Math.abs(n))
-                            : `${n > 0 ? "+" : n < 0 ? "-" : ""}${formatRM(Math.abs(n), { decimals: true })}`
-                        }
-                      />
-                      {g.items.map(({ txn, index }) => (
-                        <TransactionListItem
-                          key={txn.id}
-                          index={index}
-                          transaction={txn}
-                          showDate={byMonth}
-                          accountName={txn.allocation_id != null ? accountNames.get(txn.allocation_id) : undefined}
-                          toAccountName={
-                            txn.to_allocation_id != null ? accountNames.get(txn.to_allocation_id) : undefined
-                          }
-                          onPress={() => openEdit(txn)}
-                          onDelete={() => setDeletingTxnId(txn.id)}
-                        />
-                      ))}
-                    </View>
-                  );
-                })}
-                {visible.length < inView.length && (
-                  <View className="mt-3">
-                    <SilverButton
-                      label={`Show ${Math.min(PAGE_SIZE, inView.length - visible.length)} more`}
-                      variant="text"
-                      onPress={() => setShown((n) => n + PAGE_SIZE)}
-                    />
-                  </View>
-                )}
-              </Plate>
-            )}
-          </>
-        ) : (
-          !isLoading && (
-            <Plate>
-              <Text className="font-sans text-[14px] leading-5 text-ink-soft">
-                Income and expenses you record will appear here.
-              </Text>
-              <View className="mt-3 gap-2">
-                <SilverButton label="Add a transaction" variant="secondary" onPress={openAdd} />
-                {canCapture && (
-                  <SilverButton
-                    label="Capture payments automatically"
-                    variant="text"
-                    onPress={() => setSetupVisible(true)}
-                  />
-                )}
-              </View>
-            </Plate>
-          )
-        )}
+        {body}
       </ScrollView>
+
 
       <AddTransactionModal
         visible={addVisible}
         onClose={() => setAddVisible(false)}
         transaction={editingTxn}
+        onDelete={() => {
+          // Close the sheet first so the confirmation isn't stacked on top of it.
+          const id = editingTxn?.id;
+          setAddVisible(false);
+          if (id != null) setDeletingTxnId(id);
+        }}
       />
 
       <CaptureSetupSheet visible={setupVisible} onClose={() => setSetupVisible(false)} />
@@ -514,13 +535,14 @@ function GroupHeading({
   net: number | null;
   formatNet: (n: number) => string;
 }) {
-  const spacing = first ? "" : strong ? "mt-6" : "mt-4";
+  const spacing = first ? "pt-1" : "pt-6";
   const text = strong
-    ? "font-sans-semibold text-[14px] leading-5 text-ink-bright"
-    : "font-sans-medium text-[12px] leading-4 text-ink-faint";
+    ? "font-sans-semibold text-[15px] leading-5 text-ink-bright"
+    : "font-sans-semibold text-[13px] leading-5 text-ink-soft";
   return (
     <View
-      className={`flex-row items-baseline justify-between ${spacing} ${strong ? "mb-1" : ""}`}
+      className={`flex-row items-baseline justify-between px-1 pb-2.5 ${spacing}`}
+      style={{ backgroundColor: STICKY_BG }}
       accessibilityRole="header"
       accessible
       accessibilityLabel={net == null ? label : `${label}, net ${formatNet(net)}`}
@@ -530,7 +552,7 @@ function GroupHeading({
       </Text>
       {net != null && net !== 0 ? (
         <Text
-          className={strong ? "font-sans-medium text-[13px] leading-5 text-ink-soft" : "font-sans-medium text-[12px] leading-4 text-ink-faint"}
+          className="font-sans-medium text-[13px] leading-5 text-ink-soft"
           style={{ fontVariant: ["tabular-nums"] }}
           maxFontSizeMultiplier={1.3}
         >
@@ -543,7 +565,10 @@ function GroupHeading({
 
 type ListKind = "all" | "repeating";
 
-/** All transactions, or the repeats: two equal segments, like the Type switch when adding. */
+/**
+ * All transactions, or the repeats. Underlined section tabs rather than pills, so it reads as the
+ * title of the list below and stays clearly secondary to the period control above it.
+ */
 function ListSwitch({
   value,
   onChange,
@@ -558,7 +583,11 @@ function ListSwitch({
     { key: "repeating", label: "Repeating" },
   ];
   return (
-    <View accessibilityRole="tablist" className="mb-3 mt-7 flex-row gap-2">
+    <View
+      accessibilityRole="tablist"
+      className="mb-2 mt-7 flex-row gap-7"
+      style={{ borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
+    >
       {items.map(({ key, label }) => {
         const selected = key === value;
         return (
@@ -573,24 +602,33 @@ function ListSwitch({
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             accessibilityLabel={`${label}, ${counts[key]}`}
-            className={`min-h-[44px] flex-1 flex-row items-center justify-center gap-1.5 rounded-full border px-2 ${
-              selected ? "border-verdigris-lt bg-verdigris-deep" : "border-verdigris-deep"
-            }`}
+            className="min-h-[44px] flex-row items-center gap-2"
+            // The active underline sits over the shared baseline.
+            style={{
+              marginBottom: -1,
+              borderBottomWidth: 2,
+              borderBottomColor: selected ? palette.verdigrisLt : "transparent",
+            }}
           >
             <Text
               maxFontSizeMultiplier={1.3}
               numberOfLines={1}
-              className={`shrink text-[14px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink"}`}
+              className={`shrink text-[15px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink-soft"}`}
             >
               {label}
             </Text>
-            <Text
-              maxFontSizeMultiplier={1.3}
-              className={`text-[13px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink-soft"}`}
-              style={{ fontVariant: ["tabular-nums"] }}
+            <View
+              className="min-w-[22px] items-center rounded-full px-1.5"
+              style={{ backgroundColor: selected ? palette.verdigrisDeep : palette.plate }}
             >
-              {counts[key]}
-            </Text>
+              <Text
+                maxFontSizeMultiplier={1.3}
+                className={`text-[12px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink-soft"}`}
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {counts[key]}
+              </Text>
+            </View>
           </TouchableOpacity>
         );
       })}
@@ -598,14 +636,22 @@ function ListSwitch({
   );
 }
 
+function rowIcon(type: TransactionInterface["type"], category: TransactionInterface["category"]) {
+  if (type === "transfer") return "swap-horizontal-outline" as const;
+  if (type === "income") {
+    return (category && INCOME_CATEGORY_ICONS[category as keyof typeof INCOME_CATEGORY_ICONS]) || "arrow-down-outline";
+  }
+  return (category && SPENDING_CATEGORY_ICONS[category as keyof typeof SPENDING_CATEGORY_ICONS]) || "arrow-up-outline";
+}
+
 function TransactionListItem({
   transaction,
   accountName,
   toAccountName,
   index,
+  last,
   showDate,
   onPress,
-  onDelete,
 }: {
   transaction: TransactionInterface;
   /** Put the day in the subtitle, for lists grouped by month. */
@@ -615,14 +661,16 @@ function TransactionListItem({
   /** A transfer's To line. */
   toAccountName?: string;
   index: number;
+  /** Last row of its group: no divider under it. */
+  last: boolean;
   onPress: () => void;
-  onDelete: () => void;
 }) {
   const { formatRM } = useFormatRM();
   const reduced = useReducedMotion();
   const { type, amount, description, note, category } = transaction;
   const isTransfer = type === "transfer";
-  const label = description || TRANSACTION_TYPE_LABELS[type];
+  const isIn = INFLOW_TYPES.includes(type);
+  const label = description || (category ? categoryLabel(type, category) : TRANSACTION_TYPE_LABELS[type]);
   const day = showDate ? new Date(transaction.occurred_at) : null;
   const subtitle = [
     day && !Number.isNaN(day.getTime())
@@ -630,57 +678,58 @@ function TransactionListItem({
       : null,
     isTransfer
       ? `${accountName ?? "?"} → ${toAccountName ?? "?"}`
-      : category
+      : description && category
         ? categoryLabel(type, category)
-        : TRANSACTION_TYPE_LABELS[type],
-    isTransfer ? null : (accountName ?? "No account"),
+        : null,
+    isTransfer ? null : (accountName ?? null),
     transaction.capture_source ? "Auto" : null,
   ]
     .filter(Boolean)
     .join(" · ");
   // A transfer is neither money in nor out, so it carries no sign.
-  const sign = isTransfer ? "" : INFLOW_TYPES.includes(type) ? "+" : "-";
+  const sign = isTransfer ? "" : isIn ? "+" : "-";
 
   return (
     <Animated.View
       entering={reduced || index >= 6 ? undefined : FadeIn.delay(index * 40).duration(duration.base)}
       layout={reduced ? undefined : LinearTransition.duration(duration.base)}
-      className="flex-row items-center py-2"
-      style={{ borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
+      style={last ? undefined : { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
     >
       <TouchableOpacity
         activeOpacity={PRESSED_OPACITY}
         onPress={onPress}
         accessibilityRole="button"
         accessibilityLabel={`Edit ${label}`}
-        className="min-h-11 flex-1 flex-row items-center justify-between"
+        className="min-h-[68px] flex-row items-center gap-3.5 px-4 py-3.5"
       >
-        <View className="flex-1">
-          <Text className="font-sans-semibold text-[15px] leading-5 text-ink">{label}</Text>
-          <Text className="mt-0.5 font-sans text-[14px] leading-5 text-ink-soft">{subtitle}</Text>
-          {note && (
-            <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+        <View
+          className="h-9 w-9 items-center justify-center rounded-full"
+          style={{ backgroundColor: palette.plateHi }}
+        >
+          <Ionicons name={rowIcon(type, category)} size={17} color={isIn ? palette.verdigrisLt : palette.inkSoft} />
+        </View>
+        <View className="flex-1 gap-0.5">
+          <Text numberOfLines={1} className="font-sans-semibold text-[15px] leading-5 text-ink">
+            {label}
+          </Text>
+          {subtitle ? (
+            <Text numberOfLines={1} className="font-sans text-[13px] leading-[18px] text-ink-soft" maxFontSizeMultiplier={1.3}>
+              {subtitle}
+            </Text>
+          ) : null}
+          {note ? (
+            <Text numberOfLines={1} className="font-sans text-[12px] leading-4 text-ink-faint" maxFontSizeMultiplier={1.3}>
               {note}
             </Text>
-          )}
+          ) : null}
         </View>
         <Text
-          className="ml-4 font-sans-semibold text-[15px] leading-5 text-ink"
+          className={`font-sans-semibold text-[15px] leading-5 ${isIn ? "text-verdigris-lt" : "text-ink"}`}
           style={{ fontVariant: ["tabular-nums"] }}
         >
           {sign}
           {formatRM(amount, { decimals: true })}
         </Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        activeOpacity={PRESSED_OPACITY}
-        onPress={onDelete}
-        hitSlop={4}
-        accessibilityRole="button"
-        accessibilityLabel="Delete transaction"
-        className="ml-1 h-11 w-11 items-center justify-center"
-      >
-        <Ionicons name="trash-outline" size={18} color={palette.ember} />
       </TouchableOpacity>
     </Animated.View>
   );
