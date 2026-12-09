@@ -355,3 +355,15 @@ Ported `capture-parser`, `capture-classifier`, `capture-recorder`, `capture-acco
 Open: `recordCapture` is not one database transaction (as on the device); if it fails after logging, the log row stays `pending` for a retry. The native Android listener and iOS shortcut still need pointing at this endpoint (client work).
 
 Next: backup / receipts / vault specifics.
+
+## Phase 2h — receipts, vault, backup metadata
+
+Ported from `mobile/local/{receipt,vault,backup}-service.ts`. Files travel as base64 in JSON and live in LONGBLOB columns.
+
+- **Receipts** (`/api/receipts`): `GET /by-transaction/:id` (metadata only, newest first), `POST /` (`transaction_id`, `file_name`, `mime_type`, `data`), `GET /:id` (with `data`), `DELETE /:id`. `size_bytes` is computed from the upload, never trusted from the client. The transaction must belong to the caller. Deleting a transaction already removes its receipts.
+- **Vault** (`/api/vault`): `GET /` (metadata only, newest first), `GET /:id` (with `data`), `POST /`, `PUT /:id` (full replace of name/expiry/note/folder; the file is swapped only when `file: {file_name, mime_type, data}` is sent), `DELETE /:id`. `category` stays the constant `document`.
+- **Backup** (`/api/backup`): `GET|PUT /settings` (defaults on first read, partial update, validated; status is PENDING/SUCCESS/FAILED), `GET /` history newest first, `POST /` record an attempt, `DELETE /:id`. The encrypted file itself stays on Google Drive and is built on the device; the key never reaches the server.
+- Uploads are capped at 10 MB decoded (`shared/blob.ts`) so one upload fits in one MySQL packet. The HTTP layer itself has no body limit yet.
+- Removed: generic list/PATCH on receipts, generic get/PATCH on backup history, generic PATCH on vault (now PUT).
+
+Next: data import from SQLite, then real auth.
