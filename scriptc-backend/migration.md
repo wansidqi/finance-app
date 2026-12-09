@@ -1,0 +1,207 @@
+# SQLite services in the mobile app
+
+Source of truth: `mobile/local/db.ts` (DB file `finance-notifier.db`, `getDb()`, schema + migrations, `CURRENT_SCHEMA_VERSION`).
+All paths below are relative to `mobile/`.
+
+## Core
+
+| Service | File | Tables |
+|---|---|---|
+| DB / schema / migrations | `local/db.ts` | all tables (`CREATE TABLE`, migration runner, `getDb`, `checkpointWal`, `closeDb`) |
+
+## Domain services (`local/`)
+
+| Service | File | Tables |
+|---|---|---|
+| Asset | `local/asset-service.ts` | `assets`, `asset_items`, `asset_allocations`, `asset_value_history`, `goal_sources` |
+| Liability | `local/liability-service.ts` | `liabilities`, `payment_reminders` |
+| Liability settlement | `local/liability-settlement.ts` | `liability_payments` |
+| Liability matching | `local/liability-matching.ts` | `transactions` |
+| Transaction | `local/transaction-service.ts` | `transactions` |
+| Payment matching | `local/payment-matching.ts` | `transactions` |
+| Recurring | `local/recurring-service.ts` | `recurring_transactions` |
+| Goal | `local/goal-service.ts` | `goals`, `goal_sources` |
+| Zakat | `local/zakat-service.ts` | `zakat_tracker` |
+| Reminder | `local/reminder-service.ts` | `payment_reminders`, `liabilities` |
+| Reminder notification settings | `local/reminder-notification-settings-service.ts` | `reminder_notification_settings` |
+| Receipt | `local/receipt-service.ts` | `receipt_attachments` |
+| Vault | `local/vault-service.ts` | `vault_documents` |
+| Tax relief | `local/tax-relief-service.ts` | `tax_relief_caps`, `receipt_attachments`, `transactions` |
+| LHDN relief sync | `local/lhdn-relief-sync-service.ts` | `lhdn_sync_state` |
+| UI settings | `local/ui-settings-service.ts` | `ui_settings` |
+| Backup (metadata/settings) | `local/backup-service.ts` | `backup_metadata`, `backup_settings` |
+
+## Auto-capture (`local/`)
+
+| Service | File | Tables |
+|---|---|---|
+| Capture account | `local/capture-account-service.ts` | `capture_account_rules`, `assets`, `asset_allocations`, `transactions` |
+| Capture recorder | `local/capture-recorder.ts` | `transactions` |
+| Pending transaction | `local/pending-transaction-service.ts` | `pending_transactions` |
+
+## Nisab / Hijri / location (`local/`)
+
+| Service | File | Tables |
+|---|---|---|
+| Nisab (BNM gold/silver cache) | `local/nisab.ts` | `nisab_cache` |
+| Nisab state sync | `local/nisab-state-sync-service.ts` | `nisab_rates_cache` (also `nisab_state_rates`, defined in `db.ts`) |
+| Nisab resolver | `local/nisab-resolver.ts` | `nisab_state_sync_state` |
+| Hijri | `local/hijri.ts` | `hijri_cache` |
+| State location | `local/state-location-service.ts` | `user_location` |
+
+## Cross-cutting (`services/` and dev)
+
+| Service | File | Notes |
+|---|---|---|
+| Backup / restore orchestration | `services/backup.ts` | uses `getDb`, `checkpointWal`, `closeDb`; copies/validates/replaces the whole DB file |
+| Dev seed | `local/dev-seed.ts` | dev-only; writes `asset_value_history`, resets `sqlite_sequence` |
+
+## Not DB-touching (pure logic in `local/`, no `getDb`)
+
+`capture-classifier.ts`, `capture-parser.ts`, `commitment-payment.ts`, `dev-capture-samples.ts`, `nisab-static-fallback.ts`, `reminder-recurrence.ts`, `report.ts`.
+
+## Also reads SQLite directly from UI
+
+`components/asset/account-trend.tsx` calls `getDb` directly (bypasses the service layer).
+
+## Tables with no dedicated service
+
+`transactions_new` (temporary table used inside a migration in `db.ts`), `nisab_state_rates` (created in `db.ts`; no `local/*` file queries it by name).
+
+---
+
+> **Stack note:** the Hono/Drizzle/mysql2 references in the sections below are superseded by "Zero-framework rewrite for scriptc" at the end of this file. The nisab feature logic and endpoints are unchanged.
+
+# Migrated from `backend-v2` (Cloudflare Workers + Hono) into `scriptc-backend` (Hono on `@hono/node-server` + Drizzle/MySQL)
+
+`backend-v2` has a single feature, **nisab** (per-state zakat nisab: BNM reference + Gemini grounded search, cached, refreshed monthly). It is now ported to `src/features/nisab/`.
+
+## File mapping
+
+| backend-v2 | scriptc-backend | Change |
+|---|---|---|
+| `src/features/nisab/nisab.states.ts` | `src/features/nisab/nisab.states.ts` | none (imports without `.js`) |
+| `.../nisab.bnm-reference.ts` | `.../nisab.bnm-reference.ts` | none |
+| `.../nisab.gemini-client.ts` | `.../nisab.gemini-client.ts` | none (header comment only) |
+| `.../nisab.model.ts` (KV) | `.../nisab.model.ts` (Drizzle/MySQL) | rewritten, see below |
+| `.../nisab.service.ts` | `.../nisab.service.ts` | no `env`/`kv` params; reads `config`; adds `startNisabScheduler` |
+| `.../nisab.controller.ts` | `.../nisab.controller.ts` | Hono `Context` kept; Workers `c.env` removed |
+| `.../nisab.routes.ts` | `.../nisab.routes.ts` | Hono router kept (`new Hono()`, no `Bindings`) |
+| `src/shared/admin-auth.ts` | `src/shared/middleware/admin-auth.ts` | Hono middleware kept; reads `config` instead of `c.env` |
+| `src/shared/env.ts` (Env bindings) | `src/shared/config.ts` | `process.env` |
+| `src/routes/index.ts` | `src/routes/index.ts` | `app.route("/api/zakat", ...)` -> `apiRouter.use("/zakat", nisabRouter)` |
+| `src/index.ts` (`fetch` + `scheduled`) | `src/index.ts` | `serve()` from `@hono/node-server` + `startNisabScheduler()` |
+| `test/.../nisab.gemini-client.test.ts` | `test/.../nisab.gemini-client.test.ts` | copied unchanged apart from imports (13 tests pass) |
+| `wrangler.toml`, `.dev.vars.example` | `.env.example` | `GOOGLE_AI_API_KEY`, `ADMIN_REFRESH_SECRET`, `DATABASE_URL` |
+
+## Endpoints (unchanged, so mobile's `EXPO_PUBLIC_API_URL` keeps working)
+
+- `GET  /api/zakat/nisab-states` -> `{ states: NisabStateView[] }`, always 200 (empty array when nothing cached).
+- `POST /api/zakat/nisab-states/refresh` -> requires `Authorization: Bearer $ADMIN_REFRESH_SECRET`; forces a refresh; 502 `{ran:false, reason}` on failure.
+
+The nisab router is mounted at `/zakat` **before** the generic zakat CRUD router, otherwise `/nisab-states` would be captured by zakat's `/:id`.
+
+## Storage: KV -> MySQL
+
+| KV key | Replacement |
+|---|---|
+| `nisab:state:<key>` (JSON per state) | table `nisab_state_rates` (PK `state`, `zakat_agency`, `nisab_rm`, `gold_uruf_worn_grams`, `source_url`, `as_of`, `updated_at`); upsert via `ON DUPLICATE KEY UPDATE` |
+| `nisab:meta:lastRefreshedMonth` | table `nisab_meta` (`key` PK, `value`), key `lastRefreshedMonth` |
+
+- Semantics preserved: success overwrites a state's row, failure leaves rows untouched, reads never check staleness.
+- `DECIMAL` columns come back from mysql2 as strings, so the model converts with `Number()`.
+- The nisab feature therefore **now owns a model** (it was a model-less pass-through in the first scaffold).
+- Global reference data: no `user_id` column.
+- Not the same table as the mobile on-device `nisab_state_rates` / `nisab_rates_cache` / `nisab_cache` / `nisab_state_sync_state`; those stay local caches on the device.
+
+## Scheduler: Cloudflare Cron -> in-process timer
+
+backend-v2 used `[triggers] crons = ["0 3 1 * *"]` and `scheduled()`. Node has no Cron Trigger, so `startNisabScheduler()` runs `refreshNisabCache()` on startup and every 6 hours. The `isRefreshDueThisMonth` guard keeps this to one real Gemini call per month (also across multiple instances once a refresh has been recorded; two instances starting simultaneously in a cold month could both call Gemini once).
+
+## Not ported / open items
+
+- `nisab.model.test.ts` and `nisab.service.test.ts` (they test against a fake KV); need rewriting against MySQL (or a mocked `db`).
+- No migration SQL generated yet: run `npm run db:generate` then `db:migrate` against a real MySQL.
+- CORS: backend-v2 used `cors()` on `/api/*`; not added here (irrelevant for the React Native client, add `hono/cors` if a browser client appears).
+- Behaviour against live MySQL/Gemini is untested; only type-check and the 13 pure-function tests were run.
+
+## scriptc coverage history (`scriptc coverage src/index.ts`)
+
+| Stack | Statements analyzed | Static | Notes |
+|---|---|---|---|
+| Express + mysql2 + Drizzle (first scaffold) | 428 | 28% | express/qs/side-channel chain refused; Drizzle `.limit()` chains flagged SC1090 |
+| + nisab ported (still Express) | 533 | 40% | same blockers |
+| **Hono + @hono/node-server 2.1.11 + mysql2 + Drizzle (current)** | 1447 | **75%** | 419 statements in the dynamic tier; 43 sites deferred to runtime |
+
+Current state after replacing Express with Hono:
+- `hono`, `@hono/node-server`, `drizzle-orm` now compile as **static**.
+- Still refused: **`mysql2`** (needs `generate-function` -> `is-property`, whose shipped JS "looks minified"). A native binary needs a MySQL driver scriptc can compile.
+- Remaining blockers in our own code: `new Hono()` ("constructing values other than classes declared in the program"), the Hono `.on` member type (SC2009), `apiRouter.route(...)` (SC1090), and Drizzle's `mysqlTable` (SC1090, "binding form with no lowering").
+- `@hono/node-server` still has deferred sites (`Object.defineProperty`, `instanceof` on non-program classes, extending `GlobalRequest`), which would throw at runtime if reached.
+- `npm run build` is therefore still not expected to produce a working native binary. Under Node the app runs normally.
+
+## Build targets: Bun (primary) and scriptc (alternative)
+
+The same TypeScript source (Hono + Drizzle + mysql2) builds three ways. No source changes were needed for Bun.
+
+| Target | Command | Status |
+|---|---|---|
+| Node/tsc (type-check only) | `npm run typecheck` | passes |
+| **Bun single binary** | `npm run build:bun` -> `dist/server-bun(.exe)` | **builds and runs** (verified: `/health` returns `{"ok":true}`) |
+| Bun dev / run | `npm run dev:bun` / `npm run start:bun` | works |
+| scriptc native | `npm run build` (`npm run coverage` to check) | alternative; blocked by `mysql2` (see coverage history), 75% static |
+
+Notes on the Bun binary:
+- `bun build --compile` bundles the Bun runtime and the app into one executable (~160 MB). It is self-contained, but it is **not** ahead-of-time native compilation like scriptc: the TypeScript is bundled, not lowered to machine code.
+- Verified only: the binary builds, starts, serves `/health`, and the nisab scheduler runs. `GET /api/zakat/nisab-states` returned 500 because no MySQL was running (query to `nisab_meta` failed), so DB behaviour is still untested.
+- scriptc is kept as an alternative target. If scriptc later compiles `mysql2` (or a replacement driver) the same source can switch back.
+
+## Zero-framework rewrite for scriptc (goal: 100% static)
+
+Decision: stay on scriptc and remove everything it cannot compile. Probes (each a tiny program, `scriptc coverage`):
+
+| Probe | Result |
+|---|---|
+| `node:http` server | 100% static |
+| `node:net` + `node:crypto` `createHash` | 100% static |
+| `fetch` | 100% static |
+| hand-written router on `node:http` (Map of handlers) | 100% static, and `scriptc build` links a 1.7 MB native exe |
+| `node:sqlite` | refused (no SQLite engine in scriptc binaries) |
+| `mysql2` | refused (`is-property` "looks minified"); `--npm-static=is-property` crashes scriptc ("Cannot delete property 'value' of #<Object>") |
+| `mysql` (old package) | coverage ok (79%, 1318 sites deferred to runtime) |
+
+Changes made:
+- Removed `hono`, `@hono/node-server`, `drizzle-orm`, `drizzle-kit`, `mysql2`.
+- `src/shared/http.ts`: own router (`Router.add/mount/handle`, `:param`, first match wins) and `startServer` on `node:http`.
+- `src/shared/db.ts`: promise wrapper over the `mysql` package (`??` identifiers, `?` values).
+- `src/shared/crud.ts`: generic scoped CRUD over a `TableDef { name, writable, ddl }`; unknown body keys are dropped.
+- Models are now `TableDef`s with plain `CREATE TABLE IF NOT EXISTS` DDL (no Drizzle schema). `src/shared/migrate.ts` runs them at startup, replacing drizzle-kit. `src/shared/schema.ts` lists all tables.
+- JSON API uses DB column names (snake_case) for the generic features; nisab keeps its camelCase wire format.
+- Handlers are plain functions `(ctx) => Promise<Result>`; admin check is a wrapper `requireAdminSecret(handler)`.
+
+## Own MySQL client (final step): 100% static, native binary verified
+
+The `mysql` package compiled in coverage but could not link (`undefined symbol: scr_rl_ui_open`, a gap in scriptc's stream runtime), so it was replaced by a client written for this project:
+
+- `src/shared/mysql/client.ts`: MySQL wire protocol over `node:net` + `node:crypto` (handshake, `mysql_native_password`, `caching_sha2_password` fast path, COM_QUERY text protocol, result sets, OK/ERR, auth switch) and a small connection pool (4 connections, waiters queue, closed connections are dropped).
+- `src/shared/mysql/format.ts`: client-side parameter formatting (`?` values, `??` identifiers, object -> `a = 1, b = 2` for `SET ?`), backslash escaping. Connections force `utf8mb4` and strip `NO_BACKSLASH_ESCAPES` at connect time so that escaping is always correct.
+- `src/shared/db.ts` now just wraps `MysqlPool`; `mysql` and `@types/mysql` are removed. **The project has zero runtime npm dependencies.**
+
+Limits: no TLS, no prepared statements, no multi-statements, no packets >= 16 MB, and `caching_sha2_password` full authentication is unsupported (needs RSA/TLS), so use a `mysql_native_password` user or MariaDB. DECIMAL and date/time columns are returned as strings; integer types as numbers (BIGINT beyond 2^53 stays a string).
+
+### Verification (this machine, throwaway `mariadb:11` container on port 3307)
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | clean |
+| `npm test` | 20 tests (13 Gemini client, 7 SQL formatting) always run |
+| Integration test (`MYSQL_TEST_URL=mysql://root:testpw@127.0.0.1:3307/finance npm test`) | 5 more tests pass against MariaDB: round trip with types/unicode/emoji/quotes, injection stays data, server errors, 5000-row result + 6 concurrent queries on a 3-connection pool, wrong password rejected (error 1045) |
+| `scriptc coverage src/index.ts --fail-on=blockers` | **exit 0, 863/863 statements static (100%)** (43 of them use the dynamic tier) |
+| `scriptc build src/index.ts -o dist/server-scriptc` | **links; 3 MB native binary** (no `.exe` suffix on this build) |
+| Running that native binary against MariaDB | startup migrations created every table; `/health`; `GET /api/zakat/nisab-states` -> `{"states":[]}`; asset create/list/get/patch/delete with quotes in the data; rows isolated per `x-user-id`; 400 on bad JSON/id; 404 on missing row; admin refresh 401 without the secret and `ran:false` (no Gemini key) with it; zakat CRUD still reachable behind nisab |
+
+Not verified yet: the real Gemini/BNM refresh path in the native binary (needs `GOOGLE_AI_API_KEY`), the monthly scheduler across a month boundary, MySQL 8 (only MariaDB was tested), and the `caching_sha2_password` fast path.
+
+Known gaps:
+- A NOT NULL violation currently returns 500 (it is logged as `MySQL error 1364`); it should map to 400.
+- Request bodies are not validated beyond "must be a JSON object" and the writable-column whitelist.
+- Date columns expect `YYYY-MM-DD HH:MM:SS` strings; ISO strings with `T`/`Z` are not converted yet.
