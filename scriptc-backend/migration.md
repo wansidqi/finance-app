@@ -471,7 +471,14 @@ Known differences: settleLiability, unsettleLiability and resettleLiability do n
 
 Status as of 2026-12-09. [x] done, [ ] to do, [~] waiting on someone else.
 
-### Server to device (MySQL to SQLite), new direction to build
+Tags:
+- [NEW FEATURE] does not exist yet and has to be designed and built. Important for going fully to the server.
+- [GAP] exists but is incomplete, or behaves differently from the device.
+- [VERIFY] needs a check on real data before it can be trusted.
+- [DECISION] a product choice to make first.
+- [HOLD] paused on purpose.
+
+### [NEW FEATURE] Server to device (MySQL to SQLite), two-way data
 Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST /api/import).
 - [ ] Decide the rule: replace the device data with the server's (simplest), or merge with conflict rules.
 - [ ] Server: add an export endpoint (GET /api/export) that returns the user's rows for every table, in the same shape the import reads.
@@ -483,7 +490,7 @@ Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST 
 - [ ] Decide what happens to local-only data (settings, Drive backups) on a replace. The import does not carry them.
 - [ ] Tests: unit test with mocked fetch, plus a live test against the running server.
 
-### Capture, on hold (item 2)
+### [HOLD] Capture (item 2)
 - [ ] Wire the capture endpoints in the app (alerts, accounts, confirm).
 - [ ] Make createTransaction with capture_* fields, and markConfirmedByAlert, work in server mode.
 
@@ -496,7 +503,7 @@ Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST 
 - [ ] Read-only LHDN check that does not record the result.
 - [ ] Decide whether PATCH /api/assets/allocations/:id should accept amount 0 (it mirrors the device's validation now).
 - [ ] Decide whether the server should accept reminder status COMPLETED and a liability with no category, as the device does.
-- [ ] Real authentication instead of the x-user-id header.
+- [ ] [NEW FEATURE] Real authentication instead of the x-user-id header. Blocker for any user other than you: today anyone who knows a user id can read that user's data.
 
 ### Backup
 - [ ] Warn on the Backup screen that Drive backup and restore only cover the device while Server mode is on (or back up the server data instead).
@@ -513,3 +520,73 @@ Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST 
 ### Housekeeping
 - [ ] Commit the mobile server-mode work, seed.mjs, the build changes and these notes (nothing is committed yet).
 - [ ] Update mobile/env.md for the preview build's data-source switch (DATA_SERVER=1).
+
+### [NEW FEATURE] Not built yet, important before going fully to the server
+- [ ] Authentication and per-user accounts (login, tokens, the user id taken from the token and not from a header).
+- [ ] Server to device copy, and a rule for two-way data (see the section above): replace or merge, with conflict handling for rows changed on both sides.
+- [ ] Offline behaviour in server mode: every screen needs the network, nothing queues writes. Decide between clear errors and a write queue with retry.
+- [ ] HTTPS with a stable public address (production blocks plain http), so the address is not tied to a LAN IP.
+- [ ] MySQL backups on a schedule. The Drive backup only covers the device's SQLite.
+- [ ] Capture on the server (alerts, pending transactions, capture accounts), so it follows the user to a second device.
+- [ ] Settings on the server: UI settings, saved GPS state, Hijri and nisab caches (they are SQLite-only today).
+- [ ] Server upkeep: restart on crash, logs, rate and size limits, keeping the Gemini key and database password out of the repo.
+
+### [GAP] Data that stays in SQLite even in server mode
+These local files read SQLite directly and have no server switch:
+- [ ] capture-account-service, capture-recorder, pending-transaction-service: captured alerts and pending transactions stay on the phone and are separate from the server's capture tables.
+- [ ] ui-settings-service, state-location-service, hijri, nisab-resolver, nisab-state-sync-service: UI settings, the saved GPS state and the caches stay on the phone.
+- [ ] backup-service, services/backup.ts: backup and restore only cover the device.
+
+### [VERIFY] Moving the data over
+- [ ] Run the import on a copy of real data, then compare per-table row counts, per-account totals, the zakat figure and the liability balances between device mode and server mode.
+- [ ] Import is device to server only. After it, device and server diverge with no merge. Editing both sides and importing again can leave stale copies.
+- [ ] Ids are remapped on import, so a row's id on the server differs from its id on the device. Check that nothing stored outside the database (scheduled notifications, shortcuts) points at the wrong row.
+- [ ] Confirm receipt and vault files arrive intact (one request per file).
+
+### [GAP] Values that come out slightly different on the server
+- [ ] Hijri dates use the server's tabular estimate and can land a day off from the device's calculation.
+- [ ] Day boundaries follow the phone's x-today and x-tz-offset. Near local midnight a few rows can group under a different day or month. The app re-sorts the transaction list by the phone's local day to compensate.
+- [ ] Gold values (quantity times gram price) and account totals are recomputed in the app on top of the server's rows, which use the stored amount.
+- [ ] Reminder days_until_due, is_overdue and is_due_today are computed on the phone's clock, not the server's.
+- [ ] Server timestamps are ISO strings, not the SQLite CURRENT_TIMESTAMP format, and user_id is mapped to null or undefined.
+- [ ] The device allows reminder status COMPLETED, a liability with no category, and recording a stopped repeat. The server rejects them. [DECISION] which side should change.
+
+### [NEW FEATURE] / [DECISION] Needed to keep it stable after the checklist above is done
+- [ ] [DECISION] Sync rule for two-way data. Replace-only is simple and safe but overwrites the other side. Merge needs conflict rules, delete handling and a way to tell which side changed last. Pick one before building the server-to-device copy, because this is where data loss would come from.
+- [ ] [NEW FEATURE] Schema-change routine: a change to a table must touch SQLite (local/db.ts, additive only), the MySQL tables, the import and the export together. Add a check (a test that compares the column lists on both sides) so they cannot drift silently.
+- [ ] [NEW FEATURE] Parity tests: run the same operations in device mode and in server mode and compare the results (balances, zakat, reports, reminders, day and month grouping, Hijri dates). This is how the known differences would show up before a user sees them.
+- [ ] [VERIFY] Real-device pass: install the preview and server APKs and walk through every screen in both modes (layout, navigation, error messages, the switch, the import card). Jest and the API tests cannot see these.
+- [ ] [DECISION] Two code paths: every new feature is written twice (the local service and the remote module) and tested in both. Decide whether device mode stays long term, or server mode becomes the only path and device mode becomes a cache.
+- [ ] [GAP] Speed in server mode: every action adds a network round trip and some screens make several calls. Measure the slowest screens, batch the calls where needed, and review the 30-second timeout and the error message shown when the server is slow or unreachable.
+
+### Needed for multiple users
+- [ ] [NEW FEATURE] Data isolation tests: an automated test that user A cannot read, change or delete user B's rows through any endpoint. Most queries are scoped by user_id, but some are hand-written, and that is where leaks happen.
+- [ ] [GAP] Concurrent writes: two phones on the same account saving at the same moment can corrupt balances, because balances are built from per-transaction deltas. Check the transaction isolation and lock rows (SELECT ... FOR UPDATE) wherever a balance is read and then written.
+- [ ] [VERIFY] Hand-written SQL: the MySQL client has no prepared statements, so every value relies on escaping. Review the escaping and add tests with hostile input before untrusted users reach it.
+- [ ] [NEW FEATURE] Account lifecycle: sign-up, a per-user data export, and a full account delete that removes every row and file (Malaysia's PDPA expects the delete and the export).
+- [ ] [NEW FEATURE] Per-user settings on the server: timezone and state are sent per request today. Background jobs (advancing reminders and repeats) need them stored for each user.
+- [ ] [NEW FEATURE] File storage: receipts and vault documents are stored in MySQL. Move them to object storage with per-user quotas.
+- [ ] [NEW FEATURE] API versioning: old app versions keep calling after the server changes. Add a version check and keep changes backward-compatible.
+- [ ] [DECISION] Encryption: on the device, backups are encrypted with a key that never leaves the phone. On the server the data is readable by whoever runs it. Decide whether that is acceptable or whether to encrypt at rest.
+
+### Needed for syncing between devices
+- [ ] [NEW FEATURE] Change tracking: updated_at and deleted_at (tombstone) on every row, plus a server cursor, so a device asks only for what changed. Without tombstones, deletes never reach other devices.
+- [ ] [NEW FEATURE] Ids created on the device: use UUIDs instead of auto-increment ids. This removes the id remapping the import does today and stops offline-created rows from colliding.
+- [ ] [NEW FEATURE] Retries: every write carries an idempotency key, so a retry after a timeout or from an offline queue does not create a duplicate transaction or payment.
+- [ ] [NEW FEATURE] Server clock: sync order uses the server's time, never the phone's (phone clocks drift).
+- [ ] [GAP] Recomputed totals: account balances and settlements are recomputed from synced transactions, never synced as numbers, or two devices overwrite each other's totals.
+- [ ] [DECISION] Notifications: reminders are scheduled locally on each device, so two phones will both notify. Choose between server push and one device owning the reminders.
+- [ ] [NEW FEATURE] First sync and large accounts: page the initial download, show sync progress and status, and recover from a sync interrupted halfway.
+- [ ] [NEW FEATURE] Multi-device tests: simulated tests with two devices editing offline and then reconnecting, covering edits, deletes and conflicts.
+
+### Needed to make it reliable in production
+- [ ] [DECISION] Money precision: SQLite stores amounts as floating-point numbers, MySQL can use exact decimals. Copying between them can leave small differences in the cents, so totals disagree. Pick one representation for money (integer sen or DECIMAL(15,2)) and use it on both sides. Do this early: changing it later means migrating every amount on both sides.
+- [ ] [NEW FEATURE] Separate staging and live servers, each with its own database, the same way development and production already use separate Drive folders. Test data never touches real users' data.
+- [ ] [NEW FEATURE] CI on every push: the mobile jest suite, lint, the backend tests, the scriptc coverage check and the live tests against a throwaway server.
+- [ ] [NEW FEATURE] Restore drill: restore the MySQL backup into a scratch database on a schedule and check the totals. A backup only counts once a restore has been tested.
+- [ ] [NEW FEATURE] Crash and error reports from the app, so a server-mode failure on a user's phone is visible.
+- [ ] [NEW FEATURE] Rollout plan for existing users (all device-only today): a gradual rollout behind a switch, a one-time import, and a way back to device mode if the server has problems.
+- [ ] [VERIFY] Load test: how the server and its own MySQL client behave with many users at once, before real users arrive.
+- [ ] [NEW FEATURE] Runbook: how to restart the server, restore a backup, rotate the keys and move a user's data.
+
+Suggested order to start: the real-device pass, then the import check on real data, then the money-precision decision.
