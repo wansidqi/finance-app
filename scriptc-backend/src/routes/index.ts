@@ -12,6 +12,7 @@ import { taxReliefRouter } from "../features/tax-relief/tax-relief.routes";
 import { captureRouter } from "../features/capture/capture.routes";
 import { backupRouter } from "../features/backup/backup.routes";
 import { uiSettingsRouter } from "../features/ui-settings/ui-settings.routes";
+import { reportsRouter } from "../features/reports/reports.routes";
 import { importRouter } from "../features/import/import.routes";
 import { nisabRouter } from "../features/nisab/nisab.routes";
 
@@ -34,4 +35,5 @@ apiRouter.mount("/tax-relief", taxReliefRouter);
 apiRouter.mount("/capture", captureRouter);
 apiRouter.mount("/backup", backupRouter);
 apiRouter.mount("/ui-settings", uiSettingsRouter);
+apiRouter.mount("/reports", reportsRouter);
 apiRouter.mount("/import", importRouter);
