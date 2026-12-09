@@ -1,26 +1,221 @@
 import * as crud from "../../shared/crud";
 import type { Row } from "../../shared/crud";
+import { transaction } from "../../shared/db";
+import type { Q } from "../../shared/db";
+import { HttpError } from "../../shared/errors";
+import { readInt, readNumber, readString, round2 } from "../../shared/validate";
+import type { Body } from "../../shared/validate";
+import { adjustAllocationBalance } from "../assets/assets.service";
 import { transactionsTable } from "./transactions.model";
 
-// No HTTP types here: services know nothing about requests/responses.
-// All queries are scoped by userId.
+// Ported from mobile/local/transaction-service.ts.
+// A transaction moves money on one or two allocation lines. Each side remembers exactly
+// what it applied (applied_delta / to_applied_delta) so an edit or delete reverses it
+// precisely, even if the line was deleted or the amount edited since.
+//
+// Not migrated yet (they belong to other flows): liability payments (Pay now), recurring
+// records and capture. Clients cannot set liability_id / recurring_id / capture_* here, and a
+// transaction that already carries a liability_id is read-only until the liabilities
+// slice lands, so no settlement can drift out of sync.
 
+const TYPES = ["income", "expense", "transfer"];
+
+interface Fields {
+  type: string;
+  amount: number;
+  occurred_at?: string;
+  description: string | null;
+  note: string | null;
+  tax_relief_category: string | null;
+  assessment_year: number | null;
+  category: string | null;
+  allocation_id: number | null;
+  to_allocation_id: number | null;
+}
+
+/** Income brings money in; expenses and a transfer's From line take it out. */
+function balanceDelta(type: string, amount: number): number {
+  return type === "income" ? amount : -amount;
+}
+
+type Side = "from" | "to";
+
+function sideDelta(side: Side, type: string, amount: number): number {
+  return side === "from" ? balanceDelta(type, amount) : amount;
+}
+
+/** Income and expenses carry a category; a transfer stores NULL. */
+function categoryFor(f: Fields): string | null {
+  return f.type === "transfer" ? null : f.category;
+}
+
+function toLineFor(f: Fields): number | null {
+  return f.type === "transfer" ? f.to_allocation_id : null;
+}
+
+function validate(f: Fields): void {
+  if (!TYPES.includes(f.type)) throw new HttpError(400, "type must be income, expense or transfer");
+  if (!(f.amount > 0)) throw new HttpError(400, "amount must be greater than zero");
+  if (f.type === "transfer" && f.allocation_id !== null && f.allocation_id === toLineFor(f)) {
+    throw new HttpError(400, "A transfer needs two different lines.");
+  }
+}
+
+/** Moves one side from what was applied before to what it should be now. */
+async function settleSide(
+  q: Q,
+  userId: string,
+  id: number,
+  side: Side,
+  before: { line: number | null; applied: number | null },
+  now: { line: number | null; delta: number },
+): Promise<void> {
+  const oldLine = before.applied !== null ? before.line : null;
+  const oldDelta = before.applied === null ? 0 : before.applied;
+  let applied: number | null;
+  if (oldLine !== null && oldLine === now.line) {
+    const diff = round2(now.delta - oldDelta);
+    // Line deleted since: nothing is applied anywhere any more.
+    const stillThere = diff === 0 || (await adjustAllocationBalance(q, userId, now.line, diff));
+    applied = stillThere ? now.delta : null;
+  } else {
+    if (oldLine !== null) await adjustAllocationBalance(q, userId, oldLine, -oldDelta);
+    applied = now.line !== null && (await adjustAllocationBalance(q, userId, now.line, now.delta)) ? now.delta : null;
+  }
+  const column = side === "from" ? "applied_delta" : "to_applied_delta";
+  await q("UPDATE transactions SET ?? = ? WHERE id = ? AND user_id = ?", [column, applied, id, userId]);
+}
+
+/** A key present in the body (even null) wins; an absent key keeps the current value. */
+function keepString(v: string | null | undefined, current: string | null): string | null {
+  return v !== undefined ? v : current;
+}
+
+function keepNumber(v: number | null | undefined, current: number | null): number | null {
+  return v !== undefined ? v : current;
+}
+
+function readFields(d: Body, base: Fields | null): Fields {
+  const b: Fields = base === null
+    ? { type: "", amount: 0, description: null, note: null, tax_relief_category: null, assessment_year: null, category: null, allocation_id: null, to_allocation_id: null }
+    : base;
+  const type = readString(d, "type");
+  const amount = readNumber(d, "amount");
+  const occurred = readString(d, "occurred_at");
+  return {
+    type: type !== undefined && type !== null ? type : b.type,
+    amount: amount !== undefined && amount !== null ? amount : b.amount,
+    occurred_at: occurred !== undefined && occurred !== null ? occurred : base === null ? undefined : base.occurred_at,
+    description: keepString(readString(d, "description"), b.description),
+    note: keepString(readString(d, "note"), b.note),
+    tax_relief_category: keepString(readString(d, "tax_relief_category"), b.tax_relief_category),
+    assessment_year: keepNumber(readInt(d, "assessment_year"), b.assessment_year),
+    category: keepString(readString(d, "category"), b.category),
+    allocation_id: keepNumber(readInt(d, "allocation_id"), b.allocation_id),
+    to_allocation_id: keepNumber(readInt(d, "to_allocation_id"), b.to_allocation_id),
+  };
+}
+
+function toBase(row: Row): Fields {
+  return {
+    type: row.type as string,
+    amount: row.amount as number,
+    occurred_at: row.occurred_at as string,
+    description: row.description as string | null,
+    note: row.note as string | null,
+    tax_relief_category: row.tax_relief_category as string | null,
+    assessment_year: row.assessment_year as number | null,
+    category: row.category as string | null,
+    allocation_id: row.allocation_id as number | null,
+    to_allocation_id: row.to_allocation_id as number | null,
+  };
+}
+
+function guardLinked(row: Row): void {
+  if (row.liability_id !== null) {
+    throw new HttpError(409, "This transaction is a commitment payment; commitment payments are not editable through this API yet");
+  }
+}
+
+/** Newest day first, then most recently added first within the day (time of day ignored). */
 export function list(userId: string): Promise<Row[]> {
-  return crud.list(transactionsTable, userId);
+  return crud.list(transactionsTable, userId, "DATE(occurred_at) DESC, id DESC");
 }
 
 export function getById(userId: string, id: number): Promise<Row | null> {
   return crud.getById(transactionsTable, userId, id);
 }
 
-export function create(userId: string, data: Record<string, unknown>): Promise<Row | null> {
-  return crud.create(transactionsTable, userId, data);
+export async function create(userId: string, data: Body): Promise<Row | null> {
+  const f = readFields(data, null);
+  validate(f);
+  const id = (await transaction(async (q) => {
+    const stored: Body = {
+      type: f.type,
+      amount: f.amount,
+      description: f.description,
+      note: f.note,
+      tax_relief_category: f.tax_relief_category,
+      assessment_year: f.assessment_year,
+      category: categoryFor(f),
+      allocation_id: f.allocation_id,
+      to_allocation_id: toLineFor(f),
+    };
+    if (f.occurred_at !== undefined) stored.occurred_at = f.occurred_at;
+    const row = await crud.create(transactionsTable, userId, stored, q);
+    const newId = row === null ? 0 : (row.id as number);
+    const none = { line: null, applied: null };
+    await settleSide(q, userId, newId, "from", none, { line: f.allocation_id, delta: sideDelta("from", f.type, f.amount) });
+    await settleSide(q, userId, newId, "to", none, { line: toLineFor(f), delta: sideDelta("to", f.type, f.amount) });
+    return newId;
+  })) as number;
+  return getById(userId, id);
 }
 
-export function update(userId: string, id: number, data: Record<string, unknown>): Promise<Row | null> {
-  return crud.update(transactionsTable, userId, id, data);
+export async function update(userId: string, id: number, data: Body): Promise<Row | null> {
+  const existing = await getById(userId, id);
+  if (existing === null) return null;
+  guardLinked(existing);
+  const merged = readFields(data, toBase(existing));
+  validate(merged);
+  await transaction(async (q) => {
+    await crud.update(transactionsTable, userId, id, {
+      type: merged.type,
+      amount: merged.amount,
+      occurred_at: merged.occurred_at,
+      description: merged.description,
+      note: merged.note,
+      tax_relief_category: merged.tax_relief_category,
+      assessment_year: merged.assessment_year,
+      category: categoryFor(merged),
+      allocation_id: merged.allocation_id,
+      to_allocation_id: toLineFor(merged),
+      // A captured payment waiting for an account stops waiting once it is edited.
+      attention: null,
+    }, q);
+    // Re-apply the balance effect on each side: undo what was applied, apply what it is now.
+    await settleSide(q, userId, id, "from",
+      { line: existing.allocation_id as number | null, applied: existing.applied_delta as number | null },
+      { line: merged.allocation_id, delta: sideDelta("from", merged.type, merged.amount) });
+    await settleSide(q, userId, id, "to",
+      { line: existing.to_allocation_id as number | null, applied: existing.to_applied_delta as number | null },
+      { line: toLineFor(merged), delta: sideDelta("to", merged.type, merged.amount) });
+  });
+  return getById(userId, id);
 }
 
-export function remove(userId: string, id: number): Promise<void> {
-  return crud.remove(transactionsTable, userId, id);
+export async function remove(userId: string, id: number): Promise<void> {
+  const existing = await getById(userId, id);
+  if (existing === null) return;
+  guardLinked(existing);
+  await transaction(async (q) => {
+    await q("DELETE FROM transactions WHERE id = ? AND user_id = ?", [id, userId]);
+    if (existing.allocation_id !== null && existing.applied_delta !== null) {
+      await adjustAllocationBalance(q, userId, existing.allocation_id as number, -(existing.applied_delta as number));
+    }
+    if (existing.to_allocation_id !== null && existing.to_applied_delta !== null) {
+      await adjustAllocationBalance(q, userId, existing.to_allocation_id as number, -(existing.to_applied_delta as number));
+    }
+    await q("DELETE FROM receipt_attachments WHERE transaction_id = ? AND user_id = ?", [id, userId]);
+  });
 }

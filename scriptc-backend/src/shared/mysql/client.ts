@@ -443,4 +443,28 @@ export class MysqlPool {
       this.release(conn);
     }
   }
+
+  /** Runs fn on one connection inside START TRANSACTION ... COMMIT; any throw rolls back. */
+  async transaction(fn: (q: (sql: string, params?: unknown[]) => Promise<QueryResult>) => Promise<unknown>): Promise<unknown> {
+    const conn = await this.acquire();
+    try {
+      await conn.run("START TRANSACTION");
+      try {
+        const out = await fn((sql: string, params: unknown[] = []) =>
+          conn.run(params.length === 0 ? sql : formatSql(sql, params)),
+        );
+        await conn.run("COMMIT");
+        return out;
+      } catch (e: unknown) {
+        try {
+          await conn.run("ROLLBACK");
+        } catch (_rollbackFailed: unknown) {
+          conn.destroy();
+        }
+        throw e;
+      }
+    } finally {
+      this.release(conn);
+    }
+  }
 }

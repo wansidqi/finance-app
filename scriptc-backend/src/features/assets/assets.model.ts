@@ -20,6 +20,7 @@ export const assetsTable: TableDef = {
     { name: "platform_total", kind: "num", required: false, nullable: true, writable: true },
     { name: "use_live_gold_price", kind: "bool", required: false, nullable: false, writable: true },
     { name: "status", kind: "str", required: false, nullable: false, writable: true },
+    { name: "sort_order", kind: "int", required: false, nullable: true, writable: true },
     { name: "created_at", kind: "ts", required: false, nullable: false, writable: true },
     { name: "updated_at", kind: "ts", required: false, nullable: false, writable: false },
   ],
@@ -38,6 +39,7 @@ export const assetsTable: TableDef = {
   platform_total DOUBLE NULL,
   use_live_gold_price TINYINT(1) NOT NULL DEFAULT 0,
   status VARCHAR(255) NOT NULL DEFAULT 'ACTIVE',
+  sort_order INT NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   KEY idx_assets_user (user_id)

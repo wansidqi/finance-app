@@ -3,26 +3,21 @@ import * as assetsController from "./assets.controller";
 
 export const assetsRouter = new Router();
 
-assetsRouter.add("GET", "/allocations", assetsController.listAssetAllocations);
-assetsRouter.add("GET", "/allocations/:id", assetsController.getByIdAssetAllocations);
-assetsRouter.add("POST", "/allocations", assetsController.createAssetAllocations);
-assetsRouter.add("PATCH", "/allocations/:id", assetsController.updateAssetAllocations);
-assetsRouter.add("DELETE", "/allocations/:id", assetsController.removeAssetAllocations);
-
-assetsRouter.add("GET", "/items", assetsController.listAssetItems);
-assetsRouter.add("GET", "/items/:id", assetsController.getByIdAssetItems);
-assetsRouter.add("POST", "/items", assetsController.createAssetItems);
-assetsRouter.add("PATCH", "/items/:id", assetsController.updateAssetItems);
-assetsRouter.add("DELETE", "/items/:id", assetsController.removeAssetItems);
-
-assetsRouter.add("GET", "/value-history", assetsController.listAssetValueHistory);
-assetsRouter.add("GET", "/value-history/:id", assetsController.getByIdAssetValueHistory);
-assetsRouter.add("POST", "/value-history", assetsController.createAssetValueHistory);
-assetsRouter.add("PATCH", "/value-history/:id", assetsController.updateAssetValueHistory);
-assetsRouter.add("DELETE", "/value-history/:id", assetsController.removeAssetValueHistory);
-
+// Literal paths first: "/:id" would otherwise capture them.
 assetsRouter.add("GET", "/", assetsController.list);
-assetsRouter.add("GET", "/:id", assetsController.getById);
 assetsRouter.add("POST", "/", assetsController.create);
+assetsRouter.add("PUT", "/order", assetsController.reorder);
+
+assetsRouter.add("GET", "/allocations", assetsController.listAllocations);
+assetsRouter.add("POST", "/allocations", assetsController.addAllocation);
+assetsRouter.add("POST", "/allocations/move", assetsController.moveBetweenAllocations);
+assetsRouter.add("PATCH", "/allocations/:id", assetsController.updateAllocation);
+assetsRouter.add("DELETE", "/allocations/:id", assetsController.removeAllocation);
+assetsRouter.add("POST", "/allocations/:id/default", assetsController.setDefaultAllocation);
+
+assetsRouter.add("GET", "/:id", assetsController.getById);
 assetsRouter.add("PATCH", "/:id", assetsController.update);
 assetsRouter.add("DELETE", "/:id", assetsController.remove);
+assetsRouter.add("GET", "/:id/allocations", assetsController.listAccountAllocations);
+assetsRouter.add("GET", "/:id/history", assetsController.history);
+assetsRouter.add("POST", "/:id/total", assetsController.setTotal);

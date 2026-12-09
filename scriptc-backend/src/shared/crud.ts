@@ -1,5 +1,6 @@
 import { HttpError } from "./errors";
 import { query } from "./db";
+import type { Q } from "./db";
 import { escapeId } from "./mysql/format";
 import { MysqlError } from "./mysql/client";
 
@@ -108,9 +109,9 @@ function shape(t: TableDef, row: Row): Row {
 }
 
 /** MySQL constraint errors are the client's fault, not a 500. */
-async function run(sql: string, params: unknown[]): Promise<unknown> {
+async function run(sql: string, params: unknown[], q: Q): Promise<unknown> {
   try {
-    return await query(sql, params);
+    return await q(sql, params);
   } catch (err: unknown) {
     if (err instanceof MysqlError) {
       if (err.code === 1062) throw new HttpError(409, "Already exists (unique constraint)");
@@ -137,17 +138,18 @@ function collect(t: TableDef, data: Record<string, unknown>): { cols: Column[]; 
   return { cols, vals };
 }
 
-export async function list(t: TableDef, userId: string): Promise<Row[]> {
-  const rows = (await run("SELECT " + selectList(t, false) + " FROM ?? WHERE user_id = ? ORDER BY id", [t.name, userId])) as Row[];
+/** order is trusted SQL from callers (never from a request). */
+export async function list(t: TableDef, userId: string, order = "id", q: Q = query): Promise<Row[]> {
+  const rows = (await run("SELECT " + selectList(t, false) + " FROM ?? WHERE user_id = ? ORDER BY " + order, [t.name, userId], q)) as Row[];
   return rows.map((r) => shape(t, r));
 }
 
-export async function getById(t: TableDef, userId: string, id: number): Promise<Row | null> {
-  const rows = (await run("SELECT " + selectList(t, true) + " FROM ?? WHERE id = ? AND user_id = ? LIMIT 1", [t.name, id, userId])) as Row[];
+export async function getById(t: TableDef, userId: string, id: number, q: Q = query): Promise<Row | null> {
+  const rows = (await run("SELECT " + selectList(t, true) + " FROM ?? WHERE id = ? AND user_id = ? LIMIT 1", [t.name, id, userId], q)) as Row[];
   return rows.length > 0 ? shape(t, rows[0]) : null;
 }
 
-export async function create(t: TableDef, userId: string, data: Record<string, unknown>): Promise<Row | null> {
+export async function create(t: TableDef, userId: string, data: Record<string, unknown>, q: Q = query): Promise<Row | null> {
   const { cols, vals } = collect(t, data);
   for (const c of t.columns) {
     if (c.required && c.writable && data[c.name] === undefined) throw new HttpError(400, c.name + " is required");
@@ -162,11 +164,11 @@ export async function create(t: TableDef, userId: string, data: Record<string, u
   params.push(userId);
   for (const v of vals) params.push(v.value);
   const sql = "INSERT INTO ?? (" + names.map(() => "??").join(", ") + ") VALUES (" + exprs.join(", ") + ")";
-  const result = (await run(sql, [t.name as unknown].concat(names, params))) as { insertId: number };
-  return getById(t, userId, result.insertId);
+  const result = (await run(sql, [t.name as unknown].concat(names, params), q)) as { insertId: number };
+  return getById(t, userId, result.insertId, q);
 }
 
-export async function update(t: TableDef, userId: string, id: number, data: Record<string, unknown>): Promise<Row | null> {
+export async function update(t: TableDef, userId: string, id: number, data: Record<string, unknown>, q: Q = query): Promise<Row | null> {
   const { cols, vals } = collect(t, data);
   if (cols.length > 0) {
     const sets: string[] = [];
@@ -178,19 +180,19 @@ export async function update(t: TableDef, userId: string, id: number, data: Reco
     }
     params.push(id);
     params.push(userId);
-    await run("UPDATE ?? SET " + sets.join(", ") + " WHERE id = ? AND user_id = ?", params);
+    await run("UPDATE ?? SET " + sets.join(", ") + " WHERE id = ? AND user_id = ?", params, q);
   }
-  return getById(t, userId, id);
+  return getById(t, userId, id, q);
 }
 
-export async function remove(t: TableDef, userId: string, id: number): Promise<void> {
-  await run("DELETE FROM ?? WHERE id = ? AND user_id = ?", [t.name, id, userId]);
+export async function remove(t: TableDef, userId: string, id: number, q: Q = query): Promise<void> {
+  await run("DELETE FROM ?? WHERE id = ? AND user_id = ?", [t.name, id, userId], q);
 }
 
 /** Singleton tables: the row is created from column defaults on first read. */
 export async function getSingleton(t: TableDef, userId: string): Promise<Row> {
-  await run("INSERT IGNORE INTO ?? (user_id) VALUES (?)", [t.name, userId]);
-  const rows = (await run("SELECT " + selectList(t, true) + " FROM ?? WHERE user_id = ? LIMIT 1", [t.name, userId])) as Row[];
+  await run("INSERT IGNORE INTO ?? (user_id) VALUES (?)", [t.name, userId], query);
+  const rows = (await run("SELECT " + selectList(t, true) + " FROM ?? WHERE user_id = ? LIMIT 1", [t.name, userId], query)) as Row[];
   return shape(t, rows[0]);
 }
 

@@ -10,7 +10,7 @@ export async function list(ctx: Ctx): Promise<Result> {
 
 export async function getById(ctx: Ctx): Promise<Result> {
   const row = await transactionsService.getById(currentUserId(ctx), parseId(ctx));
-  if (!row) throw new HttpError(404, "transactions not found");
+  if (row === null) throw new HttpError(404, "transaction not found");
   return json(row);
 }
 
@@ -20,7 +20,7 @@ export async function create(ctx: Ctx): Promise<Result> {
 
 export async function update(ctx: Ctx): Promise<Result> {
   const row = await transactionsService.update(currentUserId(ctx), parseId(ctx), parseBody(ctx));
-  if (!row) throw new HttpError(404, "transactions not found");
+  if (row === null) throw new HttpError(404, "transaction not found");
   return json(row);
 }
 

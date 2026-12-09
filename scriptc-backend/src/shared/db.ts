@@ -9,3 +9,10 @@ const pool = new MysqlPool(parseMysqlUrl(config.databaseUrl), 4);
 export function query(sql: string, params: unknown[] = []): Promise<unknown> {
   return pool.query(sql, params);
 }
+
+export type Q = (sql: string, params?: unknown[]) => Promise<unknown>;
+
+/** All queries made through q commit together, or roll back if fn throws. */
+export function transaction(fn: (q: Q) => Promise<unknown>): Promise<unknown> {
+  return pool.transaction(fn);
+}
