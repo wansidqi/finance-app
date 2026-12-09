@@ -14,21 +14,6 @@ export async function getByIdLiabilityPayments(ctx: Ctx): Promise<Result> {
   return json(row);
 }
 
-export async function createLiabilityPayments(ctx: Ctx): Promise<Result> {
-  return json(await liabilitiesService.createLiabilityPayments(currentUserId(ctx), parseBody(ctx)), 201);
-}
-
-export async function updateLiabilityPayments(ctx: Ctx): Promise<Result> {
-  const row = await liabilitiesService.updateLiabilityPayments(currentUserId(ctx), parseId(ctx), parseBody(ctx));
-  if (!row) throw new HttpError(404, "liability_payments not found");
-  return json(row);
-}
-
-export async function removeLiabilityPayments(ctx: Ctx): Promise<Result> {
-  await liabilitiesService.removeLiabilityPayments(currentUserId(ctx), parseId(ctx));
-  return { status: 204 };
-}
-
 export async function list(ctx: Ctx): Promise<Result> {
   return json(await liabilitiesService.list(currentUserId(ctx)));
 }
@@ -52,4 +37,10 @@ export async function update(ctx: Ctx): Promise<Result> {
 export async function remove(ctx: Ctx): Promise<Result> {
   await liabilitiesService.remove(currentUserId(ctx), parseId(ctx));
   return { status: 204 };
+}
+
+export async function pay(ctx: Ctx): Promise<Result> {
+  const row = await liabilitiesService.pay(currentUserId(ctx), parseId(ctx), parseBody(ctx));
+  if (!row) throw new HttpError(404, "liabilities not found");
+  return json(row, 201);
 }

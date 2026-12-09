@@ -3,14 +3,14 @@ import * as liabilitiesController from "./liabilities.controller";
 
 export const liabilitiesRouter = new Router();
 
+// Payments are read-only: they are written by POST /:id/pay and undone by editing or
+// deleting the payment transaction.
 liabilitiesRouter.add("GET", "/payments", liabilitiesController.listLiabilityPayments);
 liabilitiesRouter.add("GET", "/payments/:id", liabilitiesController.getByIdLiabilityPayments);
-liabilitiesRouter.add("POST", "/payments", liabilitiesController.createLiabilityPayments);
-liabilitiesRouter.add("PATCH", "/payments/:id", liabilitiesController.updateLiabilityPayments);
-liabilitiesRouter.add("DELETE", "/payments/:id", liabilitiesController.removeLiabilityPayments);
 
 liabilitiesRouter.add("GET", "/", liabilitiesController.list);
 liabilitiesRouter.add("GET", "/:id", liabilitiesController.getById);
 liabilitiesRouter.add("POST", "/", liabilitiesController.create);
 liabilitiesRouter.add("PATCH", "/:id", liabilitiesController.update);
 liabilitiesRouter.add("DELETE", "/:id", liabilitiesController.remove);
+liabilitiesRouter.add("POST", "/:id/pay", liabilitiesController.pay);

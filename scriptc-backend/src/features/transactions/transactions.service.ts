@@ -6,6 +6,7 @@ import { HttpError } from "../../shared/errors";
 import { readInt, readNumber, readString, round2 } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
 import { adjustAllocationBalance } from "../assets/assets.service";
+import { resettleLiability, unsettleLiability } from "../liabilities/liabilities.settlement";
 import { transactionsTable } from "./transactions.model";
 
 // Ported from mobile/local/transaction-service.ts.
@@ -13,10 +14,10 @@ import { transactionsTable } from "./transactions.model";
 // what it applied (applied_delta / to_applied_delta) so an edit or delete reverses it
 // precisely, even if the line was deleted or the amount edited since.
 //
-// Not migrated yet (they belong to other flows): liability payments (Pay now), recurring
-// records and capture. Clients cannot set liability_id / recurring_id / capture_* here, and a
-// transaction that already carries a liability_id is read-only until the liabilities
-// slice lands, so no settlement can drift out of sync.
+// A payment counted toward a commitment (liability_id) follows its transaction: a new amount
+// re-applies it, it stops being one if it is no longer an expense, and deleting it gives the
+// payment back. Clients cannot set liability_id / recurring_id / capture_* here: Pay now
+// (liabilities.service) sets the first; recurring records and capture are not migrated yet.
 
 const TYPES = ["income", "expense", "transfer"];
 
@@ -131,12 +132,6 @@ function toBase(row: Row): Fields {
   };
 }
 
-function guardLinked(row: Row): void {
-  if (row.liability_id !== null) {
-    throw new HttpError(409, "This transaction is a commitment payment; commitment payments are not editable through this API yet");
-  }
-}
-
 /** Newest day first, then most recently added first within the day (time of day ignored). */
 export function list(userId: string): Promise<Row[]> {
   return crud.list(transactionsTable, userId, "DATE(occurred_at) DESC, id DESC");
@@ -146,36 +141,39 @@ export function getById(userId: string, id: number): Promise<Row | null> {
   return crud.getById(transactionsTable, userId, id);
 }
 
-export async function create(userId: string, data: Body): Promise<Row | null> {
+/** Inserts inside a caller's transaction; liabilityId is set only by Pay now. Returns the new id. */
+export async function createWithin(q: Q, userId: string, data: Body, liabilityId: number | null): Promise<number> {
   const f = readFields(data, null);
   validate(f);
-  const id = (await transaction(async (q) => {
-    const stored: Body = {
-      type: f.type,
-      amount: f.amount,
-      description: f.description,
-      note: f.note,
-      tax_relief_category: f.tax_relief_category,
-      assessment_year: f.assessment_year,
-      category: categoryFor(f),
-      allocation_id: f.allocation_id,
-      to_allocation_id: toLineFor(f),
-    };
-    if (f.occurred_at !== undefined) stored.occurred_at = f.occurred_at;
-    const row = await crud.create(transactionsTable, userId, stored, q);
-    const newId = row === null ? 0 : (row.id as number);
-    const none = { line: null, applied: null };
-    await settleSide(q, userId, newId, "from", none, { line: f.allocation_id, delta: sideDelta("from", f.type, f.amount) });
-    await settleSide(q, userId, newId, "to", none, { line: toLineFor(f), delta: sideDelta("to", f.type, f.amount) });
-    return newId;
-  })) as number;
+  const stored: Body = {
+    type: f.type,
+    amount: f.amount,
+    description: f.description,
+    note: f.note,
+    tax_relief_category: f.tax_relief_category,
+    assessment_year: f.assessment_year,
+    category: categoryFor(f),
+    allocation_id: f.allocation_id,
+    to_allocation_id: toLineFor(f),
+  };
+  if (f.occurred_at !== undefined) stored.occurred_at = f.occurred_at;
+  if (liabilityId !== null) stored.liability_id = liabilityId;
+  const row = await crud.create(transactionsTable, userId, stored, q);
+  const newId = row === null ? 0 : (row.id as number);
+  const none = { line: null, applied: null };
+  await settleSide(q, userId, newId, "from", none, { line: f.allocation_id, delta: sideDelta("from", f.type, f.amount) });
+  await settleSide(q, userId, newId, "to", none, { line: toLineFor(f), delta: sideDelta("to", f.type, f.amount) });
+  return newId;
+}
+
+export async function create(userId: string, data: Body): Promise<Row | null> {
+  const id = (await transaction(async (q) => createWithin(q, userId, data, null))) as number;
   return getById(userId, id);
 }
 
 export async function update(userId: string, id: number, data: Body): Promise<Row | null> {
   const existing = await getById(userId, id);
   if (existing === null) return null;
-  guardLinked(existing);
   const merged = readFields(data, toBase(existing));
   validate(merged);
   await transaction(async (q) => {
@@ -200,6 +198,15 @@ export async function update(userId: string, id: number, data: Body): Promise<Ro
     await settleSide(q, userId, id, "to",
       { line: existing.to_allocation_id as number | null, applied: existing.to_applied_delta as number | null },
       { line: toLineFor(merged), delta: sideDelta("to", merged.type, merged.amount) });
+    // A payment counted toward a commitment follows the transaction.
+    if (existing.liability_id !== null) {
+      if (merged.type !== "expense") {
+        await unsettleLiability(q, userId, id);
+        await q("UPDATE transactions SET liability_id = NULL WHERE id = ? AND user_id = ?", [id, userId]);
+      } else if (merged.amount !== (existing.amount as number)) {
+        await resettleLiability(q, userId, id, merged.amount, merged.occurred_at === undefined ? (existing.occurred_at as string) : merged.occurred_at);
+      }
+    }
   });
   return getById(userId, id);
 }
@@ -207,8 +214,8 @@ export async function update(userId: string, id: number, data: Body): Promise<Ro
 export async function remove(userId: string, id: number): Promise<void> {
   const existing = await getById(userId, id);
   if (existing === null) return;
-  guardLinked(existing);
   await transaction(async (q) => {
+    if (existing.liability_id !== null) await unsettleLiability(q, userId, id);
     await q("DELETE FROM transactions WHERE id = ? AND user_id = ?", [id, userId]);
     if (existing.allocation_id !== null && existing.applied_delta !== null) {
       await adjustAllocationBalance(q, userId, existing.allocation_id as number, -(existing.applied_delta as number));

@@ -100,7 +100,7 @@ function selectList(t: TableDef, withBlobs: boolean): string {
   return parts.join(", ");
 }
 
-function shape(t: TableDef, row: Row): Row {
+export function shape(t: TableDef, row: Row): Row {
   for (const c of t.columns) {
     const v = row[c.name];
     if (c.kind === "ts" && typeof v === "string") row[c.name] = dbToIso(v);
