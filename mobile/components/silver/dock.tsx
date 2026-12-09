@@ -1,4 +1,3 @@
-import { MoreSheet } from "@/components/silver/more-sheet";
 import { QuickAdd, type QuickAddMode } from "@/components/silver/quick-add";
 import { DOCK_BAR_HEIGHT } from "@/components/silver/screen-frame";
 import { getDestination, type Destination } from "@/constants/destinations";
@@ -40,6 +39,8 @@ function TabIcon({ focused, name, outline }: { focused: boolean; name: keyof typ
   );
 }
 
+/** Route of the More page, the bar's fixed last tab. */
+export const MORE_TAB = "tab-more";
 const BAR_HEIGHT = DOCK_BAR_HEIGHT;
 const ADD_SIZE = 56;
 
@@ -52,13 +53,13 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const slotIds = useAtomValue(dockSlotsAtom);
   const [addVisible, setAddVisible] = useState(false);
-  const [moreVisible, setMoreVisible] = useState(false);
   const reduce = useReducedMotion();
   const addScale = useSharedValue(1);
   const addStyle = useAnimatedStyle(() => ({ transform: [{ scale: addScale.value }] }));
   const currentName = state.routes[state.index]?.name ?? "";
   const slots = slotIds.map(getDestination).filter((d): d is Destination => !!d);
-  const pinned = slots.some((d) => d.tab === currentName);
+  const onMore = currentName === MORE_TAB;
+  const pinned = onMore || slots.some((d) => d.tab === currentName);
   const firstTab = slots[0]?.tab;
 
   // The current tab was just unpinned (e.g. from the settings screen above it):
@@ -72,30 +73,40 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
   const left = slots.slice(0, 2);
   const right = slots.slice(2);
 
-  const renderMore = () => (
-    <Pressable
-      key="more"
-      accessibilityRole="button"
-      accessibilityLabel="More"
-      onPress={() => {
-        haptic.select();
-        setMoreVisible(true);
-      }}
-      style={({ pressed }) => ({
-        flex: 1,
-        height: BAR_HEIGHT,
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 3,
-        opacity: pressed ? PRESSED_OPACITY : 1,
-      })}
-    >
-      <Ionicons name="grid-outline" size={22} color={palette.inkSoft} />
-      <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ fontSize: 11, lineHeight: 14, color: palette.inkSoft }}>
-        More...
-      </Text>
-    </Pressable>
-  );
+  const renderMore = () => {
+    const route = state.routes.find((r) => r.name === MORE_TAB);
+    return (
+      <Pressable
+        key="more"
+        accessibilityRole="tab"
+        accessibilityLabel="More"
+        accessibilityState={{ selected: onMore }}
+        onPress={() => {
+          haptic.select();
+          if (!route) return;
+          const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
+          if (!onMore && !event.defaultPrevented) navigation.navigate(route.name, route.params);
+        }}
+        style={({ pressed }) => ({
+          flex: 1,
+          height: BAR_HEIGHT,
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 3,
+          opacity: pressed ? PRESSED_OPACITY : 1,
+        })}
+      >
+        <TabIcon focused={onMore} name="grid" outline="grid-outline" />
+        <Text
+          maxFontSizeMultiplier={1.2}
+          numberOfLines={1}
+          style={{ fontSize: 11, lineHeight: 14, fontWeight: onMore ? "600" : "400", color: onMore ? palette.verdigrisLt : palette.inkSoft }}
+        >
+          More
+        </Text>
+      </Pressable>
+    );
+  };
 
   const renderTab = (dest: Destination) => {
     const route = state.routes.find((r) => r.name === dest.tab);
@@ -207,7 +218,6 @@ export function Dock({ state, navigation }: BottomTabBarProps) {
       </View>
 
       <QuickAdd visible={addVisible} onClose={() => setAddVisible(false)} initialMode={ADD_MODE[currentName] ?? "transaction"} />
-      <MoreSheet visible={moreVisible} onClose={() => setMoreVisible(false)} />
     </>
   );
 }

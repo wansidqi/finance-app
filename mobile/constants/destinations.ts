@@ -4,14 +4,14 @@ import type { Href } from "expo-router";
 type IconName = keyof typeof Ionicons.glyphMap;
 
 /**
- * Every place the dock or the More sheet can take the user. Each destination
+ * Every place the dock or the More page can take the user. Each destination
  * exists twice: as `tab`, a route inside `app/(tabs)` used while it is pinned
  * to the tab bar, and as `href`, a pushed stack screen (back button, no bar)
  * used when it is opened from More.
  */
 export type Destination = {
   id: string;
-  /** Full name, used in the More sheet and the tab bar settings. */
+  /** Full name, used on the More page and the tab bar settings. */
   label: string;
   /** Short name that fits under a dock icon. */
   short: string;

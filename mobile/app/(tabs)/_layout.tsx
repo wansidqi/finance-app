@@ -1,7 +1,7 @@
 import { Tabs } from "expo-router";
 import { useAtomValue } from "jotai";
 
-import { Dock } from "@/components/silver/dock";
+import { Dock, MORE_TAB } from "@/components/silver/dock";
 import { DESTINATIONS, pinnedTabs } from "@/constants/destinations";
 import { dockSlotsAtom } from "@/state/dock.state";
 
@@ -15,7 +15,7 @@ import { dockSlotsAtom } from "@/state/dock.state";
 export default function TabLayout() {
   const slots = useAtomValue(dockSlotsAtom);
   const pinned = pinnedTabs(slots);
-  const order = [...pinned, ...DESTINATIONS.map((d) => d.tab).filter((t) => !pinned.includes(t))];
+  const order = [...pinned, ...DESTINATIONS.map((d) => d.tab).filter((t) => !pinned.includes(t)), MORE_TAB];
 
   return (
     <Tabs
