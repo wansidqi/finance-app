@@ -243,3 +243,28 @@ Source of truth: `mobile/local/db.ts` (`SCHEMA`). Models are now column-exact; t
 2. Data import/sync SQLite → MySQL: needs an id-remap strategy (asset_id / allocation_id / transaction_id references), idempotency and conflict rules. Undecided: local-first sync vs server-first.
 3. Real auth (`x-user-id` is a placeholder) and cross-row ownership checks (an `asset_id` pointing at another user's asset is not verified).
 4. Payloads ≥ 16 MB (client packet limit) for receipts/vault; MySQL 8 / `caching_sha2_password` untested.
+
+## Phase 2a: business logic — accounts, allocations and the transaction ledger
+
+Ported from `mobile/local/asset-service.ts` and `mobile/local/transaction-service.ts`. These two features are now **hand-written** (the generator `gen3.mjs` only emits their models); the other 11 features are still storage-only CRUD.
+
+**Schema fix found while porting:** phase 1 missed columns the device added through later migrations. Added: `assets.sort_order`, `liability_payments.{transaction_id, balance_applied, closed, previous_fields}`, `payment_reminders.{notification_mode, notification_offsets_days, notification_hour, notification_minute}`. `CREATE TABLE IF NOT EXISTS` will not add them to a database created earlier, so there is still no server-side migration story; fine while no real database exists, needed before one does.
+
+**New shared pieces:** `MysqlPool.transaction()` / `db.transaction(fn)` (START TRANSACTION … COMMIT, ROLLBACK on throw, one connection; `fn` gets a `q` function); `crud.*` accept an optional `q` so rows are written inside the same transaction; `shared/validate.ts` body readers (absent vs `null` distinguished for PATCH).
+
+**Behaviour carried over exactly**
+- An account holds allocations; the allocation carries value/category/flags. `GET /api/assets` returns accounts with `price` (is_mine lines), `allocation_count`, `not_mine_total`, `profit_percent`, `categories`.
+- Validation: category ∈ CASH/GOLD/STOCK/CRYPTO, non-zero amount, non-negative quantity/cost, live-gold needs quantity > 0.
+- Exactly one default line per account; deleting the default hands it to the oldest line. Value history records the effective total and skips no-op snapshots.
+- Transactions: income raises the line, expense/transfer-From lowers it, transfer-To raises it. `applied_delta` / `to_applied_delta` store what was applied, so edit/delete reverse it exactly (including after the line was deleted, or moved to another line). Transfers store no category and need two different lines. Everything runs in one DB transaction.
+- Extra routes: `PUT /assets/order`, `GET|POST /assets/allocations`, `POST /assets/allocations/move`, `PATCH|DELETE /assets/allocations/:id`, `POST /assets/allocations/:id/default`, `GET /assets/:id/allocations`, `GET /assets/:id/history`, `POST /assets/:id/total`.
+
+**Deliberate differences from the device**
+- *Live gold:* allocations flagged `use_live_gold_price` use their stored `amount`; the server has no gold-price feed, so the client keeps sending a refreshed amount. They are skipped by balance adjustments, as on the device.
+- *Day ordering* of the transaction list uses the UTC day (the device uses the phone's local day).
+- *Not settable via `POST /transactions`:* `liability_id`, `recurring_id`, `capture_*` — those belong to the Pay-now, recurring and capture flows. A transaction that already has a `liability_id` is read-only (409) until the liabilities slice lands, so a payment can never drift from its settlement.
+- Bodies use JSON booleans for flags; responses return `0/1` (as the device stores them).
+
+**Verified:** `tsc` clean; 37 tests (7 new ledger integration tests, MariaDB 11: create/default/history, validation 400/404, expense/edit/line-change/delete reversal, income, transfer, deleted-line edge case, move/set-total/default/delete-account, cross-user isolation); `scriptc coverage` 1381/1381 (100%) after rewriting three constructs scriptc could not compile (generic closure `pick`, `Awaited<T>` in a generic `transaction<T>`, optional-capture receiver); native binary exercised over HTTP (balance 100 → 70 → 55 → 100, history 100/70/55/100, 400 on same-line move).
+
+**Next slices (in dependency order):** liabilities + reminders (Pay now, `settleLiability`/`unsettleLiability`, reminder recurrence/advance, `updateLiability` ↔ reminder pause/delete) → recurring (record/skip/rollover) → goals (derived progress from allocations) → zakat (haul, nisab, hijri) → tax-relief → capture (parser/classifier/recorder, account rules) → backup/receipts/vault specifics.
