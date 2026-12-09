@@ -1,4 +1,5 @@
 import { HttpError } from "../../shared/errors";
+import { readInt } from "../../shared/validate";
 import { currentUserId } from "../../shared/auth";
 import { json, parseBody, parseId } from "../../shared/http";
 import type { Ctx, Result } from "../../shared/http";
@@ -43,4 +44,21 @@ export async function pay(ctx: Ctx): Promise<Result> {
   const row = await liabilitiesService.pay(currentUserId(ctx), parseId(ctx), parseBody(ctx));
   if (!row) throw new HttpError(404, "liabilities not found");
   return json(row, 201);
+}
+
+// Counting an existing expense toward a commitment (an expense entered or captured without Pay now).
+export async function applyMatch(ctx: Ctx): Promise<Result> {
+  const body = parseBody(ctx);
+  const txn = readInt(body, "transaction_id");
+  const liability = readInt(body, "liability_id");
+  if (txn === undefined || txn === null || liability === undefined || liability === null) throw new HttpError(400, "transaction_id and liability_id are required");
+  return json(await liabilitiesService.applyMatch(currentUserId(ctx), txn, liability));
+}
+
+export async function matchState(ctx: Ctx): Promise<Result> {
+  return json({ can_undo: await liabilitiesService.canUndoMatch(currentUserId(ctx), parseId(ctx)) });
+}
+
+export async function undoMatch(ctx: Ctx): Promise<Result> {
+  return json(await liabilitiesService.undoMatch(currentUserId(ctx), parseId(ctx)));
 }

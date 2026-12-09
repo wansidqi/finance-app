@@ -17,7 +17,8 @@ import { transactionsTable } from "./transactions.model";
 // A payment counted toward a commitment (liability_id) follows its transaction: a new amount
 // re-applies it, it stops being one if it is no longer an expense, and deleting it gives the
 // payment back. Clients cannot set liability_id / recurring_id / capture_* here: Pay now
-// (liabilities.service) sets the first and recording a repeat (recurring.service) the second; capture is not migrated yet.
+// (liabilities.service) sets the first, recording a repeat (recurring.service) the second and
+// recording a captured payment (capture.recorder) the capture_* columns.
 
 const TYPES = ["income", "expense", "transfer"];
 
@@ -142,7 +143,7 @@ export function getById(userId: string, id: number): Promise<Row | null> {
 }
 
 /** Inserts inside a caller's transaction; liabilityId is set only by Pay now, recurringId only by recording a repeat. Returns the new id. */
-export async function createWithin(q: Q, userId: string, data: Body, liabilityId: number | null, recurringId: number | null): Promise<number> {
+export async function createWithin(q: Q, userId: string, data: Body, liabilityId: number | null, recurringId: number | null, capture: Body | null = null): Promise<number> {
   const f = readFields(data, null);
   validate(f);
   const stored: Body = {
@@ -159,6 +160,11 @@ export async function createWithin(q: Q, userId: string, data: Body, liabilityId
   if (f.occurred_at !== undefined) stored.occurred_at = f.occurred_at;
   if (liabilityId !== null) stored.liability_id = liabilityId;
   if (recurringId !== null) stored.recurring_id = recurringId;
+  if (capture !== null) {
+    stored.capture_source = capture.capture_source;
+    stored.capture_app = capture.capture_app;
+    stored.capture_hint = capture.capture_hint;
+  }
   const row = await crud.create(transactionsTable, userId, stored, q);
   const newId = row === null ? 0 : (row.id as number);
   const none = { line: null, applied: null };
@@ -172,12 +178,13 @@ export async function create(userId: string, data: Body): Promise<Row | null> {
   return getById(userId, id);
 }
 
-export async function update(userId: string, id: number, data: Body): Promise<Row | null> {
-  const existing = await getById(userId, id);
-  if (existing === null) return null;
+/** Edits inside a caller's transaction. Returns false when the transaction does not exist. */
+export async function updateWithin(q: Q, userId: string, id: number, data: Body): Promise<boolean> {
+  const existing = await crud.getById(transactionsTable, userId, id, q);
+  if (existing === null) return false;
   const merged = readFields(data, toBase(existing));
   validate(merged);
-  await transaction(async (q) => {
+  {
     await crud.update(transactionsTable, userId, id, {
       type: merged.type,
       amount: merged.amount,
@@ -208,8 +215,13 @@ export async function update(userId: string, id: number, data: Body): Promise<Ro
         await resettleLiability(q, userId, id, merged.amount, merged.occurred_at === undefined ? (existing.occurred_at as string) : merged.occurred_at);
       }
     }
-  });
-  return getById(userId, id);
+  }
+  return true;
+}
+
+export async function update(userId: string, id: number, data: Body): Promise<Row | null> {
+  const found = (await transaction(async (q) => updateWithin(q, userId, id, data))) as boolean;
+  return found ? getById(userId, id) : null;
 }
 
 export async function remove(userId: string, id: number): Promise<void> {

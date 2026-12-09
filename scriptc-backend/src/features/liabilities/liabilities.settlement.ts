@@ -48,7 +48,7 @@ export async function settleLiability(
   await patchLiability(q, userId, liability.id as number, patch);
 }
 
-async function paymentFor(q: Q, userId: string, transactionId: number): Promise<Row | null> {
+export async function paymentFor(q: Q, userId: string, transactionId: number): Promise<Row | null> {
   const rows = (await q(
     "SELECT id, liability_id, balance_applied, closed, previous_fields FROM liability_payments WHERE transaction_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1",
     [transactionId, userId],

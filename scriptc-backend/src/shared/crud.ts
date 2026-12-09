@@ -36,7 +36,7 @@ const TS_RE = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}:\d{2})(?:\.(\d{1,3})\d*)?
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
 /** ISO-8601 (UTC) -> 'YYYY-MM-DD HH:MM:SS.mmm'. */
-function isoToDb(v: string): string | null {
+export function isoToDb(v: string): string | null {
   const m = TS_RE.exec(v);
   if (m === null) return null;
   const time = m[2] === undefined ? "00:00:00" : m[2];

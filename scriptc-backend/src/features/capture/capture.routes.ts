@@ -1,16 +1,16 @@
 import { Router } from "../../shared/http";
-import * as captureController from "./capture.controller";
+import * as c from "./capture.controller";
 
 export const captureRouter = new Router();
 
-captureRouter.add("GET", "/rules", captureController.listCaptureAccountRules);
-captureRouter.add("GET", "/rules/:id", captureController.getByIdCaptureAccountRules);
-captureRouter.add("POST", "/rules", captureController.createCaptureAccountRules);
-captureRouter.add("PATCH", "/rules/:id", captureController.updateCaptureAccountRules);
-captureRouter.add("DELETE", "/rules/:id", captureController.removeCaptureAccountRules);
-
-captureRouter.add("GET", "/", captureController.list);
-captureRouter.add("GET", "/:id", captureController.getById);
-captureRouter.add("POST", "/", captureController.create);
-captureRouter.add("PATCH", "/:id", captureController.update);
-captureRouter.add("DELETE", "/:id", captureController.remove);
+captureRouter.add("POST", "/events", c.ingest);
+captureRouter.add("GET", "/accounts", c.accounts);
+captureRouter.add("GET", "/accounts/:id/rules", c.accountRules);
+captureRouter.add("POST", "/suggest", c.suggest);
+captureRouter.add("GET", "/rules", c.listRules);
+captureRouter.add("POST", "/rules/learn", c.learn);
+captureRouter.add("DELETE", "/rules/:id", c.removeRule);
+captureRouter.add("POST", "/link-waiting", c.linkWaiting);
+captureRouter.add("GET", "/log/last-id", c.lastLogId);
+captureRouter.add("GET", "/log/after/:id", c.logAfter);
+captureRouter.add("POST", "/log/prune", c.prune);

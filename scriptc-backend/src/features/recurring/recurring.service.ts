@@ -5,7 +5,9 @@ import type { Q } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
 import { readBool, readInt, readString } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
-import { createWithin as createTransactionWithin, getById as getTransaction } from "../transactions/transactions.service";
+import { getLinkableAccounts } from "../capture/capture.accounts";
+import { findCapturedTwin, linkTransaction } from "../capture/capture.matching";
+import { createWithin as createTransactionWithin, getById as getTransaction, updateWithin as updateTransactionWithin } from "../transactions/transactions.service";
 import { recurringTransactionsTable } from "./recurring.model";
 
 // Ported from mobile/local/recurring-service.ts. A repeat is a transaction that comes back
@@ -140,15 +142,33 @@ export async function record(userId: string, id: number): Promise<Row | null> {
   if (r === null) return null;
   if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
   const txnId = (await transaction(async (q) => {
-    const newId = await createTransactionWithin(q, userId, {
+    const at = (r.next_due as string) + "T12:00:00.000Z";
+    const assetOf = new Map<number, number>();
+    for (const l of await getLinkableAccounts(userId, q)) assetOf.set(l.allocation_id, l.asset_id);
+    const asset = r.allocation_id === null ? null : (assetOf.get(r.allocation_id as number) ?? null);
+    const toAsset = r.to_allocation_id === null ? null : (assetOf.get(r.to_allocation_id as number) ?? null);
+    // The bank's alert for this payment may already be captured: it becomes the repeat's transaction.
+    const twin = await findCapturedTwin(q, userId, { type: r.type as string, amount: r.amount as number, asset, toAsset, around: at });
+    const fields: Body = {
       type: r.type,
       amount: r.amount,
       description: r.description,
-      category: r.category,
+      category: r.type === "transfer" ? null : r.category,
       allocation_id: r.allocation_id,
-      to_allocation_id: r.to_allocation_id,
-      occurred_at: (r.next_due as string) + "T12:00:00.000Z",
-    }, null, id);
+      to_allocation_id: r.type === "transfer" ? r.to_allocation_id : null,
+    };
+    let newId: number;
+    if (twin !== null) {
+      newId = twin.id as number;
+      // Keep the account the alert found if the repeat has none.
+      if (r.allocation_id === null) fields.allocation_id = twin.allocation_id;
+      fields.occurred_at = twin.occurred_at;
+      await updateTransactionWithin(q, userId, newId, fields);
+      await linkTransaction(q, userId, newId, { liability_id: null, recurring_id: id });
+    } else {
+      fields.occurred_at = at;
+      newId = await createTransactionWithin(q, userId, fields, null, id);
+    }
     await advance(q, userId, r);
     return newId;
   })) as number;

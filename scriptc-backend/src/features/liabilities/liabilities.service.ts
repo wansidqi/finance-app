@@ -5,7 +5,8 @@ import { HttpError } from "../../shared/errors";
 import { readInt, readNumber, readString } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
 import { advanceOverdueRecurringReminders, createWithin, isValidDate, removeWithin } from "../reminders/reminders.service";
-import { createWithin as createTransactionWithin, getById as getTransaction } from "../transactions/transactions.service";
+import { findCapturedTwin, linkTransaction } from "../capture/capture.matching";
+import { createWithin as createTransactionWithin, getById as getTransaction, updateWithin as updateTransactionWithin } from "../transactions/transactions.service";
 import { liabilitiesTable, liabilityPaymentsTable } from "./liabilities.model";
 import { loadLiabilities, loadLiability, patchLiability } from "./liabilities.core";
 import { settleLiability } from "./liabilities.settlement";
@@ -109,16 +110,22 @@ export async function pay(userId: string, id: number, data: Body): Promise<Row |
   const name = liability.name as string;
   const txnId = (await transaction(async (q) => {
     const line = assetId === null ? null : await paymentLine(q, userId, assetId);
-    const newId = await createTransactionWithin(q, userId, {
-      type: "expense",
-      amount,
-      occurred_at: paidAt,
-      description: name !== "" ? name : isDebt ? "Debt payment" : "Commitment",
-      category: isDebt ? "debt" : "bills",
-      allocation_id: line,
-    }, id, null);
+    const description = name !== "" ? name : isDebt ? "Debt payment" : "Commitment";
+    const category = isDebt ? "debt" : "bills";
+    // The bank's alert for this payment may already be captured: it becomes the payment.
+    const twin = await findCapturedTwin(q, userId, { type: "expense", amount, asset: assetId, toAsset: null, around: paidAt });
+    let newId: number;
+    if (twin !== null) {
+      newId = twin.id as number;
+      await updateTransactionWithin(q, userId, newId, { category, description, allocation_id: line !== null ? line : twin.allocation_id });
+      await linkTransaction(q, userId, newId, { liability_id: id, recurring_id: null });
+    } else {
+      newId = await createTransactionWithin(q, userId, { type: "expense", amount, occurred_at: paidAt, description, category, allocation_id: line }, id, null);
+    }
     await settleLiability(q, userId, liability, amount, paidAt, newId, assetId, null);
     return newId;
   })) as number;
   return getTransaction(userId, txnId);
 }
+
+export { applyLiabilityMatch as applyMatch, canUndoLiabilityMatch as canUndoMatch, undoLiabilityMatch as undoMatch } from "./liabilities.match";

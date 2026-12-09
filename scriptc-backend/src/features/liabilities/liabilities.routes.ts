@@ -14,3 +14,6 @@ liabilitiesRouter.add("POST", "/", liabilitiesController.create);
 liabilitiesRouter.add("PATCH", "/:id", liabilitiesController.update);
 liabilitiesRouter.add("DELETE", "/:id", liabilitiesController.remove);
 liabilitiesRouter.add("POST", "/:id/pay", liabilitiesController.pay);
+liabilitiesRouter.add("POST", "/matches", liabilitiesController.applyMatch);
+liabilitiesRouter.add("GET", "/matches/:id", liabilitiesController.matchState);
+liabilitiesRouter.add("DELETE", "/matches/:id", liabilitiesController.undoMatch);

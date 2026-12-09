@@ -339,3 +339,19 @@ Ported `mobile/local/tax-relief-service.ts` and `lhdn-relief-sync-service.ts`. T
 Open: the live check against the real page reported PRS at 7,000 against the device default of 3,000 — check the page / anchor before trusting the default. The device's 90-day schedule becomes a client decision (`due`).
 
 Next: capture ? backup/receipts/vault.
+
+## Phase 2g — capture
+
+Ported `capture-parser`, `capture-classifier`, `capture-recorder`, `capture-account-service`, `pending-transaction-service`, `payment-matching` and `liability-matching`. The phone reads the alert and sends it; the server parses, classifies and records it.
+
+- `POST /api/capture/events` — one alert (`source`, `app`, `appLabel`, `title`, `text`, `postedAt`; iOS also `amount`, `merchant`). Returns `{status, transaction}`: `unreadable` (promo, TAC/OTP, failed, balance), `recorded`, or `skipped` (already captured, the same payment from a second app, confirmed a hand-recorded payment, or an app the user has no account for).
+- Recorder rules as on the device: category from the alert's words, else the user's last choice for the merchant, else a keyword guess; out of one account and into another within 10 minutes becomes one transfer; Apple Pay runs are kept even with no account.
+- Accounts: `GET /accounts`, `GET /accounts/:id/rules`, `POST /suggest`, `GET /rules`, `POST /rules/learn`, `DELETE /rules/:id`, `POST /link-waiting`. Log: `GET /log/last-id`, `GET /log/after/:id`, `POST /log/prune`. The generic CRUD on the log and rules is gone.
+- Twin matching, both ways: **Pay now** and **recording a repeat** now adopt an alert already captured (closing the caveat from 2b/2c), and an alert arriving after a hand-recorded payment confirms it.
+- `POST /api/liabilities/matches` `{transaction_id, liability_id}` counts an existing expense toward a commitment; `GET /matches/:id` says whether it can be undone; `DELETE /matches/:id` undoes it exactly.
+- `transactions.service` gained `updateWithin(q, …)` and capture fields on `createWithin`, so these run inside one database transaction.
+- The parser and classifier keep the device's regexes verbatim: scriptc compiles them (lookahead, `matchAll`) and the native binary gave the same results as the tests.
+
+Open: `recordCapture` is not one database transaction (as on the device); if it fails after logging, the log row stays `pending` for a retry. The native Android listener and iOS shortcut still need pointing at this endpoint (client work).
+
+Next: backup / receipts / vault specifics.
