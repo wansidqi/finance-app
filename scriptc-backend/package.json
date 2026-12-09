@@ -1,0 +1,22 @@
+{
+  "name": "scriptc-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "scriptc run src/index.ts",
+    "build": "scriptc build src/index.ts -o dist/server",
+    "coverage": "scriptc coverage src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev:bun": "bun --watch src/index.ts",
+    "start:bun": "bun src/index.ts",
+    "build:bun": "bun build --compile src/index.ts --outfile dist/server-bun",
+    "test:integration": "MYSQL_TEST_URL=${MYSQL_TEST_URL:?set MYSQL_TEST_URL} vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.7"
+  }
+}
