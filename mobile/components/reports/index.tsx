@@ -1,3 +1,5 @@
+import { DevTools } from "@/components/dev/dev-tools";
+import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { IconButton } from "@/components/silver/icon-button";
 import { Plate } from "@/components/silver/plate";
 import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
@@ -33,6 +35,7 @@ import { ReactNode, useMemo, useState } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 import { Donut, DonutSlice } from "./donut";
 import { ChartPoint, HistoryChart } from "./history-chart";
+import { ReportsSkeletonLoader } from "./skeleton-loader";
 
 type Tab = "expenses" | "income" | "savings";
 const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
@@ -93,6 +96,7 @@ export function Reports() {
   const { data: transactions = [], isLoading } = useGetTransactions();
 
   const [period, setPeriod] = useState<Period>(() => periodContaining("month", new Date()));
+  const [previewSkeleton, setPreviewSkeleton] = useState(false);
   const [tab, setTab] = useState<Tab>("expenses");
   const [selectedSlice, setSelectedSlice] = useState<string | null>(null);
   const kindInfo = REPORT_KINDS.find((k) => k.key === period.kind) ?? REPORT_KINDS[2];
@@ -189,23 +193,29 @@ export function Reports() {
   const centerLabel = selected ? chart.labels[selected.key] : chart.totalLabel;
   const centerValue = selected ? money(selected.amount) : money(Math.abs(chart.total));
   const hasAny = transactions.length > 0;
+  const loading = isLoading || previewSkeleton;
 
   return (
     <ScreenFrame
       title="Reports"
       right={
-        <IconButton
-          icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
-          label={hideAmounts ? "Show amounts" : "Hide amounts"}
-          onPress={() => setHideAmounts(!hideAmounts)}
-        />
+        <>
+          <IconButton
+            icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+            label={hideAmounts ? "Show amounts" : "Hide amounts"}
+            onPress={() => setHideAmounts(!hideAmounts)}
+          />
+          <DevTools>
+            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+          </DevTools>
+        </>
       }
     >
       <ScrollView
         contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}
         showsVerticalScrollIndicator={false}
       >
-        {!isLoading && !hasAny ? (
+        {!loading && !hasAny ? (
           <Plate>
             <Text className="font-sans text-[14px] leading-5 text-ink-soft">
               Reports are built from your transactions. Record some income and expenses in Activity and they will show
@@ -227,6 +237,10 @@ export function Reports() {
 
             <Segmented value={tab} onChange={changeTab} />
 
+            {loading ? (
+              <ReportsSkeletonLoader />
+            ) : (
+              <>
             <Plate className="mt-4">
               <View className="flex-row items-center gap-4">
                 <Donut
@@ -301,6 +315,8 @@ export function Reports() {
             </Plate>
 
             <ZakatAndTax year={period.start.getFullYear()} transactions={transactions} money={money} />
+              </>
+            )}
           </>
         )}
       </ScrollView>

@@ -1,6 +1,8 @@
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
+import { DevTools } from "@/components/dev/dev-tools";
+import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { EngravedBar } from "@/components/silver/engraved-bar";
 import { HeroCard } from "@/components/silver/hero-card";
 import { IconButton } from "@/components/silver/icon-button";
@@ -21,12 +23,15 @@ import { LayoutChangeEvent, ScrollView, Text, TouchableOpacity, View } from "rea
 import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import { goalGlyph } from "./goal-icons";
 import { GoalSheet } from "./goal-sheet";
+import { GoalsSkeletonLoader } from "./skeleton-loader";
 
 export function Goals() {
   const router = useRouter();
   const { data: goals = [], isLoading } = useGetGoals();
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
   const reduceMotion = useReducedMotion();
+  const [previewSkeleton, setPreviewSkeleton] = useState(false);
+  const loading = isLoading || previewSkeleton;
 
   const [sheetVisible, setSheetVisible] = useState(false);
   const [editing, setEditing] = useState<GoalWithProgress | null>(null);
@@ -89,6 +94,9 @@ export function Goals() {
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
+          <DevTools>
+            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+          </DevTools>
           <PageAddButton label="Add goal" onPress={openAdd} />
         </View>
       }
@@ -99,6 +107,10 @@ export function Goals() {
         contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
       >
+        {loading ? (
+          <GoalsSkeletonLoader />
+        ) : (
+        <>
         <HeroCard>
           <Text className="font-sans-medium text-[14px] leading-5 text-ink">Saved towards goals</Text>
           <View className="mt-1">
@@ -123,7 +135,7 @@ export function Goals() {
           this list lose their backing first.
         </Text>
 
-        {isLoading ? null : active.length > 0 ? (
+        {active.length > 0 ? (
           renderList(active)
         ) : (
           <Plate>
@@ -141,6 +153,8 @@ export function Goals() {
             <Text className="mb-3 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Completed</Text>
             {renderList(completed)}
           </>
+        )}
+        </>
         )}
       </ScrollView>
 

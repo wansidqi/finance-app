@@ -1,5 +1,5 @@
 // TEMPORARY dev-only button that bulk-inserts sample data. Renders nothing in release builds.
-import { IconButton } from "@/components/silver/icon-button";
+import { DevToolRow } from "@/components/dev/dev-tools";
 import { haptic } from "@/constants/motion";
 import { seedAll } from "@/local/dev-seed";
 import { useQueryClient } from "@tanstack/react-query";
@@ -35,5 +35,13 @@ export function SeedButton() {
       { text: "Seed", onPress: run },
     ]);
 
-  return <IconButton icon="flask-outline" label="Seed sample data" onPress={confirm} />;
+  return (
+    <DevToolRow
+      icon="flask-outline"
+      label="Seed sample data"
+      description="Add sample accounts, liabilities and commitments"
+      onPress={confirm}
+      disabled={busy}
+    />
+  );
 }

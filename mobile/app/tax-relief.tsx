@@ -1,3 +1,6 @@
+import { DevTools } from "@/components/dev/dev-tools";
+import { SkeletonButton } from "@/components/dev/skeleton-button";
+import { TaxReliefSkeletonLoader } from "@/components/tax-relief/skeleton-loader";
 import { HeroCard } from "@/components/silver/hero-card";
 import { MoneyInput } from "@/components/silver/money-input";
 import { IconButton } from "@/components/silver/icon-button";
@@ -51,6 +54,8 @@ export function TaxReliefScreen() {
   const [isExporting, setIsExporting] = useState(false);
 
   const { data: summary = [], isLoading } = useGetReliefSummary(year);
+  const [previewSkeleton, setPreviewSkeleton] = useState(false);
+  const loading = isLoading || previewSkeleton;
   const { mutateAsync: updateCap, isPending: isSavingCap } = useUpdateCap(year);
   // Only fetched lazily on export — no need to hold every transaction detail
   // in memory just to render the category summary list above.
@@ -171,11 +176,16 @@ export function TaxReliefScreen() {
       onBack={() => router.back()}
       dock={false}
       right={
-        <IconButton
-          icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
-          label={hideAmounts ? "Show amounts" : "Hide amounts"}
-          onPress={() => setHideAmounts(!hideAmounts)}
-        />
+        <>
+          <IconButton
+            icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+            label={hideAmounts ? "Show amounts" : "Hide amounts"}
+            onPress={() => setHideAmounts(!hideAmounts)}
+          />
+          <DevTools>
+            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+          </DevTools>
+        </>
       }
     >
       <ScrollView
@@ -183,18 +193,22 @@ export function TaxReliefScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Headline: total claimed against all caps. */}
-        <HeroCard>
-          <Text className="font-sans-medium text-[14px] leading-5 text-ink">Total claimed</Text>
-          <View className="mt-1">
-            <VerdictFigure amount={formatRM(totalClaimed, { decimals: true })} />
-          </View>
-          <Text
-            className="mt-3 font-sans text-[14px] leading-5 text-ink"
-            style={{ fontVariant: ["tabular-nums"] }}
-          >
-            of {formatRM(totalCap, { decimals: true })} across all categories
-          </Text>
-        </HeroCard>
+        {loading ? (
+          <TaxReliefSkeletonLoader part="hero" />
+        ) : (
+          <HeroCard>
+            <Text className="font-sans-medium text-[14px] leading-5 text-ink">Total claimed</Text>
+            <View className="mt-1">
+              <VerdictFigure amount={formatRM(totalClaimed, { decimals: true })} />
+            </View>
+            <Text
+              className="mt-3 font-sans text-[14px] leading-5 text-ink"
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              of {formatRM(totalCap, { decimals: true })} across all categories
+            </Text>
+          </HeroCard>
+        )}
 
         {/* Year, export and LHDN check, grouped in one card. */}
         <Plate className="mt-6">
@@ -302,12 +316,14 @@ export function TaxReliefScreen() {
         </View>
         </Plate>
 
-        {!isLoading && (
-          <>
-            <Text className="mb-1 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Relief categories</Text>
-            <Text className="mb-3 font-sans text-[12px] leading-4 text-ink-faint" maxFontSizeMultiplier={1.3}>
-              Each bar is what you claimed. Teal is within that category&apos;s cap; gold is the amount over it. Tap one to edit its cap.
-            </Text>
+        <>
+          <Text className="mb-1 mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Relief categories</Text>
+          <Text className="mb-3 font-sans text-[12px] leading-4 text-ink-faint" maxFontSizeMultiplier={1.3}>
+            Each bar is what you claimed. Teal is within that category&apos;s cap; gold is the amount over it. Tap one to edit its cap.
+          </Text>
+          {loading ? (
+            <TaxReliefSkeletonLoader part="categories" />
+          ) : (
             <Plate>
               {summary.map((s, i) => (
                 <TouchableOpacity
@@ -345,8 +361,8 @@ export function TaxReliefScreen() {
                 </TouchableOpacity>
               ))}
             </Plate>
-          </>
-        )}
+          )}
+        </>
       </ScrollView>
 
       <Modal visible={editingCategory != null} transparent animationType="fade" onRequestClose={() => setEditingCategory(null)}>

@@ -15,8 +15,10 @@ import { useRouter } from "expo-router";
 import { ScreenFrame } from "@/components/silver/screen-frame";
 import { VerdictFigure } from "@/components/silver/verdict-figure";
 import { SilverButton } from "@/components/silver/silver-button";
+import { DevTools } from "@/components/dev/dev-tools";
+import { SkeletonButton } from "@/components/dev/skeleton-button";
+import { VaultHeroSkeleton, VaultSkeletonLoader } from "./skeleton-loader";
 import {
-  ActivityIndicator,
   Alert,
   ScrollView,
   Text,
@@ -81,6 +83,8 @@ export function DocumentVault() {
   const { data = [], isLoading } = useGetVaultDocuments();
   const { mutateAsync: deleteDocument, isPending: isDeleting } = useDeleteVaultDocument();
 
+  const [previewSkeleton, setPreviewSkeleton] = useState(false);
+  const loading = isLoading || previewSkeleton;
   const [query, setQuery] = useState("");
   const [modalVisible, setModalVisible] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
@@ -196,7 +200,14 @@ export function DocumentVault() {
       title="Document vault"
       onBack={() => router.back()}
       dock={false}
-      right={<PageAddButton label="Add document" onPress={() => setModalVisible(true)} keepInTab />}
+      right={
+        <>
+          <DevTools>
+            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+          </DevTools>
+          <PageAddButton label="Add document" onPress={() => setModalVisible(true)} keepInTab />
+        </>
+      }
     >
       <ScrollView
         className="flex-1"
@@ -204,15 +215,19 @@ export function DocumentVault() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       >
-        <HeroCard>
-          <Text className="font-sans-medium text-[14px] leading-5 text-ink">Documents</Text>
-          <View className="mt-1">
-            <VerdictFigure unit={null} amount={String(total)} />
-          </View>
-          <Text className="mt-3 font-sans text-[14px] leading-5 text-ink" numberOfLines={2}>
-            {verdictLine}
-          </Text>
-        </HeroCard>
+        {loading ? (
+          <VaultHeroSkeleton />
+        ) : (
+          <HeroCard>
+            <Text className="font-sans-medium text-[14px] leading-5 text-ink">Documents</Text>
+            <View className="mt-1">
+              <VerdictFigure unit={null} amount={String(total)} />
+            </View>
+            <Text className="mt-3 font-sans text-[14px] leading-5 text-ink" numberOfLines={2}>
+              {verdictLine}
+            </Text>
+          </HeroCard>
+        )}
 
         <View
           className="mt-6 min-h-[48px] flex-row items-center gap-2 rounded-2xl border px-3.5"
@@ -240,10 +255,8 @@ export function DocumentVault() {
           )}
         </View>
 
-        {isLoading ? (
-          <View className="mt-16 items-center">
-            <ActivityIndicator color={palette.verdigrisLt} />
-          </View>
+        {loading ? (
+          <VaultSkeletonLoader />
         ) : filtered.length > 0 ? (
           <View className="mt-6">
             <View className="mb-3 flex-row items-center justify-between">

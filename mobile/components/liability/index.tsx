@@ -102,9 +102,7 @@ export function Liability() {
           keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         >
           {isLoading ? (
-            <View className="pt-4">
-              <LiabilitySkeletonLoader />
-            </View>
+            <LiabilitySkeletonLoader />
           ) : data.length > 0 ? (
             <View>
               <HeroCard>

@@ -8,6 +8,9 @@ import { DetailAllocations } from "@/components/asset/detail-allocations";
 import { canMoveMoney, MoveMoneySheet } from "@/components/asset/move-money-sheet";
 import { canTakeDifference, SetTotalSheet } from "@/components/asset/set-total-sheet";
 import { AccountOptionsSheet } from "@/components/asset/account-options-sheet";
+import { AssetDetailSkeletonLoader } from "@/components/asset/detail-skeleton-loader";
+import { DevTools } from "@/components/dev/dev-tools";
+import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
@@ -26,7 +29,7 @@ import { TransactionInterface, TransactionType } from "@/interface/transaction";
 import { useDeleteAsset, useGetAllocations, useGetAssets } from "@/services/asset";
 import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 type TxnModal = { open: boolean; txn: TransactionInterface | null; type?: TransactionType };
@@ -43,6 +46,7 @@ export default function AssetDetailPage() {
   const { mutateAsync: deleteAsset } = useDeleteAsset(assetId);
   const { error, isVisible, hideError, showError } = useErrorModal();
 
+  const [previewSkeleton, setPreviewSkeleton] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -50,12 +54,36 @@ export default function AssetDetailPage() {
   const [moveOpen, setMoveOpen] = useState(false);
   const [txn, setTxn] = useState<TxnModal>({ open: false, txn: null });
 
+  const headerRight = (
+    <>
+      <IconButton
+        icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+        label={hideAmounts ? "Show amounts" : "Hide amounts"}
+        onPress={() => setHideAmounts(!hideAmounts)}
+      />
+      <DevTools>
+        <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+      </DevTools>
+      <IconButton
+        icon="create-outline"
+        label="Edit account"
+        disabled={!asset}
+        onPress={() => setMenuOpen(true)}
+      />
+    </>
+  );
+
   if (!id) return null;
-  if (isLoading)
+  if (isLoading || previewSkeleton)
     return (
-      <View className="flex-1 items-center justify-center bg-ground">
-        <ActivityIndicator color={palette.verdigrisLt} />
-      </View>
+      <ScreenFrame title="Account details" onBack={nav.back} dock={false} right={headerRight}>
+        <ScrollView
+          contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
+          showsVerticalScrollIndicator={false}
+        >
+          <AssetDetailSkeletonLoader />
+        </ScrollView>
+      </ScreenFrame>
     );
   if (!asset)
     return (
@@ -97,16 +125,7 @@ export default function AssetDetailPage() {
       title="Account details"
       onBack={nav.back}
       dock={false}
-      right={
-        <>
-          <IconButton
-            icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
-            label={hideAmounts ? "Show amounts" : "Hide amounts"}
-            onPress={() => setHideAmounts(!hideAmounts)}
-          />
-          <IconButton icon="create-outline" label="Edit account" onPress={() => setMenuOpen(true)} />
-        </>
-      }
+      right={headerRight}
     >
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <ScrollView

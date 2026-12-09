@@ -1,7 +1,7 @@
 // Dev-only button that fires fake payment alerts (built from the seed data)
 // through auto-capture and reports what was recorded. Renders nothing
 // in release builds.
-import { IconButton } from "@/components/silver/icon-button";
+import { DevToolRow } from "@/components/dev/dev-tools";
 import { haptic } from "@/constants/motion";
 import { captureMode } from "@/modules/transaction-capture";
 import { CaptureTestMode, runCaptureTest } from "@/services/dev-capture-test";
@@ -62,5 +62,13 @@ export function CaptureTestButton() {
     }
   };
 
-  return <IconButton icon="bug-outline" label="Test auto-capture" onPress={open} disabled={busy} />;
+  return (
+    <DevToolRow
+      icon="bug-outline"
+      label="Test auto-capture"
+      description="Fire fake payment alerts through auto-capture"
+      onPress={open}
+      disabled={busy}
+    />
+  );
 }

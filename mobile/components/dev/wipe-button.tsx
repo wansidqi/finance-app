@@ -1,5 +1,5 @@
 // TEMPORARY dev-only button that deletes all user data. Renders nothing in release builds.
-import { IconButton } from "@/components/silver/icon-button";
+import { DevToolRow } from "@/components/dev/dev-tools";
 import { haptic } from "@/constants/motion";
 import { wipeAllData } from "@/local/dev-seed";
 import { ackQueue, peekQueue } from "@/modules/transaction-capture";
@@ -48,5 +48,14 @@ export function WipeButton() {
       ],
     );
 
-  return <IconButton icon="trash-outline" label="Delete all data" onPress={confirm} />;
+  return (
+    <DevToolRow
+      icon="trash-outline"
+      label="Delete all data"
+      description="Remove everything on this device; settings stay"
+      onPress={confirm}
+      disabled={busy}
+      destructive
+    />
+  );
 }

@@ -1,3 +1,6 @@
+import { DevTools } from "@/components/dev/dev-tools";
+import { SkeletonButton } from "@/components/dev/skeleton-button";
+import { ZakatSkeletonLoader } from "@/components/zakat/skeleton-loader";
 import { HeroCard } from "@/components/silver/hero-card";
 import { IconButton } from "@/components/silver/icon-button";
 import { MeasureList, MeasureRow } from "@/components/silver/measure";
@@ -24,7 +27,6 @@ import { useMemo, useState } from "react";
 import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import { EditPaidDateModal } from "./edit-paid-date-modal";
 import {
-  ActivityIndicator,
   LayoutAnimation,
   LayoutChangeEvent,
   NativeScrollEvent,
@@ -95,6 +97,7 @@ export function ZakatTrackerScreen() {
   );
   const [editingHaul, setEditingHaul] = useState<ZakatTrackerDto | null>(null);
   const [paidNote, setPaidNote] = useState<string | null>(null);
+  const [previewSkeleton, setPreviewSkeleton] = useState(false);
 
   /* ===========================
      Helpers
@@ -201,11 +204,33 @@ export function ZakatTrackerScreen() {
 
   const goBack = nav.back;
 
-  if (isLoading) {
+  const headerRight = (
+    <>
+      <IconButton
+        icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+        label={hideAmounts ? "Show amounts" : "Hide amounts"}
+        onPress={() => setHideAmounts(!hideAmounts)}
+      />
+      <DevTools>
+        <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+      </DevTools>
+    </>
+  );
+
+  if (isLoading || previewSkeleton) {
     return (
-      <View className="flex-1 items-center justify-center bg-ground">
-        <ActivityIndicator color={palette.verdigrisLt} />
-      </View>
+      <ScreenFrame title="Zakat Tracker" onBack={goBack} dock={false} right={headerRight}>
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: CONTENT_INSET,
+            paddingTop: 8,
+            paddingBottom: 40,
+          }}
+          showsVerticalScrollIndicator={false}
+        >
+          <ZakatSkeletonLoader />
+        </ScrollView>
+      </ScreenFrame>
     );
   }
 
@@ -386,13 +411,7 @@ export function ZakatTrackerScreen() {
       title="Zakat Tracker"
       onBack={goBack}
       dock={false}
-      right={
-        <IconButton
-          icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
-          label={hideAmounts ? "Show amounts" : "Hide amounts"}
-          onPress={() => setHideAmounts(!hideAmounts)}
-        />
-      }
+      right={headerRight}
     >
       <ScrollView
         contentContainerStyle={{

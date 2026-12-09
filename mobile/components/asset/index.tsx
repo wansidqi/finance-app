@@ -8,7 +8,9 @@ import { TransactionInterface } from "@/interface/transaction";
 import { Ionicons } from "@expo/vector-icons";
 import { EditAmountFlow } from "@/components/asset/edit-amount";
 import { ReorderAccountsSheet } from "@/components/asset/reorder-accounts-sheet";
+import { DevTools } from "@/components/dev/dev-tools";
 import { SeedButton } from "@/components/dev/seed-button";
+import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { WipeButton } from "@/components/dev/wipe-button";
 import { IconButton } from "@/components/silver/icon-button";
 import { PageAddButton } from "@/components/silver/page-add";
@@ -167,6 +169,7 @@ export function Asset() {
   const { data: assets, isLoading } = useGetAssets();
   const { data: allocationRows, isLoading: allocationsLoading } = useGetAllAllocations();
   const { data: liabilities } = useGetLiabilities();
+  const [previewSkeleton, setPreviewSkeleton] = useState(false);
   const [heroW, setHeroW] = useState(0);
   const [heroPage, setHeroPage] = useState(0);
   const [modalVisible, setModalVisible] = useState(false);
@@ -278,7 +281,7 @@ export function Asset() {
       params: { id: String(assetId) },
     });
 
-  const loading = isLoading || allocationsLoading;
+  const loading = isLoading || allocationsLoading || previewSkeleton;
   const hasAnything = accountCards.length > 0;
   const showHero = !loading && sections.length > 0;
 
@@ -292,8 +295,11 @@ export function Asset() {
             label={hideAmounts ? "Show amounts" : "Hide amounts"}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
-          <WipeButton />
-          <SeedButton />
+          <DevTools>
+            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+            <SeedButton />
+            <WipeButton />
+          </DevTools>
           <PageAddButton label="Add asset" onPress={openAddModal} />
         </>
       }

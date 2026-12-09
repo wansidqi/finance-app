@@ -26,8 +26,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { useDestinationNav } from "@/hooks/use-destination-nav";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
+import { DevTools } from "@/components/dev/dev-tools";
+import { SkeletonButton } from "@/components/dev/skeleton-button";
+import { LiabilityDetailSkeletonLoader } from "@/components/liability/detail-skeleton-loader";
 import {
-  ActivityIndicator,
   Animated,
   ScrollView,
   Text,
@@ -46,16 +48,35 @@ export default function LiabilityDetailPage() {
   const { data: liability, isLoading } = useGetLiabilitiesById(id as string);
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
 
+  const [previewSkeleton, setPreviewSkeleton] = useState(false);
+
   if (!id) return null;
 
   const goBack = nav.back;
 
-  if (isLoading)
+  const headerRight = (
+    <>
+      <IconButton
+        icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
+        label={hideAmounts ? "Show amounts" : "Hide amounts"}
+        onPress={() => setHideAmounts(!hideAmounts)}
+      />
+      <DevTools>
+        <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+      </DevTools>
+    </>
+  );
+
+  if (isLoading || previewSkeleton)
     return (
-      <ScreenFrame title="Liability Details" onBack={goBack} dock={false}>
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator color={palette.verdigrisLt} />
-        </View>
+      <ScreenFrame title="Liability Details" onBack={goBack} dock={false} right={headerRight}>
+        <KeyboardAvoidingView behavior="padding" className="flex-1">
+          <ScrollView
+            contentContainerStyle={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}
+            showsVerticalScrollIndicator={false}          >
+            <LiabilityDetailSkeletonLoader />
+          </ScrollView>
+        </KeyboardAvoidingView>
       </ScreenFrame>
     );
 
@@ -78,13 +99,7 @@ export default function LiabilityDetailPage() {
       title="Liability Details"
       onBack={goBack}
       dock={false}
-      right={
-        <IconButton
-          icon={hideAmounts ? "eye-off-outline" : "eye-outline"}
-          label={hideAmounts ? "Show amounts" : "Hide amounts"}
-          onPress={() => setHideAmounts(!hideAmounts)}
-        />
-      }
+      right={headerRight}
     >
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <ScrollView

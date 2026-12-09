@@ -1,6 +1,8 @@
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
+import { DevTools } from "@/components/dev/dev-tools";
+import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { HeroCard } from "@/components/silver/hero-card";
 import { Plate } from "@/components/silver/plate";
 import { ScreenFrame } from "@/components/silver/screen-frame";
@@ -19,6 +21,7 @@ import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-nati
 import { AddReminderModal } from "./add-reminder-modal";
 import { NotificationTimingCard } from "./notification-timing-card";
 import { REMINDER_RECURRENCE_LABELS } from "./reminder-options";
+import { RemindersSkeletonLoader } from "./skeleton-loader";
 
 // No "completed" tab — recurring reminders roll to their next cycle on
 // their own (see local/reminder-service.ts's advanceOverdueRecurringReminders),
@@ -56,6 +59,8 @@ function groupReminders(reminders: ReminderInterface[]) {
 export function Reminders() {
   const router = useRouter();
   const { data = [], isLoading } = useGetReminders();
+  const [previewSkeleton, setPreviewSkeleton] = useState(false);
+  const loading = isLoading || previewSkeleton;
   const [tab, setTab] = useState<Tab>("upcoming");
   const [modalVisible, setModalVisible] = useState(false);
   const [editingReminder, setEditingReminder] = useState<ReminderInterface | null>(null);
@@ -123,7 +128,14 @@ export function Reminders() {
       title="Reminders"
       onBack={() => router.back()}
       dock={false}
-      right={<PageAddButton label="Add reminder" onPress={openAdd} keepInTab />}
+      right={
+        <>
+          <DevTools>
+            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+          </DevTools>
+          <PageAddButton label="Add reminder" onPress={openAdd} keepInTab />
+        </>
+      }
     >
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
 
@@ -134,7 +146,9 @@ export function Reminders() {
         {/* Headline: the next reminder due. */}
         <HeroCard>
           <Text className="font-sans-medium text-[14px] leading-5 text-ink">Next due</Text>
-          {isLoading ? null : nextDue ? (
+          {loading ? (
+            <RemindersSkeletonLoader part="hero" />
+          ) : nextDue ? (
             <View className="mt-2 gap-3">
               <Text className="font-sans-semibold text-[22px] leading-7 text-ink-bright" numberOfLines={1}>
                 {nextDue.name}
@@ -150,7 +164,7 @@ export function Reminders() {
         </HeroCard>
 
         <View className="mt-4">
-          <NotificationTimingCard />
+          {loading ? <RemindersSkeletonLoader part="timing" /> : <NotificationTimingCard />}
         </View>
 
         <Text className="mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Your reminders</Text>
@@ -184,7 +198,9 @@ export function Reminders() {
           ))}
         </View>
 
-        {!isLoading && currentList.length > 0 ? (
+        {loading ? (
+          <RemindersSkeletonLoader part="list" />
+        ) : currentList.length > 0 ? (
           <Plate>
             {currentList.map((reminder, index) => (
               <ReminderListItem
@@ -199,18 +215,16 @@ export function Reminders() {
             ))}
           </Plate>
         ) : (
-          !isLoading && (
-            <Plate>
-              <View className="items-start gap-4">
-                <Text className="font-sans text-[14px] leading-5 text-ink-soft">
-                  {tab === "upcoming"
-                    ? "Reminders you add will appear here."
-                    : "Reminders that are due today or overdue will appear here."}
-                </Text>
-                <SilverButton label="Add a reminder" variant="secondary" onPress={openAdd} />
-              </View>
-            </Plate>
-          )
+          <Plate>
+            <View className="items-start gap-4">
+              <Text className="font-sans text-[14px] leading-5 text-ink-soft">
+                {tab === "upcoming"
+                  ? "Reminders you add will appear here."
+                  : "Reminders that are due today or overdue will appear here."}
+              </Text>
+              <SilverButton label="Add a reminder" variant="secondary" onPress={openAdd} />
+            </View>
+          </Plate>
         )}
       </ScrollView>
 

@@ -1,4 +1,6 @@
+import { DevTools } from "@/components/dev/dev-tools";
 import { CaptureTestButton } from "@/components/dev/capture-test-button";
+import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
@@ -8,6 +10,7 @@ import { Plate } from "@/components/silver/plate";
 import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
 import { SilverButton } from "@/components/silver/silver-button";
 import { FlowSummary } from "@/components/transactions/flow-summary";
+import { TransactionsPeriodSkeleton, TransactionsSkeletonLoader } from "@/components/transactions/skeleton-loader";
 import { AddTransactionModal } from "@/components/transactions/add-transaction-modal";
 import { CaptureSetupSheet } from "@/components/transactions/capture-setup-sheet";
 import { DueRepeats, RepeatList } from "@/components/transactions/repeats";
@@ -80,6 +83,7 @@ export function Transactions() {
   const [editingTxn, setEditingTxn] = useState<TransactionInterface | null>(null);
   const [deletingTxnId, setDeletingTxnId] = useState<number | null>(null);
   const [setupVisible, setSetupVisible] = useState(false);
+  const [previewSkeleton, setPreviewSkeleton] = useState(false);
   const [list, setList] = useState<ListKind>("all");
   const { data: repeats = [] } = useRepeats();
   const canCapture = captureMode() != null;
@@ -189,7 +193,8 @@ export function Transactions() {
     setAddVisible(true);
   };
 
-  const hasData = !isLoading && transactions.length > 0;
+  const loading = isLoading || previewSkeleton;
+  const hasData = !loading && transactions.length > 0;
   // Sign sits between the "RM" mark and the digits; the hidden mask is left as is.
   const netAmount = hideAmounts
     ? formatRM(Math.abs(netFlow), { decimals: true })
@@ -198,7 +203,9 @@ export function Transactions() {
   // ScrollView children are built flat: sticky headings must be direct children of the scroll view.
   const body: ReactNode[] = [];
   const sticky: number[] = [];
-  if (hasData) {
+  if (loading) {
+    body.push(<TransactionsSkeletonLoader key="skeleton" />);
+  } else if (hasData) {
     body.push(
       <View key="flow" className="mt-2">
         <FlowSummary
@@ -270,7 +277,7 @@ export function Transactions() {
         );
       }
     }
-  } else if (!isLoading) {
+  } else {
     body.push(
       <Plate key="intro">
         <Text className="font-sans text-[14px] leading-5 text-ink-soft">
@@ -295,7 +302,10 @@ export function Transactions() {
       title="Transactions"
       right={
         <>
-          {canCapture && <CaptureTestButton />}
+          <DevTools>
+            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+            {canCapture && <CaptureTestButton />}
+          </DevTools>
           {canCapture && (
             <IconButton
               icon="flash-outline"
@@ -322,16 +332,20 @@ export function Transactions() {
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
 
       {/* The period stays pinned above the list, so the stretch of time on screen is never out of view. */}
-      {hasData && (
+      {(loading || hasData) && (
         <View style={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 4 }}>
-          <PeriodBar
-            period={period}
-            onKind={changeKind}
-            onStep={step}
-            canBack={bounds.canBack}
-            canForward={bounds.canForward}
-            since={earliest}
-          />
+          {loading ? (
+            <TransactionsPeriodSkeleton />
+          ) : (
+            <PeriodBar
+              period={period}
+              onKind={changeKind}
+              onStep={step}
+              canBack={bounds.canBack}
+              canForward={bounds.canForward}
+              since={earliest}
+            />
+          )}
         </View>
       )}
 
