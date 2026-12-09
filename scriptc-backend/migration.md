@@ -388,3 +388,24 @@ Next: data import from SQLite, then real auth.
 - Not preserved: device `updated_at` (the server stamps its own); everything else, including `created_at`, is kept.
 
 Not done: the app-side exporter (read each table, POST in chunks, show the dry-run counts first) and a request body size limit.
+
+## Hand-off: what is NOT ported yet (scope: existing features only)
+
+Scope rule from the owner: finish porting what the mobile app already has. **Do not add new features** (no real auth, no sync design, no deployment, no new endpoints beyond the ports below). Everything that touches `mobile/` is done **last**.
+
+### Still to port (server side only)
+1. **Reports** — `mobile/local/report.ts` pure functions over transactions: `buildMonthReport`, `buildPeriodReport`, `buildHistory`, `buildPeriodHistory`, `zakatPaidInYear`, `uncategorisedCount`, `foldSlices`, `shiftMonth`, `toYearMonth`, `sameMonth`, `monthOf`. No `reports` feature exists in `src/features`. **Next session starts here.** Needs the usual folder: routes, controller, service, tests, plus `migration.md` notes. The month/period context must come from the client (headers like `X-Today`), not the server clock.
+2. **Static nisab fallback** — `mobile/local/nisab-static-fallback.ts` (`STATIC_NISAB_FALLBACK`, `getStaticFallbackFor`, notes in `mobile/local/SCRAPING.md`). Unchecked whether `nisab.bnm-reference.ts` covers it. Compare, then port or confirm equivalent.
+3. **State location** — `mobile/local/state-location-service.ts` is replaced by the `X-State` request header. Confirm that nothing else needs a server copy; likely nothing to port.
+
+### Not ported on purpose (stay on the device)
+- `mobile/services/backup.ts` (SQLite-file snapshot, encrypted, to Google Drive) and the Drive client/encryption.
+- Notification scheduling and background tasks in `mobile/services/*` (read local SQLite).
+- `dev-seed.ts`, `dev-capture-samples.ts` (dev tooling).
+
+### Deferred, out of scope for now
+Real auth (the `x-user-id` header is a placeholder), cross-user ownership validation of referenced ids, request body size limit, additive server schema migrations, MySQL 8 / caching_sha2 testing, local-first vs server-first sync decision, JAKIM Hijri, zakat "now" on server clock, unused BNM gold nisab cache, PRS 7,000 vs 3,000 LHDN check, `recordCapture` not one DB transaction, live-gold lines using stored amount, deployment (Dockerfile, TLS).
+
+### Mobile work, done LAST (after all server ports)
+- **Stashed, not lost:** `stash@{0}` = former commit `6b1a43b` "feat(mobile): move this phone's data to the data server from the Backup screen" (never pushed). It holds the app-side exporter: `services/base64.ts`, `services/server-import.ts`, `local/server-import-state.ts`, `server_import_state` table in `local/db.ts`, `components/backup/server-import-card.tsx` (+ its insertion in `components/backup/index.tsx`), `services/__tests__/server-import.test.ts`, and a few migration.md lines. After all ports: `git stash pop`, rerun the mobile tests, re-commit and then push.
+- Switching the mobile screens from local SQLite to the server, pointing the Android listener / iOS shortcut at `POST /api/capture/events`, and fixing the Backup screen text "Your data is never sent to any Finance App server." all belong to this last phase.
