@@ -30,10 +30,10 @@ import { Donut, DonutSlice } from "./donut";
 import { HistoryChart } from "./history-chart";
 
 type Tab = "expenses" | "income" | "savings";
-const TABS: { id: Tab; label: string }[] = [
-  { id: "expenses", label: "Expenses" },
-  { id: "income", label: "Income" },
-  { id: "savings", label: "Savings" },
+const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { id: "expenses", label: "Expenses", icon: "arrow-up-circle-outline" },
+  { id: "income", label: "Income", icon: "arrow-down-circle-outline" },
+  { id: "savings", label: "Savings", icon: "wallet-outline" },
 ];
 
 const MONTH_NAMES = [
@@ -307,12 +307,13 @@ function MonthPicker({
   );
 }
 
+/** Underlined tabs with an icon each, the same pattern as the Transactions / Repeating switch. */
 function Segmented({ value, onChange }: { value: Tab; onChange: (t: Tab) => void }) {
   return (
     <View
       accessibilityRole="tablist"
-      className="mt-4 flex-row rounded-full p-1"
-      style={{ borderWidth: 1, borderColor: palette.hairlineSoft, backgroundColor: palette.plate }}
+      className="mt-4 flex-row"
+      style={{ borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
     >
       {TABS.map((t) => {
         const selected = t.id === value;
@@ -323,11 +324,19 @@ function Segmented({ value, onChange }: { value: Tab; onChange: (t: Tab) => void
             onPress={() => onChange(t.id)}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
-            className={`min-h-[40px] flex-1 items-center justify-center rounded-full ${selected ? "bg-verdigris-deep" : ""}`}
+            className="min-h-[48px] flex-1 flex-row items-center justify-center gap-2"
+            // The active underline sits over the shared baseline.
+            style={{
+              marginBottom: -1,
+              borderBottomWidth: 2,
+              borderBottomColor: selected ? palette.verdigrisLt : "transparent",
+            }}
           >
+            <Ionicons name={t.icon} size={18} color={selected ? palette.verdigrisLt : palette.inkSoft} />
             <Text
               maxFontSizeMultiplier={1.3}
-              className={`text-[14px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink-soft"}`}
+              numberOfLines={1}
+              className={`shrink text-[15px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink-soft"}`}
             >
               {t.label}
             </Text>
