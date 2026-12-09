@@ -4,7 +4,5 @@ import * as zakatController from "./zakat.controller";
 export const zakatRouter = new Router();
 
 zakatRouter.add("GET", "/", zakatController.list);
-zakatRouter.add("GET", "/:id", zakatController.getById);
-zakatRouter.add("POST", "/", zakatController.create);
-zakatRouter.add("PATCH", "/:id", zakatController.update);
-zakatRouter.add("DELETE", "/:id", zakatController.remove);
+zakatRouter.add("PUT", "/tracker", zakatController.upsertTracker);
+zakatRouter.add("PUT", "/haul-start", zakatController.setHaulStart);

@@ -312,3 +312,16 @@ Deliberate differences: validation errors are 400 (a completed goal's sources ed
 Verification: tsc clean, 47 tests (3 new, two of them pure) against MariaDB, scriptc coverage 1965/1965, native binary checked over HTTP.
 
 Next: zakat → tax-relief → capture → backup/receipts/vault.
+
+## Phase 2e — zakat
+
+Ported `mobile/local/zakat-service.ts` and the arithmetic half of `hijri.ts`.
+
+- `GET /api/zakat` — one entry per zakatable category (owned, zakatable allocations on active accounts): value, nisab, `nisab_reached`, `zakat_due` (2.5%), per-platform split, haul status (PENDING / DUE within 7 days / OVERDUE / UNKNOWN) and next due date in Gregorian and Hijri. The first time a category holds nisab its haul start is stored; nothing is written while nisab is unavailable.
+- `PUT /api/zakat/tracker` — record a payment (`last_paid_date` also restarts the haul from that date). `PUT /api/zakat/haul-start` — set the haul start only.
+- Nisab resolves to the client's state (`X-State` header, since the server has no GPS), then PPZ-MAIWP, then "unavailable"; it reads the existing `nisab_state_rates` cache.
+- Generic tracker CRUD removed. Pure maths in `zakat.hijri.ts` and `zakat.haul.ts` (epoch ms, scriptc-safe).
+
+Differences / open: Hijri dates are always the tabular estimate (no JAKIM e-Solat lookup or `hijri_cache` yet, so a day or two off the sighted calendar); "now" is the server clock; the device's own `nisab_cache` (BNM gold price) is unused.
+
+Next: tax-relief → capture → backup/receipts/vault.
