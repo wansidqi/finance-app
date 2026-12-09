@@ -1,7 +1,11 @@
+import { periodContaining } from "@/components/transactions/period";
 import { TransactionInterface } from "@/interface/transaction";
 import {
   buildHistory,
   buildMonthReport,
+  buildPeriodHistory,
+  buildPeriodReport,
+  uncategorisedInPeriod,
   foldSlices,
   shiftMonth,
   uncategorisedCount,
@@ -142,5 +146,38 @@ describe("zakat and categorisation helpers", () => {
 
   it("counts only untagged expenses in the month", () => {
     expect(uncategorisedCount(data, DEC)).toBe(1);
+  });
+});
+
+describe("day and week periods", () => {
+  const day = (d: number, h = 12) => new Date(2026, 11, d, h).toISOString();
+  const data = [
+    txn({ type: "expense", amount: 40, category: "food", occurred_at: day(8, 9) }),
+    txn({ type: "expense", amount: 60, category: "food", occurred_at: day(8, 23) }),
+    txn({ type: "income", amount: 500, occurred_at: day(9) }),
+    txn({ type: "expense", amount: 15, occurred_at: day(13) }), // Sunday, last day of the 7-13 week
+    txn({ type: "expense", amount: 99, occurred_at: day(14) }), // Monday, next week
+  ];
+
+  it("reports a single day", () => {
+    const r = buildPeriodReport(data, periodContaining("day", new Date(2026, 11, 8)));
+    expect(r.expenses.total).toBe(100);
+    expect(r.income.total).toBe(0);
+  });
+
+  it("reports a Monday to Sunday week", () => {
+    const r = buildPeriodReport(data, periodContaining("week", new Date(2026, 11, 10)));
+    expect(r.expenses.total).toBe(115);
+    expect(r.income.total).toBe(500);
+    expect(uncategorisedInPeriod(data, periodContaining("week", new Date(2026, 11, 10)))).toBe(1);
+  });
+
+  it("builds oldest-first daily history, including empty days", () => {
+    const h = buildPeriodHistory(data, periodContaining("day", new Date(2026, 11, 9)), 3);
+    expect(h.map((p) => [p.start.getDate(), p.income, p.expenses])).toEqual([
+      [7, 0, 0],
+      [8, 0, 100],
+      [9, 500, 0],
+    ]);
   });
 });

@@ -1,9 +1,9 @@
 /**
- * Calendar periods for the transaction list: a week (Monday to Sunday), a
+ * Calendar periods for the transaction list and Reports: a day, a week (Monday to Sunday), a
  * month, a year, or everything. All boundaries are local days, as the list
  * groups transactions by their local day.
  */
-export type PeriodKind = "week" | "month" | "year" | "all";
+export type PeriodKind = "day" | "week" | "month" | "year" | "all";
 
 export type Period = {
   kind: PeriodKind;
@@ -19,6 +19,8 @@ export const PERIOD_KINDS: { key: PeriodKind; label: string }[] = [
   { key: "year", label: "Year" },
   { key: "all", label: "All" },
 ];
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 const MONTHS = [
   "January",
@@ -40,6 +42,8 @@ export function periodContaining(kind: PeriodKind, at: Date): Period {
   const y = at.getFullYear();
   const m = at.getMonth();
   switch (kind) {
+    case "day":
+      return { kind, start: new Date(y, m, at.getDate()), end: new Date(y, m, at.getDate() + 1) };
     case "week": {
       // getDay(): Sunday 0 … Saturday 6; the week starts on Monday.
       const back = (at.getDay() + 6) % 7;
@@ -59,6 +63,8 @@ export function periodContaining(kind: PeriodKind, at: Date): Period {
 export function shiftPeriod(p: Period, delta: number): Period {
   const s = p.start;
   switch (p.kind) {
+    case "day":
+      return periodContaining("day", new Date(s.getFullYear(), s.getMonth(), s.getDate() + delta));
     case "week":
       return periodContaining("week", new Date(s.getFullYear(), s.getMonth(), s.getDate() + delta * 7));
     case "month":
@@ -76,7 +82,7 @@ export function inPeriod(p: Period, iso: string): boolean {
   return !Number.isNaN(t) && t >= p.start.getTime() && t < p.end.getTime();
 }
 
-/** "December 2026", "2026", "8 – 14 Dec 2026", "29 Dec 2025 – 4 Jan 2026". */
+/** "Wed, 9 Dec 2026", "December 2026", "2026", "8 – 14 Dec 2026", "29 Dec 2025 – 4 Jan 2026". */
 export function periodLabel(p: Period): string {
   switch (p.kind) {
     case "month":
@@ -85,6 +91,8 @@ export function periodLabel(p: Period): string {
       return String(p.start.getFullYear());
     case "all":
       return "All time";
+    case "day":
+      return `${DAYS[p.start.getDay()].slice(0, 3)}, ${p.start.getDate()} ${MONTHS[p.start.getMonth()].slice(0, 3)} ${p.start.getFullYear()}`;
     case "week": {
       const a = p.start;
       const b = new Date(p.end.getFullYear(), p.end.getMonth(), p.end.getDate() - 1);
@@ -105,8 +113,8 @@ export function periodNearName(p: Period, now: Date): string | null {
   if (p.kind === "all") return null;
   const unit = p.kind;
   const current = periodContaining(p.kind, now);
-  if (current.start.getTime() === p.start.getTime()) return `This ${unit}`;
-  if (shiftPeriod(current, -1).start.getTime() === p.start.getTime()) return `Last ${unit}`;
+  if (current.start.getTime() === p.start.getTime()) return unit === "day" ? "Today" : `This ${unit}`;
+  if (shiftPeriod(current, -1).start.getTime() === p.start.getTime()) return unit === "day" ? "Yesterday" : `Last ${unit}`;
   return null;
 }
 

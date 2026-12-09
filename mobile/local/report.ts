@@ -1,3 +1,4 @@
+import { inPeriod, periodContaining, shiftPeriod, type Period, type PeriodKind } from "@/components/transactions/period";
 import { IncomeCategory, SpendingCategory, TransactionInterface } from "@/interface/transaction";
 
 /**
@@ -40,6 +41,9 @@ export type MonthReport = {
 };
 
 export type HistoryPoint = YearMonth & { income: number; expenses: number };
+
+/** One bar pair of the history chart: a day, week or month. */
+export type PeriodPoint = { start: Date; kind: PeriodKind; income: number; expenses: number };
 
 export function toYearMonth(date: Date): YearMonth {
   return { year: date.getFullYear(), month: date.getMonth() };
@@ -91,6 +95,11 @@ function add<K>(map: Map<K, number>, key: K, amount: number) {
 }
 
 export function buildMonthReport(transactions: TransactionInterface[], ym: YearMonth): MonthReport {
+  return buildPeriodReport(transactions, periodContaining("month", new Date(ym.year, ym.month, 1)));
+}
+
+/** Totals and breakdowns for any day, week or month. */
+export function buildPeriodReport(transactions: TransactionInterface[], period: Period): MonthReport {
   const expenseAmounts = new Map<ExpenseSliceKey, number>();
   const incomeAmounts = new Map<IncomeSliceKey, number>();
   let bought = 0;
@@ -98,7 +107,7 @@ export function buildMonthReport(transactions: TransactionInterface[], ym: YearM
   let count = 0;
 
   for (const t of transactions) {
-    if (!inMonth(t, ym)) continue;
+    if (!inPeriod(period, t.occurred_at)) continue;
     count++;
     const ek = expenseKey(t);
     if (ek) add(expenseAmounts, ek, t.amount);
@@ -165,4 +174,31 @@ export function zakatPaidInYear(transactions: TransactionInterface[], year: numb
 /** How many expenses in the month have no spending category yet. */
 export function uncategorisedCount(transactions: TransactionInterface[], ym: YearMonth): number {
   return transactions.filter((t) => t.type === "expense" && !t.category && inMonth(t, ym)).length;
+}
+
+/** How many expenses in the period have no spending category yet. */
+export function uncategorisedInPeriod(transactions: TransactionInterface[], period: Period): number {
+  return transactions.filter((t) => t.type === "expense" && !t.category && inPeriod(period, t.occurred_at)).length;
+}
+
+/**
+ * Income and expenses for `count` periods of the same kind ending at (and
+ * including) `end`, oldest first: the last days, weeks or months.
+ */
+export function buildPeriodHistory(transactions: TransactionInterface[], end: Period, count: number): PeriodPoint[] {
+  const periods: Period[] = [];
+  for (let i = count - 1; i >= 0; i--) periods.push(shiftPeriod(end, -i));
+  const points: PeriodPoint[] = periods.map((p) => ({ start: p.start, kind: p.kind, income: 0, expenses: 0 }));
+  const first = periods[0].start.getTime();
+  const last = periods[periods.length - 1].end.getTime();
+
+  for (const t of transactions) {
+    const ms = new Date(t.occurred_at).getTime();
+    if (Number.isNaN(ms) || ms < first || ms >= last) continue;
+    const i = periods.findIndex((p) => ms >= p.start.getTime() && ms < p.end.getTime());
+    if (i < 0) continue;
+    if (incomeKey(t)) points[i].income += t.amount;
+    if (expenseKey(t)) points[i].expenses += t.amount;
+  }
+  return points;
 }

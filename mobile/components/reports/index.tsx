@@ -8,16 +8,21 @@ import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useDestinationNav } from "@/hooks/use-destination-nav";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import {
-  buildHistory,
-  buildMonthReport,
+  Period,
+  PeriodKind,
+  periodContaining,
+  periodLabel,
+  periodNearName,
+  shiftPeriod,
+  stepBounds,
+} from "@/components/transactions/period";
+import {
+  buildPeriodHistory,
+  buildPeriodReport,
   ExpenseSliceKey,
   foldSlices,
   IncomeSliceKey,
-  sameMonth,
-  shiftMonth,
-  toYearMonth,
-  uncategorisedCount,
-  YearMonth,
+  uncategorisedInPeriod,
   zakatPaidInYear,
 } from "@/local/report";
 import { useGetReliefSummary } from "@/services/tax-relief";
@@ -27,7 +32,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ReactNode, useMemo, useState } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 import { Donut, DonutSlice } from "./donut";
-import { HistoryChart } from "./history-chart";
+import { ChartPoint, HistoryChart } from "./history-chart";
 
 type Tab = "expenses" | "income" | "savings";
 const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
@@ -36,14 +41,35 @@ const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] =
   { id: "savings", label: "Savings", icon: "wallet-outline" },
 ];
 
-const MONTH_NAMES = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
+/** Daily, weekly and monthly views; the same switch as Activity, minus year and all. */
+const REPORT_KINDS: { key: PeriodKind; label: string; history: string; bars: number }[] = [
+  { key: "day", label: "Day", history: "Daily history", bars: 7 },
+  { key: "week", label: "Week", history: "Weekly history", bars: 6 },
+  { key: "month", label: "Month", history: "Monthly history", bars: 6 },
 ];
+
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** "today", "this week", "this month"; "on this day" or "in this week/month" when looking further away. */
+function periodPhrase(p: Period, now: Date): string {
+  const current = periodContaining(p.kind, now).start.getTime() === p.start.getTime();
+  if (current) return p.kind === "day" ? "today" : `this ${p.kind}`;
+  return p.kind === "day" ? "on this day" : `in this ${p.kind}`;
+}
+
+function chartPoint(p: { start: Date; kind: PeriodKind; income: number; expenses: number }): ChartPoint {
+  const label =
+    p.kind === "day"
+      ? DAYS_SHORT[p.start.getDay()]
+      : p.kind === "week"
+        ? `${p.start.getDate()} ${MONTHS_SHORT[p.start.getMonth()]}`
+        : MONTHS_SHORT[p.start.getMonth()];
+  return { key: String(p.start.getTime()), label, name: periodLabel(periodContaining(p.kind, p.start)), income: p.income, expenses: p.expenses };
+}
 
 /** Slices drawn in the ring; the rest fold into "Others". */
 const MAX_SLICES = 5;
-const HISTORY_MONTHS = 6;
 
 const EXPENSE_LABELS: Record<ExpenseSliceKey, string> = {
   ...SPENDING_CATEGORY_LABELS,
@@ -66,25 +92,42 @@ export function Reports() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM();
   const { data: transactions = [], isLoading } = useGetTransactions();
 
-  const thisMonth = toYearMonth(new Date());
-  const [month, setMonth] = useState<YearMonth>(thisMonth);
+  const [period, setPeriod] = useState<Period>(() => periodContaining("month", new Date()));
   const [tab, setTab] = useState<Tab>("expenses");
   const [selectedSlice, setSelectedSlice] = useState<string | null>(null);
+  const kindInfo = REPORT_KINDS.find((k) => k.key === period.kind) ?? REPORT_KINDS[2];
+  const now = new Date();
+  const phrase = periodPhrase(period, now);
 
-  const report = useMemo(() => buildMonthReport(transactions, month), [transactions, month]);
-  // The history window ends at the selected month, or at this month when looking further back would hide it.
-  const historyEnd = useMemo(() => {
-    const ahead = (thisMonth.year - month.year) * 12 + (thisMonth.month - month.month);
-    return ahead < HISTORY_MONTHS ? thisMonth : month;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [month.year, month.month, thisMonth.year, thisMonth.month]);
-  const history = useMemo(() => buildHistory(transactions, historyEnd, HISTORY_MONTHS), [transactions, historyEnd]);
-  const untagged = useMemo(() => uncategorisedCount(transactions, month), [transactions, month]);
+  const report = useMemo(() => buildPeriodReport(transactions, period), [transactions, period]);
+  const bounds = useMemo(
+    () => stepBounds(period, transactions.map((t) => t.occurred_at), new Date()),
+    [transactions, period],
+  );
+  // The history window ends at the selected period, or at the current one when looking further back would hide it.
+  const history = useMemo(() => {
+    const current = periodContaining(period.kind, new Date());
+    let ahead = 0;
+    for (let p = period; p.start.getTime() < current.start.getTime() && ahead < kindInfo.bars; p = shiftPeriod(p, 1)) ahead++;
+    const end = ahead < kindInfo.bars ? current : period;
+    return buildPeriodHistory(transactions, end, kindInfo.bars).map(chartPoint);
+  }, [transactions, period, kindInfo.bars]);
+  const untagged = useMemo(() => uncategorisedInPeriod(transactions, period), [transactions, period]);
 
-  const atCurrentMonth = sameMonth(month, thisMonth);
-  const changeMonth = (ym: YearMonth) => {
-    setMonth(ym);
+  const changePeriod = (next: Period) => {
+    setPeriod(next);
     setSelectedSlice(null);
+  };
+  const changeKind = (kind: PeriodKind) => {
+    if (kind === period.kind) return;
+    haptic.select();
+    // Keep looking at the same stretch of time: from a past month to Week lands on its last week, not this week.
+    const anchor = new Date(Math.min(period.end.getTime() - 1, Date.now()));
+    changePeriod(periodContaining(kind, anchor));
+  };
+  const stepPeriod = (delta: number) => {
+    haptic.select();
+    changePeriod(shiftPeriod(period, delta));
   };
   const changeTab = (t: Tab) => {
     if (t === tab) return;
@@ -113,7 +156,7 @@ export function Reports() {
         labels: EXPENSE_LABELS as Record<string, string>,
         total: report.expenses.total,
         totalLabel: "Total expenses",
-        empty: "No expenses recorded this month.",
+        empty: `No expenses recorded ${phrase}.`,
       };
     }
     if (tab === "income") {
@@ -122,10 +165,10 @@ export function Reports() {
         labels: INCOME_LABELS as Record<string, string>,
         total: report.income.total,
         totalLabel: "Total income",
-        empty: "No income recorded this month.",
+        empty: `No income recorded ${phrase}.`,
       };
     }
-    // Savings: where this month's income went.
+    // Savings: where the period's income went.
     const { income, expenses, invested, kept } = report.savings;
     const parts = [
       { key: "spent", amount: Math.min(expenses, income), color: palette.gold },
@@ -137,7 +180,7 @@ export function Reports() {
       labels: { spent: "Spent", invested: "Invested", kept: "Kept as cash" } as Record<string, string>,
       total: report.savings.net,
       totalLabel: report.savings.net < 0 ? "Overspent" : "Saved",
-      empty: "No income recorded this month, so there is nothing to split.",
+      empty: `No income recorded ${phrase}, so there is nothing to split.`,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, report]);
@@ -166,7 +209,7 @@ export function Reports() {
           <Plate>
             <Text className="font-sans text-[14px] leading-5 text-ink-soft">
               Reports are built from your transactions. Record some income and expenses in Activity and they will show
-              up here, month by month.
+              up here by day, week and month.
             </Text>
             <View className="mt-3">
               <SilverButton label="Go to Activity" variant="secondary" onPress={() => nav.open("activity")} />
@@ -174,11 +217,12 @@ export function Reports() {
           </Plate>
         ) : (
           <>
-            <MonthPicker
-              month={month}
-              canGoForward={!atCurrentMonth}
-              onPrev={() => changeMonth(shiftMonth(month, -1))}
-              onNext={() => changeMonth(shiftMonth(month, 1))}
+            <PeriodBar
+              period={period}
+              onKind={changeKind}
+              onStep={stepPeriod}
+              canBack={bounds.canBack}
+              canForward={bounds.canForward}
             />
 
             <Segmented value={tab} onChange={changeTab} />
@@ -214,8 +258,8 @@ export function Reports() {
               {tab === "savings" && report.savings.income > 0 && (
                 <Text className="mt-4 font-sans text-[13px] leading-5 text-ink-soft">
                   {report.savings.net < 0
-                    ? `You spent ${money(-report.savings.net)} more than you earned this month.`
-                    : `You kept ${Math.round((report.savings.net / report.savings.income) * 100)}% of your income this month.`}
+                    ? `You spent ${money(-report.savings.net)} more than you earned ${phrase}.`
+                    : `You kept ${Math.round((report.savings.net / report.savings.income) * 100)}% of your income ${phrase}.`}
                 </Text>
               )}
               {tab === "expenses" && untagged > 0 && (
@@ -235,7 +279,7 @@ export function Reports() {
               )}
             </Plate>
 
-            <SectionTitle>Monthly history</SectionTitle>
+            <SectionTitle>{kindInfo.history}</SectionTitle>
             <Plate>
               <View className="mb-3 flex-row gap-4">
                 <LegendKey color={colors[0]} label="Income" />
@@ -243,20 +287,20 @@ export function Reports() {
               </View>
               <HistoryChart
                 points={history}
-                selected={month}
-                onSelect={changeMonth}
+                selectedKey={String(period.start.getTime())}
+                onSelect={(key) => changePeriod(periodContaining(period.kind, new Date(Number(key))))}
                 incomeColor={colors[0]}
                 expenseColor={palette.gold}
                 hideAmounts={hideAmounts}
               />
               <View className="mt-3 flex-row justify-between" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft, paddingTop: 10 }}>
-                <Figure label={`${MONTH_NAMES[month.month].slice(0, 3)} income`} value={money(report.savings.income)} />
+                <Figure label="Income" value={money(report.savings.income)} />
                 <Figure label="Expenses" value={money(report.savings.expenses)} />
                 <Figure label="Net" value={`${report.savings.net < 0 ? "-" : ""}${money(Math.abs(report.savings.net))}`} />
               </View>
             </Plate>
 
-            <ZakatAndTax year={month.year} transactions={transactions} money={money} />
+            <ZakatAndTax year={period.start.getFullYear()} transactions={transactions} money={money} />
           </>
         )}
       </ScrollView>
@@ -264,45 +308,87 @@ export function Reports() {
   );
 }
 
-function MonthPicker({
-  month,
-  canGoForward,
-  onPrev,
-  onNext,
+/** Day / Week / Month switch (same pill as Activity), then the period itself with steps back and forward. */
+function PeriodBar({
+  period,
+  onKind,
+  onStep,
+  canBack,
+  canForward,
 }: {
-  month: YearMonth;
-  canGoForward: boolean;
-  onPrev: () => void;
-  onNext: () => void;
+  period: Period;
+  onKind: (k: PeriodKind) => void;
+  onStep: (delta: number) => void;
+  canBack: boolean;
+  canForward: boolean;
 }) {
+  const near = periodNearName(period, new Date());
+  const unit = period.kind;
+  const step = (icon: "chevron-back" | "chevron-forward", delta: number, enabled: boolean) => (
+    <TouchableOpacity
+      activeOpacity={PRESSED_OPACITY}
+      onPress={() => onStep(delta)}
+      disabled={!enabled}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={`${delta < 0 ? "Previous" : "Next"} ${unit}`}
+      accessibilityState={{ disabled: !enabled }}
+      className="h-11 w-11 items-center justify-center"
+      style={{ opacity: enabled ? 1 : 0.3 }}
+    >
+      <Ionicons name={icon} size={20} color={palette.ink} />
+    </TouchableOpacity>
+  );
+
   return (
-    <View className="flex-row items-center justify-between">
-      <TouchableOpacity
-        activeOpacity={PRESSED_OPACITY}
-        onPress={onPrev}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Previous month"
-        className="h-11 w-11 items-center justify-center"
+    <View>
+      <View
+        accessibilityRole="tablist"
+        accessibilityLabel="Period"
+        className="flex-row rounded-full p-1"
+        style={{ borderWidth: 1, borderColor: palette.hairlineSoft, backgroundColor: palette.plate }}
       >
-        <Ionicons name="chevron-back" size={20} color={palette.gold} />
-      </TouchableOpacity>
-      <Text accessibilityRole="header" className="flex-1 text-center font-sans-semibold text-[17px] leading-6 text-ink-bright">
-        {MONTH_NAMES[month.month]} {month.year}
-      </Text>
-      <TouchableOpacity
-        activeOpacity={PRESSED_OPACITY}
-        onPress={onNext}
-        disabled={!canGoForward}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Next month"
-        accessibilityState={{ disabled: !canGoForward }}
-        className="h-11 w-11 items-center justify-center"
-        style={{ opacity: canGoForward ? 1 : 0.3 }}
-      >
-        <Ionicons name="chevron-forward" size={20} color={palette.gold} />
-      </TouchableOpacity>
+        {REPORT_KINDS.map(({ key, label }) => {
+          const selected = key === period.kind;
+          return (
+            <TouchableOpacity
+              key={key}
+              activeOpacity={PRESSED_OPACITY}
+              onPress={() => onKind(key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              className={`min-h-[40px] flex-1 items-center justify-center rounded-full ${selected ? "bg-verdigris-deep" : ""}`}
+            >
+              <Text
+                maxFontSizeMultiplier={1.3}
+                className={`text-[14px] leading-5 ${selected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink-soft"}`}
+              >
+                {label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      <View className="mt-3 flex-row items-center">
+        {step("chevron-back", -1, canBack)}
+        <View className="flex-1 items-center" accessibilityRole="header" accessible>
+          <Text
+            className="font-sans-semibold text-[17px] leading-6 text-ink-bright"
+            style={{ fontVariant: ["tabular-nums"] }}
+            numberOfLines={1}
+            maxFontSizeMultiplier={1.3}
+          >
+            {periodLabel(period)}
+          </Text>
+          {near ? (
+            <Text className="font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+              {near}
+            </Text>
+          ) : null}
+        </View>
+        {step("chevron-forward", 1, canForward)}
+      </View>
     </View>
   );
 }

@@ -1,14 +1,23 @@
 import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
-import { HistoryPoint, sameMonth, YearMonth } from "@/local/report";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import Svg, { Line, Path } from "react-native-svg";
 
+export type ChartPoint = {
+  key: string;
+  /** Short axis label: "Mon", "8 Dec", "Dec". */
+  label: string;
+  /** Full name for screen readers. */
+  name: string;
+  income: number;
+  expenses: number;
+};
+
 type Props = {
-  points: HistoryPoint[];
-  selected: YearMonth;
-  onSelect: (ym: YearMonth) => void;
+  points: ChartPoint[];
+  selectedKey: string;
+  onSelect: (key: string) => void;
   incomeColor: string;
   expenseColor: string;
   /** Hide the axis figures (app-wide "hide amounts"). */
@@ -19,8 +28,6 @@ const PLOT_HEIGHT = 140;
 const AXIS_WIDTH = 44;
 const BAR_GAP = 2;
 const RADIUS = 4;
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** A round axis maximum at or above `value`: 1, 2, 2.5 or 5 times a power of ten. */
 export function niceMax(value: number): number {
@@ -45,11 +52,11 @@ function barPath(x: number, w: number, top: number, bottom: number) {
 }
 
 /**
- * Income beside expenses for each of the last few months, on one shared axis.
- * Tapping a month selects it for the whole screen; the selected month stays at
- * full strength while the others recede.
+ * Income beside expenses for each of the last few days, weeks or months, on one
+ * shared axis. Tapping a bar pair selects it for the whole screen; the selected
+ * one stays at full strength while the others recede.
  */
-export function HistoryChart({ points, selected, onSelect, incomeColor, expenseColor, hideAmounts }: Props) {
+export function HistoryChart({ points, selectedKey, onSelect, incomeColor, expenseColor, hideAmounts }: Props) {
   const [width, setWidth] = useState(0);
   const max = niceMax(Math.max(...points.map((p) => Math.max(p.income, p.expenses)), 0));
   const ticks = [0, max / 2, max];
@@ -77,7 +84,7 @@ export function HistoryChart({ points, selected, onSelect, incomeColor, expenseC
             ))}
             {points.map((p, i) => {
               const cx = AXIS_WIDTH + groupWidth * i + groupWidth / 2;
-              const dim = !sameMonth(p, selected);
+              const dim = p.key !== selectedKey;
               const opacity = dim ? 0.4 : 1;
               return [
                 <Path
@@ -109,20 +116,20 @@ export function HistoryChart({ points, selected, onSelect, incomeColor, expenseC
               </Text>
             ))}
 
-          {/* One tap target per month: the full column plus its label. */}
+          {/* One tap target per bar pair: the full column plus its label. */}
           {points.map((p, i) => {
-            const isSelected = sameMonth(p, selected);
+            const isSelected = p.key === selectedKey;
             return (
               <Pressable
-                key={`${p.year}-${p.month}`}
+                key={p.key}
                 onPress={() => {
                   if (isSelected) return;
                   haptic.select();
-                  onSelect({ year: p.year, month: p.month });
+                  onSelect(p.key);
                 }}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
-                accessibilityLabel={`${MONTHS[p.month]} ${p.year}`}
+                accessibilityLabel={p.name}
                 style={{ position: "absolute", top: 0, bottom: 0, left: AXIS_WIDTH + groupWidth * i, width: groupWidth }}
                 className="items-center justify-end"
               >
@@ -130,7 +137,7 @@ export function HistoryChart({ points, selected, onSelect, incomeColor, expenseC
                   maxFontSizeMultiplier={1.2}
                   className={`text-[12px] leading-4 ${isSelected ? "font-sans-semibold text-ink-bright" : "font-sans text-ink-faint"}`}
                 >
-                  {MONTHS[p.month]}
+                  {p.label}
                 </Text>
               </Pressable>
             );

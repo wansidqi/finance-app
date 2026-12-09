@@ -19,6 +19,10 @@
         "buildType": "apk"
       }
     },
+    "preview-testflight": {
+      "extends": "production",
+      "distribution": "store"
+    },
     "production": {}
   }
 }
