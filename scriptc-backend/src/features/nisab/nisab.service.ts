@@ -5,6 +5,7 @@ import { config } from "../../shared/config";
 import { fetchReferenceNisab } from "./nisab.bnm-reference";
 import { fetchNisabFromGemini } from "./nisab.gemini-client";
 import { getAllCachedStates, isRefreshDueThisMonth, markRefreshedThisMonth, setCachedStates } from "./nisab.model";
+import { STATIC_NISAB_FALLBACK } from "./nisab.static-fallback";
 import { STATE_LABELS, type StateKey } from "./nisab.states";
 
 export interface NisabStateView {
@@ -20,6 +21,29 @@ export interface NisabStateView {
 }
 
 /** Every jurisdiction currently cached, shaped for the API response — a jurisdiction with no cached figure is simply omitted (mobile falls back to PPZ, then "unavailable"). */
+/**
+ * The cache with the hand-collected snapshot filling every state the cache has no row for (a
+ * cached figure always wins). Internal tier for zakat; the public endpoint above stays
+ * cache-only so "empty" still means "cold".
+ */
+export async function getAllStatesWithFallback(): Promise<NisabStateView[]> {
+  const out = await getAllStates();
+  const have = new Set(out.map((s) => s.state));
+  for (const f of STATIC_NISAB_FALLBACK) {
+    if (have.has(f.state)) continue;
+    out.push({
+      state: f.state,
+      zakatAgency: f.zakatAgency,
+      nisabRM: f.nisabRM,
+      goldUrufWornGrams: f.goldUrufWornGrams,
+      sourceUrl: f.sourceUrl === null ? "" : f.sourceUrl,
+      isScraped: f.sourceUrl !== null,
+      asOf: f.asOf,
+    });
+  }
+  return out;
+}
+
 export async function getAllStates(): Promise<NisabStateView[]> {
   const cached = await getAllCachedStates();
   return cached.map((entry) => ({

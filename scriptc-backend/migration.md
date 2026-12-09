@@ -394,9 +394,9 @@ Not done: the app-side exporter (read each table, POST in chunks, show the dry-r
 Scope rule from the owner: finish porting what the mobile app already has. **Do not add new features** (no real auth, no sync design, no deployment, no new endpoints beyond the ports below). Everything that touches `mobile/` is done **last**.
 
 ### Still to port (server side only)
-1. **Reports** — `mobile/local/report.ts` pure functions over transactions: `buildMonthReport`, `buildPeriodReport`, `buildHistory`, `buildPeriodHistory`, `zakatPaidInYear`, `uncategorisedCount`, `foldSlices`, `shiftMonth`, `toYearMonth`, `sameMonth`, `monthOf`. No `reports` feature exists in `src/features`. **Next session starts here.** Needs the usual folder: routes, controller, service, tests, plus `migration.md` notes. The month/period context must come from the client (headers like `X-Today`), not the server clock.
-2. **Static nisab fallback** — `mobile/local/nisab-static-fallback.ts` (`STATIC_NISAB_FALLBACK`, `getStaticFallbackFor`, notes in `mobile/local/SCRAPING.md`). Unchecked whether `nisab.bnm-reference.ts` covers it. Compare, then port or confirm equivalent.
-3. **State location** — `mobile/local/state-location-service.ts` is replaced by the `X-State` request header. Confirm that nothing else needs a server copy; likely nothing to port.
+1. **Reports (DONE, Phase 2i)** — `mobile/local/report.ts` pure functions over transactions: `buildMonthReport`, `buildPeriodReport`, `buildHistory`, `buildPeriodHistory`, `zakatPaidInYear`, `uncategorisedCount`, `foldSlices`, `shiftMonth`, `toYearMonth`, `sameMonth`, `monthOf`. No `reports` feature exists in `src/features`. **All server-side ports are done; the next step is the mobile phase below.** (Was: needs the usual folder: routes, controller, service, tests, plus `migration.md` notes. The month/period context must come from the client (headers like `X-Today`), not the server clock.)
+2. **Static nisab fallback (DONE, Phase 2j)** — `mobile/local/nisab-static-fallback.ts` (`STATIC_NISAB_FALLBACK`, `getStaticFallbackFor`, notes in `mobile/local/SCRAPING.md`). Unchecked whether `nisab.bnm-reference.ts` covers it. Compare, then port or confirm equivalent.
+3. **State location (CONFIRMED nothing to port, Phase 2j)** — `mobile/local/state-location-service.ts` is replaced by the `X-State` request header. Confirm that nothing else needs a server copy; likely nothing to port.
 
 ### Not ported on purpose (stay on the device)
 - `mobile/services/backup.ts` (SQLite-file snapshot, encrypted, to Google Drive) and the Drive client/encryption.
@@ -409,3 +409,28 @@ Real auth (the `x-user-id` header is a placeholder), cross-user ownership valida
 ### Mobile work, done LAST (after all server ports)
 - **Stashed, not lost:** `stash@{0}` = former commit `6b1a43b` "feat(mobile): move this phone's data to the data server from the Backup screen" (never pushed). It holds the app-side exporter: `services/base64.ts`, `services/server-import.ts`, `local/server-import-state.ts`, `server_import_state` table in `local/db.ts`, `components/backup/server-import-card.tsx` (+ its insertion in `components/backup/index.tsx`), `services/__tests__/server-import.test.ts`, and a few migration.md lines. After all ports: `git stash pop`, rerun the mobile tests, re-commit and then push.
 - Switching the mobile screens from local SQLite to the server, pointing the Android listener / iOS shortcut at `POST /api/capture/events`, and fixing the Backup screen text "Your data is never sent to any Finance App server." all belong to this last phase.
+
+## Phase 2i - reports
+
+Ported `mobile/local/report.ts` and the period maths of `components/transactions/period.ts` (`features/reports`). Read-only: every figure is derived from the user's transactions on each call, so it always agrees with the transaction list.
+
+- `GET /api/reports/:kind/:date` - `kind` is day | week | month | year | all, `date` is `YYYY-MM-DD` in the client's calendar or `today`. Returns `period`, `expenses`, `income` (total + slices, largest first), `savings` (income, expenses, invested, net, kept), `transactionCount` and `uncategorised` (expenses with no category).
+- `GET /api/reports/:kind/:date/history/:count` - income and expenses for the last `count` (1..60) periods of that kind, oldest first (covers `buildHistory` and `buildPeriodHistory`).
+- `GET /api/reports/zakat-paid/:year` - zakat expenses paid in a calendar year.
+- Counting rules are the device's: "debt" shows as `commitments`, untagged is `other`, the `investment` category is neither spending nor earning (bought minus sold = `invested`), transfers are never counted.
+- **Calendar comes from the client:** `X-Tz-Offset` header, whole minutes east of UTC (480 for Malaysia, default 0, range -840..840). Day/week (Monday start)/month/year boundaries are computed in that local calendar with epoch-ms maths, so a transaction at 17:00Z on 30 Nov counts in December for +480.
+- `foldSlices` is ported as a pure helper (`reports.calc.ts`, tested) but not exposed: it only trims chart slices, which stays a client presentation step. `shiftMonth/toYearMonth/sameMonth/monthOf/uncategorisedCount` have no endpoint: they are covered by `shiftPeriod`, the `month` kind and `uncategorised`.
+- An empty-string category is treated as no category, as the device does.
+
+Verification: tsc clean, 9 new pure tests (periods, slices and savings split, timezone edge, fold, history, zakat, header), `scriptc coverage --fail-on=blockers` 3130/3130 static (100%). Not run: the endpoints over HTTP against MariaDB / the native binary (the service is a thin read over `crud.list`).
+
+
+## Phase 2j - static nisab fallback, state location
+
+- `nisab.bnm-reference.ts` was NOT equivalent to the device's `nisab-static-fallback.ts`: it is only a plausibility guard for Gemini figures. The hand-collected snapshot (2026-08-31, all 14 jurisdictions) is now `features/nisab/nisab.static-fallback.ts`, generated from the mobile file so no figure was retyped.
+- `getAllStatesWithFallback()` (nisab.service) = cache rows, plus the snapshot for every state with no cached row (a cached value always wins; `isScraped` is true when the snapshot has a source URL, so Perlis and Sarawak stay "ai_fallback"). `zakat.resolveNisab` uses it, so a cold or partly refreshed database no longer makes zakat `unavailable`; it only does if PPZ itself were missing, which the snapshot now prevents.
+- `GET /api/zakat/nisab-states` is unchanged and still cache-only (empty = cold), because the mobile client has its own snapshot tier.
+- State location: `matchState` turns a GPS reverse-geocoded region name into a state key and the result is stored in the device-only `user_location`; the server just receives the key in `X-State` (unknown keys fall through to PPZ). Nothing to port.
+- Verification: tsc clean, 3 new pure tests (14 keys match `STATE_KEYS`, only Perlis/Sarawak lack a source, lookup), full suite 73 passed / 44 skipped (DB tests need `MYSQL_TEST_URL`), `scriptc coverage` 3140/3140 static. The zakat DB integration tests were not run here; they seed the cache so they are unaffected in principle.
+
+Server-side ports are complete for the scope rule. Remaining: the mobile phase (stash pop, exporter, switching screens, capture endpoint, Backup screen text).

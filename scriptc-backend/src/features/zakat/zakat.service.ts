@@ -5,7 +5,7 @@ import { HttpError } from "../../shared/errors";
 import { readString } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
 import { listAllocations } from "../assets/assets.service";
-import { getAllStates } from "../nisab/nisab.service";
+import { getAllStatesWithFallback } from "../nisab/nisab.service";
 import { ZAKAT_RATE, computeHaulStatus } from "./zakat.haul";
 import { addHijriYear, formatHijri } from "./zakat.hijri";
 import { zakatTrackerTable } from "./zakat.model";
@@ -27,7 +27,7 @@ export interface ResolvedNisab {
  * a computed number. The server has no GPS, so the client names its state in `X-State`.
  */
 export async function resolveNisab(state: string | undefined): Promise<ResolvedNisab> {
-  const rates = await getAllStates();
+  const rates = await getAllStatesWithFallback();
   if (state !== undefined) {
     for (const r of rates) {
       if (r.state !== state) continue;
