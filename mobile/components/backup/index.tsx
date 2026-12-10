@@ -14,7 +14,7 @@ import {
   useUpdateBackupSettings,
 } from "@/services/backup-hooks";
 import { Ionicons } from "@expo/vector-icons";
-import { dataSourceControlsVisible } from "@/local/data-source";
+import { dataSourceControlsVisible, isServerMode, onDataSourceChange } from "@/local/data-source";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -138,6 +138,12 @@ export function Backup() {
       showError({ message: err?.message ?? "Failed to update setting" });
     }
   };
+
+  const [serverMode, setServerMode] = useState(isServerMode());
+  useEffect(() => {
+    setServerMode(isServerMode());
+    return onDataSourceChange((m) => setServerMode(m === "server"));
+  }, []);
 
   const switchTrack = { false: palette.trackOff, true: palette.verdigris };
 
@@ -277,6 +283,15 @@ export function Backup() {
         <Text className="mt-3 font-sans text-[12px] leading-4 text-ink-faint" maxFontSizeMultiplier={1.3}>
           Only the latest backup is kept; each new backup replaces the previous one.
         </Text>
+
+        {serverMode ? (
+          <View className="mt-3 rounded-xl border border-hairline-soft px-3 py-2.5" accessibilityRole="alert">
+            <Text className="font-sans-semibold text-[13px] leading-[18px] text-ink">Server mode is on</Text>
+            <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
+              Your data is on the server now. Backups here only cover what is stored on this phone, not the server's data.
+            </Text>
+          </View>
+        ) : null}
 
         <ServerImportCard />
       </ScrollView>
