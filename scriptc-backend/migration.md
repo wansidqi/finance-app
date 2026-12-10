@@ -560,7 +560,7 @@ These local files read SQLite directly and have no server switch:
 - [ ] [GAP] Speed in server mode: every action adds a network round trip and some screens make several calls. Measure the slowest screens, batch the calls where needed, and review the 30-second timeout and the error message shown when the server is slow or unreachable.
 
 ### Needed for multiple users
-- [ ] [NEW FEATURE] Data isolation tests: an automated test that user A cannot read, change or delete user B's rows through any endpoint. Most queries are scoped by user_id, but some are hand-written, and that is where leaks happen.
+- [x] [NEW FEATURE] Data isolation tests: an automated test that user A cannot read, change or delete user B's rows through any endpoint. Most queries are scoped by user_id, but some are hand-written, and that is where leaks happen. Done: `test/features/isolation.integration.test.ts` (5 tests; a completeness check fails when a new id route has no attack).
 - [ ] [GAP] Concurrent writes: two phones on the same account saving at the same moment can corrupt balances, because balances are built from per-transaction deltas. Check the transaction isolation and lock rows (SELECT ... FOR UPDATE) wherever a balance is read and then written.
 - [ ] [VERIFY] Hand-written SQL: the MySQL client has no prepared statements, so every value relies on escaping. Review the escaping and add tests with hostile input before untrusted users reach it.
 - [ ] [NEW FEATURE] Account lifecycle: sign-up, a per-user data export, and a full account delete that removes every row and file (Malaysia's PDPA expects the delete and the export).
