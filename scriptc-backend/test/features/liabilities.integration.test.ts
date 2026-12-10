@@ -44,6 +44,15 @@ d("reminders, commitments and Pay now", () => {
     expect((await reminders.getReminderNotificationSettings("someone-new")).mode).toBe("default");
   });
 
+  test("COMPLETED reminders and category-less liabilities are accepted, like the device", async () => {
+    const r = await reminders.create(user, { name: "Done", next_due_date: "2030-01-01" });
+    const done = await reminders.update(user, r?.id as number, { status: "COMPLETED" });
+    expect(done?.status).toBe("COMPLETED");
+    await expect(reminders.update(user, r?.id as number, { status: "BOGUS" })).rejects.toThrow(/status/);
+    const l = await liab.create(user, { name: "No category", total_balance: 10 });
+    expect(l?.category).toBe("");
+  });
+
   let accountId = 0;
   let lineId = 0;
   async function lineAmount(): Promise<number> {

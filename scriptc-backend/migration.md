@@ -501,8 +501,8 @@ Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST 
 - [x] GET /api/liabilities/matches/:id now also returns previous_fields (what the match overwrote); previousFieldsOf uses it instead of listing every payment.
 - [x] DELETE /api/receipts/by-transaction/:id -> { deleted }; deleteReceiptsByTransaction is one request instead of a list plus one delete per file.
 - [x] POST /api/tax-relief/years/:year/sync/preview: fetches and diffs without writing the sync state (a failed fetch is 502, and the app throws like the device). checkForUpdates uses it. Note: like the other tax-relief reads it still seeds the year's default caps if missing.
-- [ ] Decide whether PATCH /api/assets/allocations/:id should accept amount 0 (it mirrors the device's validation now).
-- [ ] Decide whether the server should accept reminder status COMPLETED and a liability with no category, as the device does.
+- [x] PATCH /api/assets/allocations/:id now accepts amount 0 (2026-12-10), since adjust can already reach 0; creating a line still needs a non-zero amount.
+- [x] The server accepts reminder status COMPLETED and a liability with no category (stored as ""), as the device does (2026-12-10).
 - [ ] [NEW FEATURE] Real authentication instead of the x-user-id header. Blocker for any user other than you: today anyone who knows a user id can read that user's data.
 
 ### Backup

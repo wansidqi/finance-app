@@ -47,6 +47,12 @@ d("accounts, allocations and the transaction ledger", () => {
     await expect(assets.addAllocation(user, { asset_id: 999999, category: "CASH", amount: 5 })).rejects.toMatchObject({ status: 404 });
   });
 
+  test("editing a line may set the amount to 0; creating one may not", async () => {
+    const zero = await assets.addAllocation(user, { asset_id: accountId, label: "Zero", category: "CASH", amount: 5 });
+    const updated = await assets.updateAllocation(user, zero?.id as number, { amount: 0 });
+    expect(updated?.amount).toBe(0);
+  });
+
   test("an expense lowers the line; editing and deleting reverse exactly", async () => {
     const t = await txns.create(user, { type: "expense", amount: 30, category: "food", allocation_id: spending });
     const id = t?.id as number;

@@ -145,8 +145,8 @@ function checkRecurrence(recurrence: string | null | undefined, interval: number
 }
 
 function checkStatus(status: string | null | undefined): void {
-  if (status !== undefined && status !== null && status !== "ACTIVE" && status !== "PAUSED") {
-    throw new HttpError(400, "status must be ACTIVE or PAUSED");
+  if (status !== undefined && status !== null && status !== "ACTIVE" && status !== "PAUSED" && status !== "COMPLETED") {
+    throw new HttpError(400, "status must be ACTIVE, PAUSED or COMPLETED");
   }
 }
 

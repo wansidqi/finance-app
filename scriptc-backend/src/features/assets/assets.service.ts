@@ -63,7 +63,7 @@ interface AllocationFields {
 }
 
 /** Validates a full allocation state (defaults already applied) and returns what to store. */
-function validateAllocation(f: AllocationInput, keepStoredAmount: boolean): AllocationFields {
+function validateAllocation(f: AllocationInput, keepStoredAmount: boolean, allowZero = false): AllocationFields {
   const category = validateCategory(f.category);
   const quantity = optionalNonNegative(f.quantity, "quantity");
   const cost = optionalNonNegative(f.cost_basis, "cost");
@@ -75,7 +75,8 @@ function validateAllocation(f: AllocationInput, keepStoredAmount: boolean): Allo
   } else if (keepStoredAmount && typeof f.amount === "number") {
     amount = f.amount; // untouched legacy zero amount
   } else {
-    if (typeof f.amount !== "number" || f.amount === 0) throw new HttpError(400, "allocation amount must be a non-zero number");
+    // Creating a line needs a real amount; editing may land on 0 (adjust can already reach it).
+    if (typeof f.amount !== "number" || (f.amount === 0 && !allowZero)) throw new HttpError(400, "allocation amount must be a non-zero number");
     amount = f.amount;
   }
   return {
@@ -320,7 +321,7 @@ export async function updateAllocation(userId: string, id: number, data: Body): 
     is_mine: input.is_mine !== undefined ? input.is_mine : existing.is_mine === 1,
     use_live_gold_price: input.use_live_gold_price !== undefined ? input.use_live_gold_price : existing.use_live_gold_price === 1,
     note: input.note !== undefined ? input.note : (existing.note as string | null),
-  }, input.amount === undefined);
+  }, input.amount === undefined, true);
   // Under live gold the stored amount is irrelevant: keep what was there unless given.
   const amount = f.use_live_gold_price && input.amount === undefined ? (existing.amount as number) : f.amount;
   await transaction(async (q) => {

@@ -35,8 +35,9 @@ export async function getById(userId: string, id: number): Promise<Row | null> {
 }
 
 export async function create(userId: string, data: Body): Promise<Row | null> {
-  const category = readString(data, "category");
-  if (category === undefined || category === null || category === "") throw new HttpError(400, "category is required");
+  // The device allows a liability with no category (stored as ""), so the server does too.
+  const rawCategory = readString(data, "category");
+  const category = rawCategory === undefined || rawCategory === null ? "" : rawCategory;
   const name = readString(data, "name");
   const total = readNumber(data, "total_balance");
   const monthly = readNumber(data, "monthly_payment");
