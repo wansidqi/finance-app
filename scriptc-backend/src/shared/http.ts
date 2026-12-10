@@ -56,6 +56,15 @@ function split(path: string): string[] {
   return path.split("/").filter((s) => s.length > 0);
 }
 
+/** A malformed escape such as "%" or "%E0%A4%A" is the client's mistake: 400, not a crash. */
+function decodeSegment(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    throw new HttpError(400, "Malformed percent-encoding in the path");
+  }
+}
+
 export class Router {
   routes: Route[] = [];
 
@@ -79,7 +88,7 @@ export class Router {
       let ok = true;
       for (let i = 0; i < parts.length; i++) {
         const seg = route.segments[i];
-        if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(parts[i]);
+        if (seg.startsWith(":")) params[seg.slice(1)] = decodeSegment(parts[i]);
         else if (seg !== parts[i]) {
           ok = false;
           break;
