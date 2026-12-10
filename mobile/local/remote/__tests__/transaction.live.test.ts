@@ -76,8 +76,8 @@ suite("transaction-service against the live server", () => {
     await expect(
       svc.createTransaction({ type: "transfer", amount: 5, allocation_id: x.id, to_allocation_id: x.id }),
     ).rejects.toThrow("A transfer needs two different lines.");
-    await expect(svc.createTransaction({ type: "expense", amount: 5, liability_id: 1 })).rejects.toThrow(
-      "not available in server mode yet",
+    await expect(svc.createTransaction({ type: "expense", amount: 5, liability_id: 999999 })).rejects.toThrow(
+      "commitment not found",
     );
 
     // list: local day newest first, newest id first within a day

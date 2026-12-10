@@ -190,6 +190,14 @@ $env:APP_VARIANT="development"; npx expo start --dev-client --port 8081
 - **Google Sign-In / Drive backup in the server build needs its own Android OAuth client** for `com.lumvyr.zakattracker.server`
   with the SHA-1 of whatever signs it (the local script signs with the EAS keystore, SHA-1 `51:84:6B:...:CD:F4:65:1B`). Until it is
   added, Connect Google Drive fails with `DEVELOPER_ERROR`, as for the `.dev` package. Not created yet.
-- The "Data source (temporary)" switch and address field show in the development and server builds only
-  (`extra.appVariant` in `app.config.js`). For now the switch only records the choice (`local/data-source.ts`, secure storage);
-  every screen still reads this phone's SQLite.
+- The "Data source (temporary)" switch and address field show in the development and server builds, and in any build made with
+  `DATA_SERVER=1` (`extra.dataServer` in `app.config.js`). In Server mode every screen reads and writes the data server
+  (`local/remote/*`) instead of this phone's SQLite. The Backup screen has "Import to server" and "Copy server data to this phone"
+  (replaces the phone's data, after a safety snapshot).
+
+### `DATA_SERVER=1` (preview build with the switch)
+
+`DATA_SERVER=1` gives the preview build (`com.lumvyr.zakattracker`) the same data-source switch, address field and plain-http access
+as the `server` build, without a package of its own. The `preview` profile in `eas.json` sets it. For a local build set it in the
+shell (`$env:DATA_SERVER = "1"` in PowerShell, `DATA_SERVER=1` in bash), not in `.env`. The `production` profile does not set it,
+so release builds never show the switch.
