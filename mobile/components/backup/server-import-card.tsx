@@ -15,9 +15,12 @@ import {
   setServerUrl,
 } from "@/local/data-source";
 import { getLastImportAt } from "@/local/server-import-state";
+import { createServerCopySafetySnapshot } from "@/services/backup";
+import { copyServerDataToDevice, ServerCopyProgress, ServerCopyReport } from "@/services/server-export";
 import { ImportProgress, ImportReport, previewImport, runImport } from "@/services/server-import";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { Alert, Text, TextInput, View } from "react-native";
 
 const LABELS: Record<string, string> = {
   payment_reminders: "Reminders",
@@ -68,7 +71,11 @@ function summary(report: ImportReport): { label: string; text: string }[] {
  * Shown in the development and server builds only.
  */
 export function ServerImportCard() {
-  const [busy, setBusy] = useState<"preview" | "import" | null>(null);
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState<"preview" | "import" | "copy" | null>(null);
+  const [copyStep, setCopyStep] = useState<ServerCopyProgress | null>(null);
+  const [copyReport, setCopyReport] = useState<ServerCopyReport | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -159,6 +166,43 @@ export function ServerImportCard() {
       setProgress(null);
     }
   };
+
+  const runCopy = async () => {
+    setBusy("copy");
+    setCopyError(null);
+    setCopyReport(null);
+    setCopyStep(null);
+    try {
+      setCopyReport(await copyServerDataToDevice(createServerCopySafetySnapshot, setCopyStep));
+      setLastAt(await getLastImportAt());
+      // Every screen's cached data is stale now.
+      await queryClient.invalidateQueries();
+      haptic.success();
+    } catch (err: any) {
+      haptic.error();
+      setCopyError(`${err?.message ?? "Copy failed"} This phone's data was not changed.`);
+    } finally {
+      setBusy(null);
+      setCopyStep(null);
+    }
+  };
+
+  const onCopyFromServer = () => {
+    Alert.alert(
+      "Replace this phone's data?",
+      "Everything on this phone (accounts, transactions, commitments, goals, reminders, receipts, documents, zakat) will be replaced by what is on the server. A copy of this phone's data is kept first. Appearance, backup settings and Drive backups are not touched. Afterwards, do not move this phone's data to the server again: it would add copies.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Replace", style: "destructive", onPress: runCopy },
+      ],
+    );
+  };
+
+  const copyRows = copyReport
+    ? Object.entries(copyReport.tables)
+        .filter(([name, n]) => n > 0 || (copyReport.replaced[name] ?? 0) > 0)
+        .map(([name, n]) => ({ label: LABELS[name] ?? name, text: `${n} now, ${copyReport.replaced[name] ?? 0} before` }))
+    : [];
 
   const rows = report ? summary(report) : [];
 
@@ -256,6 +300,45 @@ export function ServerImportCard() {
                 {report.warningsTotal} note{report.warningsTotal === 1 ? "" : "s"}, for example: {report.warnings[0]}
               </Text>
             ) : null}
+          </View>
+        ) : null}
+      </Plate>
+
+      <Plate className="mt-4">
+        <Text className="font-sans-semibold text-[15px] leading-5 text-ink">Copy server data to this phone</Text>
+        <Text className="mt-1 font-sans text-[14px] leading-5 text-ink-soft">
+          Replaces this phone&apos;s data with what is on the server. A copy of this phone&apos;s data is kept first, and
+          nothing changes if anything fails. Appearance, backup settings and Drive backups stay as they are.
+        </Text>
+        <View className="mt-4 flex-row items-center gap-3">
+          <SilverButton
+            label={busy === "copy" ? "Copying..." : "Copy to this phone"}
+            variant="secondary"
+            onPress={onCopyFromServer}
+            disabled={busy !== null}
+          />
+        </View>
+        {copyStep ? (
+          <Text className="mt-3 font-sans text-[14px] leading-5 text-ink">
+            {copyStep.step === "snapshot"
+              ? "Keeping a copy of this phone's data..."
+              : copyStep.step === "write"
+                ? `Writing ${LABELS[copyStep.table ?? ""] ?? copyStep.table}...`
+                : copyStep.table
+                  ? `Downloading ${LABELS[copyStep.table] ?? copyStep.table}...`
+                  : "Downloading from the server..."}
+          </Text>
+        ) : null}
+        {copyError ? <Text className="mt-3 font-sans text-ember text-[14px] leading-5">{copyError}</Text> : null}
+        {copyReport ? (
+          <View className="mt-4" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
+            <Text className="mt-3 font-sans-semibold text-[14px] leading-5 text-ink">Done</Text>
+            {copyRows.map((r) => (
+              <View key={r.label} className="mt-1 flex-row justify-between">
+                <Text className="font-sans text-[14px] leading-5 text-ink">{r.label}</Text>
+                <Text className="font-sans text-[14px] leading-5 text-ink-soft">{r.text}</Text>
+              </View>
+            ))}
           </View>
         ) : null}
       </Plate>

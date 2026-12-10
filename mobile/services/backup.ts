@@ -38,6 +38,8 @@ const SCRATCH_DIR = new Directory(Paths.cache, "backup-scratch");
 // kept (not scratch) so a botched restore is still recoverable by hand.
 const SAFETY_DIR = new Directory(Paths.document, "backup-safety");
 const SAFETY_SNAPSHOT_NAME = "pre-restore-safety.sqlite";
+// Same idea for "Copy server data to this device", kept apart so neither flow overwrites the other's copy.
+const SERVER_COPY_SAFETY_NAME = "pre-server-copy-safety.sqlite";
 // expo-sqlite's own `defaultDatabaseDirectory` returns a plain filesystem
 // path (no `file://` scheme), which the new File/Directory API rejects as
 // "URI is not absolute" — build the equivalent path ourselves instead,
@@ -73,6 +75,14 @@ async function createSnapshot(destination: Directory, filename: string): Promise
   deleteQuietly(snapshot);
   liveDbFile().copy(snapshot);
   return snapshot;
+}
+
+/**
+ * Keeps a restorable copy of the live database before "Copy server data to this device"
+ * replaces it. Overwritten in place each time; recoverable by hand if the copy goes wrong.
+ */
+export async function createServerCopySafetySnapshot(): Promise<void> {
+  await createSnapshot(SAFETY_DIR, SERVER_COPY_SAFETY_NAME);
 }
 
 /**

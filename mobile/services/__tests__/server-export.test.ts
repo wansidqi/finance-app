@@ -1,0 +1,177 @@
+/**
+ * "Copy server data to this phone": against a real (in-memory) SQLite and a fake data server.
+ * Replaces the user tables, keeps device-only state, rolls back on failure, refuses an empty server.
+ */
+jest.mock("expo-sqlite", () => {
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  const facade = {
+    execAsync: async (sql: string) => {
+      db.exec(sql);
+    },
+    getAllAsync: async (sql: string, ...params: any[]) => db.prepare(sql).all(...params),
+    getFirstAsync: async (sql: string, ...params: any[]) => db.prepare(sql).get(...params) ?? null,
+    runAsync: async (sql: string, ...params: any[]) => {
+      const info = db.prepare(sql).run(...params);
+      return { lastInsertRowId: Number(info.lastInsertRowid), changes: Number(info.changes) };
+    },
+  };
+  return {
+    openDatabaseAsync: async () => ({
+      ...facade,
+      withExclusiveTransactionAsync: async (task: (txn: typeof facade) => Promise<void>) => {
+        db.exec("BEGIN");
+        try {
+          await task(facade);
+          db.exec("COMMIT");
+        } catch (err) {
+          db.exec("ROLLBACK");
+          throw err;
+        }
+      },
+    }),
+  };
+});
+
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async () => null,
+  setItemAsync: async () => {},
+  deleteItemAsync: async () => {},
+}));
+
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
+import { getDb } from "@/local/db";
+import { getImportSourceId } from "@/local/server-import-state";
+import { copyServerDataToDevice, REPLACED_TABLES } from "../server-export";
+
+let serverTables: Record<string, any[]> = {};
+let requested: string[] = [];
+
+function emptyServer() {
+  const t: Record<string, any[]> = {};
+  for (const x of REPLACED_TABLES) t[x.name] = [];
+  return t;
+}
+
+function fullServer() {
+  const t = emptyServer();
+  t.assets = [{ id: 30, platform: "Maybank", category: "cash", name: "Savings", status: "ACTIVE", is_calculate: 1, created_at: "2026-03-01T08:00:00.000Z" }];
+  t.asset_allocations = [{ id: 40, asset_id: 30, label: "Main", amount: 900, is_mine: 1, is_zakatable: 1, is_default: 1 }];
+  t.transactions = [{ id: 50, type: "expense", amount: 12.5, allocation_id: 40, occurred_at: "2026-03-01T08:00:00.000Z", created_at: "2026-03-01T08:00:00.000Z" }];
+  t.receipt_attachments = [{ id: 60, transaction_id: 50, file_name: "r.png", mime_type: "image/png", size_bytes: 5, data: "aGVsbG8=" }];
+  return t;
+}
+
+beforeEach(() => {
+  requested = [];
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
+  (global as any).fetch = jest.fn(async (url: string) => {
+    requested.push(url);
+    const q = new URL(url);
+    expect(q.pathname).toBe("/api/export");
+    const names = (q.searchParams.get("tables") ?? "").split(",");
+    const tables: Record<string, any[]> = {};
+    for (const n of names) tables[n] = serverTables[n] ?? [];
+    return { ok: true, status: 200, json: async () => ({ tables }) };
+  });
+});
+
+async function seedPhone() {
+  const db = await getDb();
+  for (const t of ["transactions", "asset_allocations", "assets", "receipt_attachments"]) await db.runAsync(`DELETE FROM ${t}`);
+  await db.runAsync("INSERT INTO assets (id, category, name) VALUES (1, 'cash', 'Old account')");
+  await db.runAsync("INSERT INTO asset_allocations (id, asset_id, label, amount) VALUES (2, 1, 'Old', 5)");
+  await db.runAsync("INSERT OR REPLACE INTO ui_settings (id, hide_amounts, theme_id) VALUES (1, 1, 'rose')");
+  await db.runAsync("INSERT OR REPLACE INTO server_import_state (id, source_id, last_import_at) VALUES (1, 'old-device', '2026-01-01T00:00:00Z')");
+}
+
+test("replaces the user data with the server's, keeping its ids and links, and files as bytes", async () => {
+  await seedPhone();
+  serverTables = fullServer();
+  const order: string[] = [];
+  const report = await copyServerDataToDevice(async () => {
+    order.push("snapshot");
+    // Nothing deleted yet when the snapshot runs.
+    const db = await getDb();
+    expect((await db.getFirstAsync<{ n: number }>("SELECT COUNT(*) AS n FROM assets"))!.n).toBe(1);
+  });
+  expect(order).toEqual(["snapshot"]);
+  expect(report.tables.assets).toBe(1);
+  expect(report.replaced.assets).toBe(1);
+
+  const db = await getDb();
+  const assets = await db.getAllAsync<any>("SELECT * FROM assets");
+  expect(assets.map((a) => [a.id, a.name])).toEqual([[30, "Savings"]]);
+  // ISO stamp turned back into the phone's own format
+  expect(assets[0].created_at).toBe("2026-03-01 08:00:00");
+  const tx = (await db.getAllAsync<any>("SELECT * FROM transactions"))[0];
+  expect(tx).toMatchObject({ id: 50, allocation_id: 40, amount: 12.5 });
+  // occurred_at is written by the app itself and passes through unchanged
+  expect(tx.occurred_at).toBe("2026-03-01T08:00:00.000Z");
+  const rec = (await db.getAllAsync<any>("SELECT * FROM receipt_attachments"))[0];
+  expect(Array.from(rec.data as Uint8Array)).toEqual([104, 101, 108, 108, 111]);
+  expect(rec.transaction_id).toBe(50);
+});
+
+test("leaves device-only settings alone and makes this install a new device", async () => {
+  await seedPhone();
+  serverTables = fullServer();
+  const before = await getImportSourceId();
+  expect(before).toBe("old-device");
+  await copyServerDataToDevice(async () => {});
+  const db = await getDb();
+  expect(await db.getFirstAsync<any>("SELECT hide_amounts, theme_id FROM ui_settings WHERE id = 1")).toEqual({ hide_amounts: 1, theme_id: "rose" });
+  const state = await db.getFirstAsync<any>("SELECT source_id, last_import_at FROM server_import_state WHERE id = 1");
+  expect(state.source_id).not.toBe("old-device");
+  expect(state.last_import_at).toBeNull();
+});
+
+test("an empty server changes nothing and takes no snapshot", async () => {
+  await seedPhone();
+  serverTables = emptyServer();
+  const snapshot = jest.fn(async () => {});
+  await expect(copyServerDataToDevice(snapshot)).rejects.toThrow(/no data/);
+  expect(snapshot).not.toHaveBeenCalled();
+  const db = await getDb();
+  expect((await db.getFirstAsync<{ n: number }>("SELECT COUNT(*) AS n FROM assets"))!.n).toBe(1);
+});
+
+test("a failure while writing rolls everything back", async () => {
+  await seedPhone();
+  serverTables = fullServer();
+  // transactions.type is NOT NULL on the phone, so this row fails after assets were already replaced.
+  serverTables.transactions = [{ id: 50, type: null, amount: 1 }];
+  await expect(copyServerDataToDevice(async () => {})).rejects.toThrow();
+  const db = await getDb();
+  const assets = await db.getAllAsync<any>("SELECT id, name FROM assets");
+  expect(assets).toEqual([{ id: 1, name: "Old account" }]);
+  expect(await getImportSourceId()).toBe("old-device");
+});
+
+test("a failed snapshot stops before anything is deleted", async () => {
+  await seedPhone();
+  serverTables = fullServer();
+  await expect(copyServerDataToDevice(async () => { throw new Error("disk full"); })).rejects.toThrow("disk full");
+  const db = await getDb();
+  expect((await db.getAllAsync<any>("SELECT id FROM assets")).map((a) => a.id)).toEqual([1]);
+});
+
+test("a server error is passed on and the phone is untouched", async () => {
+  await seedPhone();
+  (global as any).fetch = jest.fn(async () => ({ ok: false, status: 500, json: async () => ({ error: "boom" }) }));
+  await expect(copyServerDataToDevice(async () => {})).rejects.toThrow("boom");
+});
+
+test("downloads plain tables in one request and each file table on its own", async () => {
+  await seedPhone();
+  serverTables = fullServer();
+  await copyServerDataToDevice(async () => {});
+  expect(requested.length).toBe(3);
+  expect(requested[0]).toContain("tables=payment_reminders,assets,");
+  expect(requested[0]).not.toContain("receipt_attachments");
+  expect(requested[0]).not.toContain("backup_metadata");
+  expect(requested[1]).toContain("tables=receipt_attachments");
+  expect(requested[2]).toContain("tables=vault_documents");
+});
