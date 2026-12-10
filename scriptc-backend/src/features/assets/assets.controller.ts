@@ -52,6 +52,12 @@ export async function setTotal(ctx: Ctx): Promise<Result> {
   return json({ delta });
 }
 
+export async function adjustBalance(ctx: Ctx): Promise<Result> {
+  const delta = readNumber(parseBody(ctx), "delta");
+  if (delta === undefined || delta === null) throw new HttpError(400, "delta is required");
+  return json({ applied: await assetsService.adjustBalance(currentUserId(ctx), parseId(ctx), delta) });
+}
+
 export async function listAccountAllocations(ctx: Ctx): Promise<Result> {
   return json(await assetsService.listAccountAllocations(currentUserId(ctx), parseId(ctx)));
 }

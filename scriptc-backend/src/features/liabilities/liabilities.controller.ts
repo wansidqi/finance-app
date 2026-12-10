@@ -56,7 +56,7 @@ export async function applyMatch(ctx: Ctx): Promise<Result> {
 }
 
 export async function matchState(ctx: Ctx): Promise<Result> {
-  return json({ can_undo: await liabilitiesService.canUndoMatch(currentUserId(ctx), parseId(ctx)) });
+  return json(await liabilitiesService.matchState(currentUserId(ctx), parseId(ctx)));
 }
 
 export async function undoMatch(ctx: Ctx): Promise<Result> {

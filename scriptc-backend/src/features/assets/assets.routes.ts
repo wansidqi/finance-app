@@ -11,6 +11,7 @@ assetsRouter.add("PUT", "/order", assetsController.reorder);
 assetsRouter.add("GET", "/allocations", assetsController.listAllocations);
 assetsRouter.add("POST", "/allocations", assetsController.addAllocation);
 assetsRouter.add("POST", "/allocations/move", assetsController.moveBetweenAllocations);
+assetsRouter.add("POST", "/allocations/:id/adjust", assetsController.adjustBalance);
 assetsRouter.add("PATCH", "/allocations/:id", assetsController.updateAllocation);
 assetsRouter.add("DELETE", "/allocations/:id", assetsController.removeAllocation);
 assetsRouter.add("POST", "/allocations/:id/default", assetsController.setDefaultAllocation);

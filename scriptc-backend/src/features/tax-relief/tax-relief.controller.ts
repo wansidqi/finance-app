@@ -31,6 +31,10 @@ export async function syncCheck(ctx: Ctx): Promise<Result> {
   return json(await taxReliefService.runAndRecordSyncCheck(currentUserId(ctx), year(ctx)));
 }
 
+export async function syncPreview(ctx: Ctx): Promise<Result> {
+  return json(await taxReliefService.previewSyncCheck(currentUserId(ctx), year(ctx)));
+}
+
 export async function syncApply(ctx: Ctx): Promise<Result> {
   return json(await taxReliefService.applySyncDiffs(currentUserId(ctx), year(ctx), parseBody(ctx)));
 }

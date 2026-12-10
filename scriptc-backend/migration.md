@@ -496,11 +496,11 @@ Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST 
 
 ### Server gaps
 - [x] POST /api/recurring uses X-Tz-Offset for the day of month (done 2026-12-09).
-- [ ] Endpoint to set a transaction's liability_id, recurring_id or capture_* fields (needed for the throwing cases in server mode).
-- [ ] Endpoint to adjust a balance by a delta.
-- [ ] Endpoint for a payment's previous_fields.
-- [ ] Bulk receipt delete.
-- [ ] Read-only LHDN check that does not record the result.
+- [x] Transaction ties (2026-12-10): POST /api/transactions now accepts liability_id, recurring_id and capture_source/app/hint (each liability and repeat must belong to the user, and a rejected create leaves no row and no balance change); POST /api/transactions/:id/link {liability_id?, recurring_id?}; POST /api/transactions/:id/capture {source, app?, hint?} (fills empty capture fields only, like the device's COALESCE). The app's createTransaction, linkTransaction and markConfirmedByAlert no longer throw in server mode.
+- [x] POST /api/assets/allocations/:id/adjust {delta} -> {applied}: one atomic UPDATE, so two phones cannot lose an update; a balance may land on 0 or go negative; false for a missing or live-gold line. The app's adjustAllocationBalance is now one request (it was read-then-PATCH and threw on 0).
+- [x] GET /api/liabilities/matches/:id now also returns previous_fields (what the match overwrote); previousFieldsOf uses it instead of listing every payment.
+- [x] DELETE /api/receipts/by-transaction/:id -> { deleted }; deleteReceiptsByTransaction is one request instead of a list plus one delete per file.
+- [x] POST /api/tax-relief/years/:year/sync/preview: fetches and diffs without writing the sync state (a failed fetch is 502, and the app throws like the device). checkForUpdates uses it. Note: like the other tax-relief reads it still seeds the year's default caps if missing.
 - [ ] Decide whether PATCH /api/assets/allocations/:id should accept amount 0 (it mirrors the device's validation now).
 - [ ] Decide whether the server should accept reminder status COMPLETED and a liability with no category, as the device does.
 - [ ] [NEW FEATURE] Real authentication instead of the x-user-id header. Blocker for any user other than you: today anyone who knows a user id can read that user's data.

@@ -7,4 +7,5 @@ export const receiptsRouter = new Router();
 receiptsRouter.add("GET", "/by-transaction/:id", receiptsController.forTransaction);
 receiptsRouter.add("POST", "/", receiptsController.add);
 receiptsRouter.add("GET", "/:id", receiptsController.getById);
+receiptsRouter.add("DELETE", "/by-transaction/:id", receiptsController.removeForTransaction);
 receiptsRouter.add("DELETE", "/:id", receiptsController.remove);

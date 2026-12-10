@@ -36,6 +36,13 @@ export async function canUndoLiabilityMatch(userId: string, transactionId: numbe
   return (await paymentFor(query, userId, transactionId)) !== null;
 }
 
+/** can_undo plus the category and description the link overwrote (null when it cannot be undone). */
+export async function liabilityMatchState(userId: string, transactionId: number): Promise<Row> {
+  const row = await paymentFor(query, userId, transactionId);
+  const kept = row === null ? null : row.previous_fields;
+  return { can_undo: row !== null, previous_fields: typeof kept === "string" && kept !== "" ? kept : null };
+}
+
 /** Reverses a link: the balance comes back and the expense is as it was before. */
 export async function undoLiabilityMatch(userId: string, transactionId: number): Promise<Row | null> {
   await transaction(async (q) => {

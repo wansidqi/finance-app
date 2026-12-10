@@ -191,6 +191,18 @@ export async function runAndRecordSyncCheck(userId: string, year: number): Promi
   return recordCheck(userId, year, html);
 }
 
+/** Like a check, but keeps nothing: no state row written. A failed fetch is a 502. */
+export async function previewSyncCheck(userId: string, year: number): Promise<Row> {
+  let html: string;
+  try {
+    html = await fetchReliefPage();
+  } catch (err: unknown) {
+    throw new HttpError(502, err instanceof Error ? err.message : "Could not fetch the LHDN relief page");
+  }
+  const { diffs, unmatched } = await diffAgainstCaps(userId, year, html);
+  return { checked_at: new Date().toISOString(), diffs, unmatched };
+}
+
 /** Applies a chosen subset of the pending diffs as the new caps, then drops them from the pending list. */
 export async function applySyncDiffs(userId: string, year: number, data: Body): Promise<Row> {
   const raw = data.category_keys;

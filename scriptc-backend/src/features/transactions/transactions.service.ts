@@ -6,6 +6,7 @@ import { HttpError } from "../../shared/errors";
 import { readInt, readNumber, readString, round2 } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
 import { adjustAllocationBalance } from "../assets/assets.service";
+import { linkTransaction, markConfirmedByAlert } from "../capture/capture.matching";
 import { resettleLiability, unsettleLiability } from "../liabilities/liabilities.settlement";
 import { transactionsTable } from "./transactions.model";
 
@@ -18,7 +19,9 @@ import { transactionsTable } from "./transactions.model";
 // re-applies it, it stops being one if it is no longer an expense, and deleting it gives the
 // payment back. Clients cannot set liability_id / recurring_id / capture_* here: Pay now
 // (liabilities.service) sets the first, recording a repeat (recurring.service) the second and
-// recording a captured payment (capture.recorder) the capture_* columns.
+// recording a captured payment (capture.recorder) the capture_* columns. The app, when it
+// records such a payment itself, passes liability_id / recurring_id / capture_* on create (each
+// checked to belong to the user), or ties an existing one with link() / confirmByAlert().
 
 const TYPES = ["income", "expense", "transfer"];
 
@@ -173,8 +176,54 @@ export async function createWithin(q: Q, userId: string, data: Body, liabilityId
   return newId;
 }
 
+async function mustOwn(q: Q, userId: string, table: string, id: number, what: string): Promise<void> {
+  const found = (await q("SELECT id FROM ?? WHERE id = ? AND user_id = ? LIMIT 1", [table, id, userId])) as Row[];
+  if (found.length === 0) throw new HttpError(404, what + " not found");
+}
+
+/** Optional ties on create: a commitment or repeat this pays, or the alert that captured it. */
 export async function create(userId: string, data: Body): Promise<Row | null> {
-  const id = (await transaction(async (q) => createWithin(q, userId, data, null, null))) as number;
+  const liabilityId = readInt(data, "liability_id");
+  const recurringId = readInt(data, "recurring_id");
+  const source = readString(data, "capture_source");
+  const app = readString(data, "capture_app");
+  const hint = readString(data, "capture_hint");
+  const captured = (source !== undefined && source !== null) || (app !== undefined && app !== null) || (hint !== undefined && hint !== null);
+  const id = (await transaction(async (q) => {
+    if (liabilityId !== undefined && liabilityId !== null) await mustOwn(q, userId, "liabilities", liabilityId, "commitment");
+    if (recurringId !== undefined && recurringId !== null) await mustOwn(q, userId, "recurring_transactions", recurringId, "repeat");
+    const capture: Body | null = captured
+      ? { capture_source: source === undefined ? null : source, capture_app: app === undefined ? null : app, capture_hint: hint === undefined ? null : hint }
+      : null;
+    return createWithin(q, userId, data, liabilityId === undefined ? null : liabilityId, recurringId === undefined ? null : recurringId, capture);
+  })) as number;
+  return getById(userId, id);
+}
+
+/** Ties an existing transaction to a commitment and/or repeat (no balance or payment change; Pay now / match do those). */
+export async function link(userId: string, id: number, data: Body): Promise<Row | null> {
+  const liabilityId = readInt(data, "liability_id");
+  const recurringId = readInt(data, "recurring_id");
+  if ((liabilityId === undefined || liabilityId === null) && (recurringId === undefined || recurringId === null)) {
+    throw new HttpError(400, "liability_id or recurring_id is required");
+  }
+  await transaction(async (q) => {
+    await mustOwn(q, userId, "transactions", id, "transaction");
+    if (liabilityId !== undefined && liabilityId !== null) await mustOwn(q, userId, "liabilities", liabilityId, "commitment");
+    if (recurringId !== undefined && recurringId !== null) await mustOwn(q, userId, "recurring_transactions", recurringId, "repeat");
+    await linkTransaction(q, userId, id, { liability_id: liabilityId === undefined ? null : liabilityId, recurring_id: recurringId === undefined ? null : recurringId });
+  });
+  return getById(userId, id);
+}
+
+/** Notes that an alert confirmed this hand-recorded payment. Fields already set are kept. */
+export async function confirmByAlert(userId: string, id: number, data: Body): Promise<Row | null> {
+  const source = readString(data, "source");
+  if (source === undefined || source === null || source.trim() === "") throw new HttpError(400, "source is required");
+  const app = readString(data, "app");
+  const hint = readString(data, "hint");
+  if ((await getById(userId, id)) === null) throw new HttpError(404, "transaction not found");
+  await markConfirmedByAlert(userId, id, source, app === undefined ? null : app, hint === undefined ? null : hint);
   return getById(userId, id);
 }
 

@@ -10,4 +10,5 @@ taxReliefRouter.add("PUT", "/years/:year/caps/:key", c.updateCap);
 taxReliefRouter.add("GET", "/years/:year/summary", c.summary);
 taxReliefRouter.add("GET", "/years/:year/transactions", c.transactions);
 taxReliefRouter.add("POST", "/years/:year/sync/check", c.syncCheck);
+taxReliefRouter.add("POST", "/years/:year/sync/preview", c.syncPreview);
 taxReliefRouter.add("POST", "/years/:year/sync/apply", c.syncApply);

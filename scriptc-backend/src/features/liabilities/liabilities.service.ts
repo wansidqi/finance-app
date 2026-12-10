@@ -128,4 +128,4 @@ export async function pay(userId: string, id: number, data: Body): Promise<Row |
   return getTransaction(userId, txnId);
 }
 
-export { applyLiabilityMatch as applyMatch, canUndoLiabilityMatch as canUndoMatch, undoLiabilityMatch as undoMatch } from "./liabilities.match";
+export { applyLiabilityMatch as applyMatch, canUndoLiabilityMatch as canUndoMatch, liabilityMatchState as matchState, undoLiabilityMatch as undoMatch } from "./liabilities.match";

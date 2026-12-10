@@ -348,6 +348,11 @@ export async function adjustAllocationBalance(q: Q, userId: string, id: number, 
   return true;
 }
 
+/** Adds delta (may be negative) to a line's amount in one statement, so two phones cannot lose an update. False for a missing or live-gold line. */
+export async function adjustBalance(userId: string, id: number, delta: number): Promise<boolean> {
+  return (await transaction((q) => adjustAllocationBalance(q, userId, id, delta))) as boolean;
+}
+
 export async function deleteAllocation(userId: string, id: number): Promise<void> {
   await transaction(async (q) => {
     const existing = await rows(q, "SELECT asset_id FROM asset_allocations WHERE id = ? AND user_id = ?", [id, userId]);

@@ -44,6 +44,12 @@ export async function add(userId: string, d: Body): Promise<Row | null> {
   });
 }
 
+/** Deletes every receipt on a transaction; returns how many went. */
+export async function removeForTransaction(userId: string, transactionId: number): Promise<number> {
+  const r = (await query("DELETE FROM receipt_attachments WHERE transaction_id = ? AND user_id = ?", [transactionId, userId])) as { affectedRows: number };
+  return r.affectedRows;
+}
+
 export function remove(userId: string, id: number): Promise<void> {
   return crud.remove(receiptAttachmentsTable, userId, id);
 }
