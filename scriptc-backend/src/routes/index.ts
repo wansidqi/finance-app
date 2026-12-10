@@ -14,6 +14,7 @@ import { backupRouter } from "../features/backup/backup.routes";
 import { uiSettingsRouter } from "../features/ui-settings/ui-settings.routes";
 import { reportsRouter } from "../features/reports/reports.routes";
 import { importRouter } from "../features/import/import.routes";
+import { exportRouter } from "../features/import/export.routes";
 import { nisabRouter } from "../features/nisab/nisab.routes";
 
 // The only place feature routers are mounted. First match wins, in this order.
@@ -37,3 +38,4 @@ apiRouter.mount("/backup", backupRouter);
 apiRouter.mount("/ui-settings", uiSettingsRouter);
 apiRouter.mount("/reports", reportsRouter);
 apiRouter.mount("/import", importRouter);
+apiRouter.mount("/export", exportRouter);

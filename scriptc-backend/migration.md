@@ -480,15 +480,15 @@ Tags:
 
 ### [NEW FEATURE] Server to device (MySQL to SQLite), two-way data
 Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST /api/import).
-- [ ] Decide the rule: replace the device data with the server's (simplest), or merge with conflict rules.
-- [ ] Server: add an export endpoint (GET /api/export) that returns the user's rows for every table, in the same shape the import reads.
-- [ ] Server: test that import then export gives back the same data (round trip), and cover it in the integration tests.
-- [ ] App: add services/server-export.ts that downloads the export and writes it into SQLite in one transaction.
-- [ ] App: take a safety snapshot of the device database first, like the pre-restore snapshot in the Drive restore flow.
-- [ ] App: add a "Copy server data to this device" action next to the existing import card on the Backup screen, with a confirm step.
-- [ ] Handle ids: the server import remaps ids, so the export must keep the mapping or the app must rebuild links (transactions to accounts, liabilities, repeats).
-- [ ] Decide what happens to local-only data (settings, Drive backups) on a replace. The import does not carry them.
-- [ ] Tests: unit test with mocked fetch, plus a live test against the running server.
+- [x] Rule chosen: replace the device data with the server's, not merge (2026-12-10).
+- [x] Server: GET /api/export returns the user's rows for every table in the shape the import reads (`{ exported_at, counts, tables }`), read in one transaction (done 2026-12-10). Ids are the server's own and every reference already points at a server id, so a replace on the device can use the rows as they are. user_id is dropped. The file tables (receipt_attachments, vault_documents) are left out by default; ask for them with `?tables=receipt_attachments,vault_documents` (any `?tables=` list works, output is parents first). Ctx now carries `query`.
+- [x] Server: round-trip test (import, export, import the export for another user, export again, same data) in test/features/export.integration.test.ts (done 2026-12-10).
+- [x] App: services/server-export.ts downloads the export (plain tables in one request, each file table on its own) and writes it in one transaction; an empty server is refused (2026-12-10).
+- [x] App: safety snapshot first (`createServerCopySafetySnapshot` in services/backup.ts, kept at backup-safety/pre-server-copy-safety.sqlite, separate from the pre-restore copy). It runs after the download succeeds and before anything is deleted.
+- [x] App: "Copy server data to this phone" card under the import card on the Backup screen, with a confirm alert, progress text and a before/after count per table; it invalidates every cached query afterwards.
+- [x] Ids: the export uses the server's ids and every reference already points at them, so the phone adopts them as they are. After a copy the install gets a NEW import source id (and last_import_at is cleared): its ids are now the server's, so a later "Move data" would add copies instead of silently matching rows by the wrong ids. The confirm text tells the user not to move the phone's data again.
+- [x] Local-only data on a replace: appearance, backup settings, reminder-alert settings, Drive backup history and the caches (Hijri, nisab, saved location) are kept. Everything else the import moves is replaced, INCLUDING capture rules and captured alerts (their ids point into transactions and account lines, which change). If the server has none, they are lost; the safety snapshot is the way back. Capture stays on HOLD.
+- [x] Tests: services/__tests__/server-export.test.ts (replace, ids and links, files as bytes, timestamp format, device settings kept, source id rotated, empty server refused, rollback on a failed write, snapshot failure stops first, server error). [ ] Still to do: a live run against the running server and a pass on a real phone.
 
 ### [HOLD] Capture (item 2)
 - [ ] Wire the capture endpoints in the app (alerts, accounts, confirm).

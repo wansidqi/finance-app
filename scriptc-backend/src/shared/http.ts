@@ -9,6 +9,8 @@ export interface Ctx {
   path: string;
   params: Record<string, string>;
   headers: Record<string, string>;
+  /** Query-string parameters (last value wins). */
+  query: Record<string, string>;
   rawBody: string;
 }
 
@@ -67,7 +69,7 @@ export class Router {
     }
   }
 
-  async handle(method: string, path: string, headers: Record<string, string>, rawBody: string): Promise<Result> {
+  async handle(method: string, path: string, headers: Record<string, string>, rawBody: string, query: Record<string, string> = {}): Promise<Result> {
     const parts = split(path);
     for (const route of this.routes) {
       if (route.method !== method || route.segments.length !== parts.length) continue;
@@ -81,7 +83,7 @@ export class Router {
           break;
         }
       }
-      if (ok) return route.handler({ method, path, params, headers, rawBody });
+      if (ok) return route.handler({ method, path, params, headers, query, rawBody });
     }
     return json({ error: "Not found" }, 404);
   }
@@ -98,8 +100,12 @@ export function startServer(router: Router, port: number, onListening: () => voi
         if (typeof v === "string") headers[key] = v;
       }
       const url = new URL(req.url ?? "/", "http://localhost");
+      const query: Record<string, string> = {};
+      url.searchParams.forEach((value, name) => {
+        query[name] = value;
+      });
       router
-        .handle(req.method ?? "GET", url.pathname, headers, Buffer.concat(chunks).toString("utf8"))
+        .handle(req.method ?? "GET", url.pathname, headers, Buffer.concat(chunks).toString("utf8"), query)
         .catch((err: unknown): Result => {
           if (err instanceof HttpError) return json({ error: err.message }, err.status);
           console.error(err);

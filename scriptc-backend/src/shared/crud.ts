@@ -144,6 +144,12 @@ export async function list(t: TableDef, userId: string, order = "id", q: Q = que
   return rows.map((r) => shape(t, r));
 }
 
+/** Like list, but blob columns come back as base64 (for export). */
+export async function listWithBlobs(t: TableDef, userId: string, order = "id", q: Q = query): Promise<Row[]> {
+  const rows = (await run("SELECT " + selectList(t, true) + " FROM ?? WHERE user_id = ? ORDER BY " + order, [t.name, userId], q)) as Row[];
+  return rows.map((r) => shape(t, r));
+}
+
 export async function getById(t: TableDef, userId: string, id: number, q: Q = query): Promise<Row | null> {
   const rows = (await run("SELECT " + selectList(t, true) + " FROM ?? WHERE id = ? AND user_id = ? LIMIT 1", [t.name, id, userId], q)) as Row[];
   return rows.length > 0 ? shape(t, rows[0]) : null;
