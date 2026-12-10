@@ -56,18 +56,7 @@ export async function getTransactionById(id: number): Promise<TransactionInterfa
 }
 
 export async function createTransaction(data: Record<string, any>): Promise<TransactionInterface> {
-  if (
-    data.liability_id != null ||
-    data.recurring_id != null ||
-    data.capture_source != null ||
-    data.capture_app != null ||
-    data.capture_hint != null
-  ) {
-    throw new Error(
-      "creating a transaction linked to a commitment, repeat or captured alert is not available in server mode yet",
-    );
-  }
-  const body = {
+  const body: Record<string, unknown> = {
     type: data.type,
     amount: data.amount,
     occurred_at: data.occurred_at ?? new Date().toISOString(),
@@ -79,6 +68,10 @@ export async function createTransaction(data: Record<string, any>): Promise<Tran
     allocation_id: data.allocation_id ?? null,
     to_allocation_id: data.to_allocation_id ?? null,
   };
+  // Ties are sent only when set; the server checks each belongs to this user.
+  for (const k of ["liability_id", "recurring_id", "capture_source", "capture_app", "capture_hint"]) {
+    if (data[k] != null) body[k] = data[k];
+  }
   return toTransaction(await serverPost<any>("/api/transactions", body));
 }
 

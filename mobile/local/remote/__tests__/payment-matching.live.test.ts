@@ -78,8 +78,9 @@ suite("payment-matching against the live server", () => {
     expect((await txns.getTransactionById(hand.id))?.capture_source).toBe("ios_shortcut");
     expect(await pm.findPlannedTwin("expense", 41.2, x.id, at)).toBeNull(); // takes one alert only
 
-    // the two device-side writers have no server endpoint
-    await expect(pm.linkTransaction(hand.id, { liability_id: 1 })).rejects.toThrow("not available in server mode yet");
-    await expect(pm.markConfirmedByAlert(hand.id, "x", null, null)).rejects.toThrow("not available in server mode yet");
+    // the two writers reach the server: a foreign commitment is refused, and an alert never overwrites what is set
+    await expect(pm.linkTransaction(hand.id, { liability_id: 999999999 })).rejects.toThrow(/not found/);
+    await pm.markConfirmedByAlert(hand.id, "x", null, null);
+    expect((await txns.getTransactionById(hand.id))?.capture_source).toBe("ios_shortcut");
   });
 });

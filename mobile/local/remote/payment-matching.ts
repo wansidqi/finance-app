@@ -1,5 +1,5 @@
 import type { TransactionInterface, TransactionType } from "@/interface/transaction";
-import { serverGet } from "../server-api";
+import { serverGet, serverPost } from "../server-api";
 import { toTransaction } from "./transaction";
 
 // Server-mode implementations of local/payment-matching.ts. The server only matches twins
@@ -79,15 +79,19 @@ export async function findPlannedTwin(
   return found ?? null;
 }
 
-export async function linkTransaction(_id: number, _link: { liability_id?: number; recurring_id?: number }): Promise<never> {
-  throw new Error("linking a transaction to a commitment or repeat is not available in server mode yet");
+export async function linkTransaction(id: number, link: { liability_id?: number; recurring_id?: number }): Promise<void> {
+  const body: Record<string, number> = {};
+  if (link.liability_id != null) body.liability_id = link.liability_id;
+  if (link.recurring_id != null) body.recurring_id = link.recurring_id;
+  if (Object.keys(body).length === 0) return;
+  await serverPost(`/api/transactions/${id}/link`, body);
 }
 
 export async function markConfirmedByAlert(
-  _id: number,
-  _source: string,
-  _app: string | null,
-  _hint: string | null,
-): Promise<never> {
-  throw new Error("confirming a payment by an alert is not available in server mode yet");
+  id: number,
+  source: string,
+  app: string | null,
+  hint: string | null,
+): Promise<void> {
+  await serverPost(`/api/transactions/${id}/capture`, { source, app, hint });
 }

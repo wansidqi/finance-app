@@ -122,17 +122,11 @@ test("canUnsettle reads the match state", async () => {
   expect(await canUnsettle(11)).toBe(false);
 });
 
-test("previousFieldsOf takes the latest payment of that transaction", async () => {
-  responder = () => ({
-    json: [
-      { id: 1, transaction_id: 11, previous_fields: JSON.stringify({ category: "food", description: "old" }) },
-      { id: 3, transaction_id: 11, previous_fields: JSON.stringify({ category: "other", description: "newer" }) },
-      { id: 4, transaction_id: 12, previous_fields: JSON.stringify({ category: "x", description: "y" }) },
-    ],
-  });
-  expect(await previousFieldsOf(11)).toEqual({ category: "other", description: "newer" });
-  expect(await previousFieldsOf(99)).toBeNull();
-  responder = () => ({ json: [{ id: 1, transaction_id: 11, previous_fields: null }] });
+test("previousFieldsOf reads the match state", async () => {
+  responder = () => ({ json: { can_undo: true, previous_fields: JSON.stringify({ category: "food", description: "old" }) } });
+  expect(await previousFieldsOf(11)).toEqual({ category: "food", description: "old" });
+  expect(calls[calls.length - 1]).toMatchObject({ url: "/api/liabilities/matches/11", method: "GET" });
+  responder = () => ({ json: { can_undo: false, previous_fields: null } });
   expect(await previousFieldsOf(11)).toBeNull();
 });
 

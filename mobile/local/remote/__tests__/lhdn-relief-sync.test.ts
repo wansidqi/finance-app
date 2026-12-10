@@ -61,7 +61,12 @@ test("runAndRecordSyncCheck and checkForUpdates POST the check; failures come ba
   const r = await runAndRecordSyncCheck(2026);
   expect(r).toEqual({ checked_at: "t", diffs: [{ category_key: "lifestyle", current_cap: 2500, scraped_amount: 3000 }], unmatched: [] });
   expect(calls[0]).toMatchObject({ method: "POST", url: "http://server.test:3000/api/tax-relief/years/2026/sync/check" });
-  expect((await checkForUpdates(2026)).checked_at).toBe("t");
+  reply(200, { checked_at: "p", diffs: state.pending_diffs, unmatched: [] });
+  expect((await checkForUpdates(2026)).checked_at).toBe("p");
+  // a check that only looks: its own endpoint, nothing recorded
+  expect(calls[calls.length - 1]).toMatchObject({ method: "POST", url: "http://server.test:3000/api/tax-relief/years/2026/sync/preview" });
+  reply(502, { error: "LHDN down" });
+  await expect(checkForUpdates(2026)).rejects.toThrow("LHDN down");
   reply(500, { error: "boom" });
   const failed = await runAndRecordSyncCheck(2026);
   expect(failed).toMatchObject({ diffs: [], unmatched: [] });

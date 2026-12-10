@@ -96,17 +96,17 @@ test("createTransaction defaults occurred_at to now", async () => {
   expect(calls[0].body.occurred_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 });
 
-test("createTransaction refuses commitment/repeat/capture links in server mode", async () => {
-  await expect(svc.createTransaction({ type: "expense", amount: 5, liability_id: 3 })).rejects.toThrow(
-    "not available in server mode yet",
-  );
-  await expect(svc.createTransaction({ type: "expense", amount: 5, recurring_id: 3 })).rejects.toThrow(
-    "not available in server mode yet",
-  );
-  await expect(svc.createTransaction({ type: "expense", amount: 5, capture_source: "ios_shortcut" })).rejects.toThrow(
-    "not available in server mode yet",
-  );
-  expect(calls).toHaveLength(0);
+test("createTransaction sends commitment, repeat and capture ties only when set", async () => {
+  reply(txnRow(), 201);
+  await svc.createTransaction({ type: "expense", amount: 5 });
+  for (const k of ["liability_id", "recurring_id", "capture_source", "capture_app", "capture_hint"]) {
+    expect(calls[0].body).not.toHaveProperty(k);
+  }
+  reply(txnRow(), 201);
+  await svc.createTransaction({
+    type: "expense", amount: 5, liability_id: 3, recurring_id: 4, capture_source: "ios_shortcut", capture_app: "a", capture_hint: "h",
+  });
+  expect(calls[1].body).toMatchObject({ liability_id: 3, recurring_id: 4, capture_source: "ios_shortcut", capture_app: "a", capture_hint: "h" });
 });
 
 test("server errors surface with the server's message", async () => {

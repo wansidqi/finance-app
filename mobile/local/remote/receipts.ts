@@ -47,11 +47,7 @@ export async function deleteReceipt(id: number): Promise<void> {
   await serverDelete(`/api/receipts/${id}`);
 }
 
-/**
- * The server has no bulk delete, so list then delete one by one. (The device needs this because it
- * has no cascade; the server's transaction delete may handle it itself, making this a no-op.)
- */
+/** One request: DELETE /api/receipts/by-transaction/:id. */
 export async function deleteReceiptsByTransaction(transactionId: number): Promise<void> {
-  const rows = await getReceiptsByTransaction(transactionId);
-  for (const r of rows) await deleteReceipt(r.id);
+  await serverDelete(`/api/receipts/by-transaction/${transactionId}`);
 }

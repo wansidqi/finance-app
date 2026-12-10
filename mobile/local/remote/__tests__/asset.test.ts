@@ -175,16 +175,17 @@ test("addAllocation / updateAllocation send the fields and map the row", async (
   expect(u.is_mine).toBe(false);
 });
 
-test("adjustAllocationBalance reads the line then patches the rounded amount; skips live gold and unknown lines", async () => {
-  reply([allocRow({ amount: 10.1 })]);
-  expect(await svc.adjustAllocationBalance(11, 0.2)).toBe(true);
-  expect(calls[1]).toMatchObject({ method: "PATCH", body: { amount: 10.3 } });
-  reply([allocRow({ use_live_gold_price: 1 })]);
-  expect(await svc.adjustAllocationBalance(11, 5)).toBe(false);
-  reply([]);
+test("adjustAllocationBalance posts the delta once and returns whether the server applied it", async () => {
+  reply({ applied: true });
+  expect(await svc.adjustAllocationBalance(11, -0.2)).toBe(true);
+  expect(calls[0]).toMatchObject({ method: "POST", body: { delta: -0.2 } });
+  expect(path(calls[0])).toBe("/api/assets/allocations/11/adjust");
+  reply({ applied: false });
   expect(await svc.adjustAllocationBalance(99, 5)).toBe(false);
+  // nothing to send for a zero or non-finite delta
   expect(await svc.adjustAllocationBalance(11, 0)).toBe(false);
-  expect(calls).toHaveLength(4);
+  expect(await svc.adjustAllocationBalance(11, NaN)).toBe(false);
+  expect(calls).toHaveLength(2);
 });
 
 test("setAccountTotal posts the total and returns the delta", async () => {

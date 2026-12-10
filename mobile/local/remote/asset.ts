@@ -203,19 +203,11 @@ export async function updateAllocation(
   return toAllocation(row, await priceFor([row], gramPrice));
 }
 
-/**
- * No server endpoint adjusts a balance on its own (transactions do it atomically). Composed
- * client-side: read the line, then PATCH its amount. Not atomic, and the server refuses an
- * amount of exactly 0 on a PATCH, so a balance that lands on 0 throws.
- */
+/** POST /api/assets/allocations/:id/adjust: one atomic statement on the server; false for a missing or live-gold line. */
 export async function adjustAllocationBalance(id: number, delta: number): Promise<boolean> {
   if (!Number.isFinite(delta) || delta === 0) return false;
-  const all = await serverGet<any[]>("/api/assets/allocations");
-  const row = all.find((r) => Number(r.id) === id);
-  if (!row || flag(row.use_live_gold_price)) return false;
-  const amount = Math.round((num(row.amount) + delta) * 100) / 100;
-  await serverPatch(`/api/assets/allocations/${id}`, { amount });
-  return true;
+  const res = await serverPost<{ applied: boolean }>(`/api/assets/allocations/${id}/adjust`, { delta });
+  return !!res.applied;
 }
 
 export async function deleteAllocation(id: number): Promise<void> {

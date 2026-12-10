@@ -119,7 +119,19 @@ test("findPlannedTwin: a hand-recorded transfer takes its out alert (expense) or
   expect(await pm.findPlannedTwin("income", 12.5, null, at)).toBeNull();
 });
 
-test("linkTransaction and markConfirmedByAlert are not available in server mode", async () => {
-  await expect(pm.linkTransaction(1, { liability_id: 2 })).rejects.toThrow("not available in server mode yet");
-  await expect(pm.markConfirmedByAlert(1, "x", null, null)).rejects.toThrow("not available in server mode yet");
+test("linkTransaction posts only the ids given; markConfirmedByAlert posts the alert", async () => {
+  reply({ id: 1 });
+  await pm.linkTransaction(1, { liability_id: 2 });
+  expect(calls[0]).toMatchObject({ method: "POST", body: { liability_id: 2 } });
+  expect(calls[0].url).toContain("/api/transactions/1/link");
+  expect(calls[0].body).not.toHaveProperty("recurring_id");
+  reply({ id: 1 });
+  await pm.linkTransaction(1, { recurring_id: 5 });
+  expect(calls[1].body).toEqual({ recurring_id: 5 });
+  await pm.linkTransaction(1, {});
+  expect(calls).toHaveLength(2);
+  reply({ id: 1 });
+  await pm.markConfirmedByAlert(1, "notification", "my.bank", null);
+  expect(calls[2]).toMatchObject({ method: "POST", body: { source: "notification", app: "my.bank", hint: null } });
+  expect(calls[2].url).toContain("/api/transactions/1/capture");
 });

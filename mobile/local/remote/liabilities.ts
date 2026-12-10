@@ -150,14 +150,10 @@ export async function canUnsettle(transactionId: number): Promise<boolean> {
   return !!r.can_undo;
 }
 
-/** No dedicated endpoint: read it off the transaction's latest payment log row. */
+/** What a match overwrote (category and description), from the match state; null when there is nothing to restore. */
 export async function previousFieldsOf(transactionId: number): Promise<PreviousFields | null> {
-  const rows = await serverGet<any[]>("/api/liabilities/payments");
-  let latest: any = null;
-  for (const r of rows) {
-    if (r.transaction_id != null && Number(r.transaction_id) === transactionId && (latest === null || Number(r.id) > Number(latest.id))) latest = r;
-  }
-  return latest?.previous_fields ? (JSON.parse(latest.previous_fields) as PreviousFields) : null;
+  const r = await serverGet<{ previous_fields: string | null }>(`/api/liabilities/matches/${transactionId}`);
+  return r.previous_fields ? (JSON.parse(r.previous_fields) as PreviousFields) : null;
 }
 
 // -------------------------------------------------------------------- matching

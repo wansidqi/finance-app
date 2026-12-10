@@ -33,12 +33,9 @@ function toResult(r: any): LhdnSyncResult {
   return { checked_at: r.checked_at, diffs: (r.diffs ?? []).map(toDiff), unmatched: r.unmatched ?? [] };
 }
 
-/**
- * The server fetches the LHDN page itself, and a check always records its outcome there (there is
- * no read-only check), so this and runAndRecordSyncCheck are the same call in server mode.
- */
+/** The server fetches the LHDN page and diffs it without recording anything. Throws when the page cannot be fetched, like the device. */
 export async function checkForUpdates(year: number): Promise<LhdnSyncResult> {
-  return runAndRecordSyncCheck(year);
+  return toResult(await serverPost(`/api/tax-relief/years/${year}/sync/preview`));
 }
 
 export async function getSyncState(): Promise<LhdnSyncState> {

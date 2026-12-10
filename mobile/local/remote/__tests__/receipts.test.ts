@@ -65,15 +65,9 @@ test("deleteReceipt and deleteReceiptsByTransaction", async () => {
   await deleteReceipt(3);
   expect(calls[0]).toMatchObject({ method: "DELETE", url: "http://server.test:3000/api/receipts/3" });
   calls.length = 0;
-  (global as any).fetch = jest.fn(async (url: string, init: any) => {
-    calls.push({ url, method: init.method, body: undefined, headers: init.headers });
-    if (init.method === "GET") return { ok: true, status: 200, text: async () => JSON.stringify([meta, { ...meta, id: 4 }]) };
-    return { ok: true, status: 204, text: async () => "" };
-  });
+  reply(200, { deleted: 2 });
   await deleteReceiptsByTransaction(7);
   expect(calls.map((c) => c.method + " " + c.url.replace("http://server.test:3000", ""))).toEqual([
-    "GET /api/receipts/by-transaction/7",
-    "DELETE /api/receipts/3",
-    "DELETE /api/receipts/4",
+    "DELETE /api/receipts/by-transaction/7",
   ]);
 });
