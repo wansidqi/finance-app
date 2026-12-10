@@ -444,27 +444,41 @@ export class MysqlPool {
     }
   }
 
-  /** Runs fn on one connection inside START TRANSACTION ... COMMIT; any throw rolls back. */
+  /**
+   * Runs fn on one connection inside START TRANSACTION ... COMMIT; any throw rolls back.
+   * A transaction the server aborts because of a concurrent write (1213 deadlock, or 1020 "record has changed since
+   * last read", which MariaDB 11.8 raises under snapshot isolation) is run again from the start, so fn must be safe
+   * to repeat (it is: nothing is committed when it throws).
+   */
   async transaction(fn: (q: (sql: string, params?: unknown[]) => Promise<QueryResult>) => Promise<unknown>): Promise<unknown> {
-    const conn = await this.acquire();
-    try {
-      await conn.run("START TRANSACTION");
+    let attempt = 1;
+    while (true) {
+      const conn = await this.acquire();
+      let retry = false;
       try {
-        const out = await fn((sql: string, params: unknown[] = []) =>
-          conn.run(params.length === 0 ? sql : formatSql(sql, params)),
-        );
-        await conn.run("COMMIT");
-        return out;
-      } catch (e: unknown) {
+        await conn.run("START TRANSACTION");
         try {
-          await conn.run("ROLLBACK");
-        } catch (_rollbackFailed: unknown) {
-          conn.destroy();
+          const out = await fn((sql: string, params: unknown[] = []) =>
+            conn.run(params.length === 0 ? sql : formatSql(sql, params)),
+          );
+          await conn.run("COMMIT");
+          return out;
+        } catch (e: unknown) {
+          try {
+            await conn.run("ROLLBACK");
+          } catch (_rollbackFailed: unknown) {
+            conn.destroy();
+          }
+          if (e instanceof MysqlError && (e.code === 1020 || e.code === 1213) && attempt < 8) retry = true;
+          else throw e;
         }
-        throw e;
+      } finally {
+        this.release(conn);
       }
-    } finally {
-      this.release(conn);
+      if (retry) {
+        attempt++;
+        await new Promise<void>((resolve) => setTimeout(resolve, attempt * 5));
+      }
     }
   }
 }

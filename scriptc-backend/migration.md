@@ -615,5 +615,5 @@ Server mode needs an account; This phone mode never does (no login screen, works
 
 **Next:** a pass on a real phone; choose and set up the mail provider; HTTPS before anyone else uses it (the key travels in plain http on the LAN today); Google sign-in later (consent screen in Production with basic scopes only).
 
-**Seen while testing (not auth):** on MariaDB 11.8 `test/features/gaps.integration.test.ts` "ten concurrent adjusts all count" fails with error 1020 (Record has changed since last read), already on commit 141810c. 11.8 turned on innodb_snapshot_isolation; concurrent balance adjusts inside transactions need a retry on 1020 (or a locking read).
+**Seen while testing (not auth), fixed:** on MariaDB 11.8 `test/features/gaps.integration.test.ts` "ten concurrent adjusts all count" fails with error 1020 (Record has changed since last read), already on commit 141810c. 11.8 turned on innodb_snapshot_isolation; concurrent balance adjusts inside transactions need a retry on 1020 (or a locking read). Fixed: `transaction()` in `src/shared/mysql/client.ts` now reruns the transaction on 1020 or 1213 (up to 8 tries). MySQL 8 never raises 1020, so the live server was not affected.
 
