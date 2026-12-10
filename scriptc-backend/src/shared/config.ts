@@ -24,6 +24,10 @@ loadDotEnv(".env");
 
 export const config = {
   port: Number(process.env.PORT ?? 3000),
+  // Largest request body in bytes. Ordinary JSON requests (one import chunk is 500 rows) and the
+  // file routes (receipts, vault: a 10 MB file is ~13.4 MB as base64) have separate limits.
+  maxBodyBytes: Number(process.env.MAX_BODY_BYTES ?? 4 * 1024 * 1024),
+  maxFileBodyBytes: Number(process.env.MAX_FILE_BODY_BYTES ?? 14 * 1024 * 1024),
   googleAiApiKey: process.env.GOOGLE_AI_API_KEY ?? "",
   // Required for POST /api/zakat/nisab-states/refresh.
   adminRefreshSecret: process.env.ADMIN_REFRESH_SECRET ?? "",

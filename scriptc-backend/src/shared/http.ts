@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { config } from "./config";
 import { HttpError } from "./errors";
 
 // Tiny router on node:http. Replaces Hono + @hono/node-server (neither reaches
@@ -100,11 +101,47 @@ export class Router {
   }
 }
 
+/** Request body limit for a path: the file routes may carry a base64 file, everything else is small JSON. */
+export function bodyLimitFor(path: string, maxBody: number, maxFileBody: number): number {
+  const isFileRoute = path === "/api/receipts" || path.startsWith("/api/receipts/") || path === "/api/vault" || path.startsWith("/api/vault/");
+  return isFileRoute ? maxFileBody : maxBody;
+}
+
+/** How much of a refused upload is read and discarded so the client can receive the 413. */
+const DRAIN_LIMIT_BYTES = 64 * 1024 * 1024;
+
 export function startServer(router: Router, port: number, onListening: () => void): void {
   const server = createServer((req, res) => {
+    const rawPath = (req.url ?? "/").split("?")[0];
+    const limit = bodyLimitFor(rawPath, config.maxBodyBytes, config.maxFileBodyBytes);
     const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
+    let received = 0;
+    let tooLarge = false;
+    const refuse = (): void => {
+      tooLarge = true;
+      chunks.length = 0;
+      res.writeHead(413, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Request body is too large (max " + Math.floor(limit / 1024) + " KB for this route)" }));
+    };
+    // Answer 413 straight away from the declared size, but keep reading (and throwing away) what
+    // is still being sent: closing mid-upload makes the client see a connection reset, not the 413.
+    if (Number(req.headers["content-length"] ?? 0) > limit) refuse();
+    req.on("data", (c: Buffer) => {
+      received += c.length;
+      if (tooLarge) {
+        // Not a real client: stop reading something that never ends.
+        if (received > DRAIN_LIMIT_BYTES) req.destroy();
+        return;
+      }
+      if (received > limit) {
+        // No (or a false) Content-Length and the body turned out too big.
+        refuse();
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => {
+      if (tooLarge) return;
       const headers: Record<string, string> = {};
       for (const key of Object.keys(req.headers)) {
         const v = req.headers[key];

@@ -387,7 +387,7 @@ Next: data import from SQLite, then real auth.
 - Ignored on purpose (caches/device state): hijri_cache, nisab_cache, nisab_state_*, nisab_rates_cache, user_location, lhdn_sync_state.
 - Not preserved: device `updated_at` (the server stamps its own); everything else, including `created_at`, is kept.
 
-Not done: a request body size limit. (The app-side exporter is done, see below.)
+Request body size limit: done 2026-12-10, see below. (The app-side exporter is done, see below.)
 
 ### Phase 3a — app side (mobile)
 
@@ -610,3 +610,6 @@ Server mode needs an account; This phone mode never does (no login screen, works
 
 **Seen while testing (not auth), fixed:** on MariaDB 11.8 `test/features/gaps.integration.test.ts` "ten concurrent adjusts all count" fails with error 1020 (Record has changed since last read), already on commit 141810c. 11.8 turned on innodb_snapshot_isolation; concurrent balance adjusts inside transactions need a retry on 1020 (or a locking read). Fixed: `transaction()` in `src/shared/mysql/client.ts` now reruns the transaction on 1020 or 1213 (up to 8 tries). MySQL 8 never raises 1020, so the live server was not affected.
 
+## Request body size limit (2026-12-10)
+
+`startServer` in `src/shared/http.ts` refuses oversized bodies with 413 before parsing anything. Limits (env, bytes): `MAX_BODY_BYTES` default 4 MB for every route (an import chunk is 500 rows); `MAX_FILE_BODY_BYTES` default 14 MB for `/api/receipts` and `/api/vault` (a 10 MB file is ~13.4 MB as base64; the per-file 10 MB check in `shared/blob.ts` stays). A too-large `Content-Length` is answered at once; a streamed body with no length is cut off when it crosses the limit and nothing is kept in memory past it. The rest of a refused upload is read and thrown away (up to 64 MB, then the connection is dropped) so the client receives the 413 instead of a connection reset. Tests: `test/shared/body-limit.test.ts` (real HTTP server: normal body, over by Content-Length, streamed without length, file route versus ordinary route, server still works after). Checked: `scriptc coverage` 100% static, and the native binary answers 413 for a 5 MB JSON body (declared and chunked) and 401 for a small one. Known: the body is read before the sign-in check, so a signed-out client can still make the server buffer up to 14 MB on the file routes; rate limits would be the next step.
