@@ -16,3 +16,4 @@ authRouter.add("GET", "/me", requireUser(c.me));
 authRouter.add("POST", "/logout", requireUser(c.logout));
 authRouter.add("POST", "/logout-others", requireUser(c.logoutOthers));
 authRouter.add("POST", "/password", requireUser(c.changePassword));
+authRouter.add("POST", "/delete-account", requireUser(c.deleteAccount));

@@ -3,6 +3,7 @@ import type { Q } from "../../shared/db";
 import type { Row } from "../../shared/crud";
 import { config } from "../../shared/config";
 import { HttpError } from "../../shared/errors";
+import { allTables } from "../../shared/schema";
 import {
   DUMMY_PASSWORD_HASH,
   hashPassword,
@@ -168,23 +169,30 @@ export async function login(body: Record<string, unknown>): Promise<SignedIn> {
   return { token, user: { id, email } };
 }
 
+/**
+ * Proves the caller is the account owner: the current password, or (forgot-password path) a session that was opened
+ * with an email code in the last ${OTP_PASSWORD_RESET_MINUTES} minutes.
+ */
+async function confirmIdentity(session: SessionInfo, password: unknown, storedHash: unknown): Promise<void> {
+  if (typeof password === "string" && password !== "") {
+    if (!verifyPassword(password, String(storedHash))) throw new HttpError(400, "Current password is wrong");
+    return;
+  }
+  const fresh = await rows(
+    query,
+    `SELECT id FROM auth_sessions WHERE id = ? AND method = 'otp' AND created_at > NOW(3) - INTERVAL ${OTP_PASSWORD_RESET_MINUTES} MINUTE`,
+    [session.sessionId],
+  );
+  if (fresh.length === 0) {
+    throw new HttpError(400, "Your password is required (or sign in with an email code first)");
+  }
+}
+
 export async function changePassword(session: SessionInfo, body: Record<string, unknown>): Promise<{ signed_out_others: number }> {
   const next = checkNewPassword(body.new_password);
   const found = await rows(query, "SELECT password_hash FROM users WHERE id = ?", [session.userId]);
   if (found.length === 0) throw new HttpError(401, "Signed out");
-  const current = body.current_password;
-  if (typeof current === "string" && current !== "") {
-    if (!verifyPassword(current, String(found[0].password_hash))) throw new HttpError(400, "Current password is wrong");
-  } else {
-    const fresh = await rows(
-      query,
-      `SELECT id FROM auth_sessions WHERE id = ? AND method = 'otp' AND created_at > NOW(3) - INTERVAL ${OTP_PASSWORD_RESET_MINUTES} MINUTE`,
-      [session.sessionId],
-    );
-    if (fresh.length === 0) {
-      throw new HttpError(400, "current_password is required (or sign in with an email code first to set a new one)");
-    }
-  }
+  await confirmIdentity(session, body.current_password, found[0].password_hash);
   await query("UPDATE users SET password_hash = ? WHERE id = ?", [hashPassword(next), session.userId]);
   // A new password signs out every other device: if the old one leaked, its sessions end too.
   return { signed_out_others: await signOutAll(session.userId, session.sessionId) };
@@ -266,4 +274,37 @@ export async function verifyCode(body: Record<string, unknown>): Promise<SignedI
   await clearFailures(email);
   const token = (await transaction((q) => openSession(q, userId, "otp", device(body.device)))) as string;
   return { token, user: { id: userId, email } };
+}
+
+// ------------------------------------------------------------ delete account
+
+/** Tables that are not one user's data: the account and credential tables, and the shared nisab rates. */
+function isUserData(name: string): boolean {
+  return name !== "users" && name.indexOf("auth_") !== 0 && name.indexOf("nisab_") !== 0;
+}
+
+/**
+ * Removes the account and everything it owns (every data table, receipt and vault files included, sessions, codes,
+ * sign-in failures) in one transaction. Needs the password, or a session opened with an email code a moment ago.
+ * Returns the number of data rows removed per table that held any.
+ */
+export async function deleteAccount(session: SessionInfo, body: Record<string, unknown>): Promise<{ deleted: Record<string, number> }> {
+  const found = await rows(query, "SELECT email, password_hash FROM users WHERE id = ?", [session.userId]);
+  if (found.length === 0) throw new HttpError(401, "Signed out");
+  await confirmIdentity(session, body.password, found[0].password_hash);
+  const email = String(found[0].email);
+  const deleted = (await transaction(async (q) => {
+    const counts: Record<string, number> = {};
+    for (const t of allTables) {
+      if (!isUserData(t.name)) continue;
+      const r = (await q("DELETE FROM ?? WHERE user_id = ?", [t.name, session.userId])) as { affectedRows: number };
+      if (r.affectedRows > 0) counts[t.name] = r.affectedRows;
+    }
+    await q("DELETE FROM auth_sessions WHERE user_id = ?", [session.userId]);
+    await q("DELETE FROM auth_login_codes WHERE user_id = ?", [session.userId]);
+    await q("DELETE FROM auth_failures WHERE email = ?", [email]);
+    await q("DELETE FROM users WHERE id = ?", [session.userId]);
+    return counts;
+  })) as Record<string, number>;
+  return { deleted };
 }

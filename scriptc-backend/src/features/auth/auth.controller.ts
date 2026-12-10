@@ -50,3 +50,7 @@ export async function logoutOthers(ctx: Ctx): Promise<Result> {
 export async function changePassword(ctx: Ctx): Promise<Result> {
   return json(await auth.changePassword(session(ctx), parseBody(ctx)));
 }
+
+export async function deleteAccount(ctx: Ctx): Promise<Result> {
+  return json(await auth.deleteAccount(session(ctx), parseBody(ctx)));
+}

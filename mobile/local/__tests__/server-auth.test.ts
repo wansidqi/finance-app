@@ -12,7 +12,7 @@ jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { 
 
 import { serverGet, setServerUserId, SIGNED_OUT_MESSAGE } from "../server-api";
 import { getServerSession, initServerSession, onServerSessionChange, setServerSession } from "../server-session";
-import { changePassword, register, signIn, signInWithCode, signOut } from "../../services/server-auth";
+import { changePassword, deleteAccount, register, signIn, signInWithCode, signOut } from "../../services/server-auth";
 
 type Call = { url: string; method: string; headers: Record<string, string>; body: any };
 let calls: Call[];
@@ -99,6 +99,19 @@ test("change password sends the current one only when given", async () => {
   expect(calls[0].body).toEqual({ current_password: "old-password", new_password: "new-password" });
   await changePassword("", "new-password");
   expect(calls[1].body).toEqual({ new_password: "new-password" });
+});
+
+test("delete account sends the password, and signs out here only after the server confirmed", async () => {
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
+  replies.push({ status: 400, body: { error: "Current password is wrong" } });
+  await expect(deleteAccount("nope")).rejects.toThrow("Current password is wrong");
+  expect(calls[0]).toMatchObject({ url: "/api/auth/delete-account", method: "POST", body: { password: "nope" } });
+  expect(getServerSession()).not.toBeNull();
+
+  replies.push({ status: 200, body: { deleted: {} } });
+  await deleteAccount("");
+  expect(calls[1].body).toEqual({});
+  expect(getServerSession()).toBeNull();
 });
 
 test("the development user header is sent only when no one is signed in and a user is named", async () => {

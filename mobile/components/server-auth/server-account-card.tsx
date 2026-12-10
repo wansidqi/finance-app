@@ -4,7 +4,7 @@ import { SilverButton } from "@/components/silver/silver-button";
 import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { getServerSession, onServerSessionChange, ServerSession } from "@/local/server-session";
-import { changePassword, signOut, signOutOtherDevices } from "@/services/server-auth";
+import { changePassword, deleteAccount, signOut, signOutOtherDevices } from "@/services/server-auth";
 import { useEffect, useState } from "react";
 import { Alert, Text, TextInput, View } from "react-native";
 import { SignInForm } from "./sign-in-form";
@@ -31,11 +31,15 @@ export function ServerAccountCard() {
   const [viaCode, setViaCode] = useState(false);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
 
   useEffect(() => {
     if (!session) {
       setChanging(false);
       setViaCode(false);
+      setDeleting(false);
+      setDeletePassword("");
     }
   }, [session]);
 
@@ -92,6 +96,34 @@ export function ServerAccountCard() {
     }
   };
 
+  const onDeleteAccount = () => {
+    Alert.alert(
+      "Delete this account?",
+      "This permanently deletes your account and everything stored under it on the data server: accounts, transactions, receipts, documents, goals and reminders. It cannot be undone. This phone's own data is not affected.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete everything",
+          style: "destructive",
+          onPress: async () => {
+            setBusy(true);
+            setMessage(null);
+            try {
+              await deleteAccount(deletePassword);
+              haptic.success();
+              Alert.alert("Account deleted", "Your account and its server data are gone.");
+            } catch (err: any) {
+              setMessage({ ok: false, text: err?.message ?? "Could not delete the account." });
+              haptic.error();
+            } finally {
+              setBusy(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
   if (!session) {
     return (
       <Plate className="mt-4">
@@ -114,7 +146,38 @@ export function ServerAccountCard() {
         <Text className={hintClass}>Signed in with an email code. You can set a new password now without the old one.</Text>
       ) : null}
 
-      {changing ? (
+      {deleting ? (
+        <View className="mt-3">
+          <Text className="font-sans-semibold text-[14px] leading-5 text-ember">Delete account and server data</Text>
+          <Text className={hintClass}>
+            This removes your account and all of its data from the server for good. Copy anything you want to keep back to this phone first.
+          </Text>
+          <Text className={`${labelClass} mt-3`}>Your password{viaCode ? " (leave empty if you just signed in with a code)" : ""}</Text>
+          <TextInput
+            value={deletePassword}
+            onChangeText={setDeletePassword}
+            secureTextEntry
+            autoCapitalize="none"
+            autoComplete="current-password"
+            textContentType="password"
+            placeholderTextColor={palette.inkFaint}
+            editable={!busy}
+            className={fieldClass}
+          />
+          <View className="mt-4 flex-row flex-wrap items-center gap-3">
+            <SilverButton label="Delete account" variant="danger" onPress={onDeleteAccount} loading={busy} disabled={busy} />
+            <SilverButton
+              label="Cancel"
+              variant="text"
+              onPress={() => {
+                setDeleting(false);
+                setDeletePassword("");
+              }}
+              disabled={busy}
+            />
+          </View>
+        </View>
+      ) : changing ? (
         <View className="mt-3">
           <Text className={labelClass}>Current password{viaCode ? " (leave empty if you forgot it)" : ""}</Text>
           <TextInput
@@ -160,6 +223,7 @@ export function ServerAccountCard() {
           <SilverButton label="Change password" variant="secondary" onPress={() => setChanging(true)} disabled={busy} />
           <SilverButton label="Sign out" variant="danger" onPress={onSignOut} disabled={busy} />
           <SilverButton label="Sign out other devices" variant="text" onPress={onSignOutOthers} disabled={busy} />
+          <SilverButton label="Delete account" variant="text" onPress={() => setDeleting(true)} disabled={busy} />
         </View>
       )}
 
