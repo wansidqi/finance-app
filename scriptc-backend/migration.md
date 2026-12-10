@@ -513,7 +513,7 @@ Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST 
 - [~] Preview APK with the server feature (DATA_SERVER=1), building locally.
 - [ ] Install server_v1.0.0-2.apk and the new preview APK, then compare device data and server data on a phone.
 - [ ] Restart the backend so it runs the recurring-date fix.
-- [ ] Windows firewall rule for port 3000 (needs admin).
+- [ ] Windows firewall rule for port 3000 (needs admin). With HTTPS in front (below), close 3000 to the outside instead and open only 80/443.
 - [~] Google OAuth client for com.lumvyr.zakattracker.server: DEVELOPER_ERROR may be propagation delay, retry later.
 - [ ] Run the EAS server and preview profiles only with your go-ahead.
 
@@ -613,3 +613,13 @@ Server mode needs an account; This phone mode never does (no login screen, works
 ## Request body size limit (2026-12-10)
 
 `startServer` in `src/shared/http.ts` refuses oversized bodies with 413 before parsing anything. Limits (env, bytes): `MAX_BODY_BYTES` default 4 MB for every route (an import chunk is 500 rows); `MAX_FILE_BODY_BYTES` default 14 MB for `/api/receipts` and `/api/vault` (a 10 MB file is ~13.4 MB as base64; the per-file 10 MB check in `shared/blob.ts` stays). A too-large `Content-Length` is answered at once; a streamed body with no length is cut off when it crosses the limit and nothing is kept in memory past it. The rest of a refused upload is read and thrown away (up to 64 MB, then the connection is dropped) so the client receives the 413 instead of a connection reset. Tests: `test/shared/body-limit.test.ts` (real HTTP server: normal body, over by Content-Length, streamed without length, file route versus ordinary route, server still works after). Checked: `scriptc coverage` 100% static, and the native binary answers 413 for a 5 MB JSON body (declared and chunked) and 401 for a small one. Known: the body is read before the sign-in check, so a signed-out client can still make the server buffer up to 14 MB on the file routes; rate limits would be the next step.
+
+## Rate limits and signed-out uploads (2026-12-10)
+
+In startServer (src/shared/http.ts, limiter in src/shared/rate-limit.ts): fixed-window per client address (socket address, in memory). RATE_LIMIT_PER_MINUTE (default 300, all routes) and AUTH_RATE_LIMIT_PER_MINUTE (default 30, `/api/auth*`); 0 turns one off. Over the limit: 429 with `Retry-After`. The file routes (`/api/receipts`, `/api/vault`) now answer 401 before reading the body when there is no `Authorization` header (skipped when `AUTH_DEV_USER_HEADER=1`), closing the 14 MB buffering gap above. Tests: `test/shared/rate-limit.test.ts`, `test/shared/body-limit.test.ts`. `scriptc coverage` 3618/3618 static (writeHead headers must be literal keys, so no spreads there).
+
+## HTTPS in front of the server (2026-12-10)
+
+The native binary has no TLS, so HTTPS ends at a reverse proxy: `deploy/Caddyfile` (Caddy gets and renews the certificate itself, 15 MB request cap, 60 s upstream timeout). Steps: a DNS name pointing at the machine, ports 80/443 open, `caddy run --config deploy/Caddyfile`, server started with `TRUST_PROXY=1` and port 3000 closed to the outside, then `EXPO_PUBLIC_API_URL=https://<name>` in the app. `TRUST_PROXY=1` makes the rate limits use the last `x-forwarded-for` entry (the one Caddy appended; earlier ones are client-supplied and ignored), fixing the 'everyone shares the proxy address' problem. Never set it when 3000 is reachable directly. Tests: `clientAddress` in `test/shared/rate-limit.test.ts`. `.env.example` lists `TRUST_PROXY` and the rate limits.
+
+**Not done (needs you / a real host):** pick the domain and host, run Caddy there, confirm a phone signs in over https and the 'key in plain http' warning no longer applies; then the real-phone pass and the mail provider.

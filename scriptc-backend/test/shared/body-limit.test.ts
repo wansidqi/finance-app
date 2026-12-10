@@ -29,8 +29,8 @@ describe("request body limit over HTTP", () => {
     await new Promise<void>((resolve) => startServer(app, PORT, resolve));
   });
 
-  const post = (path: string, body: string | ReadableStream<Uint8Array>) =>
-    fetch(base + path, { method: "POST", body, headers: { "content-type": "application/json" }, ...(typeof body === "string" ? {} : { duplex: "half" }) } as RequestInit);
+  const post = (path: string, body: string | ReadableStream<Uint8Array>, extra: Record<string, string> = { authorization: "Bearer x" }) =>
+    fetch(base + path, { method: "POST", body, headers: { "content-type": "application/json", ...extra }, ...(typeof body === "string" ? {} : { duplex: "half" }) } as RequestInit);
 
   const stream = (bytes: number): ReadableStream<Uint8Array> => {
     const piece = new Uint8Array(64 * 1024).fill(97);
@@ -68,6 +68,11 @@ describe("request body limit over HTTP", () => {
   test("the file routes take a body the ordinary routes refuse, up to their own limit", async () => {
     expect((await post("/api/receipts", "a".repeat(5 * MB))).status).toBe(200);
     expect((await post("/api/receipts", "a".repeat(15 * MB))).status).toBe(413);
+  });
+
+  test("a file upload without a session key is refused (401) before the body is read", async () => {
+    const r = await post("/api/receipts", "a".repeat(5 * MB), {});
+    expect(r.status).toBe(401);
   });
 
   test("the server keeps working after a refused upload", async () => {
