@@ -114,6 +114,15 @@ async function rows(q: Q, sql: string, params: unknown[]): Promise<Row[]> {
   return (await q(sql, params)) as Row[];
 }
 
+/**
+ * Locks the account row until the transaction ends. Everything that reads an account's lines and then writes
+ * (move, set total, add/delete a line, the default line, the value history) takes this first, always before any
+ * line row, so two phones take turns instead of both acting on the same stale numbers.
+ */
+async function lockAccount(q: Q, userId: string, assetId: number): Promise<boolean> {
+  return (await rows(q, "SELECT id FROM assets WHERE id = ? AND user_id = ? FOR UPDATE", [assetId, userId])).length > 0;
+}
+
 /** Exactly one default (payment) line per account: the oldest becomes default if none is. */
 async function ensureDefaultAllocation(q: Q, userId: string, assetId: number): Promise<void> {
   const has = await rows(q, "SELECT id FROM asset_allocations WHERE asset_id = ? AND user_id = ? AND is_default = 1 LIMIT 1", [assetId, userId]);
@@ -126,11 +135,11 @@ async function ensureDefaultAllocation(q: Q, userId: string, assetId: number): P
 async function recordEffectiveHistory(q: Q, userId: string, assetId: number): Promise<void> {
   const exists = await rows(q, "SELECT id FROM assets WHERE id = ? AND user_id = ?", [assetId, userId]);
   if (exists.length === 0) return;
-  const mine = await rows(q, "SELECT amount, quantity FROM asset_allocations WHERE asset_id = ? AND user_id = ? AND is_mine = 1", [assetId, userId]);
+  const mine = await rows(q, "SELECT amount, quantity FROM asset_allocations WHERE asset_id = ? AND user_id = ? AND is_mine = 1 FOR UPDATE", [assetId, userId]);
   let price = 0;
   for (const m of mine) price += num(m.amount);
   const quantity = mine.length === 1 ? mine[0].quantity : null;
-  const last = await rows(q, "SELECT price FROM asset_value_history WHERE asset_id = ? AND user_id = ? ORDER BY recorded_at DESC, id DESC LIMIT 1", [assetId, userId]);
+  const last = await rows(q, "SELECT price FROM asset_value_history WHERE asset_id = ? AND user_id = ? ORDER BY recorded_at DESC, id DESC LIMIT 1 FOR UPDATE", [assetId, userId]);
   if (last.length > 0 && last[0].price !== null && Math.abs(num(last[0].price) - price) < 0.005) return;
   await q("INSERT INTO asset_value_history (user_id, asset_id, quantity, price) VALUES (?, ?, ?, ?)", [userId, assetId, quantity, price]);
 }
@@ -295,8 +304,7 @@ export async function addAllocation(userId: string, data: Body): Promise<Row | n
   if (assetId === undefined || assetId === null) throw new HttpError(400, "asset_id is required");
   const fields = validateAllocation(readAllocationInput(data) as AllocationInput, false);
   const id = (await transaction(async (q) => {
-    const account = await rows(q, "SELECT id FROM assets WHERE id = ? AND user_id = ?", [assetId, userId]);
-    if (account.length === 0) throw new HttpError(404, "account not found");
+    if (!(await lockAccount(q, userId, assetId))) throw new HttpError(404, "account not found");
     const newId = await insertAllocation(q, userId, assetId, fields);
     // An account created without an amount gets its default from its first allocation.
     await ensureDefaultAllocation(q, userId, assetId);
@@ -344,6 +352,7 @@ export async function adjustAllocationBalance(q: Q, userId: string, id: number, 
   if (!Number.isFinite(delta) || delta === 0) return false;
   const found = await rows(q, "SELECT asset_id, use_live_gold_price FROM asset_allocations WHERE id = ? AND user_id = ?", [id, userId]);
   if (found.length === 0 || found[0].use_live_gold_price === 1) return false;
+  await lockAccount(q, userId, found[0].asset_id as number);
   await q("UPDATE asset_allocations SET amount = ROUND(amount + ?, 2) WHERE id = ? AND user_id = ?", [delta, id, userId]);
   await recordEffectiveHistory(q, userId, found[0].asset_id as number);
   return true;
@@ -359,6 +368,7 @@ export async function deleteAllocation(userId: string, id: number): Promise<void
     const existing = await rows(q, "SELECT asset_id FROM asset_allocations WHERE id = ? AND user_id = ?", [id, userId]);
     if (existing.length === 0) return;
     const assetId = existing[0].asset_id as number;
+    await lockAccount(q, userId, assetId);
     await q("DELETE FROM goal_sources WHERE allocation_id = ? AND user_id = ?", [id, userId]);
     await q("DELETE FROM asset_allocations WHERE id = ? AND user_id = ?", [id, userId]);
     // Deleting the default line hands the role to the next oldest one.
@@ -372,6 +382,7 @@ export async function setDefaultAllocation(userId: string, id: number): Promise<
   const row = await crud.getById(assetAllocationsTable, userId, id);
   if (row === null) return null;
   await transaction(async (q) => {
+    await lockAccount(q, userId, row.asset_id as number);
     await q("UPDATE asset_allocations SET is_default = (id = ?) WHERE asset_id = ? AND user_id = ?", [id, row.asset_id, userId]);
   });
   return crud.getById(assetAllocationsTable, userId, id);
@@ -384,7 +395,8 @@ export async function setDefaultAllocation(userId: string, id: number): Promise<
  */
 export async function setAccountTotal(userId: string, assetId: number, newTotal: number, targetAllocationId: number): Promise<number> {
   return (await transaction(async (q) => {
-    const all = await rows(q, "SELECT id, amount, use_live_gold_price FROM asset_allocations WHERE asset_id = ? AND user_id = ?", [assetId, userId]);
+    await lockAccount(q, userId, assetId);
+    const all = await rows(q, "SELECT id, amount, use_live_gold_price FROM asset_allocations WHERE asset_id = ? AND user_id = ? FOR UPDATE", [assetId, userId]);
     const target = all.find((a) => a.id === targetAllocationId);
     if (target === undefined) throw new HttpError(404, "allocation not found in this account");
     if (target.use_live_gold_price === 1) throw new HttpError(400, "a live gold line can't take the difference");
@@ -405,7 +417,9 @@ export async function moveBetweenAllocations(userId: string, fromId: number, toI
   if (!Number.isFinite(value) || value <= 0) throw new HttpError(400, "amount must be more than zero");
   if (fromId === toId) throw new HttpError(400, "pick two different lines");
   await transaction(async (q) => {
-    const found = await rows(q, "SELECT id, asset_id, amount, use_live_gold_price FROM asset_allocations WHERE id IN (?, ?) AND user_id = ?", [fromId, toId, userId]);
+    const lines = await rows(q, "SELECT asset_id FROM asset_allocations WHERE id IN (?, ?) AND user_id = ?", [fromId, toId, userId]);
+    if (lines.length > 0) await lockAccount(q, userId, lines[0].asset_id as number);
+    const found = await rows(q, "SELECT id, asset_id, amount, use_live_gold_price FROM asset_allocations WHERE id IN (?, ?) AND user_id = ? FOR UPDATE", [fromId, toId, userId]);
     const from = found.find((r) => r.id === fromId);
     const to = found.find((r) => r.id === toId);
     if (from === undefined || to === undefined) throw new HttpError(404, "allocation not found");

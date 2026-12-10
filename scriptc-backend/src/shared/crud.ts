@@ -150,8 +150,12 @@ export async function listWithBlobs(t: TableDef, userId: string, order = "id", q
   return rows.map((r) => shape(t, r));
 }
 
-export async function getById(t: TableDef, userId: string, id: number, q: Q = query): Promise<Row | null> {
-  const rows = (await run("SELECT " + selectList(t, true) + " FROM ?? WHERE id = ? AND user_id = ? LIMIT 1", [t.name, id, userId], q)) as Row[];
+/**
+ * forUpdate locks the row until the caller's transaction ends and reads its latest committed state (not the
+ * transaction's snapshot), so a value read here and written back cannot be overwritten in between.
+ */
+export async function getById(t: TableDef, userId: string, id: number, q: Q = query, forUpdate: boolean = false): Promise<Row | null> {
+  const rows = (await run("SELECT " + selectList(t, true) + " FROM ?? WHERE id = ? AND user_id = ? LIMIT 1" + (forUpdate ? " FOR UPDATE" : ""), [t.name, id, userId], q)) as Row[];
   return rows.length > 0 ? shape(t, rows[0]) : null;
 }
 

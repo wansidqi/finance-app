@@ -14,7 +14,7 @@ import { paymentFor, settleLiability, unsettleLiability } from "./liabilities.se
 /** Ties the expense to the commitment and pays its balance down (a debt paid off closes). */
 export async function applyLiabilityMatch(userId: string, transactionId: number, liabilityId: number): Promise<Row | null> {
   await transaction(async (q) => {
-    const txn = await crud.getById(transactionsTable, userId, transactionId, q);
+    const txn = await crud.getById(transactionsTable, userId, transactionId, q, true);
     if (txn === null) throw new HttpError(404, "transaction not found");
     const liability = await loadLiability(q, userId, liabilityId);
     if (liability === null) throw new HttpError(404, "commitment not found");
@@ -46,6 +46,8 @@ export async function liabilityMatchState(userId: string, transactionId: number)
 /** Reverses a link: the balance comes back and the expense is as it was before. */
 export async function undoLiabilityMatch(userId: string, transactionId: number): Promise<Row | null> {
   await transaction(async (q) => {
+    // The transaction is the lock: a second undo waits, then finds the payment already taken back.
+    await crud.getById(transactionsTable, userId, transactionId, q, true);
     const row = await paymentFor(q, userId, transactionId);
     if (row === null) throw new HttpError(409, "this payment was logged before it could be undone");
     const kept = row.previous_fields;

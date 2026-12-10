@@ -229,7 +229,8 @@ export async function confirmByAlert(userId: string, id: number, data: Body): Pr
 
 /** Edits inside a caller's transaction. Returns false when the transaction does not exist. */
 export async function updateWithin(q: Q, userId: string, id: number, data: Body): Promise<boolean> {
-  const existing = await crud.getById(transactionsTable, userId, id, q);
+  // Locked: two phones editing the same transaction take turns, so each undoes what the other applied.
+  const existing = await crud.getById(transactionsTable, userId, id, q, true);
   if (existing === null) return false;
   const merged = readFields(data, toBase(existing));
   validate(merged);
@@ -274,9 +275,10 @@ export async function update(userId: string, id: number, data: Body): Promise<Ro
 }
 
 export async function remove(userId: string, id: number): Promise<void> {
-  const existing = await getById(userId, id);
-  if (existing === null) return;
   await transaction(async (q) => {
+    // Read under the lock: a second delete of the same transaction finds it gone and gives nothing back twice.
+    const existing = await crud.getById(transactionsTable, userId, id, q, true);
+    if (existing === null) return;
     if (existing.liability_id !== null) await unsettleLiability(q, userId, id);
     await q("DELETE FROM transactions WHERE id = ? AND user_id = ?", [id, userId]);
     if (existing.allocation_id !== null && existing.applied_delta !== null) {

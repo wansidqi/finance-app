@@ -24,7 +24,10 @@ export async function settleLiability(
   assetId: number | null | undefined,
   previousFields: string | null,
 ): Promise<void> {
-  const balance = liability.total_balance === null ? 0 : (liability.total_balance as number);
+  // The balance is read under a lock: the one passed in may be older than a payment another phone just made.
+  const locked = await loadLiability(q, userId, liability.id as number, true);
+  const current = locked === null ? liability : locked;
+  const balance = current.total_balance === null ? 0 : (current.total_balance as number);
   const left = Math.max(0, round2(balance - amount));
   const applied = balance > 0 ? round2(balance - left) : 0;
   const closed = balance > 0 && left === 0;
@@ -60,7 +63,7 @@ export async function paymentFor(q: Q, userId: string, transactionId: number): P
 export async function unsettleLiability(q: Q, userId: string, transactionId: number): Promise<number | null> {
   const row = await paymentFor(q, userId, transactionId);
   if (row === null) return null;
-  const liability = await loadLiability(q, userId, row.liability_id as number);
+  const liability = await loadLiability(q, userId, row.liability_id as number, true);
   if (liability !== null) {
     const applied = row.balance_applied === null ? 0 : (row.balance_applied as number);
     const closed = row.closed === 1;

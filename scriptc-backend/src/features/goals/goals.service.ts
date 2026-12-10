@@ -141,6 +141,11 @@ async function replaceSources(q: Q, userId: string, goalId: number, sources: Sou
   }
 }
 
+/** Locks the user's goal rows (and the gap after them) so priorities are handed out and renumbered one caller at a time. */
+async function lockGoals(q: Q, userId: string): Promise<void> {
+  await q("SELECT id FROM goals WHERE user_id = ? FOR UPDATE", [userId]);
+}
+
 async function nextPriority(q: Q, userId: string): Promise<number> {
   const rows = (await q("SELECT MAX(priority) AS p FROM goals WHERE status = 'ACTIVE' AND user_id = ?", [userId])) as Row[];
   const p = rows.length > 0 ? (rows[0].p as number | null) : null;
@@ -159,6 +164,7 @@ export async function create(userId: string, data: Body): Promise<Row | null> {
   const f = validateFields(data, false);
   const sources = await validateSources(userId, data.sources === undefined ? [] : data.sources);
   const id = (await transaction(async (q) => {
+    await lockGoals(q, userId);
     const row = await crud.create(goalsTable, userId, {
       name: f.name,
       icon: f.icon === undefined ? null : f.icon,
@@ -193,6 +199,7 @@ export async function update(userId: string, id: number, data: Body): Promise<Ro
 
 export async function remove(userId: string, id: number): Promise<void> {
   await transaction(async (q) => {
+    await lockGoals(q, userId);
     await q("DELETE FROM goal_sources WHERE goal_id = ? AND user_id = ?", [id, userId]);
     await q("DELETE FROM goals WHERE id = ? AND user_id = ?", [id, userId]);
     await renumberPriorities(q, userId);
@@ -208,6 +215,7 @@ export async function complete(userId: string, id: number): Promise<Row | null> 
   if (goal === null) return null;
   if (goal.status === "COMPLETED") return goal;
   await transaction(async (q) => {
+    await lockGoals(q, userId);
     await q("UPDATE goals SET status = 'COMPLETED', completed_amount = ?, completed_at = ? WHERE id = ? AND user_id = ?", [
       goal.current,
       new Date().toISOString(),
@@ -226,6 +234,7 @@ export async function reopen(userId: string, id: number): Promise<Row | null> {
   if (existing === null) return null;
   if (existing.status === "COMPLETED") {
     await transaction(async (q) => {
+      await lockGoals(q, userId);
       await q("UPDATE goals SET status = 'ACTIVE', completed_amount = NULL, completed_at = NULL, priority = ? WHERE id = ? AND user_id = ?", [
         await nextPriority(q, userId),
         id,
@@ -241,7 +250,7 @@ export async function move(userId: string, id: number, data: Body): Promise<Row[
   const direction = readInt(data, "direction");
   if (direction !== -1 && direction !== 1) throw new HttpError(400, "direction must be -1 or 1");
   await transaction(async (q) => {
-    const active = (await q("SELECT id FROM goals WHERE status = 'ACTIVE' AND user_id = ? ORDER BY priority ASC, id ASC", [userId])) as Row[];
+    const active = (await q("SELECT id FROM goals WHERE status = 'ACTIVE' AND user_id = ? ORDER BY priority ASC, id ASC FOR UPDATE", [userId])) as Row[];
     const ids = active.map((g) => g.id as number);
     const i = ids.indexOf(id);
     const j = i + direction;

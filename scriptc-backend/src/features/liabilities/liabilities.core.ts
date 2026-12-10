@@ -22,8 +22,9 @@ function toDto(row: Row): Row {
   return row;
 }
 
-export async function loadLiability(q: Q, userId: string, id: number): Promise<Row | null> {
-  const rows = (await q(SELECT_LIABILITY + " AND l.id = ? LIMIT 1", [userId, id])) as Row[];
+/** forUpdate locks the commitment (and its reminder) and reads its latest committed balance. */
+export async function loadLiability(q: Q, userId: string, id: number, forUpdate: boolean = false): Promise<Row | null> {
+  const rows = (await q(SELECT_LIABILITY + " AND l.id = ? LIMIT 1" + (forUpdate ? " FOR UPDATE" : ""), [userId, id])) as Row[];
   return rows.length > 0 ? toDto(rows[0]) : null;
 }
 

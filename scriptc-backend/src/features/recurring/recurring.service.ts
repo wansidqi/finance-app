@@ -141,10 +141,14 @@ async function advance(q: Q, userId: string, r: Row): Promise<void> {
 
 /** Records a due repeat on its due date (midday UTC), then moves it to the next one. Null if it does not exist. */
 export async function record(userId: string, id: number): Promise<Row | null> {
-  const r = await getById(userId, id);
-  if (r === null) return null;
-  if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
+  const probe = await getById(userId, id);
+  if (probe === null) return null;
   const txnId = (await transaction(async (q) => {
+    // Read under the lock: a second phone recording the same date waits, then sees the repeat already moved on.
+    const r = await crud.getById(recurringTransactionsTable, userId, id, q, true);
+    if (r === null) throw new HttpError(404, "repeat not found");
+    if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
+    if (r.next_due !== probe.next_due) throw new HttpError(409, "This repeat was just recorded");
     const at = (r.next_due as string) + "T12:00:00.000Z";
     const assetOf = new Map<number, number>();
     for (const l of await getLinkableAccounts(userId, q)) assetOf.set(l.allocation_id, l.asset_id);
@@ -180,12 +184,16 @@ export async function record(userId: string, id: number): Promise<Row | null> {
 
 /** Skips the due one: nothing is recorded. With `all`, every date that has come and still waits is skipped. */
 export async function skip(userId: string, id: number, data: Body, on: string | undefined): Promise<Row | null> {
-  const r = await getById(userId, id);
-  if (r === null) return null;
-  if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
+  const probe = await getById(userId, id);
+  if (probe === null) return null;
   const all = readBool(data, "all") === true;
-  const count = all ? missedCount(r.next_due as string, r.frequency as string, r.day_of_month as number, today(on)) : 1;
+  const asOf = today(on);
   await transaction(async (q) => {
+    const r = await crud.getById(recurringTransactionsTable, userId, id, q, true);
+    if (r === null) throw new HttpError(404, "repeat not found");
+    if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
+    if (r.next_due !== probe.next_due) throw new HttpError(409, "This repeat was just skipped or recorded");
+    const count = all ? missedCount(r.next_due as string, r.frequency as string, r.day_of_month as number, asOf) : 1;
     let next = r.next_due as string;
     for (let i = 0; i < Math.max(1, count); i++) next = nextDue(next, r.frequency as string, r.day_of_month as number);
     await q("UPDATE recurring_transactions SET next_due = ? WHERE id = ? AND user_id = ?", [next, id, userId]);
