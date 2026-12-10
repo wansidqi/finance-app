@@ -1,11 +1,15 @@
 import { getServerUrl } from "./data-source";
 import { rediscoverServer } from "./server-discovery";
+import { clearServerSession, getServerSession } from "./server-session";
 
 /**
  * The one HTTP client the server-mode implementations (`local/remote/*.ts`) use.
  *
  * Headers sent on every call:
- * - x-user-id: placeholder user (the server has no real auth yet); EXPO_PUBLIC_DATA_USER_ID overrides.
+ * - authorization: Bearer <session key> once signed in (local/server-session.ts). A 401 on a
+ *   request that sent one means the session ended: the key is dropped and the app asks to sign in.
+ * - x-user-id: development only, and only when no one is signed in and a user is named (live tests,
+ *   EXPO_PUBLIC_DATA_USER_ID). The server ignores it unless started with AUTH_DEV_USER_HEADER=1.
  * - x-tz-offset: this phone's offset in minutes east of UTC (reports/calendar maths are done in the client's calendar).
  * - x-today: the phone's local date, YYYY-MM-DD (recurring "due today").
  * - x-state: the state detected from GPS (zakat nisab), when known.
@@ -33,9 +37,12 @@ export function setServerUserId(id: string | null): void {
   userIdOverride = id;
 }
 
-export function serverUserId(): string {
-  return userIdOverride ?? process.env.EXPO_PUBLIC_DATA_USER_ID ?? "dev-user";
+/** The development user named for x-user-id, or null (the normal case: use the session). */
+export function serverUserId(): string | null {
+  return userIdOverride ?? process.env.EXPO_PUBLIC_DATA_USER_ID ?? null;
 }
+
+export const SIGNED_OUT_MESSAGE = "You were signed out of the data server. Sign in again to see your server data.";
 
 export function localToday(now = new Date()): string {
   const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
@@ -54,8 +61,11 @@ export interface RequestOptions {
 export async function serverRequest<T = any>(method: string, path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
   const base = await getServerUrl();
   if (!base) throw new ServerApiError(0, "No data server address is set. Enter your computer's IP address on the Backup screen.");
+  const session = getServerSession();
+  const devUser = session ? null : serverUserId();
   const headers: Record<string, string> = {
-    "x-user-id": serverUserId(),
+    ...(session ? { authorization: `Bearer ${session.token}` } : {}),
+    ...(devUser ? { "x-user-id": devUser } : {}),
     "x-tz-offset": String(tzOffsetMinutes()),
     "x-today": localToday(),
     ...(stateKey ? { "x-state": stateKey } : {}),
@@ -99,6 +109,12 @@ export async function serverRequest<T = any>(method: string, path: string, body?
     json = text ? JSON.parse(text) : undefined;
   } catch {
     // not JSON
+  }
+  if (resp.status === 401 && session) {
+    // The key is no longer valid (expired, signed out elsewhere, password changed). Only drop it
+    // if it is still the one in use: a sign-in may have replaced it while this request was out.
+    if (getServerSession()?.token === session.token) await clearServerSession();
+    throw new ServerApiError(401, SIGNED_OUT_MESSAGE);
   }
   if (!resp.ok) throw new ServerApiError(resp.status, json?.error ?? `The server answered ${resp.status}.`);
   return json as T;

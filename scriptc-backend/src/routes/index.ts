@@ -1,4 +1,6 @@
 import { Router } from "../shared/http";
+import { protect } from "../shared/auth";
+import { authRouter } from "../features/auth/auth.routes";
 import { assetsRouter } from "../features/assets/assets.routes";
 import { liabilitiesRouter } from "../features/liabilities/liabilities.routes";
 import { transactionsRouter } from "../features/transactions/transactions.routes";
@@ -18,24 +20,28 @@ import { exportRouter } from "../features/import/export.routes";
 import { nisabRouter } from "../features/nisab/nisab.routes";
 
 // The only place feature routers are mounted. First match wins, in this order.
+// Every data router is wrapped in protect(): a session key is required. Open: /auth (how a key is
+// obtained) and the nisab rates (public figures; the refresh has its own admin secret).
 export const apiRouter = new Router();
 
-apiRouter.mount("/assets", assetsRouter);
-apiRouter.mount("/liabilities", liabilitiesRouter);
-apiRouter.mount("/transactions", transactionsRouter);
-apiRouter.mount("/recurring", recurringRouter);
-apiRouter.mount("/goals", goalsRouter);
+apiRouter.mount("/auth", authRouter);
+
+apiRouter.mount("/assets", protect(assetsRouter));
+apiRouter.mount("/liabilities", protect(liabilitiesRouter));
+apiRouter.mount("/transactions", protect(transactionsRouter));
+apiRouter.mount("/recurring", protect(recurringRouter));
+apiRouter.mount("/goals", protect(goalsRouter));
 // nisab is mounted at /zakat (backend-v2 wire compat: /api/zakat/nisab-states) and must come
 // before the zakat feature router so "/nisab-states" is not captured by zakat's "/:id".
 apiRouter.mount("/zakat", nisabRouter);
-apiRouter.mount("/zakat", zakatRouter);
-apiRouter.mount("/reminders", remindersRouter);
-apiRouter.mount("/receipts", receiptsRouter);
-apiRouter.mount("/vault", vaultRouter);
-apiRouter.mount("/tax-relief", taxReliefRouter);
-apiRouter.mount("/capture", captureRouter);
-apiRouter.mount("/backup", backupRouter);
-apiRouter.mount("/ui-settings", uiSettingsRouter);
-apiRouter.mount("/reports", reportsRouter);
-apiRouter.mount("/import", importRouter);
-apiRouter.mount("/export", exportRouter);
+apiRouter.mount("/zakat", protect(zakatRouter));
+apiRouter.mount("/reminders", protect(remindersRouter));
+apiRouter.mount("/receipts", protect(receiptsRouter));
+apiRouter.mount("/vault", protect(vaultRouter));
+apiRouter.mount("/tax-relief", protect(taxReliefRouter));
+apiRouter.mount("/capture", protect(captureRouter));
+apiRouter.mount("/backup", protect(backupRouter));
+apiRouter.mount("/ui-settings", protect(uiSettingsRouter));
+apiRouter.mount("/reports", protect(reportsRouter));
+apiRouter.mount("/import", protect(importRouter));
+apiRouter.mount("/export", protect(exportRouter));

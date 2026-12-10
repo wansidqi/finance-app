@@ -15,6 +15,7 @@ import {
   setServerUrl,
 } from "@/local/data-source";
 import { getLastImportAt } from "@/local/server-import-state";
+import { ServerAccountCard, useServerSession } from "@/components/server-auth/server-account-card";
 import { rediscoverServer } from "@/local/server-discovery";
 import { createServerCopySafetySnapshot } from "@/services/backup";
 import { copyServerDataToDevice, ServerCopyProgress, ServerCopyReport } from "@/services/server-export";
@@ -87,6 +88,7 @@ export function ServerImportCard() {
   const [check, setCheck] = useState<{ ok: boolean; message: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const [finding, setFinding] = useState<string | null>(null);
+  const session = useServerSession();
 
   useEffect(() => {
     getLastImportAt().then(setLastAt).catch(() => {});
@@ -272,12 +274,15 @@ export function ServerImportCard() {
         ) : null}
       </Plate>
 
+      <ServerAccountCard />
+
       <Plate className="mt-4">
         <Text className="font-sans-semibold text-[15px] leading-5 text-ink">Move this phone&apos;s data to the server</Text>
         <Text className="mt-1 font-sans text-[14px] leading-5 text-ink-soft">
-          Copies everything on this phone to your data server. It is safe to run again: anything already moved is not
-          added twice. Your data stays on this phone too.
+          Copies everything on this phone to your data server account. It is safe to run again: anything already moved
+          is not added twice. Your data stays on this phone too.
         </Text>
+        {!session ? <Text className="mt-2 font-sans text-[13px] leading-5 text-ember">Sign in above first.</Text> : null}
         {lastAt ? (
           <Text className="mt-2 font-sans text-[13px] leading-5 text-ink-soft">Last moved {formatDateTime(lastAt)}</Text>
         ) : null}
@@ -287,12 +292,12 @@ export function ServerImportCard() {
             label={busy === "preview" ? "Checking..." : "Preview"}
             variant="secondary"
             onPress={onPreview}
-            disabled={busy !== null}
+            disabled={busy !== null || !session}
           />
           <SilverButton
             label={busy === "import" ? "Moving..." : "Move data"}
             onPress={onImport}
-            disabled={busy !== null}
+            disabled={busy !== null || !session}
           />
         </View>
 
@@ -334,12 +339,13 @@ export function ServerImportCard() {
           Replaces this phone&apos;s data with what is on the server. A copy of this phone&apos;s data is kept first, and
           nothing changes if anything fails. Appearance, backup settings and Drive backups stay as they are.
         </Text>
+        {!session ? <Text className="mt-2 font-sans text-[13px] leading-5 text-ember">Sign in above first.</Text> : null}
         <View className="mt-4 flex-row items-center gap-3">
           <SilverButton
             label={busy === "copy" ? "Copying..." : "Copy to this phone"}
             variant="secondary"
             onPress={onCopyFromServer}
-            disabled={busy !== null}
+            disabled={busy !== null || !session}
           />
         </View>
         {copyStep ? (

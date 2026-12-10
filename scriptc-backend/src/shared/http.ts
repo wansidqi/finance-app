@@ -12,6 +12,8 @@ export interface Ctx {
   /** Query-string parameters (last value wins). */
   query: Record<string, string>;
   rawBody: string;
+  /** Set by requireUser (shared/auth.ts) once the session key checks out. */
+  auth?: { userId: string; sessionId: number | null; method: string };
 }
 
 export interface Result {
@@ -44,7 +46,7 @@ export function parseBody(ctx: Ctx): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-interface Route {
+export interface Route {
   method: string;
   segments: string[];
   handler: Handler;

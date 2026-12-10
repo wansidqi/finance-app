@@ -17,7 +17,9 @@ import { useAtom, useSetAtom } from "jotai";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ThemeVeil } from "@/components/theme-veil";
 import { applyPalette, isLightColor, syncCssVariables } from "@/constants/themes";
-import { initDataSource, onDataSourceChange } from "@/local/data-source";
+import { initDataSource, isServerMode, onDataSourceChange } from "@/local/data-source";
+import { initServerSession, onServerSessionChange } from "@/local/server-session";
+import { ServerSignInGate } from "@/components/server-auth/server-sign-in-gate";
 import { getDockSlots, getThemeSettings } from "@/local/ui-settings-service";
 import { dockSlotsAtom } from "@/state/dock.state";
 import { customThemeAtom, themeIdAtom, themeReopen } from "@/state/theme.state";
@@ -78,6 +80,8 @@ export default function RootLayout() {
   const themeKey = themeId === "custom" ? `custom-${JSON.stringify(custom)}` : themeId;
   const [themeLoaded, setThemeLoaded] = useState(false);
   const [sourceLoaded, setSourceLoaded] = useState(false);
+  // Server mode needs a signed-in account; This phone mode never does.
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const appliedTheme = useRef<string | null>(null);
   // Apply before children render so they read the right palette.
   if (appliedTheme.current !== themeKey) {
@@ -105,13 +109,34 @@ export default function RootLayout() {
 
   // Which data source to use must be known before the first screen reads anything.
   useEffect(() => {
-    initDataSource()
-      .catch((err) => console.warn("Failed to load data source", err))
-      .finally(() => setSourceLoaded(true));
+    let signedIn = false;
+    const refreshGate = () => setNeedsSignIn(isServerMode() && !signedIn);
+    Promise.all([
+      initDataSource().catch((err) => console.warn("Failed to load data source", err)),
+      initServerSession()
+        .then((s) => {
+          signedIn = s !== null;
+        })
+        .catch((err) => console.warn("Failed to load server session", err)),
+    ]).finally(() => {
+      refreshGate();
+      setSourceLoaded(true);
+    });
     // Switching moves every screen to the other store: drop what was fetched from the old one.
-    return onDataSourceChange(() => {
+    const offSource = onDataSourceChange(() => {
+      refreshGate();
       queryClient.invalidateQueries();
     });
+    // Signing in or out changes whose server data the screens show.
+    const offSession = onServerSessionChange((s) => {
+      signedIn = s !== null;
+      refreshGate();
+      if (isServerMode()) queryClient.invalidateQueries();
+    });
+    return () => {
+      offSource();
+      offSession();
+    };
   }, [queryClient]);
 
   useEffect(() => {
@@ -209,6 +234,7 @@ export default function RootLayout() {
                   <Stack.Screen name="zakat" options={{ headerShown: false }} />
                   <Stack.Screen name="reports" options={{ headerShown: false }} />
                 </Stack>
+                {needsSignIn ? <ServerSignInGate /> : null}
                 <StatusBar style={isLight ? "dark" : "light"} />
               </Fragment>
             ) : (

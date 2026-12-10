@@ -21,6 +21,7 @@ import { backupMetadataTable } from "../features/backup/backup.model";
 import { backupSettingsTable } from "../features/backup/backup.model";
 import { uiSettingsTable } from "../features/ui-settings/ui-settings.model";
 import { importMapTable } from "../features/import/import.model";
+import { authFailuresTable, authLoginCodesTable, authSessionsTable, usersTable } from "../features/auth/auth.model";
 import { nisabMetaTable, nisabStateRatesTable } from "../features/nisab/nisab.model";
 
 // Every table the API owns. No foreign keys: the device schema has none either, and
@@ -51,4 +52,8 @@ export const allTables: TableDef[] = [
   nisabStateRatesTable,
   nisabMetaTable,
   importMapTable,
+  usersTable,
+  authSessionsTable,
+  authLoginCodesTable,
+  authFailuresTable,
 ];

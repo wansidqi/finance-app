@@ -28,4 +28,14 @@ export const config = {
   // Required for POST /api/zakat/nisab-states/refresh.
   adminRefreshSecret: process.env.ADMIN_REFRESH_SECRET ?? "",
   databaseUrl: process.env.DATABASE_URL ?? "mysql://root:password@localhost:3306/finance",
+  // Development only: trust an x-user-id header when a request has no session key (seed
+  // scripts, live tests). Never set this on a server other people can reach.
+  authDevUserHeader: process.env.AUTH_DEV_USER_HEADER === "1",
+  // Set to "0" to stop new accounts being created (existing ones can still sign in).
+  authAllowRegistration: process.env.AUTH_ALLOW_REGISTRATION !== "0",
+  // Email sign-in codes: resend | brevo | console (see features/auth/auth.mailer.ts). Empty = off.
+  mailProvider: process.env.MAIL_PROVIDER ?? "",
+  mailFrom: process.env.MAIL_FROM ?? "",
+  resendApiKey: process.env.RESEND_API_KEY ?? "",
+  brevoApiKey: process.env.BREVO_API_KEY ?? "",
 };

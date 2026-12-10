@@ -1,7 +1,7 @@
 // Seeds a wealthy demo profile (roughly RM 3.5M net worth) through the HTTP API, so every figure goes through the
 // real ledger, settlement and recurrence code. Meant for comparing what the app shows on the phone with what the server holds.
 //
-//   node scripts/seed-wealthy.mjs [--url http://127.0.0.1:3000] [--user dev-user]
+//   node scripts/seed-wealthy.mjs [--url http://127.0.0.1:3000] [--token <session key>]   (or --user dev-user with AUTH_DEV_USER_HEADER=1)
 //
 // API only (no SQL, no docker). Refuses to run when the user already has accounts.
 const args = process.argv.slice(2);
@@ -11,12 +11,13 @@ const opt = (name, dflt) => {
 };
 const BASE = opt("--url", "http://127.0.0.1:3000").replace(/\/+$/, "");
 const USER = opt("--user", "dev-user");
+const TOKEN = opt("--token", process.env.SEED_TOKEN ?? "");
 const TZ = "480";
 
 async function api(method, path, body, extraHeaders = {}) {
   const resp = await fetch(BASE + path, {
     method,
-    headers: { "content-type": "application/json", "x-user-id": USER, "x-tz-offset": TZ, ...extraHeaders },
+    headers: { "content-type": "application/json", ...(TOKEN ? { authorization: `Bearer ${TOKEN}` } : { "x-user-id": USER }), "x-tz-offset": TZ, ...extraHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await resp.text();

@@ -13,6 +13,9 @@ async function main(): Promise<void> {
   await runMigrations();
   startServer(app, config.port, () => {
     startNisabScheduler();
+    if (config.authDevUserHeader) {
+      console.warn("AUTH_DEV_USER_HEADER=1: requests without a session key may act as any x-user-id. Development only.");
+    }
     console.log(`listening on :${config.port}`);
   });
 }

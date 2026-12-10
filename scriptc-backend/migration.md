@@ -503,7 +503,7 @@ Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST 
 - [x] POST /api/tax-relief/years/:year/sync/preview: fetches and diffs without writing the sync state (a failed fetch is 502, and the app throws like the device). checkForUpdates uses it. Note: like the other tax-relief reads it still seeds the year's default caps if missing.
 - [x] PATCH /api/assets/allocations/:id now accepts amount 0 (2026-12-10), since adjust can already reach 0; creating a line still needs a non-zero amount.
 - [x] The server accepts reminder status COMPLETED and a liability with no category (stored as ""), as the device does (2026-12-10).
-- [ ] [NEW FEATURE] Real authentication instead of the x-user-id header. Blocker for any user other than you: today anyone who knows a user id can read that user's data.
+- [x] [NEW FEATURE] Real authentication instead of the x-user-id header (2026-12-10).
 
 ### Backup
 - [ ] Warn on the Backup screen that Drive backup and restore only cover the device while Server mode is on (or back up the server data instead).
@@ -518,11 +518,11 @@ Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST 
 - [ ] Run the EAS server and preview profiles only with your go-ahead.
 
 ### Housekeeping
-- [ ] Commit the mobile server-mode work, seed.mjs, the build changes and these notes (nothing is committed yet).
-- [ ] Update mobile/env.md for the preview build's data-source switch (DATA_SERVER=1).
+- [x] Commit the mobile server-mode work, seed.mjs, the build changes and these notes.
+- [x] Update mobile/env.md for the preview build's data-source switch (DATA_SERVER=1).
 
 ### [NEW FEATURE] Not built yet, important before going fully to the server
-- [ ] Authentication and per-user accounts (login, tokens, the user id taken from the token and not from a header).
+- [x] Authentication and per-user accounts (2026-12-10, see "Phase 4 - authentication" below). Email + password, plus a one-time email code to sign in without the password. Google sign-in planned for later.
 - [ ] Server to device copy, and a rule for two-way data (see the section above): replace or merge, with conflict handling for rows changed on both sides.
 - [ ] Offline behaviour in server mode: every screen needs the network, nothing queues writes. Decide between clear errors and a write queue with retry.
 - [ ] HTTPS with a stable public address (production blocks plain http), so the address is not tied to a LAN IP.
@@ -590,3 +590,30 @@ These local files read SQLite directly and have no server switch:
 - [ ] [NEW FEATURE] Runbook: how to restart the server, restore a backup, rotate the keys and move a user's data.
 
 Suggested order to start: the real-device pass, then the import check on real data, then the money-precision decision.
+
+## Phase 4 - authentication (2026-12-10)
+
+Server mode needs an account; This phone mode never does (no login screen, works offline as before).
+
+**Server** (`src/features/auth/`, gate in `src/shared/auth.ts`):
+- Tables `users`, `auth_sessions`, `auth_login_codes`, `auth_failures` (server-only; not part of import/export).
+- `GET /api/auth/options` -> `{ registration, email_code }`; `POST /api/auth/register {email, password, device?}` -> 201 `{ token, user }`; `POST /api/auth/login`; `POST /api/auth/code {email}` -> `{ sent: true }` (same answer whether or not the email has an account); `POST /api/auth/code/verify {email, code}`; `GET /api/auth/me`; `POST /api/auth/logout`; `POST /api/auth/logout-others`; `POST /api/auth/password {current_password?, new_password}`.
+- Every data router is wrapped in `protect()` in `routes/index.ts`; `currentUserId(ctx)` is the session's user and throws 401 without one (no more "dev-user" default). Open: `/api/auth/*`, `GET /api/zakat/nisab-states` (refresh keeps its admin secret), `/health`.
+- Passwords: scrypt (N=16384, r=8, p=1), stored `scrypt$N$r$p$salt$hash`; verified with timingSafeEqual; an unknown email still costs one hash. Probed under scriptc: scryptSync/randomBytes/randomInt/createHmac/timingSafeEqual compile 100% static and match Node byte for byte.
+- Session key: 32 random bytes (base64url), only its SHA-256 stored. 90 days, extended on use (written at most once an hour). Changing the password signs out the other sessions.
+- Email code: 6 digits, 10 minutes, single use, 5 wrong guesses burn it, at most one per minute and 5 per hour (extra requests answer the same and send nothing). A session opened by code may set a new password without the old one for 15 minutes (the "forgot password" path).
+- Throttle: 10 failed sign-ins (password or code) for an email in 15 minutes -> 429 for that email.
+- Env: `MAIL_PROVIDER` = `resend` (`RESEND_API_KEY`, needs a verified domain to mail anyone) | `brevo` (`BREVO_API_KEY`, a verified single sender is enough) | `console` (dev: code printed in the server log) | empty (code sign-in off); `MAIL_FROM`; `AUTH_ALLOW_REGISTRATION=0` closes sign-ups; `AUTH_DEV_USER_HEADER=1` (development only) lets a request without a key act as its `x-user-id`, for `scripts/seed*.mjs` and the mobile `*.live` tests. Off by default, so those need it set on the server they talk to.
+- Existing `dev-user` rows are left as test data (decision 2026-12-10): a new account starts empty and is filled with "Move data to server".
+- Verified: 12 integration tests (`test/features/auth.integration.test.ts`, MariaDB `finance_test` database) + 3 crypto unit tests; `scriptc coverage --fail-on=blockers` 3494/3494 static; native binary exercised over HTTP (401 without key, register, login, wrong password, code by console mailer, verify, me, nisab still open).
+
+**App** (`mobile/local/server-session.ts`, `mobile/services/server-auth.ts`, `mobile/components/server-auth/`):
+- The session key is kept in secure storage (not the database, so Drive backup/restore never carries it) and sent as `Authorization: Bearer`. A 401 on a signed-in request drops the key and the sign-in screen comes back; the phone's data is never touched.
+- Server mode with no account shows a full-screen sign-in (password, create account, or email code) with "Use this phone's data instead".
+- Backup screen: Data server account card (signed in as, change password, sign out, sign out other devices). Move data / Copy to this phone need a sign-in.
+- `x-user-id` is sent only when no one is signed in and a dev user is named (`setServerUserId` in live tests, `EXPO_PUBLIC_DATA_USER_ID`).
+
+**Next:** a pass on a real phone; choose and set up the mail provider; HTTPS before anyone else uses it (the key travels in plain http on the LAN today); Google sign-in later (consent screen in Production with basic scopes only).
+
+**Seen while testing (not auth):** on MariaDB 11.8 `test/features/gaps.integration.test.ts` "ten concurrent adjusts all count" fails with error 1020 (Record has changed since last read), already on commit 141810c. 11.8 turned on innodb_snapshot_isolation; concurrent balance adjusts inside transactions need a retry on 1020 (or a locking read).
+

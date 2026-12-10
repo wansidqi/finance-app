@@ -19,6 +19,7 @@ const mockGram = jest.fn(async () => 400);
 jest.mock("../../nisab", () => ({ pricePerGram: () => mockGram() }));
 
 import { setDataSource } from "../../data-source";
+import { setServerSession } from "../../server-session";
 import * as svc from "../../asset-service";
 
 type Call = { url: string; method: string; body: any; headers: Record<string, string> };
@@ -28,6 +29,7 @@ let responses: { status: number; body?: unknown }[] = [];
 beforeAll(async () => {
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://srv.test";
   await setDataSource("server");
+  await setServerSession({ token: "key-1", userId: "u_1", email: "me@example.com" });
 });
 beforeEach(() => {
   calls = [];
@@ -57,10 +59,11 @@ const allocRow = (over: any = {}) => ({
   created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-02T00:00:00.000Z", ...over,
 });
 
-test("every call carries the user, timezone and today headers", async () => {
+test("every call carries the session key, timezone and today headers", async () => {
   reply([]);
   await svc.getAssetHistory(5);
-  expect(calls[0].headers["x-user-id"]).toBeTruthy();
+  expect(calls[0].headers.authorization).toBe("Bearer key-1");
+  expect(calls[0].headers["x-user-id"]).toBeUndefined();
   expect(calls[0].headers["x-tz-offset"]).toBeDefined();
   expect(calls[0].headers["x-today"]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 });
