@@ -1,4 +1,5 @@
 import { getServerUrl } from "./data-source";
+import { rediscoverServer } from "./server-discovery";
 
 /**
  * The one HTTP client the server-mode implementations (`local/remote/*.ts`) use.
@@ -61,20 +62,35 @@ export async function serverRequest<T = any>(method: string, path: string, body?
     ...(body !== undefined ? { "content-type": "application/json" } : {}),
     ...opts.headers,
   };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const send = async (url: string): Promise<Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      return await fetch(`${url.replace(/\/+$/, "")}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   let resp: Response;
   try {
-    resp = await fetch(`${base.replace(/\/+$/, "")}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: controller.signal,
-    });
+    resp = await send(base);
   } catch (err: any) {
-    throw new ServerApiError(0, err?.name === "AbortError" ? "The server took too long to answer." : "Could not reach the server.");
-  } finally {
-    clearTimeout(timer);
+    // The computer may have a new IP address: look for the server on the network and try once more there.
+    const moved = await rediscoverServer().catch(() => null);
+    if (moved && moved !== base.replace(/\/+$/, "")) {
+      try {
+        resp = await send(moved);
+      } catch {
+        throw new ServerApiError(0, "Could not reach the server.");
+      }
+    } else {
+      throw new ServerApiError(0, err?.name === "AbortError" ? "The server took too long to answer." : "Could not reach the server.");
+    }
   }
   if (resp.status === 204) return undefined as T;
   const text = await resp.text();

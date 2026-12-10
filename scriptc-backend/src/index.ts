@@ -5,7 +5,8 @@ import { apiRouter } from "./routes";
 import { startNisabScheduler } from "./features/nisab/nisab.service";
 
 const app = new Router();
-app.add("GET", "/health", async () => json({ ok: true }));
+// "app" lets the mobile app tell this server apart from anything else answering on the port (auto-discovery).
+app.add("GET", "/health", async () => json({ ok: true, app: "finance-server" }));
 app.mount("/api", apiRouter);
 
 async function main(): Promise<void> {

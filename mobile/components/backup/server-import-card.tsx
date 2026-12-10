@@ -15,6 +15,7 @@ import {
   setServerUrl,
 } from "@/local/data-source";
 import { getLastImportAt } from "@/local/server-import-state";
+import { rediscoverServer } from "@/local/server-discovery";
 import { createServerCopySafetySnapshot } from "@/services/backup";
 import { copyServerDataToDevice, ServerCopyProgress, ServerCopyReport } from "@/services/server-export";
 import { ImportProgress, ImportReport, previewImport, runImport } from "@/services/server-import";
@@ -85,6 +86,7 @@ export function ServerImportCard() {
   const [savedUrl, setSavedUrl] = useState<string | null>(null);
   const [check, setCheck] = useState<{ ok: boolean; message: string } | null>(null);
   const [checking, setChecking] = useState(false);
+  const [finding, setFinding] = useState<string | null>(null);
 
   useEffect(() => {
     getLastImportAt().then(setLastAt).catch(() => {});
@@ -124,6 +126,22 @@ export function ServerImportCard() {
       else haptic.error();
     }
     setChecking(false);
+  };
+
+  const onFind = async () => {
+    setFinding("Looking for the server...");
+    setCheck(null);
+    const url = await rediscoverServer({ force: true, onProgress: (net) => setFinding(`Looking on ${net}...`) }).catch(() => null);
+    setFinding(null);
+    if (url) {
+      setSavedUrl(url);
+      setAddress(url);
+      setCheck({ ok: true, message: `Found the server at ${url.replace(/^https?:\/\//, "")}.` });
+      haptic.success();
+    } else {
+      setCheck({ ok: false, message: "No server found. Check that it is running, the firewall allows port 3000, and the phone is on the same Wi-Fi." });
+      haptic.error();
+    }
   };
 
   const onToggle = async (useServer: boolean) => {
@@ -238,7 +256,13 @@ export function ServerImportCard() {
             label={checking ? "Testing..." : "Save & test"}
             variant="secondary"
             onPress={onTest}
-            disabled={checking}
+            disabled={checking || finding !== null}
+          />
+          <SilverButton
+            label={finding ?? "Find server"}
+            variant="secondary"
+            onPress={onFind}
+            disabled={checking || finding !== null}
           />
         </View>
         {check ? (

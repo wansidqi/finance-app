@@ -195,6 +195,12 @@ $env:APP_VARIANT="development"; npx expo start --dev-client --port 8081
   (`local/remote/*`) instead of this phone's SQLite. The Backup screen has "Import to server" and "Copy server data to this phone"
   (replaces the phone's data, after a safety snapshot).
 
+- **The address follows the computer.** When a request cannot reach the saved address, the app searches the network for the server
+  (`local/server-discovery.ts`): the /24 of the saved and built-in address first, then the usual router ranges, asking each address for
+  `GET /health` and accepting only `{ app: "finance-server" }`. It saves the address it finds and retries, so a changed DHCP address
+  needs no rebuild and no typing. The Backup screen has a "Find server" button for the same search. It needs the server running, the
+  firewall open on the port and the same Wi-Fi; a Tailscale name (`http://<pc>.<tailnet>.ts.net:3000`) is the alternative that never changes.
+
 ### `DATA_SERVER=1` (preview build with the switch)
 
 `DATA_SERVER=1` gives the preview build (`com.lumvyr.zakattracker`) the same data-source switch, address field and plain-http access
