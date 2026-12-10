@@ -1,4 +1,5 @@
 import { inPeriod, periodContaining, shiftPeriod, type Period, type PeriodKind } from "@/components/transactions/period";
+import { round2 } from "./money";
 import { IncomeCategory, SpendingCategory, TransactionInterface } from "@/interface/transaction";
 
 /**
@@ -82,10 +83,10 @@ function incomeKey(t: TransactionInterface): IncomeSliceKey | null {
 
 /** Sums by key into slices, largest first (ties keep first-seen order). */
 function toSlices<K extends string>(amounts: Map<K, number>): { total: number; slices: Slice<K>[] } {
-  const total = [...amounts.values()].reduce((s, n) => s + n, 0);
+  const total = round2([...amounts.values()].reduce((s, n) => s + n, 0));
   const slices = [...amounts.entries()]
     .filter(([, amount]) => amount > 0)
-    .map(([key, amount]) => ({ key, amount, share: total > 0 ? amount / total : 0 }))
+    .map(([key, amount]) => ({ key, amount: round2(amount), share: total > 0 ? amount / total : 0 }))
     .sort((a, b) => b.amount - a.amount);
   return { total, slices };
 }
@@ -119,13 +120,13 @@ export function buildPeriodReport(transactions: TransactionInterface[], period: 
 
   const expenses = toSlices(expenseAmounts);
   const income = toSlices(incomeAmounts);
-  const net = income.total - expenses.total;
-  const invested = Math.max(0, bought - sold);
+  const net = round2(income.total - expenses.total);
+  const invested = round2(Math.max(0, bought - sold));
 
   return {
     expenses,
     income,
-    savings: { income: income.total, expenses: expenses.total, invested, net, kept: net - invested },
+    savings: { income: income.total, expenses: expenses.total, invested, net, kept: round2(net - invested) },
     transactionCount: count,
   };
 }
@@ -143,7 +144,7 @@ export function foldSlices<K extends string>(slices: Slice<K>[], max: number, ot
   const rest = fits ? [] : named.slice(max - 1);
   const otherAmount = (existingOther?.amount ?? 0) + rest.reduce((s, x) => s + x.amount, 0);
   const otherShare = (existingOther?.share ?? 0) + rest.reduce((s, x) => s + x.share, 0);
-  return otherAmount > 0 ? [...kept, { key: otherKey, amount: otherAmount, share: otherShare }] : kept;
+  return otherAmount > 0 ? [...kept, { key: otherKey, amount: round2(otherAmount), share: otherShare }] : kept;
 }
 
 /** Income and expenses for `count` months ending at (and including) `end`, oldest first. */
@@ -160,15 +161,15 @@ export function buildHistory(transactions: TransactionInterface[], end: YearMont
     if (incomeKey(t)) points[i].income += t.amount;
     if (expenseKey(t)) points[i].expenses += t.amount;
   }
-  return points;
+  return points.map((p) => ({ ...p, income: round2(p.income), expenses: round2(p.expenses) }));
 }
 
 /** Zakat recorded as paid (expenses in the zakat category) in a calendar year. */
 export function zakatPaidInYear(transactions: TransactionInterface[], year: number): number {
-  return transactions.reduce((sum, t) => {
+  return round2(transactions.reduce((sum, t) => {
     if (t.type !== "expense" || t.category !== "zakat") return sum;
     return monthOf(t.occurred_at)?.year === year ? sum + t.amount : sum;
-  }, 0);
+  }, 0));
 }
 
 /** How many expenses in the month have no spending category yet. */
@@ -200,5 +201,5 @@ export function buildPeriodHistory(transactions: TransactionInterface[], end: Pe
     if (incomeKey(t)) points[i].income += t.amount;
     if (expenseKey(t)) points[i].expenses += t.amount;
   }
-  return points;
+  return points.map((p) => ({ ...p, income: round2(p.income), expenses: round2(p.expenses) }));
 }

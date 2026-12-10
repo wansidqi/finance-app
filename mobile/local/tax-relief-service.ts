@@ -7,6 +7,7 @@ import {
   TaxReliefCategorySummary,
 } from "@/interface/tax-relief";
 import { getDb } from "./db";
+import { round2 } from "./money";
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/tax-relief";
 
@@ -87,7 +88,7 @@ export async function getReliefSummary(year: number): Promise<TaxReliefCategoryS
      GROUP BY tax_relief_category`,
     year,
   );
-  const claimedByCategory = new Map(claimedRows.map((r) => [r.tax_relief_category, r.claimed]));
+  const claimedByCategory = new Map(claimedRows.map((r) => [r.tax_relief_category, round2(r.claimed)]));
 
   return TAX_RELIEF_CATEGORIES.map((key) => {
     const claimed = claimedByCategory.get(key) ?? 0;

@@ -2,7 +2,7 @@ import * as crud from "../../shared/crud";
 import type { Row } from "../../shared/crud";
 import { query } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
-import { readString } from "../../shared/validate";
+import { readString, round2 } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
 import { listAllocations } from "../assets/assets.service";
 import { getAllStatesWithFallback } from "../nisab/nisab.service";
@@ -102,14 +102,14 @@ export async function getAllCategories(userId: string, state: string | undefined
   const out: Row[] = [];
 
   for (const [category, agg] of categories) {
-    const value = agg.value;
+    const value = round2(agg.value);
     // null (not false) when nisab is unavailable: an outage must never look like holdings dropped.
     const reached: boolean | null = nisab === null ? null : value >= nisab;
-    const zakatDue = reached === true ? value * ZAKAT_RATE : 0;
+    const zakatDue = reached === true ? round2(value * ZAKAT_RATE) : 0;
 
     const breakdown: Row[] = [];
     for (const [platform, pv] of agg.platforms) {
-      breakdown.push({ platform, value: pv, zakat_due: reached === true && value > 0 ? (pv / value) * zakatDue : 0 });
+      breakdown.push({ platform, value: round2(pv), zakat_due: reached === true && value > 0 ? round2((pv / value) * zakatDue) : 0 });
     }
 
     const dto: Row = {

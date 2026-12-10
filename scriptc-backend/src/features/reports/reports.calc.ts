@@ -13,6 +13,8 @@
 // - Transfers are never counted. Savings = income - expenses; of that, investments bought
 //   minus sold is "invested", the rest is "kept".
 
+import { round2 } from "../../shared/validate";
+
 const DAY_MS = 86400000;
 
 export interface TxnLite {
@@ -112,11 +114,12 @@ function add(map: Map<string, number>, key: string, amount: number): void {
 
 /** Sums by key into slices, largest first (ties keep first-seen order; sort is stable). */
 function toSlices(amounts: Map<string, number>): Totals {
-  let total = 0;
-  for (const v of amounts.values()) total += v;
+  let rawTotal = 0;
+  for (const v of amounts.values()) rawTotal += v;
+  const total = round2(rawTotal);
   const slices: Slice[] = [];
   for (const [key, amount] of amounts) {
-    if (amount > 0) slices.push({ key, amount, share: total > 0 ? amount / total : 0 });
+    if (amount > 0) slices.push({ key, amount: round2(amount), share: total > 0 ? amount / total : 0 });
   }
   slices.sort((a, b) => b.amount - a.amount);
   return { total, slices };
@@ -140,12 +143,12 @@ export function buildPeriodReport(txns: TxnLite[], period: Period): PeriodReport
   }
   const expenses = toSlices(expenseAmounts);
   const income = toSlices(incomeAmounts);
-  const net = income.total - expenses.total;
-  const invested = Math.max(0, bought - sold);
+  const net = round2(income.total - expenses.total);
+  const invested = round2(Math.max(0, bought - sold));
   return {
     expenses,
     income,
-    savings: { income: income.total, expenses: expenses.total, invested, net, kept: net - invested },
+    savings: { income: income.total, expenses: expenses.total, invested, net, kept: round2(net - invested) },
     transactionCount: count,
   };
 }
@@ -166,7 +169,7 @@ export function foldSlices(slices: Slice[], max: number, otherKey: string): Slic
     amount += r.amount;
     share += r.share;
   }
-  return amount > 0 ? kept.concat([{ key: otherKey, amount, share }]) : kept;
+  return amount > 0 ? kept.concat([{ key: otherKey, amount: round2(amount), share }]) : kept;
 }
 
 /** Income and expenses for `count` periods of one kind ending at (and including) `end`, oldest first. */
@@ -184,6 +187,10 @@ export function buildPeriodHistory(txns: TxnLite[], end: Period, count: number):
     if (incomeKey(t) !== null) points[i].income += t.amount;
     if (expenseKey(t) !== null) points[i].expenses += t.amount;
   }
+  for (const p of points) {
+    p.income = round2(p.income);
+    p.expenses = round2(p.expenses);
+  }
   return points;
 }
 
@@ -194,7 +201,7 @@ export function zakatPaidInYear(txns: TxnLite[], year: number): number {
     if (t.type !== "expense" || t.category !== "zakat" || Number.isNaN(t.at)) continue;
     if (new Date(t.at).getUTCFullYear() === year) sum += t.amount;
   }
-  return sum;
+  return round2(sum);
 }
 
 /** How many expenses in the period have no spending category yet. */

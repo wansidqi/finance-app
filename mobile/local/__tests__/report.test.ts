@@ -181,3 +181,17 @@ describe("day and week periods", () => {
     ]);
   });
 });
+
+describe("money rounding", () => {
+  it("sums of many cents come out at 2 decimals, not 0.1+0.2 noise", () => {
+    const txns = [
+      ...Array.from({ length: 10 }, () => txn({ type: "expense", amount: 0.1, category: "food" })),
+      txn({ type: "income", amount: 0.2, category: "salary" }),
+      txn({ type: "income", amount: 0.1, category: "salary" }),
+    ];
+    const r = buildMonthReport(txns, { year: 2026, month: 11 });
+    expect(r.expenses.total).toBe(1);
+    expect(r.income.total).toBe(0.3);
+    expect(r.savings.net).toBe(-0.7);
+  });
+});

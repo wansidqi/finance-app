@@ -1,6 +1,7 @@
 import { PlatformShare, UpdateZakatTrackerRequest, ZakatTrackerDto } from "@/interface/zakat";
 import { getAllAllocations } from "./asset-service";
 import { getDb } from "./db";
+import { round2 } from "./money";
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/zakat";
 import { addHijriYear, format as formatHijri } from "./hijri";
@@ -155,18 +156,18 @@ export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
   const dtos: ZakatTrackerDto[] = [];
 
   for (const [category, agg] of categories) {
-    const value = agg.value;
+    const value = round2(agg.value);
     // Null (not false!) when nisab itself is unavailable — treating unknown
     // as "not reached" would be actively wrong here, since an outage in the
     // nisab source must never look like the user's holdings actually
     // dropped below nisab (see the nisabReached === null branch below).
     const nisabReached = currentNisab === null ? null : value >= currentNisab;
-    const zakatDue = nisabReached ? value * ZAKAT_RATE : 0;
+    const zakatDue = nisabReached ? round2(value * ZAKAT_RATE) : 0;
 
     const platformBreakdown: PlatformShare[] = [];
     for (const [platform, platformValue] of agg.platforms) {
-      const platformDue = nisabReached && value > 0 ? (platformValue / value) * zakatDue : 0;
-      platformBreakdown.push({ platform, value: platformValue, zakat_due: platformDue });
+      const platformDue = nisabReached && value > 0 ? round2((platformValue / value) * zakatDue) : 0;
+      platformBreakdown.push({ platform, value: round2(platformValue), zakat_due: platformDue });
     }
 
     const dto: ZakatTrackerDto = {

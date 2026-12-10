@@ -2,7 +2,7 @@ import * as crud from "../../shared/crud";
 import type { Row } from "../../shared/crud";
 import { query } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
-import { readNumber } from "../../shared/validate";
+import { readNumber, round2 } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
 import { transactionsTable } from "../transactions/transactions.model";
 import { DEFAULT_CAPS, TAX_RELIEF_CATEGORIES, TAX_RELIEF_LABELS, categoryIndex } from "./tax-relief.categories";
@@ -70,7 +70,7 @@ export async function getReliefSummary(userId: string, year: number): Promise<Ro
   for (let i = 0; i < TAX_RELIEF_CATEGORIES.length; i++) {
     const key = TAX_RELIEF_CATEGORIES[i];
     let claimed = 0;
-    for (const r of claimedRows) if (r.k === key) claimed = Number(r.claimed);
+    for (const r of claimedRows) if (r.k === key) claimed = round2(Number(r.claimed));
     let cap = DEFAULT_CAPS[i];
     for (const c of caps) if (c.category_key === key) cap = c.cap_amount as number;
     out.push({ category_key: key, label: TAX_RELIEF_LABELS[i], claimed, cap, remaining: Math.max(cap - claimed, 0), over_cap: claimed > cap });

@@ -92,3 +92,17 @@ describe("history and zakat", () => {
     expect(() => parseOffset("abc")).toThrow();
   });
 });
+
+describe("money rounding", () => {
+  test("sums of many cents come out at 2 decimals, not 0.1+0.2 noise", () => {
+    const txns: TxnLite[] = [];
+    for (let i = 0; i < 10; i++) txns.push(t("expense", 0.1, "food", "2026-12-05T10:00:00Z"));
+    txns.push(t("income", 0.2, "salary", "2026-12-05T10:00:00Z"), t("income", 0.1, "salary", "2026-12-06T10:00:00Z"));
+    const r = buildPeriodReport(txns, dec);
+    expect(r.expenses.total).toBe(1);
+    expect(r.expenses.slices[0].amount).toBe(1);
+    expect(r.income.total).toBe(0.3); // 0.1 + 0.2 is 0.30000000000000004 as a raw double
+    expect(r.savings.net).toBe(-0.7);
+    expect(zakatPaidInYear(txns.map((x) => (x.type === "expense" ? { ...x, category: "zakat" } : x)), 2026)).toBe(1);
+  });
+});
