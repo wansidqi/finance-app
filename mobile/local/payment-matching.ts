@@ -9,6 +9,13 @@ import { getTransactionById } from "./transaction-service";
  * One payment can reach the ledger twice: from its bank's alert, and by hand
  * (Pay now on a commitment, or recording a due repeat). Each side looks for
  * the other within this many days, so the payment is kept once.
+ *
+ * Retirement phase 2b chunk 3: the alert-side matching (find a hand-recorded
+ * planned twin for an alert, mark it confirmed by the alert) is server-owned
+ * now — the server runs it during capture ingest — so the local
+ * findPlannedTwin/markConfirmedByAlert wrappers are gone. The hand-recorded
+ * side (findCapturedTwin/linkTransaction, wrappers + *Local bodies used by
+ * the Pay now / record-repeat local bodies) stays.
  */
 export const MATCH_WINDOW_DAYS = 3;
 
@@ -80,39 +87,6 @@ export async function findCapturedTwinLocal(planned: {
   return found ? getTransactionById(found.id) : null;
 }
 
-/**
- * The other way round: a payment already recorded by hand (Pay now, a
- * recorded repeat) that this captured alert is about. Each hand-recorded
- * income or expense takes one alert; a transfer takes its out and in alerts.
- */
-export async function findPlannedTwin(
-  type: "income" | "expense",
-  amount: number,
-  line: number | null,
-  occurredAt: string,
-): Promise<TransactionInterface | null> {
-  if (!(await shouldUseLocalWrites())) return remote.findPlannedTwin(type, amount, line, occurredAt);
-  const lines = await assetsByLine();
-  const assetOf = (l: number | null) => (l != null ? (lines.get(l) ?? null) : null);
-  const asset = assetOf(line);
-
-  const found = (
-    await nearby(
-      amount,
-      occurredAt,
-      "(liability_id IS NOT NULL OR recurring_id IS NOT NULL) AND (type = 'transfer' OR capture_source IS NULL)",
-    )
-  ).find((t) => {
-    if (t.type === "transfer") {
-      if (asset == null) return false;
-      return type === "expense" ? assetOf(t.allocation_id) === asset : assetOf(t.to_allocation_id) === asset;
-    }
-    if (t.type !== type) return false;
-    return t.allocation_id == null || asset == null || assetOf(t.allocation_id) === asset;
-  });
-  return found ? getTransactionById(found.id) : null;
-}
-
 /** Ties a transaction to the commitment or repeat it pays. */
 export async function linkTransaction(id: number, link: { liability_id?: number; recurring_id?: number }) {
   if (await shouldUseLocalWrites()) return linkTransactionLocal(id, link);
@@ -125,16 +99,3 @@ export async function linkTransactionLocal(id: number, link: { liability_id?: nu
   if (link.recurring_id != null) await db.runAsync("UPDATE transactions SET recurring_id = ? WHERE id = ?", link.recurring_id, id);
 }
 
-/** Notes that an alert confirmed this hand-recorded payment, so it shows as captured and takes no second alert. */
-export async function markConfirmedByAlert(id: number, source: string, app: string | null, hint: string | null) {
-  if (!(await shouldUseLocalWrites())) return remote.markConfirmedByAlert(id, source, app, hint);
-  const db = await getDb();
-  await db.runAsync(
-    `UPDATE transactions SET capture_source = COALESCE(capture_source, ?), capture_app = COALESCE(capture_app, ?),
-            capture_hint = COALESCE(capture_hint, ?) WHERE id = ?`,
-    source,
-    app,
-    hint,
-    id,
-  );
-}

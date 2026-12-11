@@ -5,10 +5,11 @@ import type { CaptureLogEntry } from "../pending-transaction-service";
 import { serverGet, serverPost } from "../server-api";
 import { toTransaction } from "./transaction";
 
-// Server-mode implementations of the capture services (local/capture-account-service.ts,
-// local/pending-transaction-service.ts, local/capture-recorder.ts linkWaiting). The server
-// parses, classifies and records raw alerts itself (POST /api/capture/events); these are
-// thin calls to the matching endpoints in scriptc-backend/src/features/capture.
+// Server implementations of the capture services (local/capture-account-service.ts,
+// local/pending-transaction-service.ts). Capture is server-only (retirement phase 2b
+// chunk 3): the server parses, classifies and records raw alerts itself
+// (POST /api/capture/events); these are thin calls to the matching endpoints in
+// scriptc-backend/src/features/capture.
 
 export interface CaptureIngestResult {
   status: "unreadable" | "skipped" | "recorded";

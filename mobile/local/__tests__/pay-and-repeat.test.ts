@@ -31,10 +31,7 @@ jest.mock("../reminder-service", () => ({
   updateReminder: async () => {},
 }));
 
-import type { CapturedEvent } from "@/modules/transaction-capture";
 import { createAsset, getAllocations } from "../asset-service";
-import { parseCapturedEvent } from "../capture-parser";
-import { recordCapture } from "../capture-recorder";
 import { payLiability } from "../commitment-payment";
 import { getDb } from "../db";
 import { createLiability, getLiabilityById } from "../liability-service";
@@ -69,17 +66,31 @@ async function balance(line: number): Promise<number> {
   return (await db.getFirstAsync<{ amount: number }>("SELECT amount FROM asset_allocations WHERE id = ?", line))!.amount;
 }
 
-async function capture(app: string, label: string, text: string, at: string) {
-  const event: CapturedEvent = {
-    id: "e",
-    source: "android_notification",
-    app,
-    appLabel: label,
-    title: label,
-    text,
-    postedAt: Date.parse(at),
-  };
-  return recordCapture(event.source, parseCapturedEvent(event)!);
+/**
+ * A transaction as the server's capture ingest would have recorded it
+ * (retirement phase 2b chunk 3: capture is server-only — the server parses,
+ * matches twins and confirms alerts during ingest — so tests seed the
+ * captured transaction directly and exercise only the local Pay now /
+ * repeat twin-reuse logic).
+ */
+async function capturedTxn(
+  line: number,
+  app: string,
+  type: "income" | "expense",
+  amount: number,
+  description: string,
+  at: string,
+) {
+  return createTransaction({
+    type,
+    amount,
+    description,
+    allocation_id: line,
+    occurred_at: at,
+    capture_source: "android_notification",
+    capture_app: app,
+    capture_hint: null,
+  });
 }
 
 beforeEach(reset);
@@ -118,39 +129,20 @@ describe("Pay now", () => {
   test("the bank alert captured first becomes the payment, not a second one", async () => {
     const cimb = await account("CIMB Current", 1000, "CIMB");
     const rent = await createLiability({ name: "Rent", category: "commitment", total_balance: 0, monthly_payment: 800 });
-    const alert = await capture("com.cimb.octo", "CIMB OCTO", "You have transferred RM800.00 to EN AHMAD.", "2026-12-05T03:00:00.000Z");
+    const alert = await capturedTxn(cimb.line, "com.cimb.octo", "expense", 800, "EN AHMAD", "2026-12-05T03:00:00.000Z");
     expect(await balance(cimb.line)).toBe(200);
 
     const t = await payLiability(rent.id, { amount: 800, assetId: cimb.asset, paidAt: "2026-12-05T04:00:00.000Z" });
-    expect(t.id).toBe(alert!.id);
+    expect(t.id).toBe(alert.id);
     expect(t).toMatchObject({ description: "Rent", category: "bills", liability_id: rent.id });
     expect(await getAllTransactions()).toHaveLength(1);
     expect(await balance(cimb.line)).toBe(200);
   });
 
-  test("the bank alert arriving after Pay now confirms it, not a second one", async () => {
-    const cimb = await account("CIMB Current", 1000, "CIMB");
-    const rent = await createLiability({ name: "Rent", category: "commitment", total_balance: 0, monthly_payment: 800 });
-    const t = await payLiability(rent.id, { amount: 800, assetId: cimb.asset, paidAt: "2026-12-05T04:00:00.000Z" });
-
-    expect(await capture("com.cimb.octo", "CIMB OCTO", "You have transferred RM800.00 to EN AHMAD.", "2026-12-06T01:00:00.000Z")).toBeNull();
-    expect(await getAllTransactions()).toHaveLength(1);
-    expect(await getTransactionById(t.id)).toMatchObject({ capture_source: "android_notification" });
-    expect(await balance(cimb.line)).toBe(200);
-    // A second RM800 later on is a real second payment.
-    await capture("com.cimb.octo", "CIMB OCTO", "You have transferred RM800.00 to EN AHMAD.", "2026-12-06T02:00:00.000Z");
-    expect(await getAllTransactions()).toHaveLength(2);
-  });
-
-  test("an alert from another account is not this payment", async () => {
-    const cimb = await account("CIMB Current", 1000, "CIMB");
-    const maybank = await account("Maybank Savings", 1000, "Maybank");
-    const rent = await createLiability({ name: "Rent", category: "commitment", total_balance: 0, monthly_payment: 800 });
-    await payLiability(rent.id, { amount: 800, assetId: cimb.asset, paidAt: "2026-12-05T04:00:00.000Z" });
-    await capture("com.maybank2u.life", "MAE", "You have transferred RM800.00 to SOMEONE.", "2026-12-05T05:00:00.000Z");
-    expect(await getAllTransactions()).toHaveLength(2);
-    expect(await balance(maybank.line)).toBe(200);
-  });
+  // The alert-after-Pay-now direction (the server finds the planned twin
+  // during ingest and confirms the hand-recorded payment instead of
+  // recording twice) is server-side now; its equivalents live in the
+  // scriptc-backend capture integration tests.
 });
 
 describe("monthly repeats", () => {
@@ -230,7 +222,7 @@ describe("monthly repeats", () => {
     expect(await getRepeats()).toHaveLength(0);
   });
 
-  test("a repeating transfer: its two alerts are this transfer, not new spending and income", async () => {
+  test("a repeating transfer moves money between its two lines", async () => {
     const maybank = await account("Maybank Savings", 1000, "Maybank");
     const tng = await account("Touch 'n Go eWallet", 100, "Touch 'n Go");
     const first = await createTransaction({
@@ -242,17 +234,12 @@ describe("monthly repeats", () => {
       occurred_at: new Date(2026, 10, 1, 12).toISOString(),
     });
     const r = await repeatMonthly(first);
-    const t = await recordRepeat(r.id);
+    await recordRepeat(r.id);
     expect(await balance(maybank.line)).toBe(800);
     expect(await balance(tng.line)).toBe(300);
-
-    const day = new Date(t.occurred_at);
-    day.setHours(15);
-    expect(await capture("com.maybank2u.life", "MAE", "You have transferred RM100.00 to Touch 'n Go eWallet.", day.toISOString())).toBeNull();
-    day.setMinutes(1);
-    expect(await capture("my.com.tngdigital.ewallet", "TNG eWallet", "Reload of RM100.00 received from MAYBANK.", day.toISOString())).toBeNull();
     expect(await getAllTransactions()).toHaveLength(2);
-    expect(await balance(maybank.line)).toBe(800);
+    // Its two alerts confirming the recorded transfer is server-side ingest
+    // behaviour now (scriptc-backend capture integration tests).
   });
 
   test("recording a repeat whose alert was captured first uses that transaction", async () => {
@@ -266,14 +253,16 @@ describe("monthly repeats", () => {
       occurred_at: new Date(2026, 10, 25, 12).toISOString(),
     });
     const r = await repeatMonthly(salary);
-    const alert = await capture(
+    const alert = await capturedTxn(
+      maybank.line,
       "com.maybank2u.life",
-      "MAE",
-      "You have received RM3,000.00 from EMPLOYER SDN BHD.",
+      "income",
+      3000,
+      "EMPLOYER SDN BHD",
       new Date(2026, 11, 24, 9).toISOString(),
     );
     const t = await recordRepeat(r.id);
-    expect(t.id).toBe(alert!.id);
+    expect(t.id).toBe(alert.id);
     expect(t).toMatchObject({ description: "Salary", recurring_id: r.id });
     expect(await getAllTransactions()).toHaveLength(2);
     expect(await balance(maybank.line)).toBe(7000);

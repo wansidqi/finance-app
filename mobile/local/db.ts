@@ -290,7 +290,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   capture_source TEXT NULL,
   capture_app TEXT NULL,
   capture_hint TEXT NULL,
-  attention TEXT NULL, -- "needs_account": captured with no account to put it in yet (capture-recorder.ts)
+  attention TEXT NULL, -- "needs_account": captured with no account to put it in yet
   liability_id INTEGER NULL, -- a payment of this commitment or debt (Pay now)
   recurring_id INTEGER NULL, -- recorded from this repeat (recurring_transactions)
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -856,7 +856,7 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     run: (db) => ensureColumn(db, "liability_payments", "previous_fields", "previous_fields TEXT"),
   },
   {
-    // Android alerts are only recorded when they belong to one of the user's accounts (capture-recorder.ts).
+    // Android alerts are only recorded when they belong to one of the user's accounts.
     // Clears the ones recorded earlier with no account (mail apps, apps with no account, others' payments).
     // Kept: anything the user touched (a note), a liability payment it settled, and Apple Pay captures.
     version: 32,

@@ -1,7 +1,8 @@
 /**
- * Server-mode capture dispatch: the local capture services talk to
- * /api/capture/* in Server mode (reads fall back to the SQLite mirror when
- * offline), and stay purely local in Device mode.
+ * Capture dispatch (retirement phase 2b chunk 3, server-only): the local
+ * capture services talk to /api/capture/* (linkable-account/rules reads fall
+ * back to the SQLite mirror when offline; ingest, learn, suggest, linkWaiting
+ * and the capture log are remote passthroughs).
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -47,11 +48,10 @@ import {
   getCaptureRulesForAccount,
   getLinkableAccounts,
   learnAccountRule,
-  suggestAccount,
 } from "../../capture-account-service";
-import { linkWaitingCaptures } from "../../capture-recorder";
 import { getCapturesAfter, getLastCaptureId, pruneCaptureLog } from "../../pending-transaction-service";
 import * as remoteCapture from "../capture";
+import { linkWaitingCaptures, suggestAccount } from "../capture";
 import { getLastOfflineFallbackAt } from "../offline";
 
 /** Signed-in + seeded: reads go remote-first (offline falls back to the mirror). */
@@ -210,9 +210,3 @@ test("server mode offline: linkable accounts fall back to the local mirror and r
   expect(getLastOfflineFallbackAt()).not.toBeNull();
 });
 
-test("device mode: capture services stay local, no server traffic", async () => {
-  await expect(getLinkableAccounts()).resolves.toEqual([]);
-  await expect(getCapturesAfter(0)).resolves.toEqual([]);
-  await expect(getLastCaptureId()).resolves.toBe(0);
-  expect(calls).toHaveLength(0);
-});

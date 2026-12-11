@@ -31,10 +31,7 @@ jest.mock("../reminder-service", () => ({
   updateReminder: async () => {},
 }));
 
-import type { CapturedEvent } from "@/modules/transaction-capture";
 import { createAsset, getAllocations } from "../asset-service";
-import { parseCapturedEvent } from "../capture-parser";
-import { recordCapture } from "../capture-recorder";
 import { payLiability } from "../commitment-payment";
 import { getDb } from "../db";
 import { createLiability, getLiabilityById } from "../liability-service";
@@ -69,17 +66,22 @@ async function balance(line: number): Promise<number> {
   return (await db.getFirstAsync<{ amount: number }>("SELECT amount FROM asset_allocations WHERE id = ?", line))!.amount;
 }
 
-async function capture(app: string, label: string, text: string, at: string) {
-  const event: CapturedEvent = {
-    id: "e",
-    source: "android_notification",
-    app,
-    appLabel: label,
-    title: label,
-    text,
-    postedAt: Date.parse(at),
-  };
-  return recordCapture(event.source, parseCapturedEvent(event)!);
+/**
+ * A transaction as the server's capture ingest would have recorded it
+ * (retirement phase 2b chunk 3: capture is server-only, so tests seed the
+ * captured transaction directly instead of running a device recorder).
+ */
+async function capturedExpense(line: number, app: string, amount: number, description: string, at: string) {
+  return createTransaction({
+    type: "expense",
+    amount,
+    description,
+    allocation_id: line,
+    occurred_at: at,
+    capture_source: "android_notification",
+    capture_app: app,
+    capture_hint: null,
+  });
 }
 
 beforeEach(reset);
@@ -105,10 +107,11 @@ describe("counting an expense toward a commitment by hand", () => {
   });
 
   test("a captured alert that matched nothing can be linked afterwards", async () => {
-    await account("CIMB Current", 5000, "CIMB");
+    const cimb = await account("CIMB Current", 5000, "CIMB");
     const car = await open("Car loan", "debt", 8000, 800);
-    const alert = (await capture("com.cimb.octo", "CIMB OCTO", "You have transferred RM800.00 to EN AHMAD.", "2026-12-05T03:00:00.000Z"))!;
+    const alert = await capturedExpense(cimb.line, "com.cimb.octo", 800, "EN AHMAD", "2026-12-05T03:00:00.000Z");
     expect(alert.liability_id).toBeNull();
+    expect(await balance(cimb.line)).toBe(4200);
     expect((await getLiabilityById(car.id))!.total_balance).toBe(8000);
     await applyLiabilityMatch(alert.id, car.id);
     expect((await getLiabilityById(car.id))!.total_balance).toBe(7200);

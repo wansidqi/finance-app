@@ -1,6 +1,12 @@
+// Dev/test-only (retirement phase 2b chunk 3): production capture is
+// server-side — raw alerts are POSTed to /api/capture/events and the server
+// parses them. This parser now only backs the dev samples and their tests
+// (local/dev-capture-samples.ts, __tests__/capture-parser.test.ts,
+// __tests__/dev-capture-samples.test.ts), which assert what a sample alert
+// should read as. Do not use it in the ingest path.
 import type { CapturedEvent } from "@/modules/transaction-capture";
 
-/** A captured payment read from its alert, before it is recorded (local/capture-recorder.ts). */
+/** A captured payment read from its alert, before it is recorded. */
 export type ParsedCapture = {
   /** Direction only; the recorder refines it (loan → debt_payment, etc.). */
   type: "income" | "expense";

@@ -52,6 +52,12 @@ const txnRow = (over: any = {}) => ({
 });
 
 import * as pm from "../../payment-matching";
+// Retirement phase 2b chunk 3: the alert-side matching wrappers
+// (findPlannedTwin/markConfirmedByAlert) are gone from local/payment-matching
+// — the server runs them during capture ingest — so those cases exercise the
+// remote module directly; findCapturedTwin/linkTransaction still go through
+// the local wrappers above.
+import * as remotePm from "../payment-matching";
 
 const accounts = [
   { allocation_id: 11, asset_id: 1 },
@@ -112,16 +118,16 @@ test("findPlannedTwin finds a hand-recorded payment (linked to a commitment or r
     txnRow({ id: 2, liability_id: 4, capture_source: "x" }), // already confirmed by an alert
     txnRow({ id: 3, recurring_id: 9 }),
   ]);
-  expect((await pm.findPlannedTwin("expense", 12.5, 11, at))?.id).toBe(3);
+  expect((await remotePm.findPlannedTwin("expense", 12.5, 11, at))?.id).toBe(3);
 });
 
 test("findPlannedTwin: a hand-recorded transfer takes its out alert (expense) or in alert (income)", async () => {
   seed([txnRow({ id: 1, type: "transfer", recurring_id: 2, allocation_id: 11, to_allocation_id: 12, capture_source: "x" })]);
-  expect((await pm.findPlannedTwin("expense", 12.5, 11, at))?.id).toBe(1);
+  expect((await remotePm.findPlannedTwin("expense", 12.5, 11, at))?.id).toBe(1);
   seed([txnRow({ id: 1, type: "transfer", recurring_id: 2, allocation_id: 11, to_allocation_id: 12 })]);
-  expect((await pm.findPlannedTwin("income", 12.5, 12, at))?.id).toBe(1);
+  expect((await remotePm.findPlannedTwin("income", 12.5, 12, at))?.id).toBe(1);
   seed([txnRow({ id: 1, type: "transfer", recurring_id: 2, allocation_id: 11, to_allocation_id: 12 })]);
-  expect(await pm.findPlannedTwin("income", 12.5, null, at)).toBeNull();
+  expect(await remotePm.findPlannedTwin("income", 12.5, null, at)).toBeNull();
 });
 
 test("linkTransaction posts only the ids given; markConfirmedByAlert posts the alert", async () => {
@@ -136,7 +142,7 @@ test("linkTransaction posts only the ids given; markConfirmedByAlert posts the a
   await pm.linkTransaction(1, {});
   expect(calls).toHaveLength(2);
   reply({ id: 1 });
-  await pm.markConfirmedByAlert(1, "notification", "my.bank", null);
+  await remotePm.markConfirmedByAlert(1, "notification", "my.bank", null);
   expect(calls[2]).toMatchObject({ method: "POST", body: { source: "notification", app: "my.bank", hint: null } });
   expect(calls[2].url).toContain("/api/transactions/1/capture");
 });
