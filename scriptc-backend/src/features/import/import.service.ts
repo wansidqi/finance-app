@@ -269,6 +269,26 @@ export async function seedState(userId: string): Promise<Row> {
 }
 
 /**
+ * Flips the seed latch for an account that starts empty on the server (device-mode
+ * retirement onboarding): no phone replace ever happened, so there is no source
+ * device and source_id stays NULL. Idempotent: an already-seeded account returns
+ * its current state unchanged (seeded_at and any source_id are preserved), unlike
+ * the one-time replace import below, which refuses a second replace with 409.
+ */
+export async function activateAccount(userId: string): Promise<Row> {
+  const current = await seedState(userId);
+  if (current.seeded === true) return current;
+  try {
+    await query("INSERT INTO data_seed_state (user_id, source_id) VALUES (?, NULL)", [userId]);
+  } catch (err) {
+    // A concurrent activate won the race for this row (duplicate primary key);
+    // fall through and return that row, with its original seeded_at.
+    if ((err as { code?: number }).code !== 1062) throw err;
+  }
+  return seedState(userId);
+}
+
+/**
  * body: { source_id, tables: { <device table>: [rows] }, dry_run?, replace? }.
  * dry_run runs everything and rolls it back, so the counts are exact but nothing is kept.
  * replace deletes the user's existing data first (one-time phone -> server seed, guarded by

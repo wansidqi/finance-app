@@ -11,6 +11,11 @@ export async function seedState(ctx: Ctx): Promise<Result> {
   return json(await importService.seedState(currentUserId(ctx)));
 }
 
+export async function activate(ctx: Ctx): Promise<Result> {
+  // No body to parse: {} and an empty body are both fine, anything sent is ignored.
+  return json(await importService.activateAccount(currentUserId(ctx)));
+}
+
 export async function devResetAll(ctx: Ctx): Promise<Result> {
   return json(await importService.devResetAll(currentUserId(ctx), ctx.headers["x-dev-reset-secret"]));
 }

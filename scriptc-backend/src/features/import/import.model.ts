@@ -7,13 +7,15 @@ import type { TableDef } from "../../shared/crud";
  * Its presence means a phone's data has already replaced the server's, so the
  * server is the master copy and no further replace push is allowed (from any
  * device). Additive imports (retries, file uploads) are unaffected.
+ * source_id is NULL when the latch was flipped by POST /import/activate for an
+ * account that started empty on the server (no source device to record).
  */
 export const dataSeedStateTable: TableDef = {
   name: "data_seed_state",
   columns: [],
   ddl: `CREATE TABLE IF NOT EXISTS data_seed_state (
   user_id VARCHAR(64) NOT NULL PRIMARY KEY,
-  source_id VARCHAR(64) NOT NULL,
+  source_id VARCHAR(64) NULL,
   seeded_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 )`,
 };
