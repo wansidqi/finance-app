@@ -101,4 +101,16 @@ describe("server-mode offline reads fall back to the SQLite mirror", () => {
     await expect(getAllAssets()).rejects.toMatchObject({ status: 401 });
     expect(getLastOfflineFallbackAt()).toBe(before);
   });
+
+  test("a successful round-trip clears the offline state", async () => {
+    expect(getLastOfflineFallbackAt()).not.toBeNull();
+    (global as any).fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => "[]",
+      json: async () => [],
+    }));
+    await expect(getAllAssets()).resolves.toEqual([]);
+    expect(getLastOfflineFallbackAt()).toBeNull();
+  });
 });

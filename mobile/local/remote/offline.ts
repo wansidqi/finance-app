@@ -1,5 +1,4 @@
 import { Directory, File, Paths } from "expo-file-system";
-import { ServerApiError } from "../server-api";
 
 /**
  * Offline reads in server mode: when a remote read cannot reach the server
@@ -12,12 +11,21 @@ import { ServerApiError } from "../server-api";
 let lastFallbackAt: string | null = null;
 const listeners = new Set<() => void>();
 
+// Duck-typed (name + status) so this module needs no import from server-api,
+// which imports noteRemoteSuccess from here — one-way dependency, no cycle.
 export function isOfflineError(err: unknown): boolean {
-  return err instanceof ServerApiError && err.status === 0;
+  return err instanceof Error && err.name === "ServerApiError" && (err as { status?: unknown }).status === 0;
 }
 
 export function noteOfflineFallback(): void {
   lastFallbackAt = new Date().toISOString();
+  listeners.forEach((fn) => fn());
+}
+
+/** A server round-trip just succeeded: any offline state is over. */
+export function noteRemoteSuccess(): void {
+  if (lastFallbackAt === null) return;
+  lastFallbackAt = null;
   listeners.forEach((fn) => fn());
 }
 
@@ -53,6 +61,9 @@ export async function writeMirrorStamp(at: string): Promise<void> {
     file.write(JSON.stringify({ at }));
   } catch {
     // A missing stamp only means the banner cannot show a time.
+  } finally {
+    // Wake the banner so it re-reads the stamp (and hides if a refresh just landed).
+    listeners.forEach((fn) => fn());
   }
 }
 

@@ -1,4 +1,5 @@
 import { getServerUrl } from "./data-source";
+import { noteRemoteSuccess } from "./remote/offline";
 import { clearServerSession, getServerSession } from "./server-session";
 
 /**
@@ -82,7 +83,10 @@ export async function serverRequest<T = any>(method: string, path: string, body?
     // to the SQLite mirror instead of scanning subnets.
     throw new ServerApiError(0, err?.name === "AbortError" ? "The server took too long to answer." : "Could not reach the server.");
   }
-  if (resp.status === 204) return undefined as T;
+  if (resp.status === 204) {
+    noteRemoteSuccess();
+    return undefined as T;
+  }
   const text = await resp.text();
   let json: any = undefined;
   try {
@@ -97,6 +101,7 @@ export async function serverRequest<T = any>(method: string, path: string, body?
     throw new ServerApiError(401, SIGNED_OUT_MESSAGE);
   }
   if (!resp.ok) throw new ServerApiError(resp.status, json?.error ?? `The server answered ${resp.status}.`);
+  noteRemoteSuccess();
   return json as T;
 }
 
