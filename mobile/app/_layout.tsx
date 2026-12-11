@@ -156,7 +156,13 @@ export default function RootLayout() {
         }
       }
       refreshGate();
-      if (s !== null) queryClient.invalidateQueries();
+      if (s !== null) {
+        // Drop results cached while signed out (mirror-empty fallbacks resolve
+        // to [] and would render as empty states during the refetch); with no
+        // cache, first paint is the queries' loading state until data lands.
+        queryClient.removeQueries();
+        queryClient.invalidateQueries();
+      }
     });
     return () => {
       offSession();
