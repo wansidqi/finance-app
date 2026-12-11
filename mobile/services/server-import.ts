@@ -252,6 +252,16 @@ export async function getSeedState(): Promise<SeedState> {
   return requestJson("/api/import/seed-state") as Promise<SeedState>;
 }
 
+/** Dev only (server answers 404 unless AUTH_DEV_USER_HEADER=1): delete all of this account's server data + seed flag. */
+export async function devResetServerData(): Promise<{ deleted: Record<string, number> }> {
+  return requestJson("/api/import/dev-reset-all", {}) as Promise<{ deleted: Record<string, number> }>;
+}
+
+/** Dev only: clear just the one-time seed flag so the replace push can be tried again. */
+export async function devResetSeedFlag(): Promise<void> {
+  await requestJson("/api/import/dev-reset-flag", {});
+}
+
 /** The server's current full export (plain tables plus receipt/vault files), merged into one object. */
 export async function downloadServerExport(): Promise<unknown> {
   const plain = await requestJson("/api/export");

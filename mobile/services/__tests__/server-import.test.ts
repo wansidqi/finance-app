@@ -40,7 +40,7 @@ import { getDb } from "@/local/db";
 import { getImportSourceId, getLastImportAt } from "@/local/server-import-state";
 import { clearServerSession, getServerSession, setServerSession } from "@/local/server-session";
 import { bytesToBase64 } from "../base64";
-import { chunk, getSeedState, IMPORT_SINGLETONS, IMPORT_TABLES, previewImport, previewReplaceImport, ROWS_PER_REQUEST, runImport, runReplaceImport, uploadMissingFiles } from "../server-import";
+import { chunk, devResetSeedFlag, devResetServerData, getSeedState, IMPORT_SINGLETONS, IMPORT_TABLES, previewImport, previewReplaceImport, ROWS_PER_REQUEST, runImport, runReplaceImport, uploadMissingFiles } from "../server-import";
 
 interface Req {
   body: any;
@@ -344,5 +344,28 @@ describe("uploadMissingFiles (files-only recovery)", () => {
     await setDataSource("device");
     await expect(uploadMissingFiles()).rejects.toThrow(/Server mode/);
     expect(posts.length).toBe(0);
+  });
+});
+
+describe("dev resets", () => {
+  let calls: string[] = [];
+
+  beforeEach(() => {
+    calls = [];
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
+    (global as any).fetch = jest.fn(async (url: string, init: any) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      const body = { deleted: { assets: 2 }, seeded: false };
+      return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
+    });
+  });
+
+  test("delete-all and flag-reset hit their dev endpoints", async () => {
+    await expect(devResetServerData()).resolves.toMatchObject({ deleted: { assets: 2 } });
+    await devResetSeedFlag();
+    expect(calls).toEqual([
+      "POST http://server.test/api/import/dev-reset-all",
+      "POST http://server.test/api/import/dev-reset-flag",
+    ]);
   });
 });

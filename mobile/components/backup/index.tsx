@@ -24,6 +24,8 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { ServerImportCard } from "./server-import-card";
+import { DevTools } from "@/components/dev/dev-tools";
+import { ServerDevTools } from "@/components/dev/server-dev-tools";
 import { RecoveryKeyModal } from "./recovery-key-modal";
 import { RestoreModal } from "./restore-modal";
 
@@ -122,6 +124,11 @@ export function Backup() {
       title="Backup & restore"
       onBack={() => router.back()}
       dock={false}
+      right={
+        <DevTools>
+          <ServerDevTools />
+        </DevTools>
+      }
     >
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
 
