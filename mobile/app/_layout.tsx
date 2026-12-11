@@ -14,7 +14,7 @@ import { useFonts } from "expo-font";
 import { router, Stack, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { useAtom, useSetAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ThemeVeil } from "@/components/theme-veil";
 import { applyPalette, isLightColor, syncCssVariables } from "@/constants/themes";
@@ -80,6 +80,11 @@ export default function RootLayout() {
   const [themeId, setThemeIdAtom] = useAtom(themeIdAtom);
   const [custom, setCustomAtom] = useAtom(customThemeAtom);
   const setDockSlots = useSetAtom(dockSlotsAtom);
+  const dockSlots = useAtomValue(dockSlotsAtom);
+  // Latest dock slots for the session listener below, which sits in a
+  // mount-only effect closure and cannot read the atom value directly.
+  const dockSlotsRef = useRef(dockSlots);
+  dockSlotsRef.current = dockSlots;
   const themeKey = themeId === "custom" ? `custom-${JSON.stringify(custom)}` : themeId;
   const [themeLoaded, setThemeLoaded] = useState(false);
   const [sourceLoaded, setSourceLoaded] = useState(false);
@@ -133,18 +138,25 @@ export default function RootLayout() {
     const offSession = onServerSessionChange((s) => {
       const wasSignedIn = signedIn;
       signedIn = s !== null;
-      refreshGate();
-      if (s !== null) {
-        queryClient.invalidateQueries();
-        if (!wasSignedIn) {
+      if (s !== null && !wasSignedIn) {
+        // Land on the first dock tab BEFORE the gate lifts, synchronously from
+        // the already-loaded slots — an async hop would flash the previous
+        // tab (usually Backup, where the account card lives) for a few frames.
+        // Dock slots hold destination ids; tabHref wants the tab route name.
+        const first = dockSlotsRef.current[0];
+        if (first) {
+          router.navigate(tabHref(getDestination(first)?.tab ?? "index"));
+        } else {
           getDockSlots()
             .then((slots) => {
-              // Dock slots hold destination ids; tabHref wants the tab route name.
-              router.navigate(tabHref(getDestination(slots[0])?.tab ?? "index"));
+              const f = slots[0];
+              if (f) router.navigate(tabHref(getDestination(f)?.tab ?? "index"));
             })
             .catch(() => {});
         }
       }
+      refreshGate();
+      if (s !== null) queryClient.invalidateQueries();
     });
     return () => {
       offSession();
