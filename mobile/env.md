@@ -142,8 +142,15 @@ build submitted while that line was present had the exact same project
 them as the same native build and served the `.dev`-package artifact for
 both (this is why an early preview APK showed up as "Zakat Tracker (Dev)").
 
-For local dev-client testing, pass it inline instead so it never touches
-`eas build`:
+A local `mobile/.env` (gitignored) does exist for `EXPO_PUBLIC_*` vars only
+(`EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`) — still no
+`APP_VARIANT`/`EXPO_PUBLIC_DATA_API_URL` in it. The data-source switch is shown
+in every build regardless (`dataSourceControlsVisible()` always returns true),
+so plain `bunx expo start` needs no variant env for it.
+
+If you specifically need the Metro-served config to carry the dev package
+name/scheme (e.g. Expo Go, or a fresh `expo run:android` prebuild), pass it
+inline instead so it never touches `eas build`:
 
 ```
 # bash / git-bash
@@ -165,45 +172,44 @@ $env:APP_VARIANT="development"; npx expo start --dev-client --port 8081
 - `production` — registered 2026-08-28, this is the one `preview` and
   `production` build profiles actually read from
 
-## The `server` build (third variant: preview, development, server)
+## Build variants and server mode
 
-`APP_VARIANT=server` gives a preview-style (release) build that is meant to talk to the data server
-(`scriptc-backend`). It installs next to the other two.
+There is no separate `server` package/variant (removed — preview/production already carry server mode).
+Only two package identities exist:
 
 | Profile | Package / bundle id | App name | Scheme |
 | --- | --- | --- | --- |
 | `development` | `com.lumvyr.zakattracker.dev` | Zakat Tracker (Dev) | `zakattrackerdev` |
 | `preview`, `production` | `com.lumvyr.zakattracker` | Zakat Tracker | `zakattracker` |
-| `server` | `com.lumvyr.zakattracker.server` | Zakat Tracker (Server) | `zakattrackerserver` |
 
-- Local build: `powershell -File mobile/scripts/build-apk.ps1 -Env server [-ServerUrl http://<ip>:3000]`. The address is
-  `-ServerUrl`, else `EXPO_PUBLIC_DATA_API_URL`, else this computer's LAN IP (the adapter with a default gateway) + port 3000.
-  It is always an IP address: on a phone `localhost` is the phone. The script refuses localhost/127.x/0.0.0.0.
+- Server mode is available in every build: the "Data source" switch and address field in Backup are always shown
+  (`dataSourceControlsVisible()` in `local/data-source.ts` always returns true; the toggle defaults to this phone).
+  In Server mode every screen reads and writes the data server (`local/remote/*`) instead of this phone's SQLite.
+  The Backup screen has "Import to server" and "Copy server data to this phone" (replaces the phone's data, after
+  a safety snapshot).
+- Every build allows plain `http://` (Android `usesCleartextTraffic` via `plugins/with-cleartext-traffic.js`; iOS
+  `NSAllowsLocalNetworking`), because server mode may point at a plain-http LAN address in any build.
+- Default address for every build when nothing is typed/baked: this PC's Tailscale MagicDNS name
+  `http://rog.tail17f198.ts.net:3000` (`DEFAULT_SERVER_URL` in `local/data-source.ts`). It is stable across DHCP
+  changes and reboots, works on any network (phone needs the Tailscale app connected), and the plain-http traffic
+  runs inside the encrypted WireGuard tunnel. Its Tailscale IPv4 (`100.108.210.22` at time of writing) also works
+  but the name is preferable — it follows the device even if the node is re-registered. Replace the default with
+  the staging https URL once that exists.
+- Local preview build (bakes in the data-server address): `powershell -File mobile/scripts/build-apk.ps1 -Env preview [-ServerUrl https://<staging>]`. The address is
+  `-ServerUrl`, else `EXPO_PUBLIC_DATA_API_URL`, else the Tailscale name above. The script refuses localhost/127.x/0.0.0.0.
 - The address is baked into the build but can be changed in the app (Backup screen, "Data server" > Server address)
   because a DHCP lease can change the computer's IP. Do not put `EXPO_PUBLIC_DATA_API_URL` or `APP_VARIANT` in `.env`.
-- The server must listen on the LAN (it binds all interfaces on `PORT`, default 3000), Windows Firewall must allow that
-  port, and the phone must be on the same Wi-Fi. Tailscale (`100.x`) addresses also work from a phone on the tailnet.
-- The server build allows plain `http://` (Android `usesCleartextTraffic` via `plugins/with-cleartext-traffic.js`; iOS
-  `NSAllowsLocalNetworking`). The other variants keep the platform defaults.
-- `eas.json` has a `server` profile too (internal APK, `APP_VARIANT=server`). Like development/preview, do not run it without
-  the owner's go-ahead.
-- **Google Sign-In / Drive backup in the server build needs its own Android OAuth client** for `com.lumvyr.zakattracker.server`
-  with the SHA-1 of whatever signs it (the local script signs with the EAS keystore, SHA-1 `51:84:6B:...:CD:F4:65:1B`). Until it is
-  added, Connect Google Drive fails with `DEVELOPER_ERROR`, as for the `.dev` package. Not created yet.
-- The "Data source (temporary)" switch and address field show in the development and server builds, and in any build made with
-  `DATA_SERVER=1` (`extra.dataServer` in `app.config.js`). In Server mode every screen reads and writes the data server
-  (`local/remote/*`) instead of this phone's SQLite. The Backup screen has "Import to server" and "Copy server data to this phone"
-  (replaces the phone's data, after a safety snapshot).
+- The server must be reachable at the address: it binds all interfaces on `PORT` (default 3000), so the LAN IP,
+  the Tailscale name/IP, and localhost all reach it from this PC. Windows Firewall must allow that port for LAN
+  access. Via Tailscale the phone does not need the same Wi-Fi — only the Tailscale app connected (MagicDNS on
+  for the `.ts.net` name) — and the trip is WireGuard-encrypted even though the app-level scheme is `http://`.
+- `eas.json` profiles: `development`, `preview`, `production` (plus `preview-testflight`). Like development/preview, do not run
+  EAS builds without the owner's go-ahead.
 
 - **The address follows the computer.** When a request cannot reach the saved address, the app searches the network for the server
   (`local/server-discovery.ts`): the /24 of the saved and built-in address first, then the usual router ranges, asking each address for
   `GET /health` and accepting only `{ app: "finance-server" }`. It saves the address it finds and retries, so a changed DHCP address
   needs no rebuild and no typing. The Backup screen has a "Find server" button for the same search. It needs the server running, the
-  firewall open on the port and the same Wi-Fi; a Tailscale name (`http://<pc>.<tailnet>.ts.net:3000`) is the alternative that never changes.
+  firewall open on the port and the same Wi-Fi. The default Tailscale name above never changes with DHCP, so discovery is only a
+  fallback for changed LAN addresses.
 
-### `DATA_SERVER=1` (preview build with the switch)
-
-`DATA_SERVER=1` gives the preview build (`com.lumvyr.zakattracker`) the same data-source switch, address field and plain-http access
-as the `server` build, without a package of its own. The `preview` profile in `eas.json` sets it. For a local build set it in the
-shell (`$env:DATA_SERVER = "1"` in PowerShell, `DATA_SERVER=1` in bash), not in `.env`. The `production` profile does not set it,
-so release builds never show the switch.

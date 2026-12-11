@@ -1,12 +1,13 @@
 # Local APK build, collected as <repo root>/releases/<env>/<env>_v<version>.apk
-#   powershell -File mobile/scripts/build-apk.ps1 -Env development|preview|server|production [-Release] [-AllArchs] [-SkipBuild] [-ServerUrl http://<ip>:3000]
+#   powershell -File mobile/scripts/build-apk.ps1 -Env development|preview|production [-Release] [-AllArchs] [-SkipBuild] [-ServerUrl http://<ip>:3000]
 # -Env development builds a DEBUG (dev-client) APK that loads JS from Metro; pass -Release for a bundled release build.
-# preview/server/production are always release builds. -Env server is a preview-style build with its own package
-# (com.lumvyr.zakattracker.server) pointed at the data server: -ServerUrl, else EXPO_PUBLIC_DATA_API_URL, else
-# http://<this computer's LAN IP>:3000. Always an IP address: a phone cannot reach this computer as localhost. Every build is signed with the EAS keystore (credentials.json).
+# preview/production are always release builds and share the production package; server mode is available
+# in both. -Env preview bakes in the data-server address: -ServerUrl, else EXPO_PUBLIC_DATA_API_URL, else
+# this PC's Tailscale MagicDNS name http://rog.tail17f198.ts.net:3000 (stable across DHCP/reboots; the phone
+# needs the Tailscale app connected). Pass -ServerUrl https://<staging> once staging exists. Every build is signed with the EAS keystore (credentials.json).
 # -SkipBuild only collects the APK already built for that build type.
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('development', 'preview', 'server', 'production')][string]$Env,
+  [Parameter(Mandatory = $true)][ValidateSet('development', 'preview', 'production')][string]$Env,
   [switch]$Release,
   [switch]$AllArchs,
   [switch]$SkipBuild,
@@ -20,27 +21,25 @@ $buildType = if ($debugBuild) { 'debug' } else { 'release' }
 $apkSrc = Join-Path $mobile "android\app\build\outputs\apk\$buildType\app-$buildType.apk"
 
 if (-not $SkipBuild) {
-  # development and server each have their own package id (see app.config.js); preview/production share one.
+  # development has its own package id (see app.config.js); preview/production share one.
   $baseId = 'com.lumvyr.zakattracker'
-  $wantId = switch ($Env) { 'development' { "$baseId.dev" } 'server' { "$baseId.server" } default { $baseId } }
+  $wantId = switch ($Env) { 'development' { "$baseId.dev" } default { $baseId } }
   $gradleFile = Join-Path $mobile 'android\app\build.gradle'
   $needPrebuild = $true
   if (Test-Path $gradleFile) {
     $m = [regex]::Match((Get-Content $gradleFile -Raw), "applicationId\s+'([^']*)'")
     $needPrebuild = (-not $m.Success) -or ($m.Groups[1].Value -ne $wantId)
   }
-  # preview also carries the data-source switch (DATA_SERVER=1), so it needs the same address and a fresh prebuild.
+  # preview bakes in the data-server address, so it needs a fresh prebuild.
   if ($Env -eq 'preview') { $needPrebuild = $true }
-  if ($Env -eq 'server' -or $Env -eq 'preview') {
+  if ($Env -eq 'preview') {
     if (-not $ServerUrl) { $ServerUrl = $env:EXPO_PUBLIC_DATA_API_URL }
     if (-not $ServerUrl) {
-      # The adapter that has a default gateway is the one on the Wi-Fi/LAN the phone will share.
-      $ip = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.IPv4Address } |
-        ForEach-Object { $_.IPv4Address[0].IPAddress } | Select-Object -First 1
-      if (-not $ip) { throw "Could not detect this computer's LAN IP; pass -ServerUrl http://<ip>:3000" }
-      $ServerUrl = "http://$($ip):3000"
+      # This PC's Tailscale MagicDNS name: stable across DHCP changes and reboots, reachable from the
+      # phone on any network with the Tailscale app connected, http inside the WireGuard tunnel.
+      $ServerUrl = 'http://rog.tail17f198.ts.net:3000'
     }
-    if ($ServerUrl -match '//(localhost|127\.|0\.0\.0\.0)') { throw "-ServerUrl must be this computer's IP address, not localhost: $ServerUrl" }
+    if ($ServerUrl -match '//(localhost|127\.|0\.0\.0\.0)') { throw "-ServerUrl must be a reachable address (this PC's Tailscale name or staging https URL), not localhost: $ServerUrl" }
     Write-Host "Data server address baked into this build: $ServerUrl (editable in the app's Backup screen)"
   }
 
@@ -52,9 +51,8 @@ if (-not $SkipBuild) {
   try {
     switch ($Env) {
       'development' { $env:APP_VARIANT = 'development' }
-      'server' { $env:APP_VARIANT = 'server'; $env:EXPO_PUBLIC_DATA_API_URL = $ServerUrl }
-      'preview' { Remove-Item Env:APP_VARIANT -ErrorAction SilentlyContinue; $env:DATA_SERVER = '1'; $env:EXPO_PUBLIC_DATA_API_URL = $ServerUrl }
-      default { Remove-Item Env:APP_VARIANT -ErrorAction SilentlyContinue; Remove-Item Env:DATA_SERVER -ErrorAction SilentlyContinue }
+      'preview' { Remove-Item Env:APP_VARIANT -ErrorAction SilentlyContinue; $env:EXPO_PUBLIC_DATA_API_URL = $ServerUrl }
+      default { Remove-Item Env:APP_VARIANT -ErrorAction SilentlyContinue }
     }
     if ($needPrebuild) {
       Write-Host "Regenerating android/ for $Env (package id $wantId)..."

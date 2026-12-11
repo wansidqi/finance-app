@@ -69,8 +69,8 @@ function summary(report: ImportReport): { label: string; text: string }[] {
 }
 
 /**
- * TEMPORARY data-source switch, server address and "move this phone's data" tools.
- * Shown in the development and server builds only.
+ * Data-source switch, server address and "move this phone's data" tools.
+ * Shown in every build.
  */
 export function ServerImportCard() {
   const queryClient = useQueryClient();

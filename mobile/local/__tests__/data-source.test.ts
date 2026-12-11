@@ -25,6 +25,7 @@ import {
   onDataSourceChange,
   checkServer,
   dataSourceControlsVisible,
+  DEFAULT_SERVER_URL,
   getDataSource,
   getServerUrl,
   normalizeServerUrl,
@@ -72,10 +73,10 @@ describe("source and address", () => {
     expect(await getServerUrl()).toBe("http://192.168.100.117:3000");
     expect(await setServerUrl("")).toBe("http://10.0.0.5:3000");
   });
-  test("no address anywhere is null, and a bad one is not saved", async () => {
-    expect(await getServerUrl()).toBeNull();
+  test("with nothing typed or baked in, falls back to this PC's Tailscale name; a bad one is not saved", async () => {
+    expect(await getServerUrl()).toBe(DEFAULT_SERVER_URL);
     await expect(setServerUrl("localhost:3000")).rejects.toThrow(ServerUrlError);
-    expect(await getServerUrl()).toBeNull();
+    expect(await getServerUrl()).toBe(DEFAULT_SERVER_URL);
   });
 });
 
@@ -99,17 +100,14 @@ describe("in-memory mode", () => {
 });
 
 describe("variant gating", () => {
-  test("controls show in the development, server and preview builds, not production", () => {
-    expect(dataSourceControlsVisible()).toBe(false);
+  test("data-source controls are always visible, in every build", () => {
+    mockExtra = undefined;
+    expect(dataSourceControlsVisible()).toBe(true);
     mockExtra = { appVariant: "" };
-    expect(dataSourceControlsVisible()).toBe(false);
+    expect(dataSourceControlsVisible()).toBe(true);
     mockExtra = { appVariant: "development" };
     expect(dataSourceControlsVisible()).toBe(true);
-    mockExtra = { appVariant: "server" };
-    expect(appVariant()).toBe("server");
-    expect(dataSourceControlsVisible()).toBe(true);
-    mockExtra = { appVariant: "", dataServer: true };
-    expect(dataSourceControlsVisible()).toBe(true);
+    expect(appVariant()).toBe("development");
   });
 });
 

@@ -445,7 +445,7 @@ Server-side ports are complete for the scope rule. Remaining: the mobile phase (
 
 - Backup screen text no longer claims "never sent to any Finance App server" when the Data server section is present: in the development and server builds it says only that section sends data there, on a button press. Other builds keep the old text.
 - Temporary data-source switch (`mobile/local/data-source.ts`, card in `components/backup/server-import-card.tsx`): This phone (SQLite) / Server, an editable server address (must be an IP or host, localhost/127.x/0.0.0.0 are refused because on a phone they mean the phone), and a "Save & test" that calls `GET /health`. **It only records the choice for now; screens still read SQLite** (item 3 is on hold).
-- Third build variant `server` (`com.lumvyr.zakattracker.server`, "Zakat Tracker (Server)"): `app.config.js`, `eas.json` profile, `scripts/build-apk.ps1 -Env server` (bakes `http://<LAN IP>:3000`), cleartext-HTTP plugin. Details and the missing Google OAuth client are in `mobile/env.md`.
+- Third build variant `server` (`com.lumvyr.zakattracker.server`, "Zakat Tracker (Server)"): `app.config.js`, `eas.json` profile, `scripts/build-apk.ps1 -Env server` (bakes `http://<LAN IP>:3000`), cleartext-HTTP plugin. Details and the missing Google OAuth client are in `mobile/env.md`. (Removed later: no server variant/package exists anymore — preview/production carry server mode, the switch is always shown, and cleartext HTTP is enabled in every build. See `mobile/env.md`.)
 - Still on hold: pointing the Android listener / iOS shortcut at `POST /api/capture/events`, and making the screens read from the server.
 
 ## Mobile phase, server mode for all screens (uncommitted)

@@ -1,6 +1,6 @@
 // Lets the app call the data server over plain http:// at a LAN IP address (Android blocks cleartext
-// traffic by default in release builds). Applied to the "server" variant only (see app.config.js):
-// the other release builds keep Android's default and never need it.
+// traffic by default in release builds). Applied to every build (see app.config.js): server mode
+// can be enabled in any build and may point at a plain-http LAN address.
 const { withAndroidManifest } = require("expo/config-plugins");
 
 module.exports = function withCleartextTraffic(config) {

@@ -14,7 +14,7 @@ import {
   useUpdateBackupSettings,
 } from "@/services/backup-hooks";
 import { Ionicons } from "@expo/vector-icons";
-import { dataSourceControlsVisible, isServerMode, onDataSourceChange } from "@/local/data-source";
+import { isServerMode, onDataSourceChange } from "@/local/data-source";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -201,10 +201,8 @@ export function Backup() {
             <>
               <Text className="mt-1 mb-4 font-sans text-ink-soft text-[14px] leading-5">
                 Connect your own Google account to back up your data to a private, hidden folder
-                in your Drive.{" "}
-                {dataSourceControlsVisible()
-                  ? "Your backup never goes to a Finance App server; only the Data server section below sends data there, and only when you press its buttons."
-                  : "Your data is never sent to any Finance App server."}
+                in your Drive. Your backup never goes to a Finance App server; only the Data server
+                section below sends data there, and only when you press its buttons.
               </Text>
               <SilverButton
                 label={isConnecting ? "Connecting..." : "Connect Google Drive"}
@@ -288,7 +286,7 @@ export function Backup() {
           <View className="mt-3 rounded-xl border border-hairline-soft px-3 py-2.5" accessibilityRole="alert">
             <Text className="font-sans-semibold text-[13px] leading-[18px] text-ink">Server mode is on</Text>
             <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
-              Your data is on the server now. Backups here only cover what is stored on this phone, not the server's data.
+              Your data is on the server now. Backups here only cover what is stored on this phone, not the server&apos;s data.
             </Text>
           </View>
         ) : null}

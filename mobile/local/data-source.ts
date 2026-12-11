@@ -2,7 +2,7 @@ import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
 
 /**
- * TEMPORARY: where the app reads its data from, plus the data server's address.
+ * Where the app reads its data from, plus the data server's address.
  *
  * Every `local/*-service.ts` function that owns app data starts with
  * `if (isServerMode()) return remote...`, so flipping the choice moves all screens at once.
@@ -18,17 +18,29 @@ const SOURCE_KEY = "data_source_mode";
 const URL_KEY = "data_server_url";
 const HEALTH_TIMEOUT_MS = 5000;
 
-/** The build variant (`APP_VARIANT` at build time): "development", "server", or "" for preview/production. */
+/**
+ * Default data-server address for every build when nothing is typed in the app
+ * and nothing is baked in (`EXPO_PUBLIC_DATA_API_URL`): this PC over Tailscale
+ * MagicDNS. The name is stable across DHCP changes and reboots, the phone only
+ * needs the Tailscale app connected (any network, not just the home LAN), and
+ * the plain-http traffic runs inside the encrypted WireGuard tunnel. Replace
+ * with the staging https URL when that exists.
+ */
+export const DEFAULT_SERVER_URL = "http://rog.tail17f198.ts.net:3000";
+
+/** The build variant (`APP_VARIANT` at build time): "development" or "" for preview/production. */
 export function appVariant(): string {
   const v = (Constants.expoConfig?.extra as { appVariant?: string } | undefined)?.appVariant;
   return v ?? "";
 }
 
-/** The temporary switch and address field are shown in the development, server and preview builds (not production). */
+/**
+ * The data-source switch and address field are shown in every build. The toggle
+ * itself defaults to this phone and only contacts the server once the user
+ * flips it to Server and sets an address.
+ */
 export function dataSourceControlsVisible(): boolean {
-  const v = appVariant();
-  const extra = Constants.expoConfig?.extra as { dataServer?: boolean } | undefined;
-  return v === "development" || v === "server" || extra?.dataServer === true;
+  return true;
 }
 
 let current: DataSource = "device";
@@ -90,12 +102,12 @@ export function normalizeServerUrl(input: string): string {
   return `${url.protocol}//${url.host}`;
 }
 
-/** The address typed in the app, else the one baked into the build (`EXPO_PUBLIC_DATA_API_URL`), else null. */
+/** The address typed in the app, else the one baked into the build (`EXPO_PUBLIC_DATA_API_URL`), else this PC's Tailscale name. */
 export async function getServerUrl(): Promise<string | null> {
   const saved = await SecureStore.getItemAsync(URL_KEY);
   if (saved) return saved;
   const baked = process.env.EXPO_PUBLIC_DATA_API_URL;
-  return baked ? baked.replace(/\/+$/, "") : null;
+  return baked ? baked.replace(/\/+$/, "") : DEFAULT_SERVER_URL;
 }
 
 /** Saves a typed address (validated) and returns it; an empty string clears it back to the baked-in one. */
