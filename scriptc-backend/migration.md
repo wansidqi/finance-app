@@ -80,8 +80,12 @@ that must not be re-litigated, plus what is still open.
       (fake-alert dev test passes 8/8; a real bank notification is the last unproven link).
 
 ### Decisions
-- [ ] Device-mode retirement phase 2: sign-in gate + delete device branches
-      (blocked on the outbox item below).
+- [ ] Device-mode retirement phase 2b: delete device branches (remote-only
+      services, local impls survive only for outbox replay + offline read fallback).
+      Phase 2a done 2026-12-11: fresh installs gated to sign-in/up, empty accounts
+      auto-activate via POST /api/import/activate (idempotent latch flip, nullable
+      source_id migration) straight into Server mode; legacy installs with local
+      data keep the guided seed path.
 - [ ] Sync rule beyond replace for two-way edits.
 - [ ] Encryption-at-rest — `[HOLD]` by user decision (2026-12-11); when revisited:
       volume encryption + encrypted off-server backups first, receipt/vault object
@@ -89,10 +93,10 @@ that must not be re-litigated, plus what is still open.
 - [ ] Reminder notifications across devices: which device owns them.
 
 ### Next buildable chunk
-- [ ] Extend the mobile outbox to asset/allocation/liability/goal/repeat creates
-      (server dedup already accepts their `client_uuid`; reminder and vault
-      create/edit/delete kinds done 2026-12-11). Offline creates of the remaining
-      kinds currently fail clearly instead of queueing. Unlocks retirement phase 2.
+- [x] Extend the mobile outbox to asset/allocation/liability/goal/repeat creates
+      (done 2026-12-11, with local→server id remap chains incl. goal sources and
+      liability pay-from links). Offline queue now covers all creates plus
+      reminder/vault edits and deletes. Phase 2b prerequisite cleared.
 - [ ] Server-mode speed on the real phone network (server timings measured fine).
 
 ### Accepted / by design (no fix planned)
