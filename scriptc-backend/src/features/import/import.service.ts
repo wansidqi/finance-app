@@ -222,7 +222,8 @@ function tableRows(tables: Record<string, unknown>, name: string): unknown[] | n
 function assertDevEnabled(): void {
   // These destructive endpoints exist only when the server runs in dev mode
   // (AUTH_DEV_USER_HEADER=1, for seed scripts and live tests). Off in production.
-  if (!config.authDevUserHeader) throw new HttpError(404, "Not found");
+  // Callers are already authenticated (protect()), so a plain explanation is safe.
+  if (!config.authDevUserHeader) throw new HttpError(403, "Dev resets disabled: start the server with AUTH_DEV_USER_HEADER=1 to use them.");
 }
 
 /** Clears the one-time seed flag so the replace push can be tried again. */

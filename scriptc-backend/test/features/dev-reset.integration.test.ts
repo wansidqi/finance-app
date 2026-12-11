@@ -44,10 +44,10 @@ d("dev resets (seed flag + delete-all)", () => {
     cfg.authDevUserHeader = false;
   });
 
-  test("refused (404) unless the server runs in dev mode", async () => {
+  test("refused (403) unless the server runs in dev mode", async () => {
     cfg.authDevUserHeader = false;
-    await expect(imp.devResetFlag(user)).rejects.toMatchObject({ status: 404 });
-    await expect(imp.devResetAll(user)).rejects.toMatchObject({ status: 404 });
+    await expect(imp.devResetFlag(user)).rejects.toMatchObject({ status: 403 });
+    await expect(imp.devResetAll(user)).rejects.toThrow(/AUTH_DEV_USER_HEADER/);
     expect(storage.getObject(seededKey)?.toString()).toBe("hello");
     expect((await imp.seedState(user)).seeded).toBe(true);
   });
