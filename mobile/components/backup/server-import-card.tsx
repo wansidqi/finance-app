@@ -1,28 +1,17 @@
-import { fieldClass, labelClass } from "@/components/silver/field-styles";
 import { Plate } from "@/components/silver/plate";
 import { SilverButton } from "@/components/silver/silver-button";
 import { SwitchRow } from "@/components/silver/switch-row";
 import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
-import {
-  checkServer,
-  dataSourceControlsVisible,
-  DataSource,
-  getDataSource,
-  getServerUrl,
-  ServerUrlError,
-  setDataSource,
-  setServerUrl,
-} from "@/local/data-source";
+import { dataSourceControlsVisible, DataSource, getDataSource, setDataSource } from "@/local/data-source";
 import { getLastImportAt } from "@/local/server-import-state";
 import { ServerAccountCard, useServerSession } from "@/components/server-auth/server-account-card";
-import { rediscoverServer } from "@/local/server-discovery";
 import { createServerCopySafetySnapshot } from "@/services/backup";
 import { copyServerDataToDevice, ServerCopyProgress, ServerCopyReport } from "@/services/server-export";
 import { ImportProgress, ImportReport, previewImport, runImport } from "@/services/server-import";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Alert, Text, TextInput, View } from "react-native";
+import { Alert, Text, View } from "react-native";
 
 const LABELS: Record<string, string> = {
   payment_reminders: "Reminders",
@@ -69,8 +58,9 @@ function summary(report: ImportReport): { label: string; text: string }[] {
 }
 
 /**
- * Data-source switch, server address and "move this phone's data" tools.
- * Shown in every build.
+ * Data-source switch and "move this phone's data" tools. Shown in every build;
+ * the server address itself is fixed by the build (EXPO_PUBLIC_DATA_API_URL)
+ * or DEFAULT_SERVER_URL — there is no address UI.
  */
 export function ServerImportCard() {
   const queryClient = useQueryClient();
@@ -83,75 +73,17 @@ export function ServerImportCard() {
   const [error, setError] = useState<string | null>(null);
   const [lastAt, setLastAt] = useState<string | null>(null);
   const [source, setSource] = useState<DataSource>("device");
-  const [address, setAddress] = useState("");
-  const [savedUrl, setSavedUrl] = useState<string | null>(null);
-  const [check, setCheck] = useState<{ ok: boolean; message: string } | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [finding, setFinding] = useState<string | null>(null);
   const session = useServerSession();
 
   useEffect(() => {
     getLastImportAt().then(setLastAt).catch(() => {});
     getDataSource().then(setSource).catch(() => {});
-    getServerUrl()
-      .then((u) => {
-        setSavedUrl(u);
-        setAddress(u ?? "");
-      })
-      .catch(() => {});
   }, []);
 
   if (!dataSourceControlsVisible()) return null;
 
-  /** Saves the typed address, then calls /health on it. Returns the saved address or null. */
-  const saveAddress = async (): Promise<string | null> => {
-    try {
-      const url = await setServerUrl(address);
-      setSavedUrl(url);
-      setAddress(url ?? "");
-      return url;
-    } catch (err: any) {
-      haptic.error();
-      setCheck({ ok: false, message: err instanceof ServerUrlError ? err.message : "Could not save the address." });
-      return null;
-    }
-  };
-
-  const onTest = async () => {
-    setChecking(true);
-    setCheck(null);
-    const url = await saveAddress();
-    if (url) {
-      const result = await checkServer(url);
-      setCheck(result);
-      if (result.ok) haptic.success();
-      else haptic.error();
-    }
-    setChecking(false);
-  };
-
-  const onFind = async () => {
-    setFinding("Looking for the server...");
-    setCheck(null);
-    const url = await rediscoverServer({ force: true, onProgress: (net) => setFinding(`Looking on ${net}...`) }).catch(() => null);
-    setFinding(null);
-    if (url) {
-      setSavedUrl(url);
-      setAddress(url);
-      setCheck({ ok: true, message: `Found the server at ${url.replace(/^https?:\/\//, "")}.` });
-      haptic.success();
-    } else {
-      setCheck({ ok: false, message: "No server found. Check that it is running, the firewall allows port 3000, and the phone is on the same Wi-Fi." });
-      haptic.error();
-    }
-  };
-
   const onToggle = async (useServer: boolean) => {
     const next: DataSource = useServer ? "server" : "device";
-    if (next === "server" && !savedUrl) {
-      setCheck({ ok: false, message: "Enter and test the server address first." });
-      return;
-    }
     await setDataSource(next);
     setSource(next);
     haptic.success();
@@ -233,8 +165,8 @@ export function ServerImportCard() {
         <Text className="font-sans-semibold text-[15px] leading-5 text-ink">Data source (temporary)</Text>
         <Text className="mt-1 mb-3 font-sans text-[14px] leading-5 text-ink-soft">
           On Server, every screen reads and writes the data server and this phone&apos;s own data is left untouched. Theme,
-          Drive backup and payment-alert capture stay on this phone. Use your computer&apos;s IP address; localhost on a
-          phone means the phone itself.
+          Drive backup and payment-alert capture stay on this phone. The server is this computer over Tailscale by
+          default; no address needs to be entered.
         </Text>
         <SwitchRow
           title={source === "server" ? "Server" : "This phone (SQLite)"}
@@ -242,36 +174,6 @@ export function ServerImportCard() {
           value={source === "server"}
           onValueChange={onToggle}
         />
-        <Text className={`${labelClass} mt-4`}>Server address</Text>
-        <TextInput
-          value={address}
-          onChangeText={setAddress}
-          placeholder="192.168.100.117:3000"
-          placeholderTextColor={palette.inkFaint}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          className={fieldClass}
-        />
-        <View className="mt-3 flex-row items-center gap-3">
-          <SilverButton
-            label={checking ? "Testing..." : "Save & test"}
-            variant="secondary"
-            onPress={onTest}
-            disabled={checking || finding !== null}
-          />
-          <SilverButton
-            label={finding ?? "Find server"}
-            variant="secondary"
-            onPress={onFind}
-            disabled={checking || finding !== null}
-          />
-        </View>
-        {check ? (
-          <Text className={`mt-2 font-sans text-[14px] leading-5 ${check.ok ? "text-ink" : "text-ember"}`}>
-            {check.message}
-          </Text>
-        ) : null}
       </Plate>
 
       <ServerAccountCard />

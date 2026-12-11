@@ -62,6 +62,11 @@ export function onDataSourceChange(fn: (mode: DataSource) => void): () => void {
 /** Loads the saved choice into memory. Call once before the first screen reads data. */
 export async function initDataSource(): Promise<DataSource> {
   current = (await SecureStore.getItemAsync(SOURCE_KEY)) === "server" ? "server" : "device";
+  // There is no server-address UI anymore: discard any address saved by an older
+  // build (typed LAN IP, or one saved by rediscovery in a previous session) so
+  // the baked-in address or DEFAULT_SERVER_URL applies. Rediscovery during a
+  // session can still save one for that session.
+  await SecureStore.deleteItemAsync(URL_KEY).catch(() => {});
   return current;
 }
 

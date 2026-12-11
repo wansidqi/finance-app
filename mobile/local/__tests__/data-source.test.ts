@@ -73,6 +73,11 @@ describe("source and address", () => {
     expect(await getServerUrl()).toBe("http://192.168.100.117:3000");
     expect(await setServerUrl("")).toBe("http://10.0.0.5:3000");
   });
+  test("init discards a previously saved server address so the default applies", async () => {
+    mockStore.set("data_server_url", "http://192.168.100.122:3000");
+    await initDataSource();
+    expect(await getServerUrl()).toBe(DEFAULT_SERVER_URL);
+  });
   test("with nothing typed or baked in, falls back to this PC's Tailscale name; a bad one is not saved", async () => {
     expect(await getServerUrl()).toBe(DEFAULT_SERVER_URL);
     await expect(setServerUrl("localhost:3000")).rejects.toThrow(ServerUrlError);

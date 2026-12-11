@@ -182,14 +182,15 @@ Only two package identities exist:
 | `development` | `com.lumvyr.zakattracker.dev` | Zakat Tracker (Dev) | `zakattrackerdev` |
 | `preview`, `production` | `com.lumvyr.zakattracker` | Zakat Tracker | `zakattracker` |
 
-- Server mode is available in every build: the "Data source" switch and address field in Backup are always shown
+- Server mode is available in every build: the "Data source" switch in Backup is always shown
   (`dataSourceControlsVisible()` in `local/data-source.ts` always returns true; the toggle defaults to this phone).
+  There is no server-address UI — the address is the baked-in `EXPO_PUBLIC_DATA_API_URL` or `DEFAULT_SERVER_URL`.
   In Server mode every screen reads and writes the data server (`local/remote/*`) instead of this phone's SQLite.
   The Backup screen has "Import to server" and "Copy server data to this phone" (replaces the phone's data, after
   a safety snapshot).
 - Every build allows plain `http://` (Android `usesCleartextTraffic` via `plugins/with-cleartext-traffic.js`; iOS
   `NSAllowsLocalNetworking`), because server mode may point at a plain-http LAN address in any build.
-- Default address for every build when nothing is typed/baked: this PC's Tailscale MagicDNS name
+- Default address for every build when nothing is baked in (`EXPO_PUBLIC_DATA_API_URL`): this PC's Tailscale MagicDNS name
   `http://rog.tail17f198.ts.net:3000` (`DEFAULT_SERVER_URL` in `local/data-source.ts`). It is stable across DHCP
   changes and reboots, works on any network (phone needs the Tailscale app connected), and the plain-http traffic
   runs inside the encrypted WireGuard tunnel. Its Tailscale IPv4 (`100.108.210.22` at time of writing) also works
@@ -197,8 +198,9 @@ Only two package identities exist:
   the staging https URL once that exists.
 - Local preview build (bakes in the data-server address): `powershell -File mobile/scripts/build-apk.ps1 -Env preview [-ServerUrl https://<staging>]`. The address is
   `-ServerUrl`, else `EXPO_PUBLIC_DATA_API_URL`, else the Tailscale name above. The script refuses localhost/127.x/0.0.0.0.
-- The address is baked into the build but can be changed in the app (Backup screen, "Data server" > Server address)
-  because a DHCP lease can change the computer's IP. Do not put `EXPO_PUBLIC_DATA_API_URL` or `APP_VARIANT` in `.env`.
+- The address comes from the build (`-ServerUrl`/`EXPO_PUBLIC_DATA_API_URL`) or `DEFAULT_SERVER_URL`; there is
+  no address field in the app to change it. `initDataSource()` discards any address saved by an older build at
+  startup. Do not put `EXPO_PUBLIC_DATA_API_URL` or `APP_VARIANT` in `.env`.
 - The server must be reachable at the address: it binds all interfaces on `PORT` (default 3000), so the LAN IP,
   the Tailscale name/IP, and localhost all reach it from this PC. Windows Firewall must allow that port for LAN
   access. Via Tailscale the phone does not need the same Wi-Fi — only the Tailscale app connected (MagicDNS on
@@ -206,10 +208,9 @@ Only two package identities exist:
 - `eas.json` profiles: `development`, `preview`, `production` (plus `preview-testflight`). Like development/preview, do not run
   EAS builds without the owner's go-ahead.
 
-- **The address follows the computer.** When a request cannot reach the saved address, the app searches the network for the server
-  (`local/server-discovery.ts`): the /24 of the saved and built-in address first, then the usual router ranges, asking each address for
-  `GET /health` and accepting only `{ app: "finance-server" }`. It saves the address it finds and retries, so a changed DHCP address
-  needs no rebuild and no typing. The Backup screen has a "Find server" button for the same search. It needs the server running, the
-  firewall open on the port and the same Wi-Fi. The default Tailscale name above never changes with DHCP, so discovery is only a
-  fallback for changed LAN addresses.
+- **Rediscovery fallback.** When a request cannot reach the current address, the app searches the network for the server
+  (`local/server-discovery.ts`): the /24 of the known address first, then the usual router ranges, asking each address for
+  `GET /health` and accepting only `{ app: "finance-server" }`. It saves the address it finds (for that session) and retries, so a
+  changed DHCP address needs no rebuild. It needs the server running, the firewall open on the port and the same Wi-Fi. The default
+  Tailscale name above never changes with DHCP, so discovery is only a fallback for changed LAN addresses.
 
