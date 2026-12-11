@@ -18,9 +18,10 @@ that must not be re-litigated, plus what is still open.
   unseeded installs stay on this phone until the one-time seed. The manual toggle is
   gone. Phase 2 (sign-in gate + deleting device branches) is pending outbox coverage.
 - **Offline.** Reads fall back to the SQLite mirror automatically (refresh throttled
-  15 min, flush-before-pull). Queued creates sync on reconnect via `sync_outbox`
-  (transaction create, Pay now, record-repeat, receipt/vault uploads), deduped
-  server-side by `client_uuid` in `sync_dedup`.
+  15 min, flush-before-pull). Queued writes sync on reconnect via `sync_outbox`
+  (transaction create, Pay now, record-repeat, receipt/vault create+edit+delete,
+  reminder create/edit/delete), deduped server-side by `client_uuid` in
+  `sync_dedup` where applicable, with local→server id remapping for dependent ops.
 - **Idempotency (server complete 2026-12-11).** Optional `client_uuid` accepted inside
   the create transaction for: transactions, Pay now, record-repeat, receipts, vault,
   asset/allocation/liability/goal/reminder/repeat creates. Missing key = old behaviour.
@@ -88,8 +89,9 @@ that must not be re-litigated, plus what is still open.
 - [ ] Reminder notifications across devices: which device owns them.
 
 ### Next buildable chunk
-- [ ] Extend the mobile outbox to asset/liability/goal/reminder/repeat creates
-      (server dedup already accepts their `client_uuid`); offline creates of those
+- [ ] Extend the mobile outbox to asset/allocation/liability/goal/repeat creates
+      (server dedup already accepts their `client_uuid`; reminder and vault
+      create/edit/delete kinds done 2026-12-11). Offline creates of the remaining
       kinds currently fail clearly instead of queueing. Unlocks retirement phase 2.
 - [ ] Server-mode speed on the real phone network (server timings measured fine).
 
