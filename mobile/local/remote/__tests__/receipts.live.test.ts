@@ -23,12 +23,13 @@ if (LIVE) process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
 const d = LIVE ? describe : describe.skip;
 
 import { setDataSource } from "../../data-source";
-import { serverGet, serverPost, setServerUserId } from "../../server-api";
+import { serverGet, serverPost } from "../../server-api";
+import { clearLiveUser, registerLiveUser } from "../../live-auth";
 import { addReceipt, deleteReceipt, deleteReceiptsByTransaction, getReceiptData, getReceiptsByTransaction } from "../../receipt-service";
 
 d("receipts (live server)", () => {
   beforeAll(async () => {
-    setServerUserId("live-receipts-" + Date.now());
+    await registerLiveUser(LIVE, "live-receipts-");
     await setDataSource("server");
   });
 

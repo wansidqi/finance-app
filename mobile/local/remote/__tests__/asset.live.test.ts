@@ -18,7 +18,7 @@ jest.mock("../../db", () => ({
 jest.mock("../../nisab", () => ({ pricePerGram: async () => 400 }));
 
 import { setDataSource } from "../../data-source";
-import { setServerUserId } from "../../server-api";
+import { clearLiveUser, registerLiveUser } from "../../live-auth";
 
 const LIVE = process.env.LIVE_SERVER_URL;
 const suite = LIVE ? describe : describe.skip;
@@ -29,12 +29,12 @@ suite("asset-service against the live server", () => {
   jest.setTimeout(60_000);
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
-    setServerUserId("live-asset-" + Date.now());
+    await registerLiveUser(LIVE, "live-asset-");
     await setDataSource("server");
   });
   afterAll(async () => {
     await setDataSource("device");
-    setServerUserId(null);
+    await clearLiveUser();
   });
 
   test("full account and allocation flow", async () => {
@@ -70,7 +70,9 @@ suite("asset-service against the live server", () => {
     expect((await svc.getAssetById(acct.id))).toMatchObject({ price: 700, not_mine_total: 50, allocation_count: 3 });
     const upd = await svc.updateAllocation(pot.id, { amount: 250, cost_basis: 200, label: "Pot 2" });
     expect(upd).toMatchObject({ amount: 250, cost_basis: 200, label: "Pot 2" });
-    await expect(svc.updateAllocation(pot.id, { amount: 0 })).rejects.toThrow("amount must be a non-zero number");
+    // Updating (unlike creating) may take a line to exactly zero, matching adjustAllocationBalance.
+    await expect(svc.updateAllocation(pot.id, { amount: 0 })).resolves.toMatchObject({ amount: 0 });
+    await svc.updateAllocation(pot.id, { amount: 250 });
     const withAll = await svc.getAllAllocations();
     expect(withAll.filter((a) => a.account_name === "Live Bank 2").map((a) => a.id)).toEqual([first.id, pot.id, held.id]);
     expect(withAll[0].account_platform).toBe("LiveBank");

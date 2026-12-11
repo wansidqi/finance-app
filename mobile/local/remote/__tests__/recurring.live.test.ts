@@ -18,7 +18,7 @@ jest.mock("../../db", () => ({
 jest.mock("../../nisab", () => ({ pricePerGram: async () => 400 }));
 
 import { setDataSource } from "../../data-source";
-import { setServerUserId } from "../../server-api";
+import { clearLiveUser, registerLiveUser } from "../../live-auth";
 
 const LIVE = process.env.LIVE_SERVER_URL;
 const suite = LIVE ? describe : describe.skip;
@@ -30,12 +30,12 @@ suite("recurring-service against the live server", () => {
   jest.setTimeout(60_000);
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
-    setServerUserId("live-recurring-" + Date.now());
+    await registerLiveUser(LIVE, "live-recurring-");
     await setDataSource("server");
   });
   afterAll(async () => {
     await setDataSource("device");
-    setServerUserId(null);
+    await clearLiveUser();
   });
 
   test("make a repeat, list it, record, skip, stop", async () => {

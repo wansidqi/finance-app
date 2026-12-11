@@ -8,8 +8,7 @@ import { clearServerSession, getServerSession } from "./server-session";
  * Headers sent on every call:
  * - authorization: Bearer <session key> once signed in (local/server-session.ts). A 401 on a
  *   request that sent one means the session ended: the key is dropped and the app asks to sign in.
- * - x-user-id: development only, and only when no one is signed in and a user is named (live tests,
- *   EXPO_PUBLIC_DATA_USER_ID). The server ignores it unless started with AUTH_DEV_USER_HEADER=1.
+ *   There is no header-trust bypass: live tests register a real account and sign in like the app.
  * - x-tz-offset: this phone's offset in minutes east of UTC (reports/calendar maths are done in the client's calendar).
  * - x-today: the phone's local date, YYYY-MM-DD (recurring "due today").
  * - x-state: the state detected from GPS (zakat nisab), when known.
@@ -25,21 +24,10 @@ export class ServerApiError extends Error {
 
 const TIMEOUT_MS = 30_000;
 let stateKey: string | null = null;
-let userIdOverride: string | null = null;
 
 /** Set by the nisab/state code once a state is known; sent as x-state. */
 export function setServerState(state: string | null): void {
   stateKey = state;
-}
-
-/** Tests only: act as another user so seeded data is never touched. */
-export function setServerUserId(id: string | null): void {
-  userIdOverride = id;
-}
-
-/** The development user named for x-user-id, or null (the normal case: use the session). */
-export function serverUserId(): string | null {
-  return userIdOverride ?? process.env.EXPO_PUBLIC_DATA_USER_ID ?? null;
 }
 
 export const SIGNED_OUT_MESSAGE = "You were signed out of the data server. Sign in again to see your server data.";
@@ -62,10 +50,8 @@ export async function serverRequest<T = any>(method: string, path: string, body?
   const base = await getServerUrl();
   if (!base) throw new ServerApiError(0, "No data server address is set. Enter your computer's IP address on the Backup screen.");
   const session = getServerSession();
-  const devUser = session ? null : serverUserId();
   const headers: Record<string, string> = {
     ...(session ? { authorization: `Bearer ${session.token}` } : {}),
-    ...(devUser ? { "x-user-id": devUser } : {}),
     "x-tz-offset": String(tzOffsetMinutes()),
     "x-today": localToday(),
     ...(stateKey ? { "x-state": stateKey } : {}),

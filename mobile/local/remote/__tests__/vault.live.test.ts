@@ -23,12 +23,12 @@ if (LIVE) process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
 const d = LIVE ? describe : describe.skip;
 
 import { setDataSource } from "../../data-source";
-import { setServerUserId } from "../../server-api";
+import { clearLiveUser, registerLiveUser } from "../../live-auth";
 import { addVaultDocument, deleteVaultDocument, getAllDocuments, getVaultDocumentData, updateVaultDocument } from "../../vault-service";
 
 d("vault (live server)", () => {
   beforeAll(async () => {
-    setServerUserId("live-vault-" + Date.now());
+    await registerLiveUser(LIVE, "live-vault-");
     await setDataSource("server");
   });
 

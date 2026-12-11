@@ -23,12 +23,13 @@ if (LIVE) process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
 const d = LIVE ? describe : describe.skip;
 
 import { setDataSource } from "../../data-source";
-import { serverPost, setServerUserId } from "../../server-api";
+import { serverPost } from "../../server-api";
+import { clearLiveUser, registerLiveUser } from "../../live-auth";
 import { getAllCategories, setHaulStart, upsertTracker } from "../../zakat-service";
 
 d("zakat (live server)", () => {
   beforeAll(async () => {
-    setServerUserId("live-zakat-" + Date.now());
+    await registerLiveUser(LIVE, "live-zakat-");
     await setDataSource("server");
   });
 

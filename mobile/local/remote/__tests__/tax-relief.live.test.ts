@@ -23,7 +23,8 @@ if (LIVE) process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
 const d = LIVE ? describe : describe.skip;
 
 import { setDataSource } from "../../data-source";
-import { serverGet, serverPost, setServerUserId } from "../../server-api";
+import { serverGet, serverPost } from "../../server-api";
+import { clearLiveUser, registerLiveUser } from "../../live-auth";
 import { addReceipt } from "../../receipt-service";
 import { applySyncDiffs, dismissPendingDiffs, getSyncState, runAndRecordSyncCheck, shouldRunScheduledCheck, checkForUpdates } from "../../lhdn-relief-sync-service";
 import { getCapsForYear, getReliefSummary, getReliefTransactions, updateCap } from "../../tax-relief-service";
@@ -32,7 +33,7 @@ import { DEFAULT_TAX_RELIEF_CAPS, TAX_RELIEF_CATEGORIES } from "@/interface/tax-
 d("tax relief + LHDN sync (live server)", () => {
   const YEAR = 2026;
   beforeAll(async () => {
-    setServerUserId("live-tax-relief-" + Date.now());
+    await registerLiveUser(LIVE, "live-tax-relief-");
     await setDataSource("server");
   });
 

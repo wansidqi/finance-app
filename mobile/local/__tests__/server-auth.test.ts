@@ -10,7 +10,7 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
 
-import { serverGet, setServerUserId, SIGNED_OUT_MESSAGE } from "../server-api";
+import { serverGet, SIGNED_OUT_MESSAGE } from "../server-api";
 import { getServerSession, initServerSession, onServerSessionChange, setServerSession } from "../server-session";
 import { changePassword, deleteAccount, register, signIn, signInWithCode, signOut } from "../../services/server-auth";
 
@@ -21,8 +21,6 @@ let replies: { status: number; body?: unknown }[];
 beforeEach(async () => {
   mockStore.clear();
   await initServerSession();
-  setServerUserId(null);
-  delete process.env.EXPO_PUBLIC_DATA_USER_ID;
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://srv.test";
   calls = [];
   replies = [];
@@ -114,15 +112,13 @@ test("delete account sends the password, and signs out here only after the serve
   expect(getServerSession()).toBeNull();
 });
 
-test("the development user header is sent only when no one is signed in and a user is named", async () => {
-  replies.push({ status: 200, body: [] }, { status: 200, body: [] }, { status: 200, body: [] });
+test("no user header is ever sent; only the session bearer (no dev bypass)", async () => {
+  replies.push({ status: 200, body: [] }, { status: 200, body: [] });
   await serverGet("/api/assets");
   expect(calls[0].headers["x-user-id"]).toBeUndefined();
-  setServerUserId("live-test-user");
-  await serverGet("/api/assets");
-  expect(calls[1].headers["x-user-id"]).toBe("live-test-user");
+  expect(calls[0].headers.authorization).toBeUndefined();
   await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
   await serverGet("/api/assets");
-  expect(calls[2].headers["x-user-id"]).toBeUndefined();
-  expect(calls[2].headers.authorization).toBe("Bearer k");
+  expect(calls[1].headers["x-user-id"]).toBeUndefined();
+  expect(calls[1].headers.authorization).toBe("Bearer k");
 });

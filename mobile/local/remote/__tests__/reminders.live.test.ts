@@ -21,7 +21,7 @@ import {
   updateReminder,
 } from "../../reminder-service";
 import { getReminderNotificationSettings, setReminderNotificationSettings } from "../../reminder-notification-settings-service";
-import { setServerUserId } from "../../server-api";
+import { clearLiveUser, registerLiveUser } from "../../live-auth";
 
 const LIVE = process.env.LIVE_SERVER_URL;
 const suite = LIVE ? describe : describe.skip;
@@ -29,7 +29,7 @@ const suite = LIVE ? describe : describe.skip;
 suite("reminders against the live server (through the local service exports)", () => {
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
-    setServerUserId("live-reminders-" + Date.now());
+    await registerLiveUser(LIVE, "live-reminders-");
     await setDataSource("server");
     expect(isServerMode()).toBe(true);
   });

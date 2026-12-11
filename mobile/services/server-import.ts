@@ -101,7 +101,7 @@ async function post(body: object): Promise<ServerReport> {
   return requestJson("/api/import", body) as Promise<ServerReport>;
 }
 
-async function requestJson(path: string, body?: object): Promise<any> {
+async function requestJson(path: string, body?: object, extraHeaders: Record<string, string> = {}): Promise<any> {
   const base = await getServerUrl();
   if (!base) throw new Error("No data server address is set. Enter your computer's IP address first.");
   const controller = new AbortController();
@@ -114,6 +114,7 @@ async function requestJson(path: string, body?: object): Promise<any> {
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
         ...(session ? { authorization: `Bearer ${session.token}` } : {}),
+        ...extraHeaders,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
@@ -252,14 +253,20 @@ export async function getSeedState(): Promise<SeedState> {
   return requestJson("/api/import/seed-state") as Promise<SeedState>;
 }
 
-/** Dev only (server answers 404 unless AUTH_DEV_USER_HEADER=1): delete all of this account's server data + seed flag. */
+function devResetHeaders(): Record<string, string> {
+  // Debug builds bake EXPO_DEV_RESET_SECRET at build time; it must match DEV_RESET_SECRET on the server.
+  const secret = process.env.EXPO_DEV_RESET_SECRET ?? "";
+  return secret !== "" ? { "x-dev-reset-secret": secret } : {};
+}
+
+/** Dev only (server refuses unless DEV_RESET_SECRET is set and presented): delete all of this account's server data + seed flag. */
 export async function devResetServerData(): Promise<{ deleted: Record<string, number> }> {
-  return requestJson("/api/import/dev-reset-all", {}) as Promise<{ deleted: Record<string, number> }>;
+  return requestJson("/api/import/dev-reset-all", {}, devResetHeaders()) as Promise<{ deleted: Record<string, number> }>;
 }
 
 /** Dev only: clear just the one-time seed flag so the replace push can be tried again. */
 export async function devResetSeedFlag(): Promise<void> {
-  await requestJson("/api/import/dev-reset-flag", {});
+  await requestJson("/api/import/dev-reset-flag", {}, devResetHeaders());
 }
 
 /** The server's current full export (plain tables plus receipt/vault files), merged into one object. */

@@ -47,7 +47,8 @@ jest.mock("../state-location-service", () => ({
 }));
 
 import { setDataSource } from "../data-source";
-import { serverGet, setServerUserId } from "../server-api";
+import { serverGet } from "../server-api";
+import { registerLiveUser } from "../live-auth";
 import { addAllocation, adjustAllocationBalance, createAsset, getAllAssets, getAllocations, moveBetweenAllocations, setAccountTotal } from "../asset-service";
 import { payLiability } from "../commitment-payment";
 import { createGoal, getGoals } from "../goal-service";
@@ -195,7 +196,7 @@ suite("device and server give the same answers (same scenario, same service func
     deviceRaw = await scenario();
     device = strip(deviceRaw);
 
-    setServerUserId("parity-" + Date.now());
+    await registerLiveUser(LIVE, "parity-");
     await setDataSource("server");
     serverRaw = await scenario();
     server = strip(serverRaw);

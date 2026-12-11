@@ -18,7 +18,7 @@ jest.mock("../../db", () => ({
 jest.mock("../../nisab", () => ({ pricePerGram: async () => 400 }));
 
 import { setDataSource } from "../../data-source";
-import { setServerUserId } from "../../server-api";
+import { clearLiveUser, registerLiveUser } from "../../live-auth";
 
 const LIVE = process.env.LIVE_SERVER_URL;
 const suite = LIVE ? describe : describe.skip;
@@ -32,12 +32,12 @@ suite("payment-matching against the live server", () => {
   jest.setTimeout(60_000);
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
-    setServerUserId("live-matching-" + Date.now());
+    await registerLiveUser(LIVE, "live-matching-");
     await setDataSource("server");
   });
   afterAll(async () => {
     await setDataSource("device");
-    setServerUserId(null);
+    await clearLiveUser();
   });
 
   const alert = (amount: string, merchant: string, postedAt: number) =>

@@ -16,7 +16,8 @@ import { applyLiabilityMatch, canUndoLiabilityMatch, undoLiabilityMatch } from "
 import { createLiability, deleteLiability, getAllLiabilities, getLiabilityById, updateLiability } from "../../liability-service";
 import { canUnsettle, previousFieldsOf, resettleLiability, settleLiability, unsettleLiability } from "../../liability-settlement";
 import { getAllReminders, getReminderById } from "../../reminder-service";
-import { serverDelete, serverGet, serverPatch, serverPost, setServerUserId } from "../../server-api";
+import { serverDelete, serverGet, serverPatch, serverPost } from "../../server-api";
+import { clearLiveUser, registerLiveUser } from "../../live-auth";
 
 const LIVE = process.env.LIVE_SERVER_URL;
 const suite = LIVE ? describe : describe.skip;
@@ -26,7 +27,7 @@ suite("liabilities against the live server (through the local service exports)",
   let line = 0;
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
-    setServerUserId("live-liabilities-" + Date.now());
+    await registerLiveUser(LIVE, "live-liabilities-");
     await setDataSource("server");
     expect(isServerMode()).toBe(true);
     assetId = (await serverPost("/api/assets", { name: "Bank", category: "CASH", amount: 5000 })).id;

@@ -12,7 +12,8 @@ jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { 
 
 import { isServerMode, setDataSource } from "../../data-source";
 import { completeGoal, createGoal, deleteGoal, getGoalById, getGoalSourceOptions, getGoals, moveGoal, reopenGoal, updateGoal } from "../../goal-service";
-import { serverGet, serverPost, setServerUserId } from "../../server-api";
+import { serverGet, serverPost } from "../../server-api";
+import { clearLiveUser, registerLiveUser } from "../../live-auth";
 
 const LIVE = process.env.LIVE_SERVER_URL;
 const suite = LIVE ? describe : describe.skip;
@@ -21,7 +22,7 @@ suite("goals against the live server (through the local service exports)", () =>
   let alloc = 0;
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
-    setServerUserId("live-goals-" + Date.now());
+    await registerLiveUser(LIVE, "live-goals-");
     await setDataSource("server");
     expect(isServerMode()).toBe(true);
     await serverPost("/api/assets", { name: "Bank", category: "CASH", amount: 1000 });

@@ -349,12 +349,16 @@ describe("uploadMissingFiles (files-only recovery)", () => {
 
 describe("dev resets", () => {
   let calls: string[] = [];
+  let sentHeaders: any[] = [];
 
   beforeEach(() => {
     calls = [];
+    sentHeaders = [];
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
+    process.env.EXPO_DEV_RESET_SECRET = "s3cret";
     (global as any).fetch = jest.fn(async (url: string, init: any) => {
       calls.push(`${init?.method ?? "GET"} ${url}`);
+      sentHeaders.push(init?.headers);
       const body = { deleted: { assets: 2 }, seeded: false };
       return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
     });
@@ -367,5 +371,7 @@ describe("dev resets", () => {
       "POST http://server.test/api/import/dev-reset-all",
       "POST http://server.test/api/import/dev-reset-flag",
     ]);
+    expect(sentHeaders[0]["x-dev-reset-secret"]).toBe("s3cret");
+    expect(sentHeaders[1]["x-dev-reset-secret"]).toBe("s3cret");
   });
 });
