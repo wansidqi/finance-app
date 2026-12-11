@@ -119,7 +119,12 @@ describe("variant gating", () => {
 describe("checkServer", () => {
   test("reports reachable, bad status and unreachable in plain words", async () => {
     (global as any).fetch = jest.fn(async () => ({ ok: true, status: 200 }));
-    expect(await checkServer("http://192.168.100.117:3000/")).toEqual({ ok: true, message: "Server reachable." });
+    expect(await checkServer("http://192.168.100.117:3000/")).toEqual({
+      ok: true,
+      message: "Server reachable.",
+      apiVersion: null,
+      minClientApiVersion: null,
+    });
     expect((global as any).fetch.mock.calls[0][0]).toBe("http://192.168.100.117:3000/health");
     (global as any).fetch = jest.fn(async () => ({ ok: false, status: 502 }));
     expect(await checkServer("http://x")).toMatchObject({ ok: false, message: "The server answered 502." });

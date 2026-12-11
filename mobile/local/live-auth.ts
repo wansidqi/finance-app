@@ -1,3 +1,4 @@
+import { SUPPORTED_API_VERSION } from "./data-source";
 import { clearServerSession, setServerSession } from "./server-session";
 
 /**
@@ -10,7 +11,7 @@ export async function registerLiveUser(base: string | undefined, tag: string): P
   const email = `${tag}-${Date.now()}@example.com`;
   const resp = await fetch(base.replace(/\/+$/, "") + "/api/auth/register", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-api-version": String(SUPPORTED_API_VERSION) },
     body: JSON.stringify({ email, password: "password123" }),
   });
   if (!resp.ok) throw new Error(`live register failed (${resp.status}): ${await resp.text()}`);

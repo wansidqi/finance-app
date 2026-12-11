@@ -1,4 +1,5 @@
 import { ensureSeededServerMode, refreshServerMirror } from "@/services/server-export";
+import { checkApiVersion } from "@/local/api-version";
 import { onServerSessionChange } from "@/local/server-session";
 import { useEffect } from "react";
 import { AppState } from "react-native";
@@ -14,6 +15,8 @@ export function ServerMirrorSync() {
   useEffect(() => {
     let live = true;
     const kick = async () => {
+      // Advisory version probe (local/api-version.ts): fire-and-forget, never blocks the mirror.
+      void checkApiVersion();
       if (!(await ensureSeededServerMode().catch(() => false))) return;
       if (live) await refreshServerMirror().catch(() => {});
     };

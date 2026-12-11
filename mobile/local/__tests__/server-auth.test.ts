@@ -10,6 +10,7 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
 
+import { SUPPORTED_API_VERSION } from "../data-source";
 import { serverGet, SIGNED_OUT_MESSAGE } from "../server-api";
 import { getServerSession, initServerSession, onServerSessionChange, setServerSession } from "../server-session";
 import { changePassword, deleteAccount, register, signIn, signInWithCode, signOut } from "../../services/server-auth";
@@ -42,6 +43,7 @@ test("signing in keeps the key in secure storage and sends it from then on", asy
   await serverGet("/api/assets");
   expect(calls[1].headers.authorization).toBe("Bearer key-1");
   expect(calls[1].headers["x-user-id"]).toBeUndefined();
+  expect(calls[1].headers["x-api-version"]).toBe(String(SUPPORTED_API_VERSION));
   // A restart reads it back.
   await initServerSession();
   expect(getServerSession()?.token).toBe("key-1");

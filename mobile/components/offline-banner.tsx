@@ -1,4 +1,5 @@
 import { palette } from "@/constants/palette";
+import { getApiVersionState, subscribeApiVersion } from "@/local/api-version";
 import { getLastMirrorAt, getLastOfflineFallbackAt, subscribeOfflineFallback } from "@/local/remote/offline";
 import { refreshServerMirror } from "@/services/server-export";
 import { Ionicons } from "@expo/vector-icons";
@@ -19,6 +20,7 @@ export function OfflineBanner() {
   const insets = useSafeAreaInsets();
   const [mirrorAt, setMirrorAt] = useState<string | null>(null);
   const [visible, setVisible] = useState(false);
+  const [updateNeeded, setUpdateNeeded] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -28,9 +30,11 @@ export function OfflineBanner() {
       if (!live) return;
       setMirrorAt(mirror);
       setVisible(fallbackAt !== null);
+      setUpdateNeeded(getApiVersionState().incompatible);
     };
     check();
     const unsubscribe = subscribeOfflineFallback(check);
+    const unsubscribeVersion = subscribeApiVersion(check);
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
       // Back in the foreground: try to reach the server again, then re-evaluate.
@@ -41,31 +45,52 @@ export function OfflineBanner() {
     return () => {
       live = false;
       unsubscribe();
+      unsubscribeVersion();
       subscription.remove();
     };
   }, []);
 
-  if (!visible) return null;
+  if (!visible && !updateNeeded) return null;
+
+  const barStyle = {
+    backgroundColor: palette.trackOff,
+    paddingBottom: 10,
+    paddingHorizontal: 16,
+  };
 
   return (
-    <View
-      accessibilityRole="alert"
-      pointerEvents="none"
-      style={{
-        backgroundColor: palette.trackOff,
-        paddingTop: insets.top + 8,
-        paddingBottom: 10,
-        paddingHorizontal: 16,
-      }}
-    >
-      <View className="flex-row items-center gap-2">
-        <Ionicons name="cloud-offline-outline" size={16} color="#fff" />
-        <Text className="flex-1 font-sans-semibold text-[13px] leading-[18px] text-white">
-          Offline — showing this phone&apos;s last synced data
-          {mirrorAt ? ` (as of ${formatDateTime(mirrorAt)})` : " (nothing synced yet)"}. New transactions queue on
-          this phone and sync when the server is back.
-        </Text>
-      </View>
-    </View>
+    <>
+      {updateNeeded ? (
+        <View
+          accessibilityRole="alert"
+          pointerEvents="none"
+          style={{ ...barStyle, paddingTop: visible ? 8 : insets.top + 8 }}
+        >
+          <View className="flex-row items-center gap-2">
+            <Ionicons name="arrow-up-circle-outline" size={16} color="#fff" />
+            <Text className="flex-1 font-sans-semibold text-[13px] leading-[18px] text-white">
+              Update needed — this app version is too old for your data server. Your data on this phone is safe;
+              update the app to keep syncing.
+            </Text>
+          </View>
+        </View>
+      ) : null}
+      {visible ? (
+        <View
+          accessibilityRole="alert"
+          pointerEvents="none"
+          style={{ ...barStyle, paddingTop: updateNeeded ? 8 : insets.top + 8 }}
+        >
+          <View className="flex-row items-center gap-2">
+            <Ionicons name="cloud-offline-outline" size={16} color="#fff" />
+            <Text className="flex-1 font-sans-semibold text-[13px] leading-[18px] text-white">
+              Offline — showing this phone&apos;s last synced data
+              {mirrorAt ? ` (as of ${formatDateTime(mirrorAt)})` : " (nothing synced yet)"}. New transactions queue on
+              this phone and sync when the server is back.
+            </Text>
+          </View>
+        </View>
+      ) : null}
+    </>
   );
 }

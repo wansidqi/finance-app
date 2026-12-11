@@ -1,4 +1,4 @@
-import { getServerUrl } from "./data-source";
+import { getServerUrl, SUPPORTED_API_VERSION } from "./data-source";
 import { noteRemoteSuccess } from "./remote/offline";
 import { clearServerSession, getServerSession } from "./server-session";
 
@@ -12,6 +12,9 @@ import { clearServerSession, getServerSession } from "./server-session";
  * - x-tz-offset: this phone's offset in minutes east of UTC (reports/calendar maths are done in the client's calendar).
  * - x-today: the phone's local date, YYYY-MM-DD (recurring "due today").
  * - x-state: the state detected from GPS (zakat nisab), when known.
+ * - x-api-version: the wire version this build speaks (data-source.ts). The server
+ *   currently only records it; when a breaking change ships it can answer 426 to
+ *   builds below its minimum, which the error branch below turns into plain words.
  */
 export class ServerApiError extends Error {
   status: number;
@@ -56,6 +59,7 @@ export async function serverRequest<T = any>(method: string, path: string, body?
     ...(session ? { authorization: `Bearer ${session.token}` } : {}),
     "x-tz-offset": String(tzOffsetMinutes()),
     "x-today": localToday(),
+    "x-api-version": String(SUPPORTED_API_VERSION),
     ...(stateKey ? { "x-state": stateKey } : {}),
     ...(body !== undefined ? { "content-type": "application/json" } : {}),
     ...opts.headers,
@@ -100,7 +104,12 @@ export async function serverRequest<T = any>(method: string, path: string, body?
     if (getServerSession()?.token === session.token) await clearServerSession();
     throw new ServerApiError(401, SIGNED_OUT_MESSAGE);
   }
-  if (!resp.ok) throw new ServerApiError(resp.status, json?.error ?? `The server answered ${resp.status}.`);
+  if (!resp.ok) {
+    // 426 = the server no longer speaks this build's wire version (future enforcement).
+    const fallback =
+      resp.status === 426 ? "This app is too old for this server. Update the app to continue." : `The server answered ${resp.status}.`;
+    throw new ServerApiError(resp.status, json?.error ?? fallback);
+  }
   noteRemoteSuccess();
   return json as T;
 }

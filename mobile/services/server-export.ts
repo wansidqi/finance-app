@@ -1,4 +1,4 @@
-import { getServerUrl, isServerMode, setDataSource } from "@/local/data-source";
+import { getServerUrl, isServerMode, setDataSource, SUPPORTED_API_VERSION } from "@/local/data-source";
 import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
 import { getLastMirrorAt, writeMirrorStamp } from "@/local/remote/offline";
@@ -28,11 +28,12 @@ export const REPLACED_TABLES = IMPORT_TABLES.filter((t) => t.name !== "backup_me
 export type ReplacedTable = (typeof REPLACED_TABLES)[number];
 
 /**
- * Tables kept fresh as the offline mirror. Capture tables stay out: in server
- * mode capture is device-local (alerts wait on this phone), and a mirror
- * refresh must never delete pending captures that have not been sent yet.
+ * Tables kept fresh as the offline mirror. Only the capture log stays out: in
+ * server mode it lives on the server (its dedup log), and unsent alerts wait
+ * in the native queue, not in this table. Capture rules mirror like any other
+ * server-owned table, so offline pickers/rules reads stay correct.
  */
-export const MIRROR_TABLES = REPLACED_TABLES.filter((t) => t.name !== "pending_transactions" && t.name !== "capture_account_rules");
+export const MIRROR_TABLES = REPLACED_TABLES.filter((t) => t.name !== "pending_transactions");
 
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -60,7 +61,7 @@ async function get(path: string): Promise<{ tables: Record<string, Rows> }> {
   try {
     resp = await fetch(`${base.replace(/\/+$/, "")}${path}`, {
       signal: controller.signal,
-      headers: session ? { authorization: `Bearer ${session.token}` } : undefined,
+      headers: { ...(session ? { authorization: `Bearer ${session.token}` } : {}), "x-api-version": String(SUPPORTED_API_VERSION) },
     });
   } catch (err: any) {
     throw new Error(err?.name === "AbortError" ? "The server took too long to answer." : "Could not reach the server.");

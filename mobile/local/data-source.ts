@@ -6,7 +6,8 @@ import * as SecureStore from "expo-secure-store";
  *
  * Every `local/*-service.ts` function that owns app data starts with
  * `if (isServerMode()) return remote...`, so flipping the choice moves all screens at once.
- * Device-only things (theme and dock, Drive backup, nisab/Hijri/location caches, capture) stay local.
+ * Device-only things (Drive backup, nisab/Hijri/location caches) stay local; theme, dock
+ * and capture follow the server in Server mode like everything else.
  *
  * The choice is kept in secure storage, not in the database: a switch kept in the database it
  * switches away from would be carried along by a backup restore. It is mirrored in memory so
@@ -27,6 +28,13 @@ const HEALTH_TIMEOUT_MS = 5000;
  * with the staging https URL when that exists.
  */
 export const DEFAULT_SERVER_URL = "http://rog.tail17f198.ts.net:3000";
+
+/**
+ * The data-server wire version this build speaks (scriptc-backend/src/shared/version.ts).
+ * Sent as `x-api-version` on every request so the server can tell old builds apart.
+ * Deliberately NOT the app semver: UI-only releases bump the app version, not wire compat.
+ */
+export const SUPPORTED_API_VERSION = 1;
 
 /** The build variant (`APP_VARIANT` at build time): "development" or "" for preview/production. */
 export function appVariant(): string {
@@ -145,7 +153,12 @@ export async function setServerUrl(input: string): Promise<string | null> {
 export interface ServerCheck {
   ok: boolean;
   message: string;
+  /** Wire versions advertised by GET /health; null on pre-versioning servers (always compatible). */
+  apiVersion: number | null;
+  minClientApiVersion: number | null;
 }
+
+const numOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /** Calls GET /health so a wrong address, a firewall or a stopped server shows up before any data moves. */
 export async function checkServer(baseUrl: string): Promise<ServerCheck> {
@@ -153,8 +166,24 @@ export async function checkServer(baseUrl: string): Promise<ServerCheck> {
   const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
   try {
     const resp = await fetch(`${baseUrl.replace(/\/+$/, "")}/health`, { signal: controller.signal });
-    if (!resp.ok) return { ok: false, message: `The server answered ${resp.status}.` };
-    return { ok: true, message: "Server reachable." };
+    if (!resp.ok) return { ok: false, message: `The server answered ${resp.status}.`, apiVersion: null, minClientApiVersion: null };
+    let body: { api_version?: unknown; min_client_api_version?: unknown } | null = null;
+    try {
+      body = typeof resp.json === "function" ? await resp.json() : null;
+    } catch {
+      body = null; // an older/other server: no version fields, assumed compatible
+    }
+    const apiVersion = numOrNull(body?.api_version);
+    const minClientApiVersion = numOrNull(body?.min_client_api_version);
+    if (minClientApiVersion !== null && minClientApiVersion > SUPPORTED_API_VERSION) {
+      return {
+        ok: false,
+        message: "This app is too old for this server. Update the app to keep using it.",
+        apiVersion,
+        minClientApiVersion,
+      };
+    }
+    return { ok: true, message: "Server reachable.", apiVersion, minClientApiVersion };
   } catch (err: any) {
     return {
       ok: false,
@@ -162,6 +191,8 @@ export async function checkServer(baseUrl: string): Promise<ServerCheck> {
         err?.name === "AbortError"
           ? "No answer. Check the IP address, that the server is running, and that the phone is on the same Wi-Fi."
           : "Could not reach the server. Check the IP address and the port.",
+      apiVersion: null,
+      minClientApiVersion: null,
     };
   } finally {
     clearTimeout(timer);

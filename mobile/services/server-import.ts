@@ -1,4 +1,4 @@
-import { getServerUrl, isServerMode } from "@/local/data-source";
+import { getServerUrl, isServerMode, SUPPORTED_API_VERSION } from "@/local/data-source";
 import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
 import { getImportSourceId, markImported } from "@/local/server-import-state";
@@ -114,6 +114,7 @@ async function requestJson(path: string, body?: object, extraHeaders: Record<str
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
         ...(session ? { authorization: `Bearer ${session.token}` } : {}),
+        "x-api-version": String(SUPPORTED_API_VERSION),
         ...extraHeaders,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
