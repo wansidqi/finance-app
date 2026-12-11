@@ -25,6 +25,11 @@ const FAILED_KIND_LABELS: Record<string, string> = {
   deleteReminder: "Reminder deletion",
   updateVaultDocument: "Document update",
   deleteVaultDocument: "Document deletion",
+  createAsset: "Account",
+  createAllocation: "Account line",
+  createLiability: "Commitment",
+  createGoal: "Goal",
+  createRecurring: "Repeat",
 };
 
 const LABELS: Record<string, string> = {

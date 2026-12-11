@@ -144,6 +144,8 @@ export async function createAsset(
     is_zakatable?: boolean;
     is_mine?: boolean;
     use_live_gold_price?: boolean;
+    /** Offline outbox id set by the flush path; the server dedups retries on it. */
+    client_uuid?: string;
   },
   gramPrice: GramPrice,
 ): Promise<AssetInterface> {
@@ -187,7 +189,11 @@ export async function getAllAllocations(
 }
 
 export async function addAllocation(
-  data: AllocationInput & { asset_id: number },
+  data: AllocationInput & {
+    asset_id: number;
+    /** Offline outbox id set by the flush path; the server dedups retries on it. */
+    client_uuid?: string;
+  },
   gramPrice: GramPrice,
 ): Promise<AssetAllocation> {
   const row = await serverPost<any>("/api/assets/allocations", data);

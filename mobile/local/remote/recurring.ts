@@ -44,8 +44,19 @@ const isNotFound = (e: unknown) => e instanceof ServerApiError && e.status === 4
  * Note: the server derives the repeat's day-of-month from the transaction's UTC date, the device
  * from its local date; they differ for a transaction stored near local midnight.
  */
-export async function repeatTransaction(txn: Pick<TransactionInterface, "id">, frequency: Frequency): Promise<RemoteRepeat> {
-  return toRepeat(await serverPost<any>("/api/recurring", { transaction_id: txn.id, frequency }));
+export async function repeatTransaction(
+  txn: Pick<TransactionInterface, "id">,
+  frequency: Frequency,
+  /** Offline outbox id set by the flush path; the server dedups retries on it. */
+  client_uuid?: string,
+): Promise<RemoteRepeat> {
+  return toRepeat(
+    await serverPost<any>("/api/recurring", {
+      transaction_id: txn.id,
+      frequency,
+      ...(client_uuid ? { client_uuid } : {}),
+    }),
+  );
 }
 
 export async function getRepeat(id: number): Promise<RemoteRepeat | null> {

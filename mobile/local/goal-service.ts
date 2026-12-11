@@ -1,6 +1,7 @@
-import { isServerMode } from "./data-source";
+import { isServerMode, withLocalExecution } from "./data-source";
 import * as remote from "./remote/goals";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
+import { enqueueOp } from "./sync-outbox";
 import {
   Goal,
   GoalInput,
@@ -287,7 +288,25 @@ async function nextPriority(): Promise<number> {
 // --------------------------------------------------------------------- writes
 
 export async function createGoal(data: GoalInput): Promise<GoalWithProgress> {
-  if (isServerMode()) return remote.createGoal(data);
+  if (isServerMode()) {
+    try {
+      return await remote.createGoal(data);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const created = await createGoalLocal(data);
+        // Sources may point at allocations created offline too; the flush
+        // rewrites their ids when those creates are acked (ALLOCATION_REMAP_TARGETS).
+        await enqueueOp("createGoal", { ...data, localGoalId: created.id });
+        return created;
+      });
+    }
+  }
+  return createGoalLocal(data);
+}
+
+async function createGoalLocal(data: GoalInput): Promise<GoalWithProgress> {
   const f = validateFields(data, false);
   const sources = await validateSources(data.sources ?? []);
   const db = await getDb();

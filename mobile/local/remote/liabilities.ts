@@ -71,7 +71,12 @@ export async function getLiabilityById(id: number): Promise<LiabilityInterface |
   }
 }
 
-export async function createLiability(data: Partial<LiabilityInterface>): Promise<LiabilityInterface> {
+export async function createLiability(
+  data: Partial<LiabilityInterface> & {
+    /** Offline outbox id set by the flush path; the server dedups retries on it. */
+    client_uuid?: string;
+  },
+): Promise<LiabilityInterface> {
   const body: Record<string, unknown> = {
     name: data.name ?? null,
     category: data.category ?? "",
@@ -80,6 +85,7 @@ export async function createLiability(data: Partial<LiabilityInterface>): Promis
   };
   if (data.pay_from_asset_id !== undefined) body.pay_from_asset_id = data.pay_from_asset_id;
   if (data.reminder_due_date) body.reminder_due_date = data.reminder_due_date;
+  if (data.client_uuid) body.client_uuid = data.client_uuid;
   return mapLiability(await serverPost("/api/liabilities", body));
 }
 

@@ -1,15 +1,22 @@
 import * as Crypto from "expo-crypto";
+import type { AssetCategory } from "@/interface/asset";
+import type { GoalInput } from "@/interface/goal";
+import type { LiabilityInterface } from "@/interface/liability";
 import type { ReminderInterface } from "@/interface/reminder";
 import { base64ToBytes } from "@/services/base64";
 import { getDb } from "./db";
 import { isServerMode } from "./data-source";
+import { pricePerGram } from "./nisab";
 import { isOfflineError } from "./remote/offline";
+import * as remoteAsset from "./remote/asset";
 import * as remoteTxn from "./remote/transaction";
+import * as remoteGoals from "./remote/goals";
 import * as remoteLiabilities from "./remote/liabilities";
 import * as remoteRecurring from "./remote/recurring";
 import * as remoteReceipts from "./remote/receipts";
 import * as remoteReminders from "./remote/reminders";
 import * as remoteVault from "./remote/vault";
+import type { Frequency } from "./recurring-service";
 
 /**
  * Offline write queue. A write that cannot reach the server is applied
@@ -20,13 +27,18 @@ import * as remoteVault from "./remote/vault";
  * Mirror refresh must flush (or be blocked by) this queue — see
  * refreshServerMirror in services/server-export.ts.
  *
- * Ops that create a transaction, reminder, or vault document also carry the
- * local row's id (localTransactionId / localReminderId / localDocumentId).
- * When a create is acked, pending ops behind it are rewritten in their
- * stored payloads to the server id (persistRemap): receipts behind a
- * transaction, reminder edits/deletes behind a reminder create, and vault
- * edits/deletes behind a document create — so they land against the server
- * id even if the flush stopped between the two.
+ * Ops that create a transaction, reminder, vault document, account (asset),
+ * account line (allocation), liability, goal or repeat also carry the local
+ * row's id (localTransactionId / localReminderId / localDocumentId /
+ * localAssetId / localAllocationId / localLiabilityId / localGoalId /
+ * localRecurringId). When a create is acked, pending ops behind it are
+ * rewritten in their stored payloads to the server id (persistRemap):
+ * receipts behind a transaction, reminder edits/deletes behind a reminder
+ * create, vault edits/deletes behind a document create, allocations and
+ * liability pay-from links behind an account create, goal sources behind an
+ * allocation create, payments behind a liability create, and repeat
+ * recordings behind a repeat create — so they land against the server id
+ * even if the flush stopped between the two.
  */
 
 export type OutboxKind =
@@ -39,7 +51,12 @@ export type OutboxKind =
   | "updateReminder"
   | "deleteReminder"
   | "updateVaultDocument"
-  | "deleteVaultDocument";
+  | "deleteVaultDocument"
+  | "createAsset"
+  | "createAllocation"
+  | "createLiability"
+  | "createGoal"
+  | "createRecurring";
 
 export interface PayPayload {
   liabilityId: number;
@@ -97,6 +114,57 @@ export interface UpdateVaultPayload {
 
 export interface DeleteVaultPayload {
   documentId: number;
+}
+
+export interface CreateAssetPayload {
+  name: string;
+  platform?: string | null;
+  note?: string | null;
+  label?: string | null;
+  category?: AssetCategory;
+  amount?: number | null;
+  quantity?: number | null;
+  unit?: string | null;
+  cost_basis?: number | null;
+  is_zakatable?: boolean;
+  is_mine?: boolean;
+  use_live_gold_price?: boolean;
+  /** Local id of the account the offline create made (allocation/liability remap). */
+  localAssetId?: number;
+}
+
+export interface CreateAllocationPayload {
+  asset_id: number;
+  label?: string | null;
+  category: AssetCategory;
+  amount?: number | null;
+  quantity?: number | null;
+  unit?: string | null;
+  cost_basis?: number | null;
+  is_zakatable?: boolean;
+  is_mine?: boolean;
+  use_live_gold_price?: boolean;
+  note?: string | null;
+  /** Local id of the line the offline create made (goal-source remap). */
+  localAllocationId?: number;
+}
+
+export interface CreateLiabilityPayload extends Partial<LiabilityInterface> {
+  /** Local id of the liability the offline create made (payment remap). */
+  localLiabilityId?: number;
+}
+
+export interface CreateGoalPayload extends GoalInput {
+  /** Local id of the goal the offline create made (no queued ops depend on it yet). */
+  localGoalId?: number;
+}
+
+export interface CreateRecurringPayload {
+  /** The transaction the repeat was made from; remapped if it was created offline too. */
+  transactionId: number;
+  frequency: Frequency;
+  /** Local id of the repeat the offline create made (recordRepeat remap). */
+  localRecurringId?: number;
 }
 
 export interface FailedOp {
@@ -158,6 +226,8 @@ type OutboxDb = Awaited<ReturnType<typeof getDb>>;
 interface RemapTarget {
   kind: OutboxKind;
   field: string;
+  /** When the field holds an array of objects (a goal's sources), the id key inside each item. */
+  itemField?: string;
 }
 
 /**
@@ -165,7 +235,8 @@ interface RemapTarget {
  * stored payloads as well as this flush's in-memory rows — so a flush that stops
  * after the create (offline again) does not strand dependent ops on the local
  * temp id at the next flush. `targets` says which op kinds carry which id
- * field (receipts' transaction_id, reminder edits' reminderId, …).
+ * field (receipts' transaction_id, reminder edits' reminderId, allocations'
+ * asset_id, goal sources' allocation_id inside `sources`, …).
  */
 async function persistRemap(
   db: OutboxDb,
@@ -179,8 +250,22 @@ async function persistRemap(
     if (!target) continue;
     try {
       const p = JSON.parse(r.payload) as Record<string, unknown>;
-      if (p[target.field] === localId) {
+      let changed = false;
+      if (target.itemField) {
+        const list = p[target.field];
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (item && typeof item === "object" && (item as Record<string, unknown>)[target.itemField!] === localId) {
+              (item as Record<string, unknown>)[target.itemField!] = serverId;
+              changed = true;
+            }
+          }
+        }
+      } else if (p[target.field] === localId) {
         p[target.field] = serverId;
+        changed = true;
+      }
+      if (changed) {
         r.payload = JSON.stringify(p);
         await db.runAsync("UPDATE sync_outbox SET payload = ? WHERE id = ?", r.payload, r.id);
       }
@@ -190,7 +275,10 @@ async function persistRemap(
   }
 }
 
-const TRANSACTION_REMAP_TARGETS: readonly RemapTarget[] = [{ kind: "createReceipt", field: "transaction_id" }];
+const TRANSACTION_REMAP_TARGETS: readonly RemapTarget[] = [
+  { kind: "createReceipt", field: "transaction_id" },
+  { kind: "createRecurring", field: "transactionId" },
+];
 const REMINDER_REMAP_TARGETS: readonly RemapTarget[] = [
   { kind: "updateReminder", field: "reminderId" },
   { kind: "deleteReminder", field: "reminderId" },
@@ -199,6 +287,19 @@ const VAULT_REMAP_TARGETS: readonly RemapTarget[] = [
   { kind: "updateVaultDocument", field: "documentId" },
   { kind: "deleteVaultDocument", field: "documentId" },
 ];
+const ASSET_REMAP_TARGETS: readonly RemapTarget[] = [
+  { kind: "createAllocation", field: "asset_id" },
+  { kind: "createLiability", field: "pay_from_asset_id" },
+  { kind: "payLiability", field: "assetId" },
+];
+// Only explicitly queued createAllocation ops remap: a first line made inside
+// an offline createAsset gets its server id from that create, not from an op
+// of its own, so goal sources pointing at it are not rewritten (documented gap).
+const ALLOCATION_REMAP_TARGETS: readonly RemapTarget[] = [
+  { kind: "createGoal", field: "sources", itemField: "allocation_id" },
+];
+const LIABILITY_REMAP_TARGETS: readonly RemapTarget[] = [{ kind: "payLiability", field: "liabilityId" }];
+const RECURRING_REMAP_TARGETS: readonly RemapTarget[] = [{ kind: "recordRepeat", field: "repeatId" }];
 
 /**
  * Pushes pending ops oldest-first. Network failure stops the flush (ops stay
@@ -215,6 +316,10 @@ export async function flushSyncOutbox(): Promise<number> {
   const transactionRemap = new Map<number, number>();
   const reminderRemap = new Map<number, number>();
   const vaultRemap = new Map<number, number>();
+  const assetRemap = new Map<number, number>();
+  const allocationRemap = new Map<number, number>();
+  const liabilityRemap = new Map<number, number>();
+  const recurringRemap = new Map<number, number>();
   try {
     const db = await getDb();
     const rows = await db.getAllAsync<OutboxRow>(
@@ -232,9 +337,9 @@ export async function flushSyncOutbox(): Promise<number> {
           }
         } else if (row.kind === "payLiability") {
           const p = payload as unknown as PayPayload;
-          const created = await remoteLiabilities.payLiability(p.liabilityId, {
+          const created = await remoteLiabilities.payLiability(liabilityRemap.get(p.liabilityId) ?? p.liabilityId, {
             amount: p.amount,
-            assetId: p.assetId,
+            assetId: p.assetId != null ? (assetRemap.get(p.assetId) ?? p.assetId) : p.assetId,
             paidAt: p.paidAt,
             client_uuid: row.client_uuid,
           });
@@ -244,7 +349,7 @@ export async function flushSyncOutbox(): Promise<number> {
           }
         } else if (row.kind === "recordRepeat") {
           const p = payload as unknown as RecordRepeatPayload;
-          const created = await remoteRecurring.recordRepeat(p.repeatId, row.client_uuid);
+          const created = await remoteRecurring.recordRepeat(recurringRemap.get(p.repeatId) ?? p.repeatId, row.client_uuid);
           if (typeof p.localTransactionId === "number") {
             transactionRemap.set(p.localTransactionId, created.id);
             await persistRemap(db, rows, p.localTransactionId, created.id, TRANSACTION_REMAP_TARGETS);
@@ -304,6 +409,62 @@ export async function flushSyncOutbox(): Promise<number> {
         } else if (row.kind === "deleteVaultDocument") {
           const p = payload as unknown as DeleteVaultPayload;
           await remoteVault.deleteVaultDocument(vaultRemap.get(p.documentId) ?? p.documentId);
+        } else if (row.kind === "createAsset") {
+          const { localAssetId, ...createPayload } = payload as unknown as CreateAssetPayload;
+          const created = await remoteAsset.createAsset({ ...createPayload, client_uuid: row.client_uuid }, pricePerGram);
+          if (typeof localAssetId === "number") {
+            assetRemap.set(localAssetId, created.id);
+            await persistRemap(db, rows, localAssetId, created.id, ASSET_REMAP_TARGETS);
+          }
+        } else if (row.kind === "createAllocation") {
+          const { localAllocationId, ...createPayload } = payload as unknown as CreateAllocationPayload;
+          const created = await remoteAsset.addAllocation(
+            {
+              ...createPayload,
+              asset_id: assetRemap.get(createPayload.asset_id) ?? createPayload.asset_id,
+              client_uuid: row.client_uuid,
+            },
+            pricePerGram,
+          );
+          if (typeof localAllocationId === "number") {
+            allocationRemap.set(localAllocationId, created.id);
+            await persistRemap(db, rows, localAllocationId, created.id, ALLOCATION_REMAP_TARGETS);
+          }
+        } else if (row.kind === "createLiability") {
+          const { localLiabilityId, ...createPayload } = payload as unknown as CreateLiabilityPayload;
+          const payFrom = createPayload.pay_from_asset_id;
+          // The server makes the liability's reminder itself from reminder_due_date.
+          const created = await remoteLiabilities.createLiability({
+            ...createPayload,
+            pay_from_asset_id: payFrom != null ? (assetRemap.get(payFrom) ?? payFrom) : payFrom,
+            client_uuid: row.client_uuid,
+          });
+          if (typeof localLiabilityId === "number") {
+            liabilityRemap.set(localLiabilityId, created.id);
+            await persistRemap(db, rows, localLiabilityId, created.id, LIABILITY_REMAP_TARGETS);
+          }
+        } else if (row.kind === "createGoal") {
+          const { localGoalId: _localGoalId, ...createPayload } = payload as unknown as CreateGoalPayload;
+          await remoteGoals.createGoal({
+            ...createPayload,
+            sources: (createPayload.sources ?? []).map((s) => ({
+              ...s,
+              allocation_id: allocationRemap.get(s.allocation_id) ?? s.allocation_id,
+            })),
+            client_uuid: row.client_uuid,
+          });
+        } else if (row.kind === "createRecurring") {
+          const p = payload as unknown as CreateRecurringPayload;
+          // The server copies the transaction's lines and links it to the repeat itself.
+          const created = await remoteRecurring.repeatTransaction(
+            { id: transactionRemap.get(p.transactionId) ?? p.transactionId },
+            p.frequency,
+            row.client_uuid,
+          );
+          if (typeof p.localRecurringId === "number") {
+            recurringRemap.set(p.localRecurringId, created.id);
+            await persistRemap(db, rows, p.localRecurringId, created.id, RECURRING_REMAP_TARGETS);
+          }
         } else {
           throw new Error("unknown outbox kind " + row.kind);
         }

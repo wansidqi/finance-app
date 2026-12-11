@@ -48,7 +48,8 @@ jest.mock("../state-location-service", () => ({
 
 import { getDb } from "../db";
 import { setDataSource } from "../data-source";
-{}import { createAsset, getAllocations } from "../asset-service";
+import { createAsset, addAllocation, getAllocations } from "../asset-service";
+import { createGoal } from "../goal-service";
 import { createLiability, getLiabilityById } from "../liability-service";
 import { createTransaction, getAllTransactions } from "../transaction-service";
 import { payLiability } from "../commitment-payment";
@@ -61,6 +62,8 @@ import { discardOp, flushSyncOutbox, listFailedOps, pendingOutboxCount, retryFai
 const posts: { url: string; body: any; method?: string }[] = [];
 let mode: "offline" | "online" | "reject" | "failAfterFirst" = "offline";
 let failAfterFirstUsed = false;
+/** When set, POSTs to the URL ending with this string fail like a network drop (interrupted-flush tests). */
+let failAtPost: string | null = null;
 
 function txnRow(body: any, id: number) {
   return {
@@ -111,11 +114,13 @@ beforeEach(async () => {
   posts.length = 0;
   mode = "offline";
   failAfterFirstUsed = false;
-{}  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+  failAtPost = null;
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
   (global as any).fetch = jest.fn(async (url: string, init: any) => {
     const body = init?.body ? JSON.parse(init.body) : undefined;
     posts.push({ url, body, method: init?.method });
     if (mode === "offline") throw new TypeError("network down");
+    if (failAtPost && init?.method === "POST" && url.endsWith(failAtPost)) throw new TypeError("network down");
     if (mode === "failAfterFirst") {
       if (failAfterFirstUsed) throw new TypeError("network down");
       failAfterFirstUsed = true;
@@ -193,6 +198,127 @@ beforeEach(async () => {
         updated_at: "2026-12-11T00:00:00.000Z",
       };
       return { ok: true, status: 200, text: async () => JSON.stringify(row), json: async () => row };
+    }
+    if (url.endsWith("/api/assets") && init?.method === "POST") {
+      const row = {
+        id: 9401,
+        name: body.name,
+        platform: body.platform ?? null,
+        category: body.category ?? "CASH",
+        note: body.note ?? null,
+        status: "ACTIVE",
+        sort_order: null,
+        created_at: "2026-12-11T00:00:00.000Z",
+        updated_at: "2026-12-11T00:00:00.000Z",
+      };
+      return { ok: true, status: 201, text: async () => JSON.stringify(row), json: async () => row };
+    }
+    if (url.endsWith("/api/assets/allocations") && init?.method === "POST") {
+      const row = {
+        id: 9501,
+        asset_id: body.asset_id,
+        label: body.label ?? "",
+        category: body.category ?? "CASH",
+        amount: body.amount ?? 0,
+        quantity: null,
+        unit: null,
+        cost_basis: null,
+        is_zakatable: 1,
+        is_mine: 1,
+        use_live_gold_price: 0,
+        note: null,
+        is_default: 1,
+        created_at: "2026-12-11T00:00:00.000Z",
+        updated_at: "2026-12-11T00:00:00.000Z",
+      };
+      return { ok: true, status: 201, text: async () => JSON.stringify(row), json: async () => row };
+    }
+    // remote.createAsset reloads the account (GET account + its allocations) after the POST.
+    if (/\/api\/assets\/\d+\/allocations$/.test(url)) {
+      return { ok: true, status: 200, text: async () => "[]", json: async () => [] };
+    }
+    const assetMatch = /\/api\/assets\/(\d+)$/.exec(url);
+    if (assetMatch) {
+      const row = {
+        id: Number(assetMatch[1]),
+        name: "Server bank",
+        platform: null,
+        category: "CASH",
+        note: null,
+        status: "ACTIVE",
+        sort_order: null,
+        created_at: "2026-12-11T00:00:00.000Z",
+        updated_at: "2026-12-11T00:00:00.000Z",
+      };
+      return { ok: true, status: 200, text: async () => JSON.stringify(row), json: async () => row };
+    }
+    if (url.endsWith("/api/liabilities") && init?.method === "POST") {
+      const row = {
+        id: 9601,
+        name: body.name,
+        category: body.category ?? "",
+        total_balance: body.total_balance ?? 0,
+        monthly_payment: body.monthly_payment ?? 0,
+        remaining_month: 0,
+        status: "ACTIVE",
+        reminder_id: body.reminder_due_date ? 9602 : null,
+        pay_from_asset_id: body.pay_from_asset_id ?? null,
+        reminder_due_date: body.reminder_due_date ?? null,
+        reminder_status: body.reminder_due_date ? "ACTIVE" : null,
+        created_at: "2026-12-11T00:00:00.000Z",
+        updated_at: "2026-12-11T00:00:00.000Z",
+      };
+      return { ok: true, status: 201, text: async () => JSON.stringify(row), json: async () => row };
+    }
+    if (url.endsWith("/api/goals") && init?.method === "POST") {
+      const row = {
+        id: 9701,
+        name: body.name,
+        icon: body.icon ?? null,
+        target_amount: body.target_amount,
+        target_date: body.target_date ?? null,
+        note: body.note ?? null,
+        folder: body.folder ?? null,
+        priority: 0,
+        status: "ACTIVE",
+        completed_amount: null,
+        completed_at: null,
+        created_at: "2026-12-11T00:00:00.000Z",
+        updated_at: null,
+        sources: (body.sources ?? []).map((s: any, i: number) => ({
+          id: i + 1,
+          goal_id: 9701,
+          allocation_id: s.allocation_id,
+          earmark_amount: s.earmark_amount ?? null,
+          allocation_label: "",
+          account_id: null,
+          account_name: null,
+          backed: 0,
+          shortfall: 0,
+          missing: false,
+        })),
+        current: 0,
+        progress: 0,
+        shortfall: 0,
+        reached: false,
+      };
+      return { ok: true, status: 201, text: async () => JSON.stringify(row), json: async () => row };
+    }
+    if (url.endsWith("/api/recurring") && init?.method === "POST") {
+      const row = {
+        id: 9801,
+        type: "expense",
+        amount: 40,
+        description: null,
+        category: null,
+        allocation_id: null,
+        to_allocation_id: null,
+        day_of_month: 25,
+        frequency: body.frequency ?? "MONTHLY",
+        next_due: "2026-12-25",
+        status: "ACTIVE",
+      };
+      return { ok: true, status: 201, text: async () => JSON.stringify(row), json: async () => row };
     }
     return { ok: true, status: 200, text: async () => "{}", json: async () => ({}) };
   });
@@ -691,5 +817,315 @@ describe("offline write queue (phase B1)", () => {
     expect(del.url).toBe("http://server.test/api/vault/9201");
     expect(put.url).not.toContain(`/${doc.id}`);
     expect(del.url).not.toContain(`/${doc.id}`);
+  });
+
+  test("offline createAsset queues and flush POSTs client_uuid, op deleted", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const acct = await createAsset({ name: "Offline bank", platform: "GX", category: "CASH", amount: 500 });
+    expect(acct.name).toBe("Offline bank");
+    expect(acct.price).toBe(500);
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ kind: string; client_uuid: string; payload: string }>(
+      "SELECT kind, client_uuid, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("createAsset");
+    expect(row?.client_uuid).toBeTruthy();
+    expect(JSON.parse(row!.payload)).toMatchObject({ name: "Offline bank", platform: "GX", amount: 500, localAssetId: acct.id });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const post = posts.find((p) => p.url.endsWith("/api/assets") && p.method === "POST");
+    expect(post?.body).toMatchObject({ name: "Offline bank", platform: "GX", category: "CASH", amount: 500 });
+    expect(post?.body.client_uuid).toBe(row?.client_uuid);
+    expect(post?.body.localAssetId).toBeUndefined();
+  });
+
+  test("offline createAllocation queues and flush POSTs client_uuid against its account", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const line = await addAllocation({ asset_id: assetId, label: "Offline line", category: "CASH", amount: 250 });
+    expect(line.asset_id).toBe(assetId);
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ kind: string; client_uuid: string; payload: string }>(
+      "SELECT kind, client_uuid, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("createAllocation");
+    expect(JSON.parse(row!.payload)).toMatchObject({ asset_id: assetId, label: "Offline line", localAllocationId: line.id });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const post = posts.find((p) => p.url.endsWith("/api/assets/allocations") && p.method === "POST");
+    expect(post?.body).toMatchObject({ asset_id: assetId, label: "Offline line", amount: 250 });
+    expect(post?.body.client_uuid).toBe(row?.client_uuid);
+    expect(post?.body.localAllocationId).toBeUndefined();
+  });
+
+  test("createAsset-then-createAllocation offline flush remaps the asset id", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const acct = await createAsset({ name: "Remap bank", category: "CASH" });
+    const line = await addAllocation({ asset_id: acct.id, label: "After create", category: "CASH", amount: 300 });
+    expect(line.asset_id).toBe(acct.id);
+    expect(await pendingOutboxCount()).toBe(2);
+
+    const db = await getDb();
+    const kinds = (await db.getAllAsync<{ kind: string }>("SELECT kind FROM sync_outbox WHERE status = 'pending' ORDER BY id")).map((r) => r.kind);
+    expect(kinds).toEqual(["createAsset", "createAllocation"]);
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(2);
+    expect(await pendingOutboxCount()).toBe(0);
+
+    const acctPost = posts.find((p) => p.url.endsWith("/api/assets") && p.method === "POST");
+    const linePost = posts.find((p) => p.url.endsWith("/api/assets/allocations") && p.method === "POST");
+    expect(acctPost?.body.client_uuid).toBeTruthy();
+    // The mock server assigns account id 9401 to the create.
+    expect(linePost?.body.asset_id).toBe(9401);
+    expect(linePost?.body.asset_id).not.toBe(acct.id);
+    expect(linePost?.body.client_uuid).toBeTruthy();
+    expect(linePost?.body.client_uuid).not.toBe(acctPost?.body.client_uuid);
+  });
+
+  test("an interrupted flush persists the allocation's asset remap in the stored payload", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const acct = await createAsset({ name: "Persist bank", category: "CASH" });
+    await addAllocation({ asset_id: acct.id, label: "Persist line", category: "CASH", amount: 100 });
+    expect(await pendingOutboxCount()).toBe(2);
+
+    posts.length = 0;
+    mode = "online";
+    failAtPost = "/api/assets/allocations";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ kind: string; payload: string }>(
+      "SELECT kind, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("createAllocation");
+    expect(JSON.parse(row!.payload)).toMatchObject({ asset_id: 9401, label: "Persist line" });
+
+    posts.length = 0;
+    failAtPost = null;
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const linePost = posts.find((p) => p.url.endsWith("/api/assets/allocations") && p.method === "POST");
+    expect(linePost?.body.asset_id).toBe(9401);
+  });
+
+  test("offline createLiability queues and flush POSTs client_uuid (server makes its own reminder)", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const debt = await createLiability({
+      name: "Offline debt",
+      category: "debt",
+      total_balance: 900,
+      monthly_payment: 100,
+      reminder_due_date: "2027-02-01",
+    });
+    expect(debt.name).toBe("Offline debt");
+    expect(debt.reminder_id).toBeTruthy(); // made locally, not queued separately
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ kind: string; client_uuid: string; payload: string }>(
+      "SELECT kind, client_uuid, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("createLiability");
+    expect(JSON.parse(row!.payload)).toMatchObject({
+      name: "Offline debt",
+      total_balance: 900,
+      reminder_due_date: "2027-02-01",
+      localLiabilityId: debt.id,
+    });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const post = posts.find((p) => p.url.endsWith("/api/liabilities") && p.method === "POST");
+    expect(post?.body).toMatchObject({
+      name: "Offline debt",
+      category: "debt",
+      total_balance: 900,
+      monthly_payment: 100,
+      reminder_due_date: "2027-02-01",
+    });
+    expect(post?.body.client_uuid).toBe(row?.client_uuid);
+    expect(post?.body.localLiabilityId).toBeUndefined();
+  });
+
+  test("createAsset-then-createLiability offline flush remaps pay_from_asset_id", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const acct = await createAsset({ name: "Pay-from bank", category: "CASH" });
+    await createLiability({ name: "Linked debt", category: "debt", total_balance: 100, monthly_payment: 10, pay_from_asset_id: acct.id });
+    expect(await pendingOutboxCount()).toBe(2);
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(2);
+    expect(await pendingOutboxCount()).toBe(0);
+    const post = posts.find((p) => p.url.endsWith("/api/liabilities") && p.method === "POST");
+    expect(post?.body.pay_from_asset_id).toBe(9401);
+    expect(post?.body.pay_from_asset_id).not.toBe(acct.id);
+  });
+
+  test("createLiability-then-payLiability offline flush remaps the liability id", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const debt = await createLiability({ name: "Pay me", category: "debt", total_balance: 300, monthly_payment: 100 });
+    const paid = await payLiability(debt.id, { amount: 100, assetId });
+    expect(paid.amount).toBe(100);
+    expect(await pendingOutboxCount()).toBe(2);
+
+    const db = await getDb();
+    const kinds = (await db.getAllAsync<{ kind: string }>("SELECT kind FROM sync_outbox WHERE status = 'pending' ORDER BY id")).map((r) => r.kind);
+    expect(kinds).toEqual(["createLiability", "payLiability"]);
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(2);
+    expect(await pendingOutboxCount()).toBe(0);
+    // The mock server assigns liability id 9601 to the create.
+    const payPost = posts.find((p) => p.url.includes("/pay"));
+    expect(payPost?.url).toBe("http://server.test/api/liabilities/9601/pay");
+    expect(payPost?.url).not.toContain(`/${debt.id}/pay`);
+    expect(payPost?.body.client_uuid).toBeTruthy();
+  });
+
+  test("offline createGoal queues and flush POSTs client_uuid with its sources", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const goal = await createGoal({ name: "Offline goal", target_amount: 1000, sources: [{ allocation_id: lineId, earmark_amount: 200 }] });
+    expect(goal.name).toBe("Offline goal");
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ kind: string; client_uuid: string; payload: string }>(
+      "SELECT kind, client_uuid, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("createGoal");
+    expect(JSON.parse(row!.payload)).toMatchObject({
+      name: "Offline goal",
+      target_amount: 1000,
+      sources: [{ allocation_id: lineId, earmark_amount: 200 }],
+      localGoalId: goal.id,
+    });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const post = posts.find((p) => p.url.endsWith("/api/goals") && p.method === "POST");
+    expect(post?.body).toMatchObject({ name: "Offline goal", target_amount: 1000, sources: [{ allocation_id: lineId, earmark_amount: 200 }] });
+    expect(post?.body.client_uuid).toBe(row?.client_uuid);
+    expect(post?.body.localGoalId).toBeUndefined();
+  });
+
+  test("createAsset-then-createAllocation-then-createGoal offline flush remaps the goal's source allocation id", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const acct = await createAsset({ name: "Goal bank", category: "CASH" });
+    const line = await addAllocation({ asset_id: acct.id, label: "Goal line", category: "CASH", amount: 800 });
+    await createGoal({ name: "Chained goal", target_amount: 500, sources: [{ allocation_id: line.id, earmark_amount: null }] });
+    expect(await pendingOutboxCount()).toBe(3);
+
+    const db = await getDb();
+    const kinds = (await db.getAllAsync<{ kind: string }>("SELECT kind FROM sync_outbox WHERE status = 'pending' ORDER BY id")).map((r) => r.kind);
+    expect(kinds).toEqual(["createAsset", "createAllocation", "createGoal"]);
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(3);
+    expect(await pendingOutboxCount()).toBe(0);
+
+    const linePost = posts.find((p) => p.url.endsWith("/api/assets/allocations") && p.method === "POST");
+    const goalPost = posts.find((p) => p.url.endsWith("/api/goals") && p.method === "POST");
+    expect(linePost?.body.asset_id).toBe(9401);
+    // The mock server assigns allocation id 9501 to the create.
+    expect(goalPost?.body.sources).toEqual([{ allocation_id: 9501, earmark_amount: null }]);
+    expect(goalPost?.body.client_uuid).toBeTruthy();
+  });
+
+  test("an interrupted flush persists the goal-source remap in the stored payload", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const acct = await createAsset({ name: "Persist goal bank", category: "CASH" });
+    const line = await addAllocation({ asset_id: acct.id, label: "Persist goal line", category: "CASH", amount: 800 });
+    await createGoal({ name: "Persist goal", target_amount: 500, sources: [{ allocation_id: line.id, earmark_amount: 100 }] });
+    expect(await pendingOutboxCount()).toBe(3);
+
+    posts.length = 0;
+    mode = "online";
+    failAtPost = "/api/goals";
+    await expect(flushSyncOutbox()).resolves.toBe(2);
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ kind: string; payload: string }>(
+      "SELECT kind, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("createGoal");
+    expect(JSON.parse(row!.payload).sources).toEqual([{ allocation_id: 9501, earmark_amount: 100 }]);
+
+    posts.length = 0;
+    failAtPost = null;
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const goalPost = posts.find((p) => p.url.endsWith("/api/goals") && p.method === "POST");
+    expect(goalPost?.body.sources).toEqual([{ allocation_id: 9501, earmark_amount: 100 }]);
+  });
+
+  test("offline repeatTransaction queues createRecurring; flush remaps the transaction id and a following recordRepeat the repeat id", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const txn = await createTransaction({
+      type: "expense",
+      amount: 40,
+      category: "bills",
+      description: "Chain repeat",
+      allocation_id: lineId,
+      occurred_at: "2026-11-25T12:00:00.000Z",
+    });
+    const repeat = await repeatMonthly(txn);
+    expect(repeat.next_due).toBe("2026-12-25");
+    const recorded = await recordRepeat(repeat.id);
+    expect(recorded.amount).toBe(40);
+    expect(await pendingOutboxCount()).toBe(3);
+
+    const db = await getDb();
+    const rows = await db.getAllAsync<{ kind: string; payload: string }>(
+      "SELECT kind, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id",
+    );
+    expect(rows.map((r) => r.kind)).toEqual(["createTransaction", "createRecurring", "recordRepeat"]);
+    expect(JSON.parse(rows[1].payload)).toEqual({ transactionId: txn.id, frequency: "MONTHLY", localRecurringId: repeat.id });
+    expect(JSON.parse(rows[2].payload)).toMatchObject({ repeatId: repeat.id });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(3);
+    expect(await pendingOutboxCount()).toBe(0);
+
+    const repeatPost = posts.find((p) => p.url.endsWith("/api/recurring") && p.method === "POST");
+    // The mock server assigns transaction id 9001 and repeat id 9801 to the creates.
+    expect(repeatPost?.body).toMatchObject({ transaction_id: 9001, frequency: "MONTHLY" });
+    expect(repeatPost?.body.transaction_id).not.toBe(txn.id);
+    expect(repeatPost?.body.client_uuid).toBeTruthy();
+    expect(repeatPost?.body.localRecurringId).toBeUndefined();
+    const recordPost = posts.find((p) => p.url.includes("/record"));
+    expect(recordPost?.url).toBe("http://server.test/api/recurring/9801/record");
+    expect(recordPost?.url).not.toContain(`/${repeat.id}/record`);
   });
 });

@@ -77,7 +77,12 @@ export async function getGoalSourceOptions(excludeGoalId?: number): Promise<Goal
   }));
 }
 
-export async function createGoal(data: GoalInput): Promise<GoalWithProgress> {
+export async function createGoal(
+  data: GoalInput & {
+    /** Offline outbox id set by the flush path; the server dedups retries on it. */
+    client_uuid?: string;
+  },
+): Promise<GoalWithProgress> {
   return mapGoal(await serverPost("/api/goals", { ...data, sources: data.sources ?? [] }));
 }
 

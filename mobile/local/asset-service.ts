@@ -2,9 +2,10 @@ import { AssetAllocation, AssetCategory, AssetInterface } from "@/interface/asse
 import { SQLiteBindValue } from "expo-sqlite";
 import { getDb } from "./db";
 import { pricePerGram as goldPricePerGram } from "./nisab";
-import { isServerMode } from "./data-source";
+import { isServerMode, withLocalExecution } from "./data-source";
 import * as remote from "./remote/asset";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
+import { enqueueOp } from "./sync-outbox";
 
 // Model: Account (one `assets` row, a named place like Luno or Maybank) holds
 // ALLOCATIONS. The allocation is the single unit carrying value, category,
@@ -331,7 +332,23 @@ export async function createAsset(data: {
   is_mine?: boolean;
   use_live_gold_price?: boolean;
 }): Promise<AssetInterface> {
-  if (isServerMode()) return remote.createAsset(data, goldPricePerGram);
+  if (isServerMode()) {
+    try {
+      return await remote.createAsset(data, goldPricePerGram);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const created = await createAssetLocal(data);
+        await enqueueOp("createAsset", { ...data, localAssetId: created.id });
+        return created;
+      });
+    }
+  }
+  return createAssetLocal(data);
+}
+
+async function createAssetLocal(data: Parameters<typeof createAsset>[0]): Promise<AssetInterface> {
   const name = (data.name ?? "").trim();
   if (!name) throw new Error("account name is required");
   const live = data.use_live_gold_price === true;
@@ -483,7 +500,23 @@ export async function getAllAllocations(): Promise<
 }
 
 export async function addAllocation(data: AllocationInput & { asset_id: number }): Promise<AssetAllocation> {
-  if (isServerMode()) return remote.addAllocation(data, goldPricePerGram);
+  if (isServerMode()) {
+    try {
+      return await remote.addAllocation(data, goldPricePerGram);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const created = await addAllocationLocal(data);
+        await enqueueOp("createAllocation", { ...data, localAllocationId: created.id });
+        return created;
+      });
+    }
+  }
+  return addAllocationLocal(data);
+}
+
+async function addAllocationLocal(data: AllocationInput & { asset_id: number }): Promise<AssetAllocation> {
   const fields = validateAllocation(data);
   const db = await getDb();
   const account = await db.getFirstAsync<{ id: number }>("SELECT id FROM assets WHERE id = ?", data.asset_id);

@@ -92,9 +92,29 @@ function dueInstant(date: string): string {
 /**
  * Makes a transaction repeat from its own date: the next one is due a day, a
  * week or a month later (a month keeps the same day of the month).
+ * Server mode offline: the repeat is made locally and queued; the server
+ * create copies the transaction's lines and links it to the repeat itself,
+ * so the payload only carries the transaction id (remapped if that
+ * transaction was created offline too) and the frequency.
  */
 export async function repeatTransaction(txn: TransactionInterface, frequency: Frequency): Promise<Repeat> {
-  if (isServerMode()) return remote.repeatTransaction(txn, frequency);
+  if (isServerMode()) {
+    try {
+      return await remote.repeatTransaction(txn, frequency);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const created = await repeatTransactionLocal(txn, frequency);
+        await enqueueOp("createRecurring", { transactionId: txn.id, frequency, localRecurringId: created.id });
+        return created;
+      });
+    }
+  }
+  return repeatTransactionLocal(txn, frequency);
+}
+
+async function repeatTransactionLocal(txn: TransactionInterface, frequency: Frequency): Promise<Repeat> {
   const at = new Date(txn.occurred_at);
   const day = at.getDate();
   const first = today(at);

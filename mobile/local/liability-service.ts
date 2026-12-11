@@ -1,6 +1,7 @@
-import { isServerMode } from "./data-source";
+import { isServerMode, withLocalExecution } from "./data-source";
 import * as remote from "./remote/liabilities";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
+import { enqueueOp } from "./sync-outbox";
 import { LiabilityInterface } from "@/interface/liability";
 import { SQLiteBindValue } from "expo-sqlite";
 import { getDb } from "./db";
@@ -101,7 +102,27 @@ export async function getLiabilityById(id: number): Promise<LiabilityInterface |
 export async function createLiability(
   data: Partial<LiabilityInterface>,
 ): Promise<LiabilityInterface> {
-  if (isServerMode()) return remote.createLiability(data);
+  if (isServerMode()) {
+    try {
+      return await remote.createLiability(data);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const created = await createLiabilityLocal(data);
+        // The local reminder made below stays local-only: the server create
+        // makes its own reminder from reminder_due_date in the same transaction.
+        await enqueueOp("createLiability", { ...data, localLiabilityId: created.id });
+        return created;
+      });
+    }
+  }
+  return createLiabilityLocal(data);
+}
+
+async function createLiabilityLocal(
+  data: Partial<LiabilityInterface>,
+): Promise<LiabilityInterface> {
   const db = await getDb();
   const result = await db.runAsync(
     `INSERT INTO liabilities (user_id, name, category, total_balance, monthly_payment, status)
