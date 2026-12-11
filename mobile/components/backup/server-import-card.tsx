@@ -306,48 +306,44 @@ export function ServerImportCard() {
           borderBottomColor: palette.hairlineSoft,
         }}
       >
-        <View className="py-3.5" style={rule}>
-          {!showToggle ? (
-            <>
-              <Text className={rowHead}>Data source</Text>
-              <Text className={sub}>
-                {seeded?.seeded
-                  ? "Server — your data lives on the data server; this phone keeps a synced copy in SQLite for offline use."
-                  : source === "server"
-                    ? "Server — nothing seeded yet. Sign in below, then seed to move this phone's data up."
-                    : "This phone (SQLite) — empty for now. Sign in below and seed to move data when you have some."}
-              </Text>
-              <Text className={note}>
-                Every screen reads and writes the data server when online. Theme, Drive backup and payment-alert
-                capture stay on this phone.
-              </Text>
-            </>
-          ) : (
-            <>
-              <View className="flex-row items-center justify-between">
-                <View className="flex-1 pr-3">
-                  <Text className={rowHead}>Data source (temporary)</Text>
-                  <Text className={sub}>
-                    {source === "server"
-                      ? "Server — switch back to this phone's own data"
-                      : "This phone (SQLite) — switch to the data server"}
-                  </Text>
-                </View>
-                <Switch
-                  value={source === "server"}
-                  onValueChange={onToggle}
-                  trackColor={{ false: palette.trackOff, true: palette.verdigris }}
-                  thumbColor={palette.ink}
-                  accessibilityLabel={source === "server" ? "Server" : "This phone (SQLite)"}
-                />
+        {showToggle ? (
+          <View className="py-3.5" style={rule}>
+            <View className="flex-row items-center justify-between">
+              <View className="flex-1 pr-3">
+                <Text className={rowHead}>Data source (temporary)</Text>
+                <Text className={sub}>
+                  {source === "server"
+                    ? "Server — switch back to this phone's own data"
+                    : "This phone (SQLite) — switch to the data server"}
+                </Text>
               </View>
-              <Text className={note}>
-                On Server, every screen reads and writes the data server and this phone&apos;s own data is left
-                untouched. Theme, Drive backup and payment-alert capture stay on this phone.
-              </Text>
-            </>
-          )}
-        </View>
+              <Switch
+                value={source === "server"}
+                onValueChange={onToggle}
+                trackColor={{ false: palette.trackOff, true: palette.verdigris }}
+                thumbColor={palette.ink}
+                accessibilityLabel={source === "server" ? "Server" : "This phone (SQLite)"}
+              />
+            </View>
+            <Text className={note}>
+              On Server, every screen reads and writes the data server and this phone&apos;s own data is left
+              untouched. Theme, Drive backup and payment-alert capture stay on this phone.
+            </Text>
+          </View>
+        ) : seeded?.seeded ? null : (
+          <View className="py-3.5" style={rule}>
+            <Text className={rowHead}>Data source</Text>
+            <Text className={sub}>
+              {source === "server"
+                ? "Server — nothing seeded yet. Sign in below, then seed to move this phone's data up."
+                : "This phone (SQLite) — empty for now. Sign in below and seed to move data when you have some."}
+            </Text>
+            <Text className={note}>
+              Every screen reads and writes the data server when online. Theme, Drive backup and payment-alert
+              capture stay on this phone.
+            </Text>
+          </View>
+        )}
 
         <ServerAccountCard />
 
