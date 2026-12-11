@@ -2,6 +2,13 @@
  * Real-SQLite integration test (see integration.test.ts) for the
  * account-less transaction model: plain CRUD with no balance/account
  * side effects to verify (that concept was removed — see plan.md Phase 3).
+ *
+ * Phase 2b chunk 4: signed-in + seeded with an unreachable server, so creates
+ * go through the offline-catch path (local apply + outbox queue) and reads
+ * through the mirror fallback. updateTransaction/deleteTransaction are now
+ * remote-only passthroughs — their local bodies are deleted and that behaviour
+ * is covered server-side (scriptc-backend transaction integration tests) and
+ * by the wire-mapping tests in local/remote/__tests__/transaction.test.ts.
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -28,7 +35,32 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
-import { createTransaction, deleteTransaction, getAllTransactions, updateTransaction } from "../transaction-service";
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
+import { cacheSeeded } from "../seed-state-cache";
+import { setServerSession } from "../server-session";
+import { createTransaction, getAllTransactions } from "../transaction-service";
+
+beforeEach(async () => {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+});
 
 describe("transactions (real SQLite via node:sqlite)", () => {
   test("creates and lists a transaction", async () => {
@@ -43,12 +75,6 @@ describe("transactions (real SQLite via node:sqlite)", () => {
     await expect(createTransaction({ type: "expense", amount: 0 })).rejects.toThrow();
   });
 
-  test("updates fields in place", async () => {
-    const created = await createTransaction({ type: "expense", amount: 50 });
-    const updated = await updateTransaction(created.id, { amount: 75, note: "adjusted" });
-    expect(updated).toMatchObject({ amount: 75, note: "adjusted" });
-  });
-
   test("keeps a category on income and expenses, never on transfers", async () => {
     const expense = await createTransaction({ type: "expense", amount: 30, category: "food" });
     expect(expense.category).toBe("food");
@@ -58,18 +84,5 @@ describe("transactions (real SQLite via node:sqlite)", () => {
 
     const transfer = await createTransaction({ type: "transfer", amount: 30, category: "food" });
     expect(transfer.category).toBeNull();
-
-    // Changing an expense to a transfer drops its category.
-    const changed = await updateTransaction(expense.id, { type: "transfer" });
-    expect(changed?.category).toBeNull();
-
-    const recategorised = await updateTransaction(expense.id, { type: "expense", category: "transport" });
-    expect(recategorised?.category).toBe("transport");
-  });
-
-  test("deleting removes it from the list", async () => {
-    const created = await createTransaction({ type: "expense", amount: 20 });
-    await deleteTransaction(created.id);
-    expect((await getAllTransactions()).find((t) => t.id === created.id)).toBeUndefined();
   });
 });

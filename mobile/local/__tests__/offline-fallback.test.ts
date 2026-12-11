@@ -1,7 +1,10 @@
 /**
- * Offline reads in server mode: when the server cannot be reached, read
- * functions fall back to this phone's SQLite mirror (and record it), while
- * writes keep failing loudly and non-network errors (401) never fall back.
+ * Offline reads: when the server cannot be reached, read functions fall back
+ * to this phone's SQLite mirror (and record it), writes queue in the outbox,
+ * and non-network errors (401) never fall back. Phase 2b chunk 4: setup runs
+ * signed-in + seeded with the server unreachable (the offline-catch path) —
+ * there is no preseed/device shortcut anymore; the outbox is cleared after
+ * seeding so counts below are about queued writes only.
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -59,28 +62,35 @@ async function useServerReads(): Promise<void> {
   await cacheSeeded(true);
 }
 
+/** Unreachable server: every fetch fails like a dropped network. */
+function goOffline(): void {
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+}
+
 describe("server-mode offline reads fall back to the SQLite mirror", () => {
   let assetId: number;
   let lineId: number;
 
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
-    await setDataSource("device");
-    await clearServerSession();
-    await cacheSeeded(false);
+    await useServerReads();
+    goOffline();
     await getDb();
     const asset = await createAsset({ name: "Bank", platform: "MaybankX", category: "CASH", amount: 500 });
     assetId = asset.id;
     lineId = (await getAllocations(assetId))[0].id;
     await createTransaction({ type: "expense", amount: 42.5, category: "food", description: "Seeded offline", allocation_id: lineId });
+    // The seeding creates queued outbox ops via the offline-catch path; clear
+    // them so the write test below counts only its own queued op.
+    await (await getDb()).runAsync("DELETE FROM sync_outbox");
   }, 60000);
 
   beforeEach(async () => {
-{}    await setDataSource("server");
+    await setDataSource("server");
     await useServerReads();
-    (global as any).fetch = jest.fn(async () => {
-      throw new TypeError("network down");
-    });
+    goOffline();
   });
 
   afterAll(async () => {

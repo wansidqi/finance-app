@@ -1,20 +1,17 @@
 import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
-import { getCachedSeeded } from "./seed-state-cache";
-import { getServerSession } from "./server-session";
 
 /**
  * Where the app reads its data from, plus the data server's address.
  *
  * Retirement phase 1: the manual data-source toggle is removed and the mode is
  * automatic — seeded installs are Server mode, unseeded installs stay on this
- * phone until the one-time seed. Phase 2b: reads dispatch on
- * `shouldUseLocalReads()` and writes on `shouldUseLocalWrites()` (both:
- * signed-out or known-unseeded installs stay on this phone; signed-in seeded
- * installs are remote-first with the local mirror/outbox as the offline
- * fallback). `isServerMode()`/`setDataSource` remain for the outbox flush
- * gate, server-export/import, the root layout and tests until later chunks
- * delete them.
+ * phone until the one-time seed. Phase 2b chunk 4 (Option A): signed-out is
+ * ALWAYS gated (`shouldShowSignInGate`), and signed-in reads/writes are
+ * remote-first unconditionally — there is no preseed local shortcut anymore;
+ * the local mirror/outbox is only the offline fallback. `isServerMode()` /
+ * `setDataSource` remain for the outbox flush gate, server-export/import, the
+ * root layout and tests until later chunks delete them.
  *
  * Device-only things (Drive backup, nisab/Hijri/location caches) stay local; theme, dock
  * and capture follow the server in Server mode like everything else.
@@ -72,47 +69,13 @@ export function isServerMode(): boolean {
 }
 
 /**
- * Phase 2a sign-in gate (pure). Fresh installs — no session, not yet in Server
- * mode, and no local user data — must sign in/up before using the app, then
- * activate straight into Server mode. Legacy device-mode users WITH local
- * data are not gated here (they keep the guided sign-in + seed path via
- * Backup). Signed-out seeded users are already gated via `serverMode`.
- * `localEmpty === null` means the local check has not landed yet: only
- * `serverMode` gates then, so the gate never flashes before the check.
+ * Sign-in gate (pure). Retirement phase 2b chunk 4 (Option A): signed-out is
+ * ALWAYS gated — every screen requires a session, so legacy device-mode data
+ * is only reachable through the guided sign-in + one-time seed flows (Backup),
+ * never by browsing the app signed-out.
  */
-export function shouldShowSignInGate(signedIn: boolean, serverMode: boolean, localEmpty: boolean | null): boolean {
-  return !signedIn && (serverMode || localEmpty === true);
-}
-
-/**
- * Preseed installs: signed-out, or signed in but known-unseeded (the cached
- * seed state says the one-time seed has not happened). A null cached seed
- * state (never fetched) with a session is NOT preseed — an unseeded signed-in
- * user only lands here once a seed-state fetch writes cache=false (see
- * ensureSeededServerMode / server-import-card).
- */
-async function isPreseedInstall(): Promise<boolean> {
-  if (!getServerSession()) return true;
-  return (await getCachedSeeded()) === false;
-}
-
-/**
- * Read predicate (retirement phase 2b): preseed installs read this phone
- * directly (no remote attempt); signed-in seeded installs read remote-first
- * with the local mirror as the offline fallback.
- */
-export async function shouldUseLocalReads(): Promise<boolean> {
-  return isPreseedInstall();
-}
-
-/**
- * Write predicate (retirement phase 2b, chunk 2): same preseed test as the
- * reads. Preseed writes apply locally only (never queued); signed-in seeded
- * writes go remote-first, falling back to the local mirror + outbox queue on
- * a network error.
- */
-export async function shouldUseLocalWrites(): Promise<boolean> {
-  return isPreseedInstall();
+export function shouldShowSignInGate(signedIn: boolean): boolean {
+  return !signedIn;
 }
 
 /** Subscribe to switches (the root layout refetches every query on one). Returns the unsubscribe. */

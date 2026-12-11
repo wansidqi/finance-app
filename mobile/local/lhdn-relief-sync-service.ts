@@ -1,7 +1,5 @@
 import { TAX_RELIEF_CATEGORIES, TaxReliefCategoryKey } from "@/interface/tax-relief";
-import { getCapsForYear, updateCap } from "./tax-relief-service";
 import { getDb } from "./db";
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/lhdn-relief-sync";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
@@ -89,38 +87,9 @@ export function parseReliefAmounts(html: string): Partial<Record<TaxReliefCatego
   return result;
 }
 
-async function fetchReliefPageHtml(): Promise<string> {
-  const response = await fetch(LHDN_RELIEF_PAGE_URL);
-  if (!response.ok) {
-    throw new Error(`LHDN relief page request failed with status ${response.status}`);
-  }
-  return response.text();
-}
-
-/** Fetches + parses the live page and diffs it against this year's stored caps. Never writes caps itself — callers decide whether/what to apply. */
+/** Fetches + parses the live page and diffs it against this year's stored caps. Never writes caps itself — callers decide whether/what to apply. (Remote-only since phase 2b chunk 4; the pure parser above stays for tests.) */
 export async function checkForUpdates(year: number): Promise<LhdnSyncResult> {
-  if (!(await shouldUseLocalWrites())) return remote.checkForUpdates(year);
-  const html = await fetchReliefPageHtml();
-  const scraped = parseReliefAmounts(html);
-  const currentCaps = await getCapsForYear(year);
-  const capByCategory = new Map(currentCaps.map((c) => [c.category_key, c.cap_amount]));
-
-  const diffs: LhdnReliefDiff[] = [];
-  const unmatched: TaxReliefCategoryKey[] = [];
-
-  for (const key of TAX_RELIEF_CATEGORIES) {
-    const scrapedAmount = scraped[key];
-    if (scrapedAmount === undefined) {
-      unmatched.push(key);
-      continue;
-    }
-    const currentCap = capByCategory.get(key) ?? 0;
-    if (scrapedAmount !== currentCap) {
-      diffs.push({ category_key: key, current_cap: currentCap, scraped_amount: scrapedAmount });
-    }
-  }
-
-  return { checked_at: new Date().toISOString(), diffs, unmatched };
+  return remote.checkForUpdates(year);
 }
 
 export async function getSyncState(): Promise<{
@@ -132,13 +101,11 @@ export async function getSyncState(): Promise<{
   unmatched: TaxReliefCategoryKey[];
   lastError: string | null;
 }> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getSyncState();
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getSyncState();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   const row = await db.getFirstAsync<SyncStateRow>(
@@ -153,13 +120,11 @@ export async function getSyncState(): Promise<{
 }
 
 export async function shouldRunScheduledCheck(): Promise<boolean> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.shouldRunScheduledCheck();
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.shouldRunScheduledCheck();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const { lastCheckedAt } = await getSyncState();
   if (!lastCheckedAt) return true;
@@ -167,67 +132,16 @@ export async function shouldRunScheduledCheck(): Promise<boolean> {
   return elapsedDays >= SYNC_CHECK_INTERVAL_DAYS;
 }
 
-async function recordSuccessfulCheck(result: LhdnSyncResult): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    `INSERT INTO lhdn_sync_state (id, last_checked_at, pending_diffs, last_unmatched, last_error)
-     VALUES (1, ?, ?, ?, NULL)
-     ON CONFLICT(id) DO UPDATE SET
-       last_checked_at = excluded.last_checked_at,
-       pending_diffs = excluded.pending_diffs,
-       last_unmatched = excluded.last_unmatched,
-       last_error = NULL`,
-    result.checked_at,
-    JSON.stringify(result.diffs),
-    JSON.stringify(result.unmatched),
-  );
-}
-
-/** Records a failed check attempt without touching pending_diffs/last_unmatched — those still reflect the last check that actually completed. */
-async function recordFailedCheck(checkedAt: string, error: string): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    `INSERT INTO lhdn_sync_state (id, last_checked_at, last_error)
-     VALUES (1, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       last_checked_at = excluded.last_checked_at,
-       last_error = excluded.last_error`,
-    checkedAt,
-    error,
-  );
-}
-
 /** Runs a live check against the given year and persists the outcome (diffs/unmatched, or an error) so the UI can surface it even across app restarts. */
 export async function runAndRecordSyncCheck(year: number): Promise<LhdnSyncResult> {
-  if (!(await shouldUseLocalWrites())) return remote.runAndRecordSyncCheck(year);
-  try {
-    const result = await checkForUpdates(year);
-    await recordSuccessfulCheck(result);
-    return result;
-  } catch (err: any) {
-    const checkedAt = new Date().toISOString();
-    await recordFailedCheck(checkedAt, err?.message ?? "Unknown error");
-    return { checked_at: checkedAt, diffs: [], unmatched: [] };
-  }
+  return remote.runAndRecordSyncCheck(year);
 }
 
 /** Applies a chosen subset of pending diffs as the new caps for `year`, then clears them from the pending list. */
 export async function applySyncDiffs(year: number, categoryKeys: TaxReliefCategoryKey[]): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.applySyncDiffs(year, categoryKeys);
-  const { pendingDiffs } = await getSyncState();
-
-  const toApply = pendingDiffs.filter((d) => categoryKeys.includes(d.category_key));
-  for (const diff of toApply) {
-    await updateCap(year, diff.category_key, diff.scraped_amount);
-  }
-
-  const remaining = pendingDiffs.filter((d) => !categoryKeys.includes(d.category_key));
-  const db = await getDb();
-  await db.runAsync("UPDATE lhdn_sync_state SET pending_diffs = ? WHERE id = 1", JSON.stringify(remaining));
+  return remote.applySyncDiffs(year, categoryKeys);
 }
 
 export async function dismissPendingDiffs(): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.dismissPendingDiffs();
-  const db = await getDb();
-  await db.runAsync("UPDATE lhdn_sync_state SET pending_diffs = ? WHERE id = 1", JSON.stringify([]));
+  return remote.dismissPendingDiffs();
 }

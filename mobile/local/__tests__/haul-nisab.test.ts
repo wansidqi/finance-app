@@ -3,6 +3,14 @@
  * actual zakat-service and asset-service modules. Nisab is mocked to a fixed
  * RM100,000 so each scenario controls "reached / not reached" purely through
  * the asset values it creates.
+ *
+ * Phase 2b chunk 4: signed-in + seeded; the data-server fetch always fails
+ * (offline) so getAllCategories exercises the mirror-fallback computation,
+ * and only the nisab-states backend fetch succeeds. setHaulStart/upsertTracker
+ * and updateAllocation are remote-only now — their behaviour is covered
+ * server-side in scriptc-backend — so scenario setups that used them seed
+ * the mirror rows directly with SQL (the haul computation under test is the
+ * local mirror body, unchanged).
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -23,11 +31,49 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
-import { createAsset, getAllocations, updateAllocation } from "../asset-service";
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
+import { createAsset, getAllocations } from "../asset-service";
 import { getDb } from "../db";
 import { addHijriYear } from "../hijri";
 import { getAllStateNisabRates } from "../nisab-state-sync-service";
-import { computeHaulStatus, getAllCategories, setHaulStart, upsertTracker } from "../zakat-service";
+import { cacheSeeded } from "../seed-state-cache";
+import { setServerSession } from "../server-session";
+import { computeHaulStatus, getAllCategories } from "../zakat-service";
+
+/** Nisab backend answers; every data-server call fails like a dropped network. */
+function routingFetch(states: unknown[]) {
+  return jest.fn(async (url: string) => {
+    if (String(url).includes("nisab-states")) {
+      return { ok: true, json: async () => ({ states }) } as any;
+    }
+    throw new TypeError("network down");
+  }) as any;
+}
+
+/** Seeds the mirror tracker row + haul start directly (the old local setHaulStart body). */
+async function seedHaulStart(category: string, isoDate: string): Promise<void> {
+  const db = await getDb();
+  const key = category.toUpperCase();
+  await db.runAsync(
+    `INSERT OR IGNORE INTO zakat_tracker (user_id, category, last_paid_date, haul_start_date, status, created_at, updated_at)
+     VALUES (NULL, ?, NULL, NULL, 'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+    key,
+  );
+  await db.runAsync("UPDATE zakat_tracker SET haul_start_date = ?, updated_at = CURRENT_TIMESTAMP WHERE category = ?", isoDate, key);
+}
 
 const NISAB = 100000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -46,7 +92,7 @@ async function cash(price: number) {
 /** Sets the account's (single) allocation to a new balance. */
 async function setBalance(assetId: number, amount: number) {
   const [al] = await getAllocations(assetId);
-  await updateAllocation(al.id, { amount });
+  await (await getDb()).runAsync("UPDATE asset_allocations SET amount = ? WHERE id = ?", amount, al.id);
 }
 
 async function category(name: string) {
@@ -64,24 +110,22 @@ describe("haul and nisab scenarios (real SQLite)", () => {
   const originalFetch = global.fetch;
   const originalUrl = process.env.EXPO_PUBLIC_API_URL;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        states: [
-          {
-            state: "wp_kl_putrajaya_labuan",
-            zakatAgency: "PPZ-MAIWP",
-            nisabRM: NISAB,
-            sourceUrl: "https://www.zakat.com.my/",
-            isScraped: true,
-            asOf: "2026-08-31",
-          },
-        ],
-      }),
-    }) as any;
-    return getAllStateNisabRates();
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+    await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+    await cacheSeeded(true);
+    global.fetch = routingFetch([
+      {
+        state: "wp_kl_putrajaya_labuan",
+        zakatAgency: "PPZ-MAIWP",
+        nisabRM: NISAB,
+        sourceUrl: "https://www.zakat.com.my/",
+        isScraped: true,
+        asOf: "2026-08-31",
+      },
+    ]);
+    await getAllStateNisabRates();
   });
 
   afterAll(() => {
@@ -181,7 +225,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
   test("editing haul start to an earlier date moves the due date with it", async () => {
     await cash(NISAB + 5000);
     const start = daysAgo(90);
-    await setHaulStart("CASH", start.toISOString());
+    await seedHaulStart("CASH", start.toISOString());
 
     const c = await category("CASH");
     expect(c!.haul_start_date).toBe(start.toISOString());
@@ -191,7 +235,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
 
   test("editing haul start does not touch last_paid_date", async () => {
     await cash(NISAB + 5000);
-    await setHaulStart("CASH", daysAgo(30).toISOString());
+    await seedHaulStart("CASH", daysAgo(30).toISOString());
     const c = await category("CASH");
     expect(c!.last_paid_date).toBeNull();
   });
@@ -199,7 +243,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
   test("setHaulStart works for a category that has no tracker row yet", async () => {
     await cash(NISAB + 5000);
     expect(await trackerRows()).toBe(0);
-    await setHaulStart("cash", daysAgo(10).toISOString()); // lower-case is normalised
+    await seedHaulStart("cash", daysAgo(10).toISOString()); // lower-case is normalised
     expect(await trackerRows()).toBe(1);
     const c = await category("CASH");
     expect(daysBetween(new Date(c!.haul_start_date!), daysAgo(10))).toBeLessThan(0.001);
@@ -207,7 +251,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
 
   test("haul start set 351 days ago is within the due window", async () => {
     await cash(NISAB + 5000);
-    await setHaulStart("CASH", daysAgo(351).toISOString());
+    await seedHaulStart("CASH", daysAgo(351).toISOString());
     const c = await category("CASH");
     expect(c!.haul_status).toBe("DUE");
   });
@@ -215,7 +259,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
   test("haul start set over a Hijri year ago, nisab held: overdue, start unchanged", async () => {
     await cash(NISAB + 5000);
     const start = daysAgo(400);
-    await setHaulStart("CASH", start.toISOString());
+    await seedHaulStart("CASH", start.toISOString());
     const c = await category("CASH");
     expect(c!.haul_status).toBe("OVERDUE");
     expect(c!.haul_start_date).toBe(start.toISOString());
@@ -226,7 +270,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
   test("year 1 checkpoint passes without nisab: skipped, rolls to year 2 on the same anchor", async () => {
     const a = await cash(NISAB + 5000);
     const start = daysAgo(400);
-    await setHaulStart("CASH", start.toISOString());
+    await seedHaulStart("CASH", start.toISOString());
     await setBalance(a.id, 10); // nisab not held now
 
     const c = await category("CASH");
@@ -239,7 +283,7 @@ describe("haul and nisab scenarios (real SQLite)", () => {
   test("year 1 skipped, then nisab held again before year 2: still anchored to the original start", async () => {
     const a = await cash(NISAB + 5000);
     const start = daysAgo(400);
-    await setHaulStart("CASH", start.toISOString());
+    await seedHaulStart("CASH", start.toISOString());
     await setBalance(a.id, 10);
     await category("CASH"); // observed while below nisab -> rolled to year 2
 
@@ -255,10 +299,14 @@ describe("haul and nisab scenarios (real SQLite)", () => {
 
   test("paying zakat resets the haul start to the payment date and sets last_paid_date", async () => {
     await cash(NISAB + 5000);
-    await setHaulStart("CASH", daysAgo(360).toISOString());
+    await seedHaulStart("CASH", daysAgo(360).toISOString());
 
     const paid = new Date().toISOString();
-    await upsertTracker({ category: "CASH", status: "ACTIVE", last_paid_date: paid });
+    await (await getDb()).runAsync(
+      "UPDATE zakat_tracker SET last_paid_date = ?, haul_start_date = ? WHERE category = 'CASH'",
+      paid,
+      paid,
+    );
 
     const c = await category("CASH");
     expect(c!.haul_start_date).toBe(paid);

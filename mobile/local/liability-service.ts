@@ -1,4 +1,3 @@
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/liabilities";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -8,7 +7,6 @@ import { getDb } from "./db";
 import {
   advanceOverdueRecurringReminders,
   createReminderLocal,
-  deleteReminder,
   deleteReminderLocal,
   updateReminderLocal,
 } from "./reminder-service";
@@ -65,13 +63,11 @@ function rowToDto(row: LiabilityRow): LiabilityInterface {
 }
 
 export async function getAllLiabilities(): Promise<LiabilityInterface[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getAllLiabilities();
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getAllLiabilities();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   await advanceOverdueRecurringReminders();
   const db = await getDb();
@@ -82,13 +78,11 @@ export async function getAllLiabilities(): Promise<LiabilityInterface[]> {
 }
 
 export async function getLiabilityById(id: number): Promise<LiabilityInterface | null> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getLiabilityById(id);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getLiabilityById(id);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   await advanceOverdueRecurringReminders();
   const db = await getDb();
@@ -102,7 +96,6 @@ export async function getLiabilityById(id: number): Promise<LiabilityInterface |
 export async function createLiability(
   data: Partial<LiabilityInterface>,
 ): Promise<LiabilityInterface> {
-  if (await shouldUseLocalWrites()) return createLiabilityLocal(data);
   try {
     return await remote.createLiability(data);
   } catch (err) {
@@ -153,7 +146,6 @@ export async function updateLiability(
   id: number,
   data: Partial<LiabilityInterface>,
 ): Promise<LiabilityInterface | null> {
-  if (await shouldUseLocalWrites()) return updateLiabilityLocal(id, data);
   return remote.updateLiability(id, data);
 }
 
@@ -216,10 +208,5 @@ export async function updateLiabilityLocal(
 }
 
 export async function deleteLiability(id: number): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.deleteLiability(id);
-  const existing = await getLiabilityById(id);
-  if (existing?.reminder_id) await deleteReminder(existing.reminder_id);
-
-  const db = await getDb();
-  await db.runAsync("DELETE FROM liabilities WHERE id = ?", id);
+  return remote.deleteLiability(id);
 }

@@ -1,4 +1,13 @@
-/** Savings goals backed by allocation reservations, against real SQLite (node:sqlite). */
+/**
+ * Savings goals backed by allocation reservations, against real SQLite (node:sqlite).
+ *
+ * Phase 2b chunk 4: signed-in + seeded with an unreachable server, so creates
+ * go through the offline-catch path (local apply + outbox queue) and reads
+ * through the mirror fallback. updateGoal/deleteGoal/completeGoal/reopenGoal/
+ * moveGoal are now remote-only passthroughs — covered server-side in
+ * scriptc-backend and by local/remote/__tests__/goals.test.ts. The "spend"
+ * setup that used updateAllocation now uses direct SQL.
+ */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
   const db = new DatabaseSync(":memory:");
@@ -18,28 +27,35 @@ jest.mock("expo-sqlite", () => {
 });
 jest.mock("../nisab", () => ({ pricePerGram: async () => 300 }));
 
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
 import { Goal, GoalSource } from "@/interface/goal";
-import {
-  addAllocation,
-  createAsset,
-  deleteAllocation,
-  deleteAsset,
-  getAllocations,
-  updateAllocation,
-} from "../asset-service";
+import { addAllocation, createAsset, getAllocations } from "../asset-service";
 import { getDb } from "../db";
-import {
-  BackingAllocation,
-  completeGoal,
-  computeGoalProgress,
-  createGoal,
-  deleteGoal,
-  getGoals,
-  getGoalSourceOptions,
-  moveGoal,
-  reopenGoal,
-  updateGoal,
-} from "../goal-service";
+import { cacheSeeded } from "../seed-state-cache";
+import { setServerSession } from "../server-session";
+import { BackingAllocation, computeGoalProgress, createGoal, getGoals, getGoalSourceOptions } from "../goal-service";
+
+beforeEach(async () => {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+});
 
 async function reset() {
   const db = await getDb();
@@ -171,19 +187,12 @@ describe("goal-service against SQLite", () => {
     expect(created.current).toBe(1500);
 
     // Spend RM3,500 from Maybank: only RM500 is left there.
-    await updateAllocation(maybank, { amount: 500 });
+    await (await getDb()).runAsync("UPDATE asset_allocations SET amount = 500 WHERE id = ?", maybank);
     const [g] = await getGoals();
     expect(g.current).toBe(1000);
     expect(g.shortfall).toBe(500);
     // The reservation itself is untouched.
     expect(g.sources.find((s) => s.allocation_id === maybank)!.earmark_amount).toBe(1000);
-  });
-
-  test("folders are freeform, trimmed, and can be changed or cleared", async () => {
-    const g = await createGoal({ name: "Trip", target_amount: 100, folder: " Travel ", sources: [] });
-    expect(g.folder).toBe("Travel");
-    expect((await updateGoal(g.id, { folder: "Family" })).folder).toBe("Family");
-    expect((await updateGoal(g.id, { folder: "" })).folder).toBeNull();
   });
 
   test("source options exclude the goal being edited and report free money", async () => {
@@ -227,74 +236,6 @@ describe("goal-service against SQLite", () => {
     ).rejects.toThrow("once");
     // A goal with no sources yet is allowed.
     expect((await createGoal({ name: "Later", target_amount: 100, sources: [] })).current).toBe(0);
-  });
-
-  test("updateGoal replaces sources only when given", async () => {
-    const a = await cash("A", 1000);
-    const b = await cash("B", 1000);
-    const g = await createGoal({ name: "X", target_amount: 2000, sources: [{ allocation_id: a, earmark_amount: 400 }] });
-    const renamed = await updateGoal(g.id, { name: "Y" });
-    expect(renamed.name).toBe("Y");
-    expect(renamed.current).toBe(400);
-    const moved = await updateGoal(g.id, { sources: [{ allocation_id: b, earmark_amount: null }] });
-    expect(moved.sources.map((s) => s.allocation_id)).toEqual([b]);
-    expect(moved.current).toBe(1000);
-  });
-
-  test("priority: new goals go last, moveGoal reorders, delete renumbers", async () => {
-    const a = await cash("A", 1000);
-    const g1 = await createGoal({ name: "1", target_amount: 1000, sources: [{ allocation_id: a, earmark_amount: 800 }] });
-    const g2 = await createGoal({ name: "2", target_amount: 1000, sources: [{ allocation_id: a, earmark_amount: 800 }] });
-    let goals = await getGoals();
-    expect(goals.map((g) => [g.name, g.current])).toEqual([["1", 800], ["2", 200]]);
-
-    await moveGoal(g2.id, -1);
-    goals = await getGoals();
-    expect(goals.map((g) => [g.name, g.current])).toEqual([["2", 800], ["1", 200]]);
-
-    await moveGoal(g2.id, -1); // already first: no-op
-    await deleteGoal(g2.id);
-    goals = await getGoals();
-    expect(goals).toHaveLength(1);
-    expect(goals[0]).toMatchObject({ id: g1.id, priority: 0, current: 800 });
-  });
-
-  test("complete freezes the amount and releases the reservation; reopen puts it back last with no sources", async () => {
-    const a = await cash("A", 1000);
-    const wedding = await createGoal({ name: "Wedding", target_amount: 600, sources: [{ allocation_id: a, earmark_amount: 600 }] });
-    const car = await createGoal({ name: "Car", target_amount: 1000, sources: [{ allocation_id: a, earmark_amount: 1000 }] });
-    expect((await getGoals()).find((g) => g.id === car.id)!.current).toBe(400);
-
-    const done = await completeGoal(wedding.id);
-    expect(done).toMatchObject({ status: "COMPLETED", completed_amount: 600, current: 600, reached: true });
-    // Car now gets the whole allocation.
-    expect((await getGoals()).find((g) => g.id === car.id)!.current).toBe(1000);
-    expect((await getGoals()).map((g) => g.id)).toEqual([car.id, wedding.id]);
-
-    const reopened = await reopenGoal(wedding.id);
-    expect(reopened).toMatchObject({ status: "ACTIVE", priority: 1, current: 0, sources: [] });
-    await expect(updateGoal(car.id, { sources: [] })).resolves.toBeTruthy();
-  });
-
-  test("deleting an allocation or account removes its reservations", async () => {
-    const a = await cash("A", 1000);
-    const b = await createAsset({ name: "B", category: "CASH", amount: 500 });
-    const bAlloc = (await getAllocations(b.id))[0].id;
-    const g = await createGoal({
-      name: "X",
-      target_amount: 2000,
-      sources: [
-        { allocation_id: a, earmark_amount: 300 },
-        { allocation_id: bAlloc, earmark_amount: 300 },
-      ],
-    });
-    await deleteAllocation(a);
-    expect((await getGoals())[0].sources.map((s) => s.allocation_id)).toEqual([bAlloc]);
-    await deleteAsset(b.id);
-    const [after] = await getGoals();
-    expect(after.id).toBe(g.id);
-    expect(after.sources).toEqual([]);
-    expect(after.current).toBe(0);
   });
 
   test("live gold allocations back goals at the current gold price", async () => {

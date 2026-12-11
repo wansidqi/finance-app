@@ -1,4 +1,3 @@
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/reminders";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -23,14 +22,12 @@ const MAX_CATCH_UP_CYCLES = 1000;
  * months) in one pass.
  */
 export async function advanceOverdueRecurringReminders(): Promise<void> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.advanceOverdueRecurringReminders();
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-      // Fall through: roll the mirror's reminders forward locally.
-    }
+  try {
+    return await remote.advanceOverdueRecurringReminders();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+    // Fall through: roll the mirror's reminders forward locally.
   }
   const db = await getDb();
   const now = new Date();
@@ -118,13 +115,11 @@ function rowToDto(row: ReminderRow, now: Date): ReminderInterface {
 }
 
 export async function getAllReminders(): Promise<ReminderInterface[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getAllReminders();
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getAllReminders();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   await advanceOverdueRecurringReminders();
   const db = await getDb();
@@ -136,13 +131,11 @@ export async function getAllReminders(): Promise<ReminderInterface[]> {
 }
 
 export async function getReminderById(id: number): Promise<ReminderInterface | null> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getReminderById(id);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getReminderById(id);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   const row = await db.getFirstAsync<ReminderRow>(
@@ -155,7 +148,6 @@ export async function getReminderById(id: number): Promise<ReminderInterface | n
 export async function createReminder(
   data: Partial<ReminderInterface>,
 ): Promise<ReminderInterface> {
-  if (await shouldUseLocalWrites()) return createReminderLocal(data);
   try {
     return await remote.createReminder(data);
   } catch (err) {
@@ -208,7 +200,6 @@ export async function updateReminder(
   id: number,
   data: Partial<ReminderInterface>,
 ): Promise<ReminderInterface | null> {
-  if (await shouldUseLocalWrites()) return updateReminderLocal(id, data);
   try {
     return await remote.updateReminder(id, data);
   } catch (err) {
@@ -272,7 +263,6 @@ export async function updateReminderLocal(
 }
 
 export async function deleteReminder(id: number): Promise<void> {
-  if (await shouldUseLocalWrites()) return deleteReminderLocal(id);
   try {
     return await remote.deleteReminder(id);
   } catch (err) {

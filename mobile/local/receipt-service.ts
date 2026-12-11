@@ -1,7 +1,6 @@
 import { ReceiptAttachmentInterface } from "@/interface/receipt";
 import { bytesToBase64 } from "@/services/base64";
 import { getDb } from "./db";
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/receipts";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -20,13 +19,11 @@ const META_COLUMNS = "id, transaction_id, file_name, mime_type, size_bytes, crea
 export async function getReceiptsByTransaction(
   transactionId: number,
 ): Promise<ReceiptAttachmentInterface[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getReceiptsByTransaction(transactionId);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getReceiptsByTransaction(transactionId);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   return db.getAllAsync<ReceiptMetaRow>(
@@ -39,13 +36,11 @@ export async function getReceiptsByTransaction(
 export async function getReceiptData(
   id: number,
 ): Promise<{ mime_type: string; file_name: string; data: Uint8Array } | null> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getReceiptData(id);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getReceiptData(id);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   const row = await db.getFirstAsync<{ mime_type: string; file_name: string; data: Uint8Array }>(
@@ -67,7 +62,6 @@ export async function addReceipt(data: {
   mime_type: string;
   bytes: Uint8Array;
 }): Promise<ReceiptAttachmentInterface> {
-  if (await shouldUseLocalWrites()) return addReceiptLocal(data);
   try {
     return await remote.addReceipt(data);
   } catch (err) {
@@ -115,14 +109,10 @@ async function addReceiptLocal(data: {
 }
 
 export async function deleteReceipt(id: number): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.deleteReceipt(id);
-  const db = await getDb();
-  await db.runAsync("DELETE FROM receipt_attachments WHERE id = ?", id);
+  return remote.deleteReceipt(id);
 }
 
-/** Deletes every receipt attached to a transaction — call before deleting the transaction itself, since there's no DB-level cascade (foreign_keys pragma is off). */
+/** Deletes every receipt attached to a transaction. */
 export async function deleteReceiptsByTransaction(transactionId: number): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.deleteReceiptsByTransaction(transactionId);
-  const db = await getDb();
-  await db.runAsync("DELETE FROM receipt_attachments WHERE transaction_id = ?", transactionId);
+  return remote.deleteReceiptsByTransaction(transactionId);
 }

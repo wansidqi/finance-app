@@ -2,7 +2,6 @@ import { PlatformShare, UpdateZakatTrackerRequest, ZakatTrackerDto } from "@/int
 import { getAllAllocations } from "./asset-service";
 import { getDb } from "./db";
 import { round2 } from "./money";
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/zakat";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { addHijriYear, format as formatHijri } from "./hijri";
@@ -126,13 +125,11 @@ async function ensureTrackerRow(category: string): Promise<ZakatTrackerRow | nul
 }
 
 export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getAllCategories();
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getAllCategories();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   // Zakat is aggregated from allocations: each carries its own category, and
   // only zakatable, is_mine ones count.
@@ -268,31 +265,9 @@ export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
  * last-paid date alone. Creates the tracker row if the category has none yet.
  */
 export async function setHaulStart(category: string, isoDate: string): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.setHaulStart(category, isoDate);
-  const key = category.toUpperCase();
-  await ensureTrackerRow(key);
-  await updateHaulStartDate(key, new Date(isoDate));
+  return remote.setHaulStart(category, isoDate);
 }
 
 export async function upsertTracker(req: UpdateZakatTrackerRequest): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.upsertTracker(req);
-  const category = req.category.toUpperCase();
-  const lastPaidDate = req.last_paid_date ?? null;
-  const haulStart = lastPaidDate;
-
-  const db = await getDb();
-  await db.runAsync(
-    `INSERT INTO zakat_tracker (user_id, category, last_paid_date, haul_start_date, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-     ON CONFLICT(category) DO UPDATE SET
-       last_paid_date = COALESCE(excluded.last_paid_date, zakat_tracker.last_paid_date),
-       haul_start_date = COALESCE(excluded.haul_start_date, zakat_tracker.haul_start_date),
-       status = excluded.status,
-       updated_at = CURRENT_TIMESTAMP`,
-    null,
-    category,
-    lastPaidDate,
-    haulStart,
-    req.status,
-  );
+  return remote.upsertTracker(req);
 }

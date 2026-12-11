@@ -1,8 +1,15 @@
 /**
  * Tests the pure HTML parser against a fixture shaped like the real
  * hasil.gov.my/en/individu/pelepasan-cukai/ markup (verified against the live
- * page's YA2025 listing), plus the sync-state DB plumbing via the same
+ * page's YA2025 listing), plus the sync-state mirror read via the same
  * real-SQLite-via-node:sqlite mock used by the other local service tests.
+ *
+ * Phase 2b chunk 4: checkForUpdates/runAndRecordSyncCheck/applySyncDiffs/
+ * dismissPendingDiffs are remote-only passthroughs — the scrape, diff and
+ * recording now happen server-side (covered by scriptc-backend tax-relief
+ * integration tests and local/remote/__tests__/lhdn-relief-sync.test.ts).
+ * Signed-in + seeded with an unreachable server, shouldRunScheduledCheck
+ * exercises the mirror fallback.
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -34,16 +41,33 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
 import { DEFAULT_TAX_RELIEF_CAPS } from "@/interface/tax-relief";
-import {
-  applySyncDiffs,
-  dismissPendingDiffs,
-  getSyncState,
-  parseReliefAmounts,
-  runAndRecordSyncCheck,
-  shouldRunScheduledCheck,
-} from "../lhdn-relief-sync-service";
-import { getCapsForYear } from "../tax-relief-service";
+import { parseReliefAmounts, shouldRunScheduledCheck } from "../lhdn-relief-sync-service";
+import { cacheSeeded } from "../seed-state-cache";
+import { setServerSession } from "../server-session";
+
+beforeEach(async () => {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+});
 
 // Trimmed stand-in for the real page's relief table — same wording/structure
 // the scraper's anchors were built against, just without the surrounding
@@ -95,90 +119,4 @@ describe("lhdn sync state (real SQLite via node:sqlite)", () => {
     expect(await shouldRunScheduledCheck()).toBe(true);
   });
 
-  test("apply writes the scraped amount as the new cap and clears it from pending", async () => {
-    const year = 2031;
-    await getCapsForYear(year); // seeds defaults so there's a baseline to diff against
-
-    const db = await require("../db").getDb();
-    await db.runAsync(
-      `INSERT INTO lhdn_sync_state (id, last_checked_at, pending_diffs, last_error) VALUES (1, ?, ?, NULL)`,
-      new Date().toISOString(),
-      JSON.stringify([
-        { category_key: "lifestyle", current_cap: 2500, scraped_amount: 3000 },
-        { category_key: "sspn", current_cap: 8000, scraped_amount: 9000 },
-      ]),
-    );
-
-    await applySyncDiffs(year, ["lifestyle"]);
-
-    const caps = await getCapsForYear(year);
-    expect(caps.find((c) => c.category_key === "lifestyle")?.cap_amount).toBe(3000);
-    expect(caps.find((c) => c.category_key === "sspn")?.cap_amount).toBe(8000);
-
-    const { pendingDiffs } = await getSyncState();
-    expect(pendingDiffs).toHaveLength(1);
-    expect(pendingDiffs[0].category_key).toBe("sspn");
-  });
-
-  test("dismiss clears all pending diffs without touching caps", async () => {
-    await dismissPendingDiffs();
-    const { pendingDiffs } = await getSyncState();
-    expect(pendingDiffs).toHaveLength(0);
-  });
-});
-
-describe("runAndRecordSyncCheck failure handling", () => {
-  const originalFetch = global.fetch;
-
-  afterEach(() => {
-    global.fetch = originalFetch;
-  });
-
-  test("a successful check with a missing anchor records it as unmatched, not a diff", async () => {
-    const year = 2040;
-    await getCapsForYear(year);
-    const withoutSspn = FIXTURE_HTML.replace(
-      /<tr><td>Net deposit in Skim Simpanan Pendidikan Nasional.*?<\/tr>/s,
-      "",
-    );
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => withoutSspn }) as any;
-
-    const result = await runAndRecordSyncCheck(year);
-    expect(result.unmatched).toContain("sspn");
-    expect(result.diffs.find((d) => d.category_key === "sspn")).toBeUndefined();
-
-    const state = await getSyncState();
-    expect(state.unmatched).toContain("sspn");
-    expect(state.lastError).toBeNull();
-  });
-
-  test("a failed check records the error without wiping the previous unmatched snapshot", async () => {
-    const year = 2041;
-    await getCapsForYear(year);
-
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => FIXTURE_HTML }) as any;
-    await runAndRecordSyncCheck(year); // baseline: everything matches, nothing unmatched
-
-    global.fetch = jest.fn().mockRejectedValue(new Error("network down")) as any;
-    await runAndRecordSyncCheck(year);
-
-    const state = await getSyncState();
-    expect(state.lastError).toBe("network down");
-    // Not cleared or replaced by the failed attempt — still reflects the last check that actually completed.
-    expect(state.unmatched).toHaveLength(0);
-  });
-
-  test("a non-ok HTTP response is treated as a failure, preserving prior pending diffs", async () => {
-    const year = 2042;
-    await getCapsForYear(year);
-
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => FIXTURE_HTML }) as any;
-    await runAndRecordSyncCheck(year);
-
-    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404 }) as any;
-    await runAndRecordSyncCheck(year);
-
-    const state = await getSyncState();
-    expect(state.lastError).toMatch(/404/);
-  });
 });

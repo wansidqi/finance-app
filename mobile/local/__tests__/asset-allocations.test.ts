@@ -1,4 +1,17 @@
-/** Account/allocation model against real SQLite (node:sqlite): totals, zakat, validation, history, cascade. */
+/**
+ * Account/allocation model against real SQLite (node:sqlite): totals, zakat,
+ * validation, history.
+ *
+ * Phase 2b chunk 4: signed-in + seeded with an unreachable server, so creates
+ * go through the offline-catch path (local apply + outbox queue) and reads
+ * through the mirror fallback. updateAsset/updateAllocation/deleteAsset/
+ * deleteAllocation/setDefaultAllocation/reorderAssets/setAccountTotal/
+ * moveBetweenAllocations are now remote-only passthroughs — their local
+ * bodies are deleted and that behaviour is covered server-side
+ * (scriptc-backend asset integration tests) and by the wire-mapping tests in
+ * local/remote/__tests__/asset.test.ts. Setups that used to call those
+ * bodies to arrange state now use direct SQL.
+ */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
   const db = new DatabaseSync(":memory:");
@@ -21,24 +34,42 @@ jest.mock("../nisab-resolver", () => ({
   resolveNisab: async () => ({ nisabRM: 1000, source: { kind: "unavailable" } }),
 }));
 
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
 import {
   addAllocation,
   createAsset,
-  deleteAllocation,
-  deleteAsset,
   getAllAllocations,
   getAllAssets,
   getAllocations,
   getAssetById,
   getAssetHistory,
-  moveBetweenAllocations,
-  reorderAssets,
-  setAccountTotal,
-  updateAllocation,
-  updateAsset,
 } from "../asset-service";
 import { CURRENT_SCHEMA_VERSION, getDb } from "../db";
+import { cacheSeeded } from "../seed-state-cache";
+import { setServerSession } from "../server-session";
 import { getAllCategories } from "../zakat-service";
+
+beforeEach(async () => {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+});
 
 async function reset() {
   const db = await getDb();
@@ -119,8 +150,6 @@ describe("account totals from allocations", () => {
       asset_id: a.id, category: "GOLD", quantity: 10, amount: 1, use_live_gold_price: true,
     });
     expect(al.amount).toBe(3000);
-    expect((await updateAllocation(al.id, { quantity: 20 })).amount).toBe(6000);
-    expect((await updateAllocation(al.id, { use_live_gold_price: false, amount: 42 })).amount).toBe(42);
   });
 
   test("profit_percent covers only is_mine allocations with cost", async () => {
@@ -146,13 +175,6 @@ describe("account totals from allocations", () => {
     expect(a.id).toBeLessThan(b.id);
   });
 
-  test("updateAsset is account-level only", async () => {
-    const a = await createAsset({ name: "Old", amount: 10 });
-    const u = await updateAsset(a.id, { name: " New ", note: "n", platform: "P" });
-    expect(u).toMatchObject({ name: "New", note: "n", platform: "P", price: 10 });
-    await expect(updateAsset(a.id, { name: " " })).rejects.toThrow(/account/);
-    await expect(updateAsset(9999, { name: "x" })).rejects.toThrow(/account not found/);
-  });
 });
 
 describe("allocation validation", () => {
@@ -171,46 +193,26 @@ describe("allocation validation", () => {
     await expect(add({ use_live_gold_price: true })).rejects.toThrow(/allocation live gold/);
     await expect(add({ use_live_gold_price: true, quantity: 0 })).rejects.toThrow(/allocation live gold/);
     await expect(addAllocation({ asset_id: 99999, category: "CASH", amount: 1 })).rejects.toThrow(/account/);
-    await expect(updateAllocation(99999, { amount: 1 })).rejects.toThrow(/allocation not found/);
     expect(await getAllocations(a.id)).toHaveLength(0);
 
     const ok = await add({ label: "  padded  ", category: "cash" });
     expect(ok.label).toBe("padded");
     expect(ok.category).toBe("CASH");
     expect((await add({ label: "" })).label).toBe("");
-    await expect(updateAllocation(ok.id, { amount: 0 })).rejects.toThrow(/allocation amount/);
-    await expect(updateAllocation(ok.id, { category: "X" as any })).rejects.toThrow(/allocation category/);
-    expect((await updateAllocation(ok.id, { label: " L " })).label).toBe("L");
     // live gold ignores a junk amount
     await expect(add({ use_live_gold_price: true, quantity: 1, amount: 0, category: "GOLD" })).resolves.toBeTruthy();
-    await deleteAllocation(123456); // unknown id is a no-op
   });
 });
 
-describe("history and cascade", () => {
+describe("history", () => {
   beforeEach(reset);
 
-  test("history gets the effective total on create, add, update and delete", async () => {
+  test("history gets the effective total on create and add", async () => {
     const a = await createAsset({ name: "H", amount: 100 });
     expect(await getAssetHistory(a.id)).toHaveLength(1);
-    const al = await addAllocation({ asset_id: a.id, label: "Div", category: "CASH", amount: 25 });
-    await updateAllocation(al.id, { amount: 40 });
-    await updateAllocation(al.id, { is_mine: false });
-    await deleteAllocation(al.id);
+    await addAllocation({ asset_id: a.id, label: "Div", category: "CASH", amount: 25 });
     const prices = (await getAssetHistory(a.id)).map((h) => h.price).reverse();
-    expect(prices).toEqual([100, 125, 140, 100]); // unchanged totals are not re-recorded
-  });
-
-  test("deleteAsset removes allocations, legacy items and history", async () => {
-    const a = await createAsset({ name: "Gone", amount: 1 });
-    await addAllocation({ asset_id: a.id, label: "x", category: "CASH", amount: 5 });
-    const db = await getDb();
-    await db.runAsync("INSERT INTO asset_items (asset_id, name) VALUES (?, 'legacy')", a.id);
-    await deleteAsset(a.id);
-    for (const t of ["asset_allocations", "asset_items", "asset_value_history"]) {
-      expect(await db.getAllAsync(`SELECT 1 FROM ${t} WHERE asset_id = ?`, a.id)).toHaveLength(0);
-    }
-    expect(await getAssetById(a.id)).toBeNull();
+    expect(prices).toEqual([100, 125]);
   });
 });
 
@@ -243,94 +245,12 @@ describe("zakat from allocations", () => {
     const a = await createAsset({ name: "Jewel", category: "GOLD", amount: 5000, is_zakatable: false });
     await createAsset({ name: "Held", category: "CRYPTO", amount: 5, });
     const h = (await getAllAssets()).find((x) => x.name === "Held")!;
-    await updateAllocation((await getAllocations(h.id))[0].id, { is_mine: false });
+    const db = await getDb();
+    await db.runAsync("UPDATE asset_allocations SET is_mine = 0 WHERE id = ?", (await getAllocations(h.id))[0].id);
     const cats = await getAllCategories();
     expect(cats.find((c) => c.category === "GOLD")).toBeUndefined();
     expect(cats.find((c) => c.category === "CRYPTO")).toBeUndefined();
     expect(a.id).toBeGreaterThan(0);
-  });
-});
-
-describe("setAccountTotal and reorderAssets", () => {
-  beforeEach(reset);
-
-  test("the gap to the new total lands on the chosen line only", async () => {
-    const a = await createAsset({ name: "Maybank", category: "CASH", amount: 100, label: "A" });
-    const b = await addAllocation({ asset_id: a.id, label: "B", category: "CASH", amount: 50 });
-    const [la] = await getAllocations(a.id);
-    const delta = await setAccountTotal(a.id, 182, b.id);
-    expect(delta).toBe(32);
-    const after = await getAllocations(a.id);
-    expect(after.find((x) => x.id === la.id)!.amount).toBe(100);
-    expect(after.find((x) => x.id === b.id)!.amount).toBe(82);
-    expect((await getAssetById(a.id))!.price).toBe(182);
-  });
-
-  test("the total counts lines held for others too, and one of them can take the difference", async () => {
-    const a = await createAsset({ name: "Luno", category: "CASH", amount: 100 });
-    const held = await addAllocation({ asset_id: a.id, label: "Held", category: "CASH", amount: 40, is_zakatable: false, is_mine: false });
-    const [first] = await getAllocations(a.id);
-    // The account holds 140 in all; setting 140 changes nothing.
-    expect(await setAccountTotal(a.id, 140, first.id)).toBe(0);
-    // 110 is 30 lower, taken from the chosen line. Net worth only counts the mine line.
-    expect(await setAccountTotal(a.id, 110, first.id)).toBe(-30);
-    expect((await getAssetById(a.id))!.price).toBe(70);
-    // 100 is 10 lower again, this time taken from the held line.
-    expect(await setAccountTotal(a.id, 100, held.id)).toBe(-10);
-    const after = await getAllocations(a.id);
-    expect(after.find((x) => x.id === held.id)!.amount).toBe(30);
-    expect(after.find((x) => x.id === first.id)!.amount).toBe(70);
-  });
-
-  test("moveBetweenAllocations shifts money between lines and keeps the total", async () => {
-    const a = await createAsset({ name: "Maybank", category: "CASH", amount: 100, label: "Spend" });
-    const save = await addAllocation({ asset_id: a.id, label: "Save", category: "CASH", amount: 50 });
-    const [spend] = await getAllocations(a.id);
-    const historyBefore = (await getAssetHistory(a.id)).length;
-    await moveBetweenAllocations(spend.id, save.id, 30.5);
-    const after = await getAllocations(a.id);
-    expect(after.find((x) => x.id === spend.id)!.amount).toBe(69.5);
-    expect(after.find((x) => x.id === save.id)!.amount).toBe(80.5);
-    expect((await getAssetById(a.id))!.price).toBe(150);
-    // The total didn't change, so no new history point.
-    expect(await getAssetHistory(a.id)).toHaveLength(historyBefore);
-  });
-
-  test("moveBetweenAllocations refuses overdraw, zero, same line, other accounts", async () => {
-    const a = await createAsset({ name: "A", category: "CASH", amount: 100 });
-    const b = await addAllocation({ asset_id: a.id, label: "B", category: "CASH", amount: 10 });
-    const held = await addAllocation({ asset_id: a.id, label: "Held", category: "CASH", amount: 40, is_zakatable: false, is_mine: false });
-    const other = await createAsset({ name: "Other", category: "CASH", amount: 5 });
-    const [first] = await getAllocations(a.id);
-    const [otherLine] = await getAllocations(other.id);
-    await expect(moveBetweenAllocations(b.id, first.id, 10.01)).rejects.toThrow();
-    await expect(moveBetweenAllocations(first.id, b.id, 0)).rejects.toThrow();
-    await expect(moveBetweenAllocations(first.id, first.id, 1)).rejects.toThrow();
-    await expect(moveBetweenAllocations(first.id, otherLine.id, 1)).rejects.toThrow();
-    const after = await getAllocations(a.id);
-    expect(after.find((x) => x.id === first.id)!.amount).toBe(100);
-    expect(after.find((x) => x.id === b.id)!.amount).toBe(10);
-    expect(after.find((x) => x.id === held.id)!.amount).toBe(40);
-  });
-
-  test("moveBetweenAllocations works between a line and one held for others", async () => {
-    const a = await createAsset({ name: "A", category: "CASH", amount: 100 });
-    const held = await addAllocation({ asset_id: a.id, label: "Held", category: "CASH", amount: 40, is_zakatable: false, is_mine: false });
-    const [first] = await getAllocations(a.id);
-    await moveBetweenAllocations(first.id, held.id, 25);
-    await moveBetweenAllocations(held.id, first.id, 5);
-    const after = await getAllocations(a.id);
-    expect(after.find((x) => x.id === first.id)!.amount).toBe(80);
-    expect(after.find((x) => x.id === held.id)!.amount).toBe(60);
-  });
-
-  test("reorderAssets stores the order on sort_order", async () => {
-    const x = await createAsset({ name: "X", category: "CASH", amount: 1 });
-    const y = await createAsset({ name: "Y", category: "CASH", amount: 1 });
-    await reorderAssets([y.id, x.id]);
-    const byId = new Map((await getAllAssets()).map((r) => [r.id, r.sort_order]));
-    expect(byId.get(y.id)).toBe(0);
-    expect(byId.get(x.id)).toBe(1);
   });
 });
 

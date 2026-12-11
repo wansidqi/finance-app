@@ -29,7 +29,7 @@ const sig = (c: Call) => `${c.method} ${path(c)}`;
 beforeAll(async () => {
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://srv.test";
   await setDataSource("server");
-  // Signed-in + seeded: writes dispatch remote-first (shouldUseLocalWrites false).
+  // Signed-in + seeded: writes dispatch remote-first unconditionally (phase 2b chunk 4).
   await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
   await cacheSeeded(true);
 });

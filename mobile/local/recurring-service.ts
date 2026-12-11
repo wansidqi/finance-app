@@ -1,7 +1,6 @@
 import type { TransactionCategory, TransactionInterface, TransactionType } from "@/interface/transaction";
 import { getLinkableAccounts } from "./capture-account-service";
 import { getDb } from "./db";
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import { findCapturedTwinLocal, linkTransactionLocal } from "./payment-matching";
 import * as remote from "./remote/recurring";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
@@ -98,7 +97,6 @@ function dueInstant(date: string): string {
  * transaction was created offline too) and the frequency.
  */
 export async function repeatTransaction(txn: TransactionInterface, frequency: Frequency): Promise<Repeat> {
-  if (await shouldUseLocalWrites()) return repeatTransactionLocal(txn, frequency);
   try {
     return await remote.repeatTransaction(txn, frequency);
   } catch (err) {
@@ -136,13 +134,11 @@ async function repeatTransactionLocal(txn: TransactionInterface, frequency: Freq
 export const repeatMonthly = (txn: TransactionInterface) => repeatTransaction(txn, "MONTHLY");
 
 export async function getRepeat(id: number): Promise<Repeat | null> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getRepeat(id);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getRepeat(id);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   return db.getFirstAsync<Repeat>("SELECT * FROM recurring_transactions WHERE id = ?", id);
@@ -150,13 +146,11 @@ export async function getRepeat(id: number): Promise<Repeat | null> {
 
 /** Every repeat still running, soonest due first. */
 export async function getRepeats(): Promise<Repeat[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getRepeats();
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getRepeats();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   return db.getAllAsync<Repeat>(
@@ -166,13 +160,11 @@ export async function getRepeats(): Promise<Repeat[]> {
 
 /** Repeats due today or earlier, waiting to be recorded or skipped. */
 export async function getDueRepeats(on = today()): Promise<Repeat[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getDueRepeats(on);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getDueRepeats(on);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   return (await getRepeats()).filter((r) => r.next_due <= on);
 }
@@ -185,7 +177,6 @@ export async function getDueRepeats(on = today()): Promise<Repeat[]> {
  * privates of every nested dispatcher directly.
  */
 export async function recordRepeat(id: number): Promise<TransactionInterface> {
-  if (await shouldUseLocalWrites()) return recordRepeatLocal(id);
   try {
     return await remote.recordRepeat(id);
   } catch (err) {
@@ -242,11 +233,7 @@ async function recordRepeatLocal(id: number): Promise<TransactionInterface> {
  * `all`, every one that has come and is still waiting is skipped.
  */
 export async function skipRepeat(id: number, all = false): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.skipRepeat(id, all);
-  const r = await getRepeat(id);
-  if (!r) return;
-  const count = all ? missedCount(r) : 1;
-  for (let i = 0; i < Math.max(1, count); i++) await advance((await getRepeat(id))!);
+  return remote.skipRepeat(id, all);
 }
 
 /** Fields an edit may change. Omitted fields keep their current value. */
@@ -267,61 +254,12 @@ export type RepeatPatch = {
  * the date also changes which day a monthly repeat lands on.
  */
 export async function updateRepeat(id: number, patch: RepeatPatch): Promise<Repeat> {
-  if (!(await shouldUseLocalWrites())) return remote.updateRepeat(id, patch);
-  const current = await getRepeat(id);
-  if (!current) throw new Error("repeat not found");
-
-  const type = patch.type ?? current.type;
-  if (!["income", "expense", "transfer"].includes(type)) throw new Error("invalid transaction type");
-  const amount = patch.amount ?? current.amount;
-  if (!Number.isFinite(amount) || amount <= 0) throw new Error("amount must be greater than zero");
-  const frequency = patch.frequency ?? current.frequency;
-  if (!FREQUENCIES.includes(frequency)) throw new Error("invalid frequency");
-  const nextDueDate = patch.next_due ?? current.next_due;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDueDate)) throw new Error("next_due must be YYYY-MM-DD");
-
-  const allocationId = patch.allocation_id !== undefined ? patch.allocation_id : current.allocation_id;
-  const toAllocationId =
-    type === "transfer"
-      ? patch.to_allocation_id !== undefined
-        ? patch.to_allocation_id
-        : current.to_allocation_id
-      : null;
-  if (type === "transfer" && allocationId != null && allocationId === toAllocationId) {
-    throw new Error("A transfer needs two different lines.");
-  }
-  const category = type === "transfer" ? null : patch.category !== undefined ? patch.category : current.category;
-  const description =
-    patch.description !== undefined ? patch.description?.trim() || null : current.description;
-
-  const db = await getDb();
-  await db.runAsync(
-    `UPDATE recurring_transactions
-       SET type = ?, amount = ?, description = ?, category = ?, allocation_id = ?, to_allocation_id = ?,
-           day_of_month = ?, frequency = ?, next_due = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ?`,
-    type,
-    amount,
-    description,
-    category,
-    allocationId,
-    toAllocationId,
-    Number(nextDueDate.slice(8, 10)),
-    frequency,
-    nextDueDate,
-    id,
-  );
-  return (await getRepeat(id))!;
+  return remote.updateRepeat(id, patch);
 }
 
 /** Stops it repeating. Transactions already recorded from it stay. */
 export async function stopRepeat(id: number): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.stopRepeat(id);
-  const db = await getDb();
-  await db.runAsync(
-    "UPDATE recurring_transactions SET status = 'STOPPED', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-    id,
-  );
+  return remote.stopRepeat(id);
 }
 
 async function advance(r: Repeat) {

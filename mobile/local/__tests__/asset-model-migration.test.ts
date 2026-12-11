@@ -86,9 +86,35 @@ jest.mock("../nisab-resolver", () => ({
   resolveNisab: async () => ({ nisabRM: 1, source: { kind: "unavailable" } }),
 }));
 
+// Phase 2b chunk 4: signed-in + seeded with an unreachable server, so the
+// public reads exercise the mirror fallback over the migrated data.
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+jest.mock("expo-crypto", () => ({ randomUUID: () => "uuid-test" }));
+
 import { getAllAllocations, getAllAssets, getAllocations } from "../asset-service";
 import { CURRENT_SCHEMA_VERSION, getDb } from "../db";
+import { cacheSeeded } from "../seed-state-cache";
+import { setServerSession } from "../server-session";
 import { getAllCategories } from "../zakat-service";
+
+beforeEach(async () => {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+});
 
 // Totals the pre-migration code computed (base, live-gold aware, + items + is_mine allocations).
 const OLD_TOTALS: Record<string, number> = {

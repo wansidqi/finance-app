@@ -1,8 +1,14 @@
 /**
  * Real-SQLite integration test (see integration.test.ts) covering receipt
- * attachments: BLOB round-trip fidelity, metadata reads never touching the
- * BLOB, and that deleting a transaction also deletes its receipts (there's
- * no DB-level cascade since the foreign_keys pragma is off).
+ * attachments: BLOB round-trip fidelity and metadata reads never touching
+ * the BLOB.
+ *
+ * Phase 2b chunk 4: signed-in + seeded with an unreachable server, so adds go
+ * through the offline-catch path (local apply + outbox queue) and reads
+ * through the mirror fallback. deleteReceipt/deleteTransaction are now
+ * remote-only passthroughs (the server cascades receipts on transaction
+ * delete) — covered server-side in scriptc-backend and by the wire-mapping
+ * tests in local/remote/__tests__/receipts.test.ts.
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -34,13 +40,33 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
-import {
-  addReceipt,
-  deleteReceipt,
-  getReceiptData,
-  getReceiptsByTransaction,
-} from "../receipt-service";
-import { createTransaction, deleteTransaction } from "../transaction-service";
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
+import { cacheSeeded } from "../seed-state-cache";
+import { setServerSession } from "../server-session";
+import { addReceipt, getReceiptData, getReceiptsByTransaction } from "../receipt-service";
+import { createTransaction } from "../transaction-service";
+
+beforeEach(async () => {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+});
 
 describe("receipt attachments (real SQLite via node:sqlite)", () => {
   test("stores and reads back BLOB bytes unmodified", async () => {
@@ -77,37 +103,4 @@ describe("receipt attachments (real SQLite via node:sqlite)", () => {
     expect((list[0] as any).data).toBeUndefined();
   });
 
-  test("deleting a receipt removes it from the list", async () => {
-    const txn = await createTransaction({ type: "expense", amount: 25 });
-
-    const created = await addReceipt({
-      transaction_id: txn.id,
-      file_name: "a.jpg",
-      mime_type: "image/jpeg",
-      bytes: new Uint8Array([1]),
-    });
-
-    await deleteReceipt(created.id);
-    expect(await getReceiptsByTransaction(txn.id)).toHaveLength(0);
-  });
-
-  test("deleting a transaction also deletes its receipts", async () => {
-    const txn = await createTransaction({ type: "expense", amount: 25 });
-
-    await addReceipt({
-      transaction_id: txn.id,
-      file_name: "a.jpg",
-      mime_type: "image/jpeg",
-      bytes: new Uint8Array([1]),
-    });
-    await addReceipt({
-      transaction_id: txn.id,
-      file_name: "b.jpg",
-      mime_type: "image/jpeg",
-      bytes: new Uint8Array([2]),
-    });
-
-    await deleteTransaction(txn.id);
-    expect(await getReceiptsByTransaction(txn.id)).toHaveLength(0);
-  });
 });

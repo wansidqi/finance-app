@@ -1,6 +1,13 @@
 /**
  * Pay now on a commitment, monthly repeats, and keeping one payment once when
  * its bank alert is captured too. Against real SQLite (node:sqlite).
+ *
+ * Phase 2b chunk 4: signed-in + seeded with an unreachable server, so writes
+ * go through the offline-catch paths (local apply + outbox queue) and reads
+ * through the mirror fallback — the twin-reuse locals are exercised exactly
+ * as the offline queue uses them. skipRepeat/updateRepeat/stopRepeat are now
+ * remote-only passthroughs — covered server-side in scriptc-backend and by
+ * local/remote/__tests__/recurring.test.ts.
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -31,12 +38,37 @@ jest.mock("../reminder-service", () => ({
   updateReminder: async () => {},
 }));
 
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
 import { createAsset, getAllocations } from "../asset-service";
 import { payLiability } from "../commitment-payment";
 import { getDb } from "../db";
 import { createLiability, getLiabilityById } from "../liability-service";
-import { getDueRepeats, missedCount, nextDue, nextMonthly, recordRepeat, repeatMonthly, repeatTransaction, skipRepeat, stopRepeat, getRepeats, updateRepeat } from "../recurring-service";
+import { getDueRepeats, missedCount, nextDue, nextMonthly, recordRepeat, repeatMonthly, repeatTransaction, getRepeats } from "../recurring-service";
+import { cacheSeeded } from "../seed-state-cache";
+import { setServerSession } from "../server-session";
 import { createTransaction, getAllTransactions, getTransactionById } from "../transaction-service";
+
+beforeEach(async () => {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+});
 
 async function reset() {
   const db = await getDb();
@@ -177,51 +209,6 @@ describe("monthly repeats", () => {
     expect(await getDueRepeats("2026-12-31")).toHaveLength(0);
   });
 
-  test("editing changes the fields, and a new next-due date sets the monthly day", async () => {
-    const maybank = await account("Maybank Savings", 1000, "Maybank");
-    const sub = await createTransaction({
-      type: "expense",
-      amount: 50,
-      description: "Gym",
-      allocation_id: maybank.line,
-      occurred_at: new Date(2026, 10, 3, 12).toISOString(),
-    });
-    const r = await repeatMonthly(sub);
-    const edited = await updateRepeat(r.id, {
-      amount: 75,
-      description: "Gym Plus",
-      frequency: "WEEKLY",
-      next_due: "2026-11-10",
-    });
-    expect(edited).toMatchObject({
-      amount: 75,
-      description: "Gym Plus",
-      frequency: "WEEKLY",
-      next_due: "2026-11-10",
-      day_of_month: 10,
-    });
-
-    const monthly = await updateRepeat(r.id, { frequency: "MONTHLY", next_due: "2026-11-28" });
-    expect(monthly).toMatchObject({ frequency: "MONTHLY", next_due: "2026-11-28", day_of_month: 28 });
-  });
-
-  test("skipping moves it on without recording; stopping ends it", async () => {
-    const maybank = await account("Maybank Savings", 1000, "Maybank");
-    const sub = await createTransaction({
-      type: "expense",
-      amount: 50,
-      description: "Gym",
-      allocation_id: maybank.line,
-      occurred_at: new Date(2026, 10, 3, 12).toISOString(),
-    });
-    const r = await repeatMonthly(sub);
-    await skipRepeat(r.id);
-    expect((await getRepeats())[0].next_due).toBe("2027-01-03");
-    expect(await getAllTransactions()).toHaveLength(1);
-    await stopRepeat(r.id);
-    expect(await getRepeats()).toHaveLength(0);
-  });
-
   test("a repeating transfer moves money between its two lines", async () => {
     const maybank = await account("Maybank Savings", 1000, "Maybank");
     const tng = await account("Touch 'n Go eWallet", 100, "Touch 'n Go");
@@ -288,20 +275,13 @@ describe("daily and weekly repeats", () => {
     expect((await getRepeats())[0].next_due).toBe("2026-12-21");
   });
 
-  test("a daily one moves a day at a time, and skipping all clears what is waiting", async () => {
+  test("a daily one moves a day at a time; missedCount counts what is waiting", async () => {
     const t = await createTransaction({ type: "expense", amount: 5, occurred_at: new Date(2026, 11, 1, 12).toISOString() });
     const r = await repeatTransaction(t, "DAILY");
     expect(r.next_due).toBe("2026-12-02");
     expect(missedCount(r, "2026-12-01")).toBe(0);
     expect(missedCount(r, "2026-12-02")).toBe(1);
     expect(missedCount(r, "2026-12-05")).toBe(4);
-
-    await skipRepeat(r.id);
-    expect((await getRepeats())[0].next_due).toBe("2026-12-03");
-    await skipRepeat(r.id, true);
-    const after = (await getRepeats())[0];
-    expect(missedCount(after)).toBe(0);
-    expect(after.next_due > new Date().toISOString().slice(0, 10)).toBe(true);
   });
 
   test("monthly stays the default", async () => {

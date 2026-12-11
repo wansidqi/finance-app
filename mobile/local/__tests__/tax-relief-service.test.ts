@@ -1,8 +1,12 @@
 /**
  * Real-SQLite integration test (see integration.test.ts) for the Tax
- * Relief cap/summary math: default cap seeding, claimed-vs-cap aggregation
- * grouped by category, and that editing a cap sticks (isn't clobbered by
- * later seeding calls for the same year).
+ * Relief cap/summary math: default cap seeding and claimed-vs-cap
+ * aggregation grouped by category.
+ *
+ * Phase 2b chunk 4: signed-in + seeded with an unreachable server, so reads
+ * exercise the mirror fallback. updateCap is now a remote-only passthrough —
+ * editing/persisting caps is covered server-side in scriptc-backend and by
+ * the wire-mapping tests in local/remote/__tests__/tax-relief.test.ts.
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -34,9 +38,34 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
 import { DEFAULT_TAX_RELIEF_CAPS } from "@/interface/tax-relief";
-import { getCapsForYear, getReliefSummary, getReliefTransactions, updateCap } from "../tax-relief-service";
+import { cacheSeeded } from "../seed-state-cache";
+import { setServerSession } from "../server-session";
+import { getCapsForYear, getReliefSummary, getReliefTransactions } from "../tax-relief-service";
 import { createTransaction } from "../transaction-service";
+
+beforeEach(async () => {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+});
 
 describe("tax relief caps + summary (real SQLite via node:sqlite)", () => {
   test("seeds default caps for a year not yet touched", async () => {
@@ -44,12 +73,6 @@ describe("tax relief caps + summary (real SQLite via node:sqlite)", () => {
     expect(caps).toHaveLength(Object.keys(DEFAULT_TAX_RELIEF_CAPS).length);
     const lifestyle = caps.find((c) => c.category_key === "lifestyle");
     expect(lifestyle?.cap_amount).toBe(DEFAULT_TAX_RELIEF_CAPS.lifestyle);
-  });
-
-  test("editing a cap persists and isn't overwritten by re-seeding", async () => {
-    await updateCap(2026, "lifestyle", 3000);
-    const caps = await getCapsForYear(2026);
-    expect(caps.find((c) => c.category_key === "lifestyle")?.cap_amount).toBe(3000);
   });
 
   test("summary aggregates claimed amounts per category and flags over-cap", async () => {

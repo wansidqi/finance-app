@@ -18,7 +18,6 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { ThemeVeil } from "@/components/theme-veil";
 import { applyPalette, isLightColor, syncCssVariables } from "@/constants/themes";
 import { initDataSource, isServerMode, onDataSourceChange, shouldShowSignInGate } from "@/local/data-source";
-import { getDb } from "@/local/db";
 import { initServerSession, onServerSessionChange } from "@/local/server-session";
 import { ServerSignInGate } from "@/components/server-auth/server-sign-in-gate";
 import { getDockSlots, getThemeSettings } from "@/local/ui-settings-service";
@@ -83,8 +82,7 @@ export default function RootLayout() {
   const themeKey = themeId === "custom" ? `custom-${JSON.stringify(custom)}` : themeId;
   const [themeLoaded, setThemeLoaded] = useState(false);
   const [sourceLoaded, setSourceLoaded] = useState(false);
-  // Server mode needs a signed-in account. Phase 2a: fresh installs (no local
-  // user data) are gated too; legacy device-mode installs with data are not.
+  // Signed-out is always gated (phase 2b chunk 4, Option A).
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const appliedTheme = useRef<string | null>(null);
   // Apply before children render so they read the right palette.
@@ -114,24 +112,7 @@ export default function RootLayout() {
   // Which data source to use must be known before the first screen reads anything.
   useEffect(() => {
     let signedIn = false;
-    // null until the local check lands: the predicate then gates only on
-    // serverMode, so a fresh-install gate never flashes in early (nor does a
-    // legacy one appear). Any failure counts as non-empty (false), so legacy
-    // users are never locked out by this check.
-    let localEmpty: boolean | null = null;
-    const refreshGate = () => setNeedsSignIn(shouldShowSignInGate(signedIn, isServerMode(), localEmpty));
-    const checkLocalEmpty = async () => {
-      try {
-        const db = await getDb();
-        const row = await db.getFirstAsync<{ n: number }>(
-          "SELECT (SELECT COUNT(*) FROM assets) + (SELECT COUNT(*) FROM transactions) + (SELECT COUNT(*) FROM liabilities) AS n",
-        );
-        localEmpty = (row?.n ?? 0) === 0;
-      } catch (err) {
-        console.warn("Failed to check local data", err);
-        localEmpty = false;
-      }
-    };
+    const refreshGate = () => setNeedsSignIn(shouldShowSignInGate(signedIn));
     Promise.all([
       initDataSource().catch((err) => console.warn("Failed to load data source", err)),
       initServerSession()
@@ -139,7 +120,6 @@ export default function RootLayout() {
           signedIn = s !== null;
         })
         .catch((err) => console.warn("Failed to load server session", err)),
-      checkLocalEmpty(),
     ]).finally(() => {
       refreshGate();
       setSourceLoaded(true);

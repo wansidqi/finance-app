@@ -118,29 +118,12 @@ describe("variant gating", () => {
 });
 
 describe("shouldShowSignInGate", () => {
-  // Full truth table: signedIn x serverMode x localEmpty (true | false | null).
-  const cases: [boolean, boolean, boolean | null, boolean][] = [
-    // Signed in: never gated, whatever the mode or local state.
-    [true, true, true, false],
-    [true, true, false, false],
-    [true, true, null, false],
-    [true, false, true, false],
-    [true, false, false, false],
-    [true, false, null, false],
-    // Signed out + server mode (returning seeded user): gated even before the
-    // local check lands (null) and even with local data (the mirror).
-    [false, true, true, true],
-    [false, true, false, true],
-    [false, true, null, true],
-    // Signed out + device mode: gated only for a fresh install (known empty).
-    // Legacy users with data (false) and the not-yet-checked state (null)
-    // are not gated.
-    [false, false, true, true],
-    [false, false, false, false],
-    [false, false, null, false],
-  ];
-  test.each(cases)("signedIn=%s serverMode=%s localEmpty=%s -> %s", (signedIn, serverMode, localEmpty, expected) => {
-    expect(shouldShowSignInGate(signedIn, serverMode, localEmpty)).toBe(expected);
+  // Phase 2b chunk 4 (Option A): signed-out is ALWAYS gated, signed-in never.
+  test.each([
+    [true, false],
+    [false, true],
+  ])("signedIn=%s -> %s", (signedIn, expected) => {
+    expect(shouldShowSignInGate(signedIn)).toBe(expected);
   });
 });
 

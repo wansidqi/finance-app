@@ -1,7 +1,6 @@
 import { DetectedLocation, MALAYSIA_STATES, MalaysiaStateKey } from "@/interface/nisab-state";
 import * as Location from "expo-location";
 import { getDb } from "./db";
-import { shouldUseLocalReads } from "./data-source";
 import * as remote from "./remote/ui-settings";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
@@ -71,30 +70,29 @@ export async function getStoredLocation(): Promise<DetectedLocation | null> {
   if (local?.state) return local;
   // No locally detected state (fresh phone): pull the per-user state stored on the
   // server (synced from another device's GPS) instead of falling straight to PPZ.
-  if (!(await shouldUseLocalReads())) {
-    try {
-      const settings = await remote.getUiSettings();
-      const key = settings.state_key;
-      if (typeof key === "string" && (MALAYSIA_STATES as string[]).includes(key)) {
-        const pulled: DetectedLocation = {
-          state: key as MalaysiaStateKey,
-          method: "server",
-          rawRegion: local?.rawRegion ?? null,
-          detectedAt: local?.detectedAt ?? new Date().toISOString(),
-        };
-        await storeLocation(pulled, false);
-        return pulled;
-      }
-    } catch (err) {
-      if (isOfflineError(err)) noteOfflineFallback();
+  try {
+    const settings = await remote.getUiSettings();
+    const key = settings.state_key;
+    if (typeof key === "string" && (MALAYSIA_STATES as string[]).includes(key)) {
+      const pulled: DetectedLocation = {
+        state: key as MalaysiaStateKey,
+        method: "server",
+        rawRegion: local?.rawRegion ?? null,
+        detectedAt: local?.detectedAt ?? new Date().toISOString(),
+      };
+      await storeLocation(pulled, false);
+      return pulled;
     }
+  } catch (err) {
+    // Offline/signed out: keep the local (empty) result; never throw from a read.
+    if (isOfflineError(err)) noteOfflineFallback();
   }
   return local;
 }
 
-/** Mirrors a detected state to the server's per-user settings (best effort; signed-in & seeded only). */
+/** Mirrors a detected state to the server's per-user settings (best effort). */
 export async function syncStateToServer(state: MalaysiaStateKey | null): Promise<void> {
-  if ((await shouldUseLocalReads()) || !state) return;
+  if (!state) return;
   await remote.putUiSettings({ state_key: state }).catch(() => {});
 }
 

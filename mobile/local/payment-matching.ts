@@ -1,7 +1,6 @@
 import type { TransactionInterface, TransactionType } from "@/interface/transaction";
 import { getLinkableAccounts } from "./capture-account-service";
 import { getDb } from "./db";
-import { shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/payment-matching";
 import { getTransactionById } from "./transaction-service";
 
@@ -58,7 +57,6 @@ export async function findCapturedTwin(planned: {
   toAsset?: number | null;
   around: string;
 }): Promise<TransactionInterface | null> {
-  if (await shouldUseLocalWrites()) return findCapturedTwinLocal(planned);
   return remote.findCapturedTwin(planned);
 }
 
@@ -89,7 +87,6 @@ export async function findCapturedTwinLocal(planned: {
 
 /** Ties a transaction to the commitment or repeat it pays. */
 export async function linkTransaction(id: number, link: { liability_id?: number; recurring_id?: number }) {
-  if (await shouldUseLocalWrites()) return linkTransactionLocal(id, link);
   return remote.linkTransaction(id, link);
 }
 

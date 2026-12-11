@@ -1,9 +1,17 @@
 /**
- * End-to-end verification of the local-first data layer against a REAL
+ * End-to-end verification of the local data layer against a REAL
  * SQLite engine (node:sqlite), not just the pure-function unit tests —
  * expo-sqlite itself can't run outside a device/simulator, so this is the
  * closest thing to a real integration test available in this environment.
  * Exercises the actual asset/zakat service modules unmodified.
+ *
+ * Phase 2b chunk 4: signed-in + seeded. The data-server fetch always fails
+ * (offline), so creates go through the offline-catch path and reads through
+ * the mirror fallback; only the nisab-states backend fetch succeeds. The
+ * tests that drove updateAllocation/upsertTracker/setReminderNotificationSettings
+ * local bodies are gone — those writes are remote-only now and covered
+ * server-side in scriptc-backend (haul/nisab mirror computation stays covered
+ * by haul-nisab.test.ts).
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -28,14 +36,35 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
-import { addAllocation, createAsset, getAllAssets, getAllocations, updateAllocation } from "../asset-service";
-import {
-  getReminderNotificationSettings,
-  setReminderNotificationSettings,
-} from "../reminder-notification-settings-service";
-import { getAllStateNisabRates, invalidateStateNisabCache } from "../nisab-state-sync-service";
-import { STATIC_NISAB_FALLBACK } from "../nisab-static-fallback";
-import { getAllCategories, upsertTracker } from "../zakat-service";
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
+import { addAllocation, createAsset, getAllAssets } from "../asset-service";
+import { getAllStateNisabRates } from "../nisab-state-sync-service";
+import { cacheSeeded } from "../seed-state-cache";
+import { setServerSession } from "../server-session";
+import { getAllCategories } from "../zakat-service";
+
+/** Nisab backend answers; every data-server call fails like a dropped network. */
+function routingFetch(states: unknown[]) {
+  return jest.fn(async (url: string) => {
+    if (String(url).includes("nisab-states")) {
+      return { ok: true, json: async () => ({ states }) } as any;
+    }
+    throw new TypeError("network down");
+  }) as any;
+}
 
 describe("local-first integration (real SQLite via node:sqlite)", () => {
   // getAllCategories() resolves nisab via backend now (no more
@@ -47,26 +76,24 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
   const originalFetch = global.fetch;
   const originalUrl = process.env.EXPO_PUBLIC_API_URL;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        states: [
-          {
-            state: "wp_kl_putrajaya_labuan",
-            zakatAgency: "PPZ-MAIWP",
-            nisabRM: MOCK_NISAB_RM,
-            sourceUrl: "https://www.zakat.com.my/",
-            isScraped: true,
-            asOf: "2026-08-31",
-          },
-        ],
-      }),
-    }) as any;
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+    await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+    await cacheSeeded(true);
+    global.fetch = routingFetch([
+      {
+        state: "wp_kl_putrajaya_labuan",
+        zakatAgency: "PPZ-MAIWP",
+        nisabRM: MOCK_NISAB_RM,
+        sourceUrl: "https://www.zakat.com.my/",
+        isScraped: true,
+        asOf: "2026-08-31",
+      },
+    ]);
     // getAllCategories() reads cached rates only (the network refresh runs in
     // the background in the app), so warm the cache the way that refresh would.
-    return getAllStateNisabRates();
+    await getAllStateNisabRates();
   });
 
   afterAll(() => {
@@ -108,13 +135,6 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
     expect(created.price).not.toBeNull();
     expect(created.price).toBeGreaterThan(0);
     expect(created.price).toBeCloseTo(10 * (created.price! / 10), 5);
-
-    // Toggling it off and setting a manual price should stick.
-    const [al] = await getAllocations(created.id);
-    const updated = await updateAllocation(al.id, { use_live_gold_price: false, amount: 9999 });
-    expect(updated.use_live_gold_price).toBe(false);
-    expect(updated.amount).toBe(9999);
-    expect((await getAllAssets()).find((x) => x.id === created.id)!.price).toBe(9999);
   }, 15000);
 
   test("allocation adds to account value", async () => {
@@ -139,101 +159,4 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
     expect(cash!.nisab).toBeGreaterThan(0);
   }, 15000);
 
-  test("upsertTracker sets last_paid_date and starts a haul cycle reflected in getAllCategories", async () => {
-    // Nisab must be currently held for last_paid_date/haul_start_date to
-    // stick — top CASH up past the mocked nisab (MOCK_NISAB_RM), since the
-    // existing CASH total (45500) alone sits below it.
-    await createAsset({
-      category: "CASH",
-      name: "Nisab Top-up",
-      platform: "Maybank",
-      amount: 200000,
-    });
-
-    const paidDate = new Date().toISOString();
-    await upsertTracker({ category: "CASH", status: "ACTIVE", last_paid_date: paidDate });
-
-    const categories = await getAllCategories();
-    const cash = categories.find((c) => c.category === "CASH");
-    expect(cash!.is_tracked).toBe(true);
-    expect(cash!.nisab_reached).toBe(true);
-    expect(cash!.last_paid_date).toBe(paidDate);
-    expect(cash!.haul_start_date).toBe(paidDate);
-    expect(cash!.next_due_date).not.toBeNull();
-  }, 15000);
-
-  test("an active haul cycle keeps evaluating against the local static fallback rate when the backend is temporarily down", async () => {
-    // Simulate the backend having nothing right now (e.g. an outage) —
-    // resolveNisab() no longer goes all the way to nisabRM: null in this
-    // case, since nisab-static-fallback.ts's hand-collected snapshot covers
-    // every state (including PPZ, which is what a request with no seeded
-    // location resolves through). The haul cycle from the previous test
-    // must survive untouched, still evaluated against a real number.
-    invalidateStateNisabCache();
-    await (await require("../db").getDb()).runAsync("DELETE FROM nisab_rates_cache");
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ states: [] }) }) as any;
-    await getAllStateNisabRates();
-
-    const ppzFallback = STATIC_NISAB_FALLBACK.find((r) => r.state === "wp_kl_putrajaya_labuan")!;
-    const categories = await getAllCategories();
-    const cash = categories.find((c) => c.category === "CASH");
-    expect(cash!.nisab).toBe(ppzFallback.nisabRM);
-    expect(cash!.nisab_reached).toBe(true);
-    // The cycle from the previous test must survive completely untouched.
-    expect(cash!.last_paid_date).not.toBeNull();
-    expect(cash!.haul_start_date).not.toBeNull();
-
-    // Restore the normal mock for the remaining tests in this file.
-    invalidateStateNisabCache();
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        states: [
-          {
-            state: "wp_kl_putrajaya_labuan",
-            zakatAgency: "PPZ-MAIWP",
-            nisabRM: MOCK_NISAB_RM,
-            sourceUrl: "https://www.zakat.com.my/",
-            isScraped: true,
-            asOf: "2026-08-31",
-          },
-        ],
-      }),
-    }) as any;
-    await getAllStateNisabRates();
-  }, 15000);
-
-  test("a mid-cycle dip below nisab does not reset the haul cycle", async () => {
-    // Take CASH back below nisab by zeroing out the top-up asset added above.
-    // Per the "start & end only" haul position, this is only evaluated at
-    // the next annual checkpoint — a dip in between is ignored, so the
-    // existing cycle (and its payment record) must survive untouched.
-    const all = await getAllAssets();
-    const topUp = all.find((a) => a.name === "Nisab Top-up");
-    const [topUpAl] = await getAllocations(topUp!.id);
-    await updateAllocation(topUpAl.id, { is_mine: false });
-
-    const categories = await getAllCategories();
-    const cash = categories.find((c) => c.category === "CASH");
-    expect(cash!.nisab_reached).toBe(false);
-    expect(cash!.last_paid_date).not.toBeNull();
-    expect(cash!.haul_start_date).not.toBeNull();
-    expect(cash!.next_due_date).not.toBeNull();
-    expect(cash!.haul_status).toBe("PENDING");
-  }, 15000);
-
-  test("reminder notification settings default until a custom config is saved", async () => {
-    const initial = await getReminderNotificationSettings();
-    expect(initial).toEqual({ mode: "default", offsets_days: [7, 3, 1, 0], hour: 9, minute: 0 });
-
-    const saved = await setReminderNotificationSettings("custom", [14, 1], 20, 30);
-    expect(saved).toEqual({ mode: "custom", offsets_days: [14, 1], hour: 20, minute: 30 });
-
-    const reloaded = await getReminderNotificationSettings();
-    expect(reloaded).toEqual(saved);
-
-    // Switching back to default should stop reporting the saved custom values.
-    const reverted = await setReminderNotificationSettings("default", [14, 1], 20, 30);
-    expect(reverted).toEqual({ mode: "default", offsets_days: [7, 3, 1, 0], hour: 9, minute: 0 });
-  });
 });

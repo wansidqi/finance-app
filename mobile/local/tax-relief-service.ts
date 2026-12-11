@@ -8,7 +8,6 @@ import {
 } from "@/interface/tax-relief";
 import { getDb } from "./db";
 import { round2 } from "./money";
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/tax-relief";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
@@ -37,13 +36,11 @@ async function seedDefaultCaps(year: number): Promise<void> {
 }
 
 export async function getCapsForYear(year: number): Promise<TaxReliefCapInterface[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getCapsForYear(year);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getCapsForYear(year);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   await seedDefaultCaps(year);
 
@@ -64,18 +61,7 @@ export async function updateCap(
   categoryKey: TaxReliefCategoryKey,
   capAmount: number,
 ): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.updateCap(year, categoryKey, capAmount);
-  const db = await getDb();
-  await db.runAsync(
-    `INSERT INTO tax_relief_caps (assessment_year, category_key, cap_amount, updated_at)
-     VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-     ON CONFLICT(assessment_year, category_key) DO UPDATE SET
-       cap_amount = excluded.cap_amount,
-       updated_at = CURRENT_TIMESTAMP`,
-    year,
-    categoryKey,
-    capAmount,
-  );
+  return remote.updateCap(year, categoryKey, capAmount);
 }
 
 interface ClaimedRow {
@@ -84,13 +70,11 @@ interface ClaimedRow {
 }
 
 export async function getReliefSummary(year: number): Promise<TaxReliefCategorySummary[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getReliefSummary(year);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getReliefSummary(year);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const caps = await getCapsForYear(year);
   const capByCategory = new Map(caps.map((c) => [c.category_key, c.cap_amount]));
@@ -142,13 +126,11 @@ export interface ReliefTransactionDetail {
 
 /** All relief-tagged transactions for a year, for the evidence export report — grouped by category, newest first within each. */
 export async function getReliefTransactions(year: number): Promise<ReliefTransactionDetail[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getReliefTransactions(year);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getReliefTransactions(year);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   const rows = await db.getAllAsync<ReliefTransactionRow>(

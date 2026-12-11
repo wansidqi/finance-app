@@ -1,4 +1,3 @@
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/liabilities";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import type { LiabilityInterface } from "@/interface/liability";
@@ -23,7 +22,6 @@ export async function settleLiability(
   assetId?: number | null,
   previous?: PreviousFields,
 ): Promise<void> {
-  if (await shouldUseLocalWrites()) return settleLiabilityLocal(liability, amount, paidAt, transactionId, assetId, previous);
   return remote.settleLiability(liability, amount, paidAt, transactionId, assetId, previous);
 }
 
@@ -77,26 +75,22 @@ async function paymentFor(transactionId: number): Promise<PaymentRow | null> {
 
 /** Whether a transaction's payment was logged in a way that can be taken back (older ones were not). */
 export async function canUnsettle(transactionId: number): Promise<boolean> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.canUnsettle(transactionId);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.canUnsettle(transactionId);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   return (await paymentFor(transactionId)) != null;
 }
 
 /** What linking this transaction overwrote, or null if nothing was kept. */
 export async function previousFieldsOf(transactionId: number): Promise<PreviousFields | null> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.previousFieldsOf(transactionId);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.previousFieldsOf(transactionId);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const row = await paymentFor(transactionId);
   return row?.previous_fields ? (JSON.parse(row.previous_fields) as PreviousFields) : null;
@@ -104,7 +98,6 @@ export async function previousFieldsOf(transactionId: number): Promise<PreviousF
 
 /** Takes back what settleLiability did for this transaction. Returns the liability it was, or null if none. */
 export async function unsettleLiability(transactionId: number): Promise<number | null> {
-  if (await shouldUseLocalWrites()) return unsettleLiabilityLocal(transactionId);
   return remote.unsettleLiability(transactionId);
 }
 
@@ -127,7 +120,6 @@ export async function unsettleLiabilityLocal(transactionId: number): Promise<num
 
 /** A linked expense's amount changed: give back the old payment and apply the new one. */
 export async function resettleLiability(transactionId: number, amount: number, paidAt: string): Promise<void> {
-  if (await shouldUseLocalWrites()) return resettleLiabilityLocal(transactionId, amount, paidAt);
   return remote.resettleLiability(transactionId, amount, paidAt);
 }
 

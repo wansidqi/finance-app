@@ -1,4 +1,3 @@
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/goals";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -167,26 +166,22 @@ async function loadGoalsAndSources(): Promise<{ goals: Goal[]; sources: GoalSour
 
 /** Every goal with its progress, in list order (active by priority, then completed). */
 export async function getGoals(): Promise<GoalWithProgress[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getGoals();
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getGoals();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const { goals, sources } = await loadGoalsAndSources();
   return computeGoalProgress(goals, sources, await loadBackingAllocations());
 }
 
 export async function getGoalById(id: number): Promise<GoalWithProgress | null> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getGoalById(id);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getGoalById(id);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   return (await getGoals()).find((g) => g.id === id) ?? null;
 }
@@ -197,13 +192,11 @@ export async function getGoalById(id: number): Promise<GoalWithProgress | null> 
  * don't count against it.
  */
 export async function getGoalSourceOptions(excludeGoalId?: number): Promise<GoalSourceOption[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getGoalSourceOptions(excludeGoalId);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getGoalSourceOptions(excludeGoalId);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const { goals, sources } = await loadGoalsAndSources();
   const activeIds = new Set(goals.filter((g) => g.status === "ACTIVE").map((g) => g.id));
@@ -288,7 +281,6 @@ async function nextPriority(): Promise<number> {
 // --------------------------------------------------------------------- writes
 
 export async function createGoal(data: GoalInput): Promise<GoalWithProgress> {
-  if (await shouldUseLocalWrites()) return createGoalLocal(data);
   try {
     return await remote.createGoal(data);
   } catch (err) {
@@ -324,39 +316,11 @@ async function createGoalLocal(data: GoalInput): Promise<GoalWithProgress> {
 
 /** Updates fields; when `sources` is given it replaces the goal's sources entirely. */
 export async function updateGoal(id: number, data: Partial<GoalInput>): Promise<GoalWithProgress> {
-  if (!(await shouldUseLocalWrites())) return remote.updateGoal(id, data);
-  const db = await getDb();
-  const existing = await db.getFirstAsync<GoalRow>("SELECT * FROM goals WHERE id = ?", id);
-  if (!existing) throw new Error("goal not found");
-  if (data.sources !== undefined && existing.status === "COMPLETED") {
-    throw new Error("a completed goal has no sources; reopen it first");
-  }
-  const f = validateFields(data, true);
-  const sources = data.sources !== undefined ? await validateSources(data.sources) : undefined;
-
-  const set: string[] = [];
-  const params: (string | number | null)[] = [];
-  for (const [k, v] of Object.entries(f)) {
-    set.push(`${k} = ?`);
-    params.push(v as string | number | null);
-  }
-  if (set.length > 0) {
-    await db.runAsync(
-      `UPDATE goals SET ${set.join(", ")}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      ...params,
-      id,
-    );
-  }
-  if (sources) await replaceSources(id, sources);
-  return (await getGoalById(id))!;
+  return remote.updateGoal(id, data);
 }
 
 export async function deleteGoal(id: number): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.deleteGoal(id);
-  const db = await getDb();
-  await db.runAsync("DELETE FROM goal_sources WHERE goal_id = ?", id);
-  await db.runAsync("DELETE FROM goals WHERE id = ?", id);
-  await renumberPriorities();
+  return remote.deleteGoal(id);
 }
 
 /**
@@ -365,63 +329,15 @@ export async function deleteGoal(id: number): Promise<void> {
  * against the accounts.
  */
 export async function completeGoal(id: number): Promise<GoalWithProgress> {
-  if (!(await shouldUseLocalWrites())) return remote.completeGoal(id);
-  const goal = await getGoalById(id);
-  if (!goal) throw new Error("goal not found");
-  if (goal.status === "COMPLETED") return goal;
-  const db = await getDb();
-  await db.runAsync(
-    `UPDATE goals SET status = 'COMPLETED', completed_amount = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ?`,
-    goal.current,
-    new Date().toISOString(),
-    id,
-  );
-  await db.runAsync("DELETE FROM goal_sources WHERE goal_id = ?", id);
-  await renumberPriorities();
-  return (await getGoalById(id))!;
+  return remote.completeGoal(id);
 }
 
 /** Back to active, at the bottom of the list, with no sources (they were released). */
 export async function reopenGoal(id: number): Promise<GoalWithProgress> {
-  if (!(await shouldUseLocalWrites())) return remote.reopenGoal(id);
-  const db = await getDb();
-  const existing = await db.getFirstAsync<GoalRow>("SELECT * FROM goals WHERE id = ?", id);
-  if (!existing) throw new Error("goal not found");
-  if (existing.status !== "COMPLETED") return (await getGoalById(id))!;
-  await db.runAsync(
-    `UPDATE goals SET status = 'ACTIVE', completed_amount = NULL, completed_at = NULL, priority = ?,
-       updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-    await nextPriority(),
-    id,
-  );
-  return (await getGoalById(id))!;
+  return remote.reopenGoal(id);
 }
 
 /** Moves an active goal one place up (-1, funded sooner) or down (+1) in priority. */
 export async function moveGoal(id: number, direction: -1 | 1): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.moveGoal(id, direction);
-  const db = await getDb();
-  const active = await db.getAllAsync<{ id: number }>(
-    "SELECT id FROM goals WHERE status = 'ACTIVE' ORDER BY priority ASC, id ASC",
-  );
-  const ids = active.map((g) => g.id);
-  const i = ids.indexOf(id);
-  const j = i + direction;
-  if (i < 0 || j < 0 || j >= ids.length) return;
-  [ids[i], ids[j]] = [ids[j], ids[i]];
-  for (let k = 0; k < ids.length; k++) {
-    await db.runAsync("UPDATE goals SET priority = ? WHERE id = ?", k, ids[k]);
-  }
-}
-
-/** Keeps active priorities a dense 0..n-1 after removals. */
-async function renumberPriorities(): Promise<void> {
-  const db = await getDb();
-  const active = await db.getAllAsync<{ id: number; priority: number }>(
-    "SELECT id, priority FROM goals WHERE status = 'ACTIVE' ORDER BY priority ASC, id ASC",
-  );
-  for (let k = 0; k < active.length; k++) {
-    if (active[k].priority !== k) await db.runAsync("UPDATE goals SET priority = ? WHERE id = ?", k, active[k].id);
-  }
+  return remote.moveGoal(id, direction);
 }

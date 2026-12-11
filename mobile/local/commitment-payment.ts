@@ -1,4 +1,3 @@
-import { shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/liabilities";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -65,7 +64,6 @@ export async function payLiability(
   liabilityId: number,
   payment: { amount: number; assetId: number | null; paidAt?: string },
 ): Promise<TransactionInterface> {
-  if (await shouldUseLocalWrites()) return payLiabilityLocal(liabilityId, payment);
   try {
     return await remote.payLiability(liabilityId, payment);
   } catch (err) {

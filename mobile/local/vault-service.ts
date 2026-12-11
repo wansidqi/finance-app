@@ -1,7 +1,6 @@
 import { VaultDocumentInterface } from "@/interface/document-vault";
 import { bytesToBase64 } from "@/services/base64";
 import { getDb } from "./db";
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/vault";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -10,13 +9,11 @@ const META_COLUMNS =
   "id, name, file_name, mime_type, size_bytes, expiry_date, note, folder, created_at, updated_at";
 
 export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getAllDocuments();
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getAllDocuments();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   return db.getAllAsync<VaultDocumentInterface>(
@@ -28,13 +25,11 @@ export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
 export async function getVaultDocumentData(
   id: number,
 ): Promise<{ mime_type: string; file_name: string; data: Uint8Array } | null> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getVaultDocumentData(id);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getVaultDocumentData(id);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   const row = await db.getFirstAsync<{ mime_type: string; file_name: string; data: Uint8Array }>(
@@ -58,7 +53,6 @@ export async function addVaultDocument(data: {
   note?: string | null;
   folder?: string | null;
 }): Promise<VaultDocumentInterface> {
-  if (await shouldUseLocalWrites()) return addVaultDocumentLocal(data);
   try {
     return await remote.addVaultDocument(data);
   } catch (err) {
@@ -128,7 +122,6 @@ export async function updateVaultDocument(
     file?: { file_name: string; mime_type: string; bytes: Uint8Array } | null;
   },
 ): Promise<VaultDocumentInterface> {
-  if (await shouldUseLocalWrites()) return updateVaultDocumentLocal(id, data);
   try {
     return await remote.updateVaultDocument(id, data);
   } catch (err) {
@@ -198,7 +191,6 @@ async function updateVaultDocumentLocal(
 }
 
 export async function deleteVaultDocument(id: number): Promise<void> {
-  if (await shouldUseLocalWrites()) return deleteVaultDocumentLocal(id);
   try {
     return await remote.deleteVaultDocument(id);
   } catch (err) {

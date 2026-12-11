@@ -5,14 +5,12 @@ import {
   TransactionType,
 } from "@/interface/transaction";
 import { SQLiteBindValue } from "expo-sqlite";
-import { adjustAllocationBalance, adjustAllocationBalanceLocal } from "./asset-service";
+import { adjustAllocationBalanceLocal } from "./asset-service";
 import { getDb } from "./db";
-import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/transaction";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
-import { resettleLiabilityLocal, unsettleLiability, unsettleLiabilityLocal } from "./liability-settlement";
-import { deleteReceiptsByTransaction } from "./receipt-service";
+import { resettleLiabilityLocal, unsettleLiabilityLocal } from "./liability-settlement";
 
 interface TransactionRow {
   id: number;
@@ -63,13 +61,11 @@ function rowToDto(row: TransactionRow): TransactionInterface {
 }
 
 export async function getAllTransactions(): Promise<TransactionInterface[]> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getAllTransactions();
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getAllTransactions();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   // Newest day first, then the most recently added first within a day. The time of
@@ -89,13 +85,11 @@ export async function getAllTransactions(): Promise<TransactionInterface[]> {
 }
 
 export async function getTransactionById(id: number): Promise<TransactionInterface | null> {
-  if (!(await shouldUseLocalReads())) {
-    try {
-      return await remote.getTransactionById(id);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-    }
+  try {
+    return await remote.getTransactionById(id);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
   }
   const db = await getDb();
   const row = await db.getFirstAsync<TransactionRow>("SELECT * FROM transactions WHERE id = ?", id);
@@ -225,7 +219,6 @@ export async function createTransactionLocal(data: CreateTransactionInput): Prom
  * re-applies it with the client UUID dedup on flush. Other errors keep failing loudly.
  */
 export async function createTransaction(data: CreateTransactionInput): Promise<TransactionInterface> {
-  if (await shouldUseLocalWrites()) return createTransactionLocal(data);
   try {
     return await remote.createTransaction(data);
   } catch (err) {
@@ -247,7 +240,6 @@ export async function updateTransaction(
   id: number,
   data: UpdateTransactionInput,
 ): Promise<TransactionInterface | null> {
-  if (await shouldUseLocalWrites()) return updateTransactionLocal(id, data);
   return remote.updateTransaction(id, data);
 }
 
@@ -324,17 +316,5 @@ export async function updateTransactionLocal(
 }
 
 export async function deleteTransaction(id: number): Promise<void> {
-  if (!(await shouldUseLocalWrites())) return remote.deleteTransaction(id);
-  const existing = await getTransactionById(id);
-  // Give back what it paid toward a commitment.
-  if (existing?.liability_id != null) await unsettleLiability(id);
-  const db = await getDb();
-  await db.runAsync("DELETE FROM transactions WHERE id = ?", id);
-  if (existing?.allocation_id != null && existing.applied_delta != null) {
-    await adjustAllocationBalance(existing.allocation_id, -existing.applied_delta);
-  }
-  if (existing?.to_allocation_id != null && existing.to_applied_delta != null) {
-    await adjustAllocationBalance(existing.to_allocation_id, -existing.to_applied_delta);
-  }
-  await deleteReceiptsByTransaction(id);
+  return remote.deleteTransaction(id);
 }

@@ -1,7 +1,9 @@
 /**
- * Per-user settings sync: hide_amounts and the detected state mirror to the
- * server's ui_settings in server mode; reads pull server values down and fall
- * back to the local copy when offline. Theme/dock stay device-local.
+ * Per-user settings sync: hide_amounts, theme, dock and the detected state
+ * mirror to the server's ui_settings; reads pull server values down and fall
+ * back to the local copy when offline or signed out. Phase 2b chunk 4 removed
+ * the device/preseed local-only mode, so the old "device mode: no server
+ * traffic" assertions are gone — sets always attempt the push (best effort).
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -56,7 +58,7 @@ import { clearServerSession, setServerSession } from "../server-session";
 import { getStoredLocation, syncStateToServer } from "../state-location-service";
 import { getLastOfflineFallbackAt } from "../remote/offline";
 
-/** Signed-in + seeded: settings reads pull/push the server instead of staying local. */
+/** Signed-in + seeded: settings reads pull/push the server (remote-first, local fallback). */
 async function useServerReads(): Promise<void> {
   await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
   await cacheSeeded(true);
@@ -91,14 +93,7 @@ afterEach(async () => {
 });
 
 describe("hide_amounts sync", () => {
-  test("device mode: local only, no server traffic", async () => {
-    await setDataSource("device");
-    await setHideAmounts(true);
-    expect(await getHideAmounts()).toBe(true);
-    expect(calls.length).toBe(0);
-  });
-
-  test("server mode: set pushes to the server, get pulls and mirrors locally", async () => {
+  test("set pushes to the server, get pulls and mirrors locally", async () => {
     await setDataSource("server");
     await useServerReads();
     settingsBody = { hide_amounts: 0 };
@@ -125,24 +120,14 @@ describe("hide_amounts sync", () => {
 });
 
 describe("state sync", () => {
-  test("syncStateToServer pushes the detected state in server mode only", async () => {
-    await setDataSource("device");
-    await syncStateToServer("kedah");
-    expect(calls.length).toBe(0);
-
-    await setDataSource("server");
+  test("syncStateToServer pushes the detected state to the server", async () => {
     await useServerReads();
     await syncStateToServer("kedah");
     const put = calls.find((c) => c.method === "PUT");
     expect(put?.body).toMatchObject({ state_key: "kedah" });
   });
 
-  test("getStoredLocation pulls the server state when nothing is stored locally", async () => {
-    await setDataSource("device");
-    await setThemeSettings("ocean");
-    expect(calls.length).toBe(0);
-
-    await setDataSource("server");
+  test("theme settings pull from the server and push on set", async () => {
     await useServerReads();
     settingsBody = { theme_id: "rose", custom_theme: null };
     await expect(getThemeSettings()).resolves.toMatchObject({ themeId: "rose" });
