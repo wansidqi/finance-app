@@ -1,5 +1,7 @@
 import type { ParsedCapture } from "./capture-parser";
 import { getDb } from "./db";
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/capture";
 
 /**
  * The capture log. Every payment read from an alert or the Apple Pay shortcut
@@ -7,6 +9,10 @@ import { getDb } from "./db";
  * (a re-posted alert, a shortcut run twice) is never recorded twice: the
  * fingerprint is unique. The table keeps its original name
  * (pending_transactions) from when captures waited for review.
+ *
+ * Server mode: the server keeps this log (its recordCapture writes it) and the
+ * read/prune functions below dispatch to it. logCapture/mark* have no server
+ * endpoints — they are internal to the device-mode recorder only.
  */
 export interface CaptureLogEntry {
   id: number;
@@ -63,11 +69,13 @@ export async function markCaptureIgnored(id: number): Promise<void> {
 
 /** Captures logged after the given id (dev capture test). */
 export async function getCapturesAfter(id: number): Promise<CaptureLogEntry[]> {
+  if (isServerMode()) return remote.getCapturesAfter(id);
   const db = await getDb();
   return db.getAllAsync<CaptureLogEntry>("SELECT * FROM pending_transactions WHERE id > ? ORDER BY id", id);
 }
 
 export async function getLastCaptureId(): Promise<number> {
+  if (isServerMode()) return remote.getLastCaptureId();
   const db = await getDb();
   const row = await db.getFirstAsync<{ id: number | null }>("SELECT MAX(id) AS id FROM pending_transactions");
   return row?.id ?? 0;
@@ -79,6 +87,7 @@ export async function getLastCaptureId(): Promise<number> {
  * failed recording can be retried.
  */
 export async function pruneCaptureLog(): Promise<void> {
+  if (isServerMode()) return remote.pruneCaptureLog();
   const db = await getDb();
   await db.runAsync(
     `DELETE FROM pending_transactions

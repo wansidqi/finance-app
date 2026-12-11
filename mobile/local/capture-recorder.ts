@@ -3,6 +3,8 @@ import { getLinkableAccounts, suggestAccount } from "./capture-account-service";
 import { classifyCategory, guessCategory } from "./capture-classifier";
 import type { ParsedCapture } from "./capture-parser";
 import { getDb } from "./db";
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/capture";
 import { findPlannedTwin, markConfirmedByAlert } from "./payment-matching";
 import { logCapture, markCaptureIgnored, markCaptureRecorded } from "./pending-transaction-service";
 import { createTransaction, updateTransaction } from "./transaction-service";
@@ -33,6 +35,10 @@ const AWAITING_ACCOUNT = "needs_account";
  * - The same payment alerted by a second app (bank + wallet) is recorded once.
  * - A payment already recorded by hand within a few days (Pay now on a
  *   commitment, a recorded repeat) is recorded once: the alert confirms it.
+ *
+ * Device-mode implementation. In Server mode the raw alert goes to
+ * POST /api/capture/events instead (services/transaction-capture.ts) and the
+ * server runs the same rules; this recorder is never called there.
  */
 export async function recordCapture(source: string, parsed: ParsedCapture): Promise<TransactionInterface | null> {
   const logId = await logCapture(source, parsed);
@@ -157,6 +163,7 @@ async function nearbyCaptures(parsed: ParsedCapture) {
  * Returns how many were linked.
  */
 export async function linkWaitingCaptures(): Promise<number> {
+  if (isServerMode()) return remote.linkWaitingCaptures();
   const db = await getDb();
   const waiting = await db.getAllAsync<Pick<TransactionInterface, "id" | "capture_app" | "capture_hint">>(
     `SELECT id, capture_app, capture_hint FROM transactions

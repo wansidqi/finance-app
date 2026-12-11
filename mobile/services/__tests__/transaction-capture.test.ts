@@ -1,0 +1,165 @@
+/**
+ * ingestCapturedEvents: in Server mode raw alerts are POSTed to
+ * /api/capture/events (the native queue is the offline queue — failures stay
+ * queued, terminal statuses ack); in Device mode the local recorder runs.
+ */
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+jest.mock("@/modules/transaction-capture", () => ({
+  peekQueue: jest.fn(),
+  ackQueue: jest.fn(),
+}));
+jest.mock("@/local/capture-recorder", () => ({
+  linkWaitingCaptures: jest.fn(async () => 0),
+  recordCapture: jest.fn(async () => null),
+}));
+jest.mock("@/local/capture-account-service", () => ({
+  getLinkableAccounts: jest.fn(async () => []),
+  getCaptureRulesForAccount: jest.fn(async () => []),
+  learnAccountRule: jest.fn(async () => {}),
+}));
+
+import { setDataSource } from "@/local/data-source";
+import { learnAccountRule } from "@/local/capture-account-service";
+import { recordCapture } from "@/local/capture-recorder";
+import { ackQueue, peekQueue, type CapturedEvent } from "@/modules/transaction-capture";
+import { ingestCapturedEvents, learnFromLinkedTransaction } from "../transaction-capture";
+
+const peekMock = peekQueue as jest.Mock;
+const ackMock = ackQueue as jest.Mock;
+const recordMock = recordCapture as jest.Mock;
+const learnMock = learnAccountRule as jest.Mock;
+
+let queue: CapturedEvent[] = [];
+let calls: { url: string; body: any }[] = [];
+let responses: { status: number; body?: unknown }[] = [];
+let offline = false;
+
+const AT = Date.UTC(2026, 2, 10, 4, 0);
+const android = (id: string, text: string, app = "com.maybank"): CapturedEvent => ({
+  id,
+  source: "android_notification",
+  app,
+  appLabel: "MAE",
+  title: "MAE",
+  text,
+  postedAt: AT,
+});
+
+const txnRow = (over: any = {}) => ({
+  id: 9, type: "expense", amount: 46, occurred_at: "2026-03-10T04:00:00.000Z", description: "TESCO",
+  note: null, tax_relief_category: null, assessment_year: null, category: "groceries", allocation_id: 11,
+  applied_delta: -46, to_allocation_id: null, to_applied_delta: null,
+  capture_source: "android_notification", capture_app: "com.maybank", capture_hint: null,
+  liability_id: null, recurring_id: null,
+  created_at: "2026-03-10T04:00:01.000Z", updated_at: "2026-03-10T04:00:01.000Z", ...over,
+});
+
+beforeEach(async () => {
+  queue = [];
+  calls = [];
+  responses = [];
+  offline = false;
+  jest.clearAllMocks();
+  peekMock.mockImplementation(() => [...queue]);
+  ackMock.mockImplementation((ids: string[]) => {
+    queue = queue.filter((e) => !ids.includes(e.id));
+  });
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://srv.test";
+  (global as any).fetch = jest.fn(async (url: string, init: any) => {
+    calls.push({ url, body: init.body ? JSON.parse(init.body) : undefined });
+    if (offline) throw new TypeError("network down");
+    const r = responses.shift() ?? { status: 204 };
+    return { ok: r.status < 400, status: r.status, text: async () => (r.body === undefined ? "" : JSON.stringify(r.body)) };
+  });
+  await setDataSource("device");
+});
+
+afterEach(async () => {
+  await setDataSource("device");
+});
+
+test("server mode: a recorded alert is posted (queue id stripped), acked and counted; local recorder not used", async () => {
+  await setDataSource("server");
+  queue = [android("e1", "You have spent RM46 at TESCO")];
+  responses = [{ status: 200, body: { status: "recorded", transaction: txnRow() } }];
+
+  await expect(ingestCapturedEvents()).resolves.toBe(1);
+  expect(recordMock).not.toHaveBeenCalled();
+  expect(calls).toHaveLength(1);
+  expect(calls[0].url).toContain("/api/capture/events");
+  expect(calls[0].body).not.toHaveProperty("id");
+  expect(calls[0].body).toMatchObject({ source: "android_notification", app: "com.maybank", postedAt: AT });
+  expect(queue).toEqual([]);
+});
+
+test("server mode: skipped and unreadable are terminal — acked, not counted", async () => {
+  await setDataSource("server");
+  queue = [
+    android("e1", "You have spent RM46 at TESCO"),
+    { ...android("e2", "Get RM5 off your next ride!"), postedAt: AT + 1000 },
+  ];
+  responses = [
+    { status: 200, body: { status: "skipped", transaction: null } },
+    { status: 200, body: { status: "unreadable", transaction: null } },
+  ];
+
+  await expect(ingestCapturedEvents()).resolves.toBe(0);
+  expect(queue).toEqual([]);
+});
+
+test("server mode: a dev fake alert is rewritten to its fake bank before posting", async () => {
+  await setDataSource("server");
+  queue = [
+    {
+      ...android("e1", "You have spent RM46 at TESCO"),
+      title: "[Dev] Maybank",
+      app: "com.lumvyr.zakattracker",
+      appLabel: "Finance",
+    },
+  ];
+  responses = [{ status: 200, body: { status: "recorded", transaction: txnRow() } }];
+
+  await ingestCapturedEvents();
+  expect(calls[0].body.app).toBe("dev.fake.maybank");
+  expect(calls[0].body.appLabel).toBe("Maybank (dev)");
+});
+
+test("server mode offline: the event stays queued and nothing is acked", async () => {
+  await setDataSource("server");
+  queue = [android("e1", "You have spent RM46 at TESCO")];
+  offline = true;
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+  await expect(ingestCapturedEvents()).resolves.toBe(0);
+  expect(queue.map((e) => e.id)).toEqual(["e1"]);
+  warn.mockRestore();
+});
+
+test("device mode: the local recorder runs, no server traffic", async () => {
+  recordMock.mockResolvedValue({ id: 5 });
+  queue = [android("e1", "You have spent RM46 at TESCO SETIA ALAM with card ending 1155.")];
+
+  await expect(ingestCapturedEvents()).resolves.toBe(1);
+  expect(recordMock).toHaveBeenCalledTimes(1);
+  expect(calls).toHaveLength(0);
+  expect(queue).toEqual([]);
+});
+
+test("learnFromLinkedTransaction swallows a failed learn (transaction already saved)", async () => {
+  learnMock.mockRejectedValueOnce(new Error("server down"));
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  await expect(
+    learnFromLinkedTransaction({ capture_app: "com.maybank", capture_hint: "1155", allocation_id: 11 } as any),
+  ).resolves.toBeUndefined();
+  warn.mockRestore();
+});

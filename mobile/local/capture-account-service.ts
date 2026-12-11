@@ -1,4 +1,7 @@
 import { getDb } from "./db";
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/capture";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
 /** A cash allocation a transaction can move: one line of an account. */
 export type LinkableAccount = {
@@ -24,6 +27,14 @@ export type LinkableAccount = {
  * payments, so they can't be linked.
  */
 export async function getLinkableAccounts(): Promise<LinkableAccount[]> {
+  if (isServerMode()) {
+    try {
+      return await remote.getLinkableAccounts();
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback(); // serve the mirror copy below
+    }
+  }
   const db = await getDb();
   const rows = await db.getAllAsync<{
     allocation_id: number;
@@ -73,6 +84,7 @@ type Rule = { source_app: string; account_hint: string; allocation_id: number; a
  * remembers the account instead, so it follows the default if that changes.
  */
 export async function learnAccountRule(sourceApp: string, hint: string | null, allocationId: number): Promise<void> {
+  if (isServerMode()) return remote.learnAccountRule(sourceApp, hint, allocationId);
   const db = await getDb();
   const line = await db.getFirstAsync<{ asset_id: number; is_default: number }>(
     "SELECT asset_id, is_default FROM asset_allocations WHERE id = ?",
@@ -147,6 +159,7 @@ export async function suggestAccount(
   hint: string | null,
   sourceLabel: string | null,
 ): Promise<AccountMatch | null> {
+  if (isServerMode()) return remote.suggestAccount(sourceApp, hint, sourceLabel);
   const accounts = await getLinkableAccounts();
   if (accounts.length === 0) return null;
 
@@ -235,6 +248,14 @@ export type AccountCaptureRule = { source_app: string; account_hint: string };
 
 /** Payment-alert rules that send an app's alerts to one of this account's lines. */
 export async function getCaptureRulesForAccount(assetId: number): Promise<AccountCaptureRule[]> {
+  if (isServerMode()) {
+    try {
+      return await remote.getCaptureRulesForAccount(assetId);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback(); // serve the mirror copy below
+    }
+  }
   const db = await getDb();
   return db.getAllAsync<AccountCaptureRule>(
     `SELECT source_app, account_hint FROM capture_account_rules

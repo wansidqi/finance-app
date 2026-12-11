@@ -2,6 +2,7 @@ import { Sheet } from "@/components/silver/sheet";
 import { SheetHost } from "@/components/silver/sheet-host";
 import { SilverButton } from "@/components/silver/silver-button";
 import { PRESSED_OPACITY } from "@/constants/motion";
+import { isServerMode } from "@/local/data-source";
 import { palette } from "@/constants/palette";
 import {
   CaptureHealth,
@@ -135,8 +136,10 @@ function AndroidSetup({ visible }: { visible: boolean }) {
       </Body>
       <AccountMatchingNote />
       <Body>
-        Alerts are read on this phone only and nothing is uploaded. Chats, emails and other notifications are
-        ignored.
+        {isServerMode()
+          ? "In Server mode each alert is sent to your data server to be recorded as a transaction. "
+          : "Alerts are read on this phone only and nothing is uploaded. "}
+        Chats, emails and other notifications are ignored.
       </Body>
 
       <View className="mt-2">
