@@ -2,7 +2,7 @@ import { PlatformShare, UpdateZakatTrackerRequest, ZakatTrackerDto } from "@/int
 import { getAllAllocations } from "./asset-service";
 import { getDb } from "./db";
 import { round2 } from "./money";
-import { isServerMode, shouldUseLocalReads } from "./data-source";
+import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/zakat";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { addHijriYear, format as formatHijri } from "./hijri";
@@ -268,14 +268,14 @@ export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
  * last-paid date alone. Creates the tracker row if the category has none yet.
  */
 export async function setHaulStart(category: string, isoDate: string): Promise<void> {
-  if (isServerMode()) return remote.setHaulStart(category, isoDate);
+  if (!(await shouldUseLocalWrites())) return remote.setHaulStart(category, isoDate);
   const key = category.toUpperCase();
   await ensureTrackerRow(key);
   await updateHaulStartDate(key, new Date(isoDate));
 }
 
 export async function upsertTracker(req: UpdateZakatTrackerRequest): Promise<void> {
-  if (isServerMode()) return remote.upsertTracker(req);
+  if (!(await shouldUseLocalWrites())) return remote.upsertTracker(req);
   const category = req.category.toUpperCase();
   const lastPaidDate = req.last_paid_date ?? null;
   const haulStart = lastPaidDate;

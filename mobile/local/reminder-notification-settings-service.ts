@@ -1,4 +1,4 @@
-import { isServerMode, shouldUseLocalReads } from "./data-source";
+import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/reminders";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { ReminderNotificationSettingsInterface } from "@/interface/reminder";
@@ -77,7 +77,7 @@ export async function setReminderNotificationSettings(
   hour: number,
   minute: number,
 ): Promise<ReminderNotificationSettingsInterface> {
-  if (isServerMode()) return remote.setReminderNotificationSettings(mode, offsetsDays, hour, minute);
+  if (!(await shouldUseLocalWrites())) return remote.setReminderNotificationSettings(mode, offsetsDays, hour, minute);
   const db = await getDb();
   const cleanOffsets = sanitizeOffsets(offsetsDays);
   const cleanHour = clampHour(hour);

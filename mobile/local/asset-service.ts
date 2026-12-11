@@ -2,7 +2,7 @@ import { AssetAllocation, AssetCategory, AssetInterface } from "@/interface/asse
 import { SQLiteBindValue } from "expo-sqlite";
 import { getDb } from "./db";
 import { pricePerGram as goldPricePerGram } from "./nisab";
-import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
+import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/asset";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -332,20 +332,16 @@ export async function createAsset(data: {
   is_mine?: boolean;
   use_live_gold_price?: boolean;
 }): Promise<AssetInterface> {
-  if (isServerMode()) {
-    try {
-      return await remote.createAsset(data, goldPricePerGram);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-      return withLocalExecution(async () => {
-        const created = await createAssetLocal(data);
-        await enqueueOp("createAsset", { ...data, localAssetId: created.id });
-        return created;
-      });
-    }
+  if (await shouldUseLocalWrites()) return createAssetLocal(data);
+  try {
+    return await remote.createAsset(data, goldPricePerGram);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+    const created = await createAssetLocal(data);
+    await enqueueOp("createAsset", { ...data, localAssetId: created.id });
+    return created;
   }
-  return createAssetLocal(data);
 }
 
 async function createAssetLocal(data: Parameters<typeof createAsset>[0]): Promise<AssetInterface> {
@@ -394,7 +390,7 @@ export async function updateAsset(
   id: number,
   data: { name?: string; platform?: string | null; note?: string | null },
 ): Promise<AssetInterface> {
-  if (isServerMode()) return remote.updateAsset(id, data, goldPricePerGram);
+  if (!(await shouldUseLocalWrites())) return remote.updateAsset(id, data, goldPricePerGram);
   const existing = await getAssetById(id);
   if (!existing) throw new Error("account not found");
 
@@ -422,7 +418,7 @@ export async function updateAsset(
 }
 
 export async function deleteAsset(id: number): Promise<void> {
-  if (isServerMode()) return remote.deleteAsset(id);
+  if (!(await shouldUseLocalWrites())) return remote.deleteAsset(id);
   const db = await getDb();
   await db.runAsync("DELETE FROM asset_value_history WHERE asset_id = ?", id);
   // Goal reservations on this account's allocations go with them.
@@ -500,20 +496,16 @@ export async function getAllAllocations(): Promise<
 }
 
 export async function addAllocation(data: AllocationInput & { asset_id: number }): Promise<AssetAllocation> {
-  if (isServerMode()) {
-    try {
-      return await remote.addAllocation(data, goldPricePerGram);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-      return withLocalExecution(async () => {
-        const created = await addAllocationLocal(data);
-        await enqueueOp("createAllocation", { ...data, localAllocationId: created.id });
-        return created;
-      });
-    }
+  if (await shouldUseLocalWrites()) return addAllocationLocal(data);
+  try {
+    return await remote.addAllocation(data, goldPricePerGram);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+    const created = await addAllocationLocal(data);
+    await enqueueOp("createAllocation", { ...data, localAllocationId: created.id });
+    return created;
   }
-  return addAllocationLocal(data);
 }
 
 async function addAllocationLocal(data: AllocationInput & { asset_id: number }): Promise<AssetAllocation> {
@@ -533,7 +525,7 @@ export async function updateAllocation(
   id: number,
   data: Partial<AllocationInput>,
 ): Promise<AssetAllocation> {
-  if (isServerMode()) return remote.updateAllocation(id, data, goldPricePerGram);
+  if (!(await shouldUseLocalWrites())) return remote.updateAllocation(id, data, goldPricePerGram);
   const db = await getDb();
   const existing = await db.getFirstAsync<AllocationRow>(
     `SELECT ${ALLOCATION_COLUMNS} FROM asset_allocations WHERE id = ?`,
@@ -586,7 +578,11 @@ export async function updateAllocation(
  * below: a balance is whatever the money says. Returns whether it applied.
  */
 export async function adjustAllocationBalance(id: number, delta: number): Promise<boolean> {
-  if (isServerMode()) return remote.adjustAllocationBalance(id, delta);
+  if (await shouldUseLocalWrites()) return adjustAllocationBalanceLocal(id, delta);
+  return remote.adjustAllocationBalance(id, delta);
+}
+
+export async function adjustAllocationBalanceLocal(id: number, delta: number): Promise<boolean> {
   if (!Number.isFinite(delta) || delta === 0) return false;
   const db = await getDb();
   const row = await db.getFirstAsync<{ asset_id: number; use_live_gold_price: number }>(
@@ -604,7 +600,7 @@ export async function adjustAllocationBalance(id: number, delta: number): Promis
 }
 
 export async function deleteAllocation(id: number): Promise<void> {
-  if (isServerMode()) return remote.deleteAllocation(id);
+  if (!(await shouldUseLocalWrites())) return remote.deleteAllocation(id);
   const db = await getDb();
   const existing = await db.getFirstAsync<{ asset_id: number }>(
     "SELECT asset_id FROM asset_allocations WHERE id = ?",
@@ -620,7 +616,7 @@ export async function deleteAllocation(id: number): Promise<void> {
 
 /** Makes this allocation its account's default (payment) line. */
 export async function setDefaultAllocation(id: number): Promise<void> {
-  if (isServerMode()) return remote.setDefaultAllocation(id);
+  if (!(await shouldUseLocalWrites())) return remote.setDefaultAllocation(id);
   const db = await getDb();
   const row = await db.getFirstAsync<{ asset_id: number }>("SELECT asset_id FROM asset_allocations WHERE id = ?", id);
   if (!row) throw new Error("allocation not found");
@@ -629,7 +625,7 @@ export async function setDefaultAllocation(id: number): Promise<void> {
 
 /** Saves the order of the account cards: `ids` first to last. */
 export async function reorderAssets(ids: number[]): Promise<void> {
-  if (isServerMode()) return remote.reorderAssets(ids);
+  if (!(await shouldUseLocalWrites())) return remote.reorderAssets(ids);
   const db = await getDb();
   for (let i = 0; i < ids.length; i++) {
     await db.runAsync("UPDATE assets SET sort_order = ? WHERE id = ?", i, ids[i]);
@@ -643,7 +639,7 @@ export async function reorderAssets(ids: number[]): Promise<void> {
  * price can't take it, since their value is derived. Returns the change in RM.
  */
 export async function setAccountTotal(assetId: number, newTotal: number, targetAllocationId: number): Promise<number> {
-  if (isServerMode()) return remote.setAccountTotal(assetId, newTotal, targetAllocationId);
+  if (!(await shouldUseLocalWrites())) return remote.setAccountTotal(assetId, newTotal, targetAllocationId);
   if (!Number.isFinite(newTotal)) throw new Error("total must be a number");
   const all = await loadAllocations(assetId, await goldPricePerGram());
   const target = all.find((a) => a.id === targetAllocationId);
@@ -663,7 +659,7 @@ export async function setAccountTotal(assetId: number, newTotal: number, targetA
  * neither may be valued by live gold price, and the source can't go below zero.
  */
 export async function moveBetweenAllocations(fromId: number, toId: number, amount: number): Promise<void> {
-  if (isServerMode()) return remote.moveBetweenAllocations(fromId, toId, amount);
+  if (!(await shouldUseLocalWrites())) return remote.moveBetweenAllocations(fromId, toId, amount);
   const value = Math.round(amount * 100) / 100;
   if (!Number.isFinite(value) || value <= 0) throw new Error("amount must be more than zero");
   if (fromId === toId) throw new Error("pick two different lines");

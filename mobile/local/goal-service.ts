@@ -1,4 +1,4 @@
-import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
+import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/goals";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -288,22 +288,18 @@ async function nextPriority(): Promise<number> {
 // --------------------------------------------------------------------- writes
 
 export async function createGoal(data: GoalInput): Promise<GoalWithProgress> {
-  if (isServerMode()) {
-    try {
-      return await remote.createGoal(data);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-      return withLocalExecution(async () => {
-        const created = await createGoalLocal(data);
-        // Sources may point at allocations created offline too; the flush
-        // rewrites their ids when those creates are acked (ALLOCATION_REMAP_TARGETS).
-        await enqueueOp("createGoal", { ...data, localGoalId: created.id });
-        return created;
-      });
-    }
+  if (await shouldUseLocalWrites()) return createGoalLocal(data);
+  try {
+    return await remote.createGoal(data);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+    const created = await createGoalLocal(data);
+    // Sources may point at allocations created offline too; the flush
+    // rewrites their ids when those creates are acked (ALLOCATION_REMAP_TARGETS).
+    await enqueueOp("createGoal", { ...data, localGoalId: created.id });
+    return created;
   }
-  return createGoalLocal(data);
 }
 
 async function createGoalLocal(data: GoalInput): Promise<GoalWithProgress> {
@@ -328,7 +324,7 @@ async function createGoalLocal(data: GoalInput): Promise<GoalWithProgress> {
 
 /** Updates fields; when `sources` is given it replaces the goal's sources entirely. */
 export async function updateGoal(id: number, data: Partial<GoalInput>): Promise<GoalWithProgress> {
-  if (isServerMode()) return remote.updateGoal(id, data);
+  if (!(await shouldUseLocalWrites())) return remote.updateGoal(id, data);
   const db = await getDb();
   const existing = await db.getFirstAsync<GoalRow>("SELECT * FROM goals WHERE id = ?", id);
   if (!existing) throw new Error("goal not found");
@@ -356,7 +352,7 @@ export async function updateGoal(id: number, data: Partial<GoalInput>): Promise<
 }
 
 export async function deleteGoal(id: number): Promise<void> {
-  if (isServerMode()) return remote.deleteGoal(id);
+  if (!(await shouldUseLocalWrites())) return remote.deleteGoal(id);
   const db = await getDb();
   await db.runAsync("DELETE FROM goal_sources WHERE goal_id = ?", id);
   await db.runAsync("DELETE FROM goals WHERE id = ?", id);
@@ -369,7 +365,7 @@ export async function deleteGoal(id: number): Promise<void> {
  * against the accounts.
  */
 export async function completeGoal(id: number): Promise<GoalWithProgress> {
-  if (isServerMode()) return remote.completeGoal(id);
+  if (!(await shouldUseLocalWrites())) return remote.completeGoal(id);
   const goal = await getGoalById(id);
   if (!goal) throw new Error("goal not found");
   if (goal.status === "COMPLETED") return goal;
@@ -388,7 +384,7 @@ export async function completeGoal(id: number): Promise<GoalWithProgress> {
 
 /** Back to active, at the bottom of the list, with no sources (they were released). */
 export async function reopenGoal(id: number): Promise<GoalWithProgress> {
-  if (isServerMode()) return remote.reopenGoal(id);
+  if (!(await shouldUseLocalWrites())) return remote.reopenGoal(id);
   const db = await getDb();
   const existing = await db.getFirstAsync<GoalRow>("SELECT * FROM goals WHERE id = ?", id);
   if (!existing) throw new Error("goal not found");
@@ -404,7 +400,7 @@ export async function reopenGoal(id: number): Promise<GoalWithProgress> {
 
 /** Moves an active goal one place up (-1, funded sooner) or down (+1) in priority. */
 export async function moveGoal(id: number, direction: -1 | 1): Promise<void> {
-  if (isServerMode()) return remote.moveGoal(id, direction);
+  if (!(await shouldUseLocalWrites())) return remote.moveGoal(id, direction);
   const db = await getDb();
   const active = await db.getAllAsync<{ id: number }>(
     "SELECT id FROM goals WHERE status = 'ACTIVE' ORDER BY priority ASC, id ASC",

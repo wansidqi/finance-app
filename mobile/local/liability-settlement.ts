@@ -1,11 +1,11 @@
-import { isServerMode, shouldUseLocalReads } from "./data-source";
+import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/liabilities";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import type { LiabilityInterface } from "@/interface/liability";
 import type { TransactionCategory } from "@/interface/transaction";
 import { getDb } from "./db";
-import { getLiabilityById, updateLiability } from "./liability-service";
-import { updateReminder } from "./reminder-service";
+import { getLiabilityById, updateLiabilityLocal } from "./liability-service";
+import { updateReminderLocal } from "./reminder-service";
 
 /** What linking a transaction overwrote, kept so unlinking can put it back. */
 export type PreviousFields = { category: TransactionCategory | null; description: string | null };
@@ -23,7 +23,18 @@ export async function settleLiability(
   assetId?: number | null,
   previous?: PreviousFields,
 ): Promise<void> {
-  if (isServerMode()) return remote.settleLiability(liability, amount, paidAt, transactionId, assetId, previous);
+  if (await shouldUseLocalWrites()) return settleLiabilityLocal(liability, amount, paidAt, transactionId, assetId, previous);
+  return remote.settleLiability(liability, amount, paidAt, transactionId, assetId, previous);
+}
+
+export async function settleLiabilityLocal(
+  liability: LiabilityInterface,
+  amount: number,
+  paidAt: string,
+  transactionId: number,
+  assetId?: number | null,
+  previous?: PreviousFields,
+): Promise<void> {
   const balance = liability.total_balance ?? 0;
   const left = Math.max(0, balance - amount);
   const applied = balance > 0 ? balance - left : 0;
@@ -40,7 +51,7 @@ export async function settleLiability(
     closed ? 1 : 0,
     previous ? JSON.stringify(previous) : null,
   );
-  await updateLiability(liability.id, {
+  await updateLiabilityLocal(liability.id, {
     ...(assetId !== undefined ? { pay_from_asset_id: assetId } : {}),
     // Only something with a balance left is paid down (and closed at zero); rent and bills have none.
     ...(balance > 0 ? { total_balance: left, ...(closed ? { status: "INACTIVE" as const } : {}) } : {}),
@@ -93,17 +104,21 @@ export async function previousFieldsOf(transactionId: number): Promise<PreviousF
 
 /** Takes back what settleLiability did for this transaction. Returns the liability it was, or null if none. */
 export async function unsettleLiability(transactionId: number): Promise<number | null> {
-  if (isServerMode()) return remote.unsettleLiability(transactionId);
+  if (await shouldUseLocalWrites()) return unsettleLiabilityLocal(transactionId);
+  return remote.unsettleLiability(transactionId);
+}
+
+export async function unsettleLiabilityLocal(transactionId: number): Promise<number | null> {
   const row = await paymentFor(transactionId);
   if (!row) return null;
   const liability = await getLiabilityById(row.liability_id);
   if (liability) {
     const applied = row.balance_applied ?? 0;
-    await updateLiability(liability.id, {
+    await updateLiabilityLocal(liability.id, {
       ...(applied > 0 ? { total_balance: (liability.total_balance ?? 0) + applied } : {}),
       ...(row.closed ? { status: "ACTIVE" as const } : {}),
     });
-    if (row.closed && liability.reminder_id) await updateReminder(liability.reminder_id, { status: "ACTIVE" });
+    if (row.closed && liability.reminder_id) await updateReminderLocal(liability.reminder_id, { status: "ACTIVE" });
   }
   const db = await getDb();
   await db.runAsync("DELETE FROM liability_payments WHERE id = ?", row.id);
@@ -112,11 +127,15 @@ export async function unsettleLiability(transactionId: number): Promise<number |
 
 /** A linked expense's amount changed: give back the old payment and apply the new one. */
 export async function resettleLiability(transactionId: number, amount: number, paidAt: string): Promise<void> {
-  if (isServerMode()) return remote.resettleLiability(transactionId, amount, paidAt);
+  if (await shouldUseLocalWrites()) return resettleLiabilityLocal(transactionId, amount, paidAt);
+  return remote.resettleLiability(transactionId, amount, paidAt);
+}
+
+export async function resettleLiabilityLocal(transactionId: number, amount: number, paidAt: string): Promise<void> {
   const row = await paymentFor(transactionId);
   if (!row) return;
   const previous = row.previous_fields ? (JSON.parse(row.previous_fields) as PreviousFields) : undefined;
-  await unsettleLiability(transactionId);
+  await unsettleLiabilityLocal(transactionId);
   const liability = await getLiabilityById(row.liability_id);
-  if (liability) await settleLiability(liability, amount, paidAt, transactionId, undefined, previous);
+  if (liability) await settleLiabilityLocal(liability, amount, paidAt, transactionId, undefined, previous);
 }

@@ -28,10 +28,15 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
+const mockStore = new Map<string, string>();
 jest.mock("expo-secure-store", () => ({
-  getItemAsync: async () => null,
-  setItemAsync: async () => {},
-  deleteItemAsync: async () => {},
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
 }));
 
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
@@ -48,6 +53,7 @@ jest.mock("../state-location-service", () => ({
 
 import { getDb } from "../db";
 import { setDataSource } from "../data-source";
+import { cacheSeeded } from "../seed-state-cache";
 import { clearServerSession, setServerSession } from "../server-session";
 import { createAsset, addAllocation, getAllocations } from "../asset-service";
 import { createGoal } from "../goal-service";
@@ -58,7 +64,7 @@ import { recordRepeat, repeatMonthly, getRepeat } from "../recurring-service";
 import { addReceipt } from "../receipt-service";
 import { createReminder, deleteReminder, pauseReminder, updateReminder } from "../reminder-service";
 import { addVaultDocument, deleteVaultDocument, updateVaultDocument } from "../vault-service";
-import { discardOp, flushSyncOutbox, listFailedOps, pendingOutboxCount, retryFailedOps } from "../sync-outbox";
+import { discardOp, enqueueOp, flushSyncOutbox, listFailedOps, pendingOutboxCount, retryFailedOps } from "../sync-outbox";
 
 const posts: { url: string; body: any; method?: string }[] = [];
 let mode: "offline" | "online" | "reject" | "failAfterFirst" = "offline";
@@ -118,7 +124,11 @@ beforeEach(async () => {
   failAtPost = null;
   // Flush requires a session (account-safety guard in sync-outbox.ts); every
   // test starts signed in as u1, account-switch tests switch explicitly.
+  // Signed-in + seeded: writes dispatch remote-first (shouldUseLocalWrites
+  // false), so the offline ones queue. Preseed setup segments below flip to
+  // cacheSeeded(false) (and back) around their local-only creates.
   await setServerSession({ token: "tok-u1", userId: "u1", email: "u1@example.com" });
+  await cacheSeeded(true);
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
   (global as any).fetch = jest.fn(async (url: string, init: any) => {
     const body = init?.body ? JSON.parse(init.body) : undefined;
@@ -336,6 +346,8 @@ describe("offline write queue (phase B1)", () => {
 
   beforeAll(async () => {
     await setDataSource("device");
+    await clearServerSession();
+    await cacheSeeded(false);
     const asset = await createAsset({ name: "Bank", platform: "MaybankX", category: "CASH", amount: 1000 });
     assetId = asset.id;
     lineId = (await getAllocations(assetId))[0].id;
@@ -405,6 +417,7 @@ describe("offline write queue (phase B1)", () => {
 
   test("offline recordRepeat applies locally, queues with a uuid, and flushes it", async () => {
     await setDataSource("device");
+    await cacheSeeded(false);
     const base = await createTransaction({
       type: "expense",
       amount: 40,
@@ -417,6 +430,7 @@ describe("offline write queue (phase B1)", () => {
     expect(repeat.next_due).toBe("2026-12-25");
 
     await setDataSource("server");
+    await cacheSeeded(true);
     mode = "offline";
     const recorded = await recordRepeat(repeat.id);
     expect(recorded).toMatchObject({ amount: 40, recurring_id: repeat.id });
@@ -579,9 +593,11 @@ describe("offline write queue (phase B1)", () => {
 
   test("offline updateReminder and pause queue, flush sends PATCHes", async () => {
     await setDataSource("device");
+    await cacheSeeded(false);
     const base = await createReminder({ name: "To edit", next_due_date: "2027-02-01T00:00:00.000Z", recurrence: "monthly" });
 
     await setDataSource("server");
+    await cacheSeeded(true);
     mode = "offline";
     const edited = await updateReminder(base.id, { name: "Edited offline", note: "n" });
     expect(edited?.name).toBe("Edited offline");
@@ -611,9 +627,11 @@ describe("offline write queue (phase B1)", () => {
 
   test("offline deleteReminder queues and flush sends DELETE", async () => {
     await setDataSource("device");
+    await cacheSeeded(false);
     const base = await createReminder({ name: "Delete me", next_due_date: "2027-02-01T00:00:00.000Z", recurrence: "one_time" });
 
     await setDataSource("server");
+    await cacheSeeded(true);
     mode = "offline";
     await deleteReminder(base.id);
     expect(await pendingOutboxCount()).toBe(1);
@@ -697,6 +715,7 @@ describe("offline write queue (phase B1)", () => {
 
   test("offline updateVaultDocument with a replacement file queues base64 and flush PUTs it", async () => {
     await setDataSource("device");
+    await cacheSeeded(false);
     const doc = await addVaultDocument({
       name: "Old doc",
       file_name: "old.pdf",
@@ -705,6 +724,7 @@ describe("offline write queue (phase B1)", () => {
     });
 
     await setDataSource("server");
+    await cacheSeeded(true);
     mode = "offline";
     const updated = await updateVaultDocument(doc.id, {
       name: "New doc",
@@ -747,6 +767,7 @@ describe("offline write queue (phase B1)", () => {
 
   test("offline deleteVaultDocument queues and flush sends DELETE", async () => {
     await setDataSource("device");
+    await cacheSeeded(false);
     const doc = await addVaultDocument({
       name: "Delete doc",
       file_name: "d.pdf",
@@ -755,6 +776,7 @@ describe("offline write queue (phase B1)", () => {
     });
 
     await setDataSource("server");
+    await cacheSeeded(true);
     mode = "offline";
     await deleteVaultDocument(doc.id);
     expect(await pendingOutboxCount()).toBe(1);
@@ -1152,10 +1174,12 @@ describe("offline write queue (phase B1)", () => {
   test("flush no-ops without a session, skips another account's ops, and flushes legacy NULL rows", async () => {
     await setDataSource("server");
     mode = "offline";
-    // One op owned by u1, then (signed out) one legacy op with no owner.
+    // One op owned by u1, then one legacy op with no owner. Signed-out writes
+    // are preseed-local now (never queued), so the legacy NULL-stamped row is
+    // enqueued directly, exactly as a pre-stamping build would have left it.
     await createTransaction({ type: "expense", amount: 31, category: "food", description: "Mine", allocation_id: lineId });
     await clearServerSession();
-    await createTransaction({ type: "expense", amount: 32, category: "food", description: "Legacy", allocation_id: lineId });
+    await enqueueOp("createTransaction", { type: "expense", amount: 32, category: "food", description: "Legacy", allocation_id: lineId });
 
     const db = await getDb();
     const rows = await db.getAllAsync<{ user_id: string | null }>(

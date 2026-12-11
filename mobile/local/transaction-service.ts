@@ -5,13 +5,13 @@ import {
   TransactionType,
 } from "@/interface/transaction";
 import { SQLiteBindValue } from "expo-sqlite";
-import { adjustAllocationBalance } from "./asset-service";
+import { adjustAllocationBalance, adjustAllocationBalanceLocal } from "./asset-service";
 import { getDb } from "./db";
-import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
+import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/transaction";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
-import { resettleLiability, unsettleLiability } from "./liability-settlement";
+import { resettleLiabilityLocal, unsettleLiability, unsettleLiabilityLocal } from "./liability-settlement";
 import { deleteReceiptsByTransaction } from "./receipt-service";
 
 interface TransactionRow {
@@ -174,17 +174,17 @@ async function settleSide(
   if (oldLine != null && oldLine === now.line) {
     const diff = Math.round((now.delta - oldDelta) * 100) / 100;
     // Line deleted since: nothing is applied anywhere any more.
-    const stillThere = diff === 0 || (await adjustAllocationBalance(now.line, diff));
+    const stillThere = diff === 0 || (await adjustAllocationBalanceLocal(now.line, diff));
     applied = stillThere ? now.delta : null;
   } else {
-    if (oldLine != null) await adjustAllocationBalance(oldLine, -oldDelta);
-    applied = now.line != null && (await adjustAllocationBalance(now.line, now.delta)) ? now.delta : null;
+    if (oldLine != null) await adjustAllocationBalanceLocal(oldLine, -oldDelta);
+    applied = now.line != null && (await adjustAllocationBalanceLocal(now.line, now.delta)) ? now.delta : null;
   }
   const db = await getDb();
   await db.runAsync(`UPDATE transactions SET ${SIDES[side].applied} = ? WHERE id = ?`, applied, id);
 }
 
-async function createTransactionLocal(data: CreateTransactionInput): Promise<TransactionInterface> {
+export async function createTransactionLocal(data: CreateTransactionInput): Promise<TransactionInterface> {
   validate(data);
 
   const db = await getDb();
@@ -225,21 +225,17 @@ async function createTransactionLocal(data: CreateTransactionInput): Promise<Tra
  * re-applies it with the client UUID dedup on flush. Other errors keep failing loudly.
  */
 export async function createTransaction(data: CreateTransactionInput): Promise<TransactionInterface> {
-  if (isServerMode()) {
-    try {
-      return await remote.createTransaction(data);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-      return withLocalExecution(async () => {
-        const created = await createTransactionLocal(data);
-        const { client_uuid: _drop, ...payload } = data;
-        await enqueueOp("createTransaction", { ...payload, occurred_at: created.occurred_at, localTransactionId: created.id });
-        return created;
-      });
-    }
+  if (await shouldUseLocalWrites()) return createTransactionLocal(data);
+  try {
+    return await remote.createTransaction(data);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+    const created = await createTransactionLocal(data);
+    const { client_uuid: _drop, ...payload } = data;
+    await enqueueOp("createTransaction", { ...payload, occurred_at: created.occurred_at, localTransactionId: created.id });
+    return created;
   }
-  return createTransactionLocal(data);
 }
 
 /** Fields a user (or the account learner) can change; where it was captured from stays fixed. */
@@ -251,7 +247,14 @@ export async function updateTransaction(
   id: number,
   data: UpdateTransactionInput,
 ): Promise<TransactionInterface | null> {
-  if (isServerMode()) return remote.updateTransaction(id, data);
+  if (await shouldUseLocalWrites()) return updateTransactionLocal(id, data);
+  return remote.updateTransaction(id, data);
+}
+
+export async function updateTransactionLocal(
+  id: number,
+  data: UpdateTransactionInput,
+): Promise<TransactionInterface | null> {
   const existing = await getTransactionById(id);
   if (!existing) throw new Error("transaction not found");
 
@@ -310,10 +313,10 @@ export async function updateTransaction(
   // A payment counted toward a commitment follows the transaction: a new amount re-applies it, and it stops being one if it is no longer an expense.
   if (existing.liability_id != null) {
     if (merged.type !== "expense") {
-      await unsettleLiability(id);
+      await unsettleLiabilityLocal(id);
       await db.runAsync("UPDATE transactions SET liability_id = NULL WHERE id = ?", id);
     } else if (merged.amount !== existing.amount) {
-      await resettleLiability(id, merged.amount, merged.occurred_at ?? existing.occurred_at);
+      await resettleLiabilityLocal(id, merged.amount, merged.occurred_at ?? existing.occurred_at);
     }
   }
 
@@ -321,7 +324,7 @@ export async function updateTransaction(
 }
 
 export async function deleteTransaction(id: number): Promise<void> {
-  if (isServerMode()) return remote.deleteTransaction(id);
+  if (!(await shouldUseLocalWrites())) return remote.deleteTransaction(id);
   const existing = await getTransactionById(id);
   // Give back what it paid toward a commitment.
   if (existing?.liability_id != null) await unsettleLiability(id);

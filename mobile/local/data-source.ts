@@ -8,13 +8,14 @@ import { getServerSession } from "./server-session";
  *
  * Retirement phase 1: the manual data-source toggle is removed and the mode is
  * automatic — seeded installs are Server mode, unseeded installs stay on this
- * phone until the one-time seed. Phase 2 (a sign-in gate plus deleting the
- * device-mode branches) is pending offline-write/outbox coverage, so this
- * machinery stays: dev tools and tests still flip modes with `setDataSource`,
- * and the outbox replay engine depends on `withLocalExecution`.
+ * phone until the one-time seed. Phase 2b: reads dispatch on
+ * `shouldUseLocalReads()` and writes on `shouldUseLocalWrites()` (both:
+ * signed-out or known-unseeded installs stay on this phone; signed-in seeded
+ * installs are remote-first with the local mirror/outbox as the offline
+ * fallback). `isServerMode()`/`setDataSource` remain for the outbox flush
+ * gate, server-export/import, the root layout and tests until later chunks
+ * delete them.
  *
- * Every `local/*-service.ts` function that owns app data starts with
- * `if (isServerMode()) return remote...`, so the automatic mode moves all screens at once.
  * Device-only things (Drive backup, nisab/Hijri/location caches) stay local; theme, dock
  * and capture follow the server in Server mode like everything else.
  *
@@ -67,7 +68,7 @@ const listeners = new Set<(mode: DataSource) => void>();
 
 /** True when screens should read and write the data server instead of this phone's SQLite. */
 export function isServerMode(): boolean {
-  return current === "server" && forceLocalDepth === 0;
+  return current === "server";
 }
 
 /**
@@ -83,36 +84,35 @@ export function shouldShowSignInGate(signedIn: boolean, serverMode: boolean, loc
   return !signedIn && (serverMode || localEmpty === true);
 }
 
-let forceLocalDepth = 0;
-
 /**
- * Runs fn with every service dispatcher taking its local (SQLite) branch, whatever
- * the persisted choice. Used to execute an offline-queued write through the local
- * implementations (including their nested calls) exactly as device mode would.
+ * Preseed installs: signed-out, or signed in but known-unseeded (the cached
+ * seed state says the one-time seed has not happened). A null cached seed
+ * state (never fetched) with a session is NOT preseed — an unseeded signed-in
+ * user only lands here once a seed-state fetch writes cache=false (see
+ * ensureSeededServerMode / server-import-card).
  */
-export async function withLocalExecution<T>(fn: () => Promise<T>): Promise<T> {
-  forceLocalDepth++;
-  try {
-    return await fn();
-  } finally {
-    forceLocalDepth--;
-  }
+async function isPreseedInstall(): Promise<boolean> {
+  if (!getServerSession()) return true;
+  return (await getCachedSeeded()) === false;
 }
 
 /**
- * Transitional read predicate (retirement phase 2b, chunk 1): signed-out OR
- * known-unseeded installs read this phone directly (no remote attempt);
- * signed-in installs read remote-first with the local mirror as the offline
- * fallback. A null cached seed state (never fetched) with a session still
- * goes remote-first — an unseeded signed-in user only lands here once a
- * seed-state fetch writes cache=false (see ensureSeededServerMode /
- * server-import-card). `withLocalExecution` depth also forces local reads,
- * matching its "every dispatcher takes its local branch" contract.
+ * Read predicate (retirement phase 2b): preseed installs read this phone
+ * directly (no remote attempt); signed-in seeded installs read remote-first
+ * with the local mirror as the offline fallback.
  */
 export async function shouldUseLocalReads(): Promise<boolean> {
-  if (forceLocalDepth > 0) return true;
-  if (!getServerSession()) return true;
-  return (await getCachedSeeded()) === false;
+  return isPreseedInstall();
+}
+
+/**
+ * Write predicate (retirement phase 2b, chunk 2): same preseed test as the
+ * reads. Preseed writes apply locally only (never queued); signed-in seeded
+ * writes go remote-first, falling back to the local mirror + outbox queue on
+ * a network error.
+ */
+export async function shouldUseLocalWrites(): Promise<boolean> {
+  return isPreseedInstall();
 }
 
 /** Subscribe to switches (the root layout refetches every query on one). Returns the unsubscribe. */

@@ -1,4 +1,4 @@
-import { isServerMode } from "./data-source";
+import { shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/liabilities";
 import type { TransactionInterface } from "@/interface/transaction";
 import { getDb } from "./db";
@@ -14,7 +14,7 @@ import { getTransactionById, updateTransaction } from "./transaction-service";
  * and description it overwrites are kept so unlinking can restore them.
  */
 export async function applyLiabilityMatch(transactionId: number, liabilityId: number): Promise<TransactionInterface> {
-  if (isServerMode()) return remote.applyLiabilityMatch(transactionId, liabilityId);
+  if (!(await shouldUseLocalWrites())) return remote.applyLiabilityMatch(transactionId, liabilityId);
   const txn = await getTransactionById(transactionId);
   const liability = await getLiabilityById(liabilityId);
   if (!txn) throw new Error("transaction not found");
@@ -37,7 +37,7 @@ export const canUndoLiabilityMatch = canUnsettle;
 
 /** Reverses a link: the balance comes back and the expense is as it was before. */
 export async function undoLiabilityMatch(transactionId: number): Promise<TransactionInterface> {
-  if (isServerMode()) return remote.undoLiabilityMatch(transactionId);
+  if (!(await shouldUseLocalWrites())) return remote.undoLiabilityMatch(transactionId);
   if (!(await canUnsettle(transactionId))) throw new Error("this payment was logged before it could be undone");
   const previous = await previousFieldsOf(transactionId);
   await unsettleLiability(transactionId);

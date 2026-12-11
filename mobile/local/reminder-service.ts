@@ -1,4 +1,4 @@
-import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
+import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/reminders";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -155,23 +155,19 @@ export async function getReminderById(id: number): Promise<ReminderInterface | n
 export async function createReminder(
   data: Partial<ReminderInterface>,
 ): Promise<ReminderInterface> {
-  if (isServerMode()) {
-    try {
-      return await remote.createReminder(data);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-      return withLocalExecution(async () => {
-        const created = await createReminderLocal(data);
-        await enqueueOp("createReminder", { ...data, localReminderId: created.id });
-        return created;
-      });
-    }
+  if (await shouldUseLocalWrites()) return createReminderLocal(data);
+  try {
+    return await remote.createReminder(data);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+    const created = await createReminderLocal(data);
+    await enqueueOp("createReminder", { ...data, localReminderId: created.id });
+    return created;
   }
-  return createReminderLocal(data);
 }
 
-async function createReminderLocal(
+export async function createReminderLocal(
   data: Partial<ReminderInterface>,
 ): Promise<ReminderInterface> {
   if (!data.name) throw new Error("name is required");
@@ -212,23 +208,19 @@ export async function updateReminder(
   id: number,
   data: Partial<ReminderInterface>,
 ): Promise<ReminderInterface | null> {
-  if (isServerMode()) {
-    try {
-      return await remote.updateReminder(id, data);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-      return withLocalExecution(async () => {
-        const updated = await updateReminderLocal(id, data);
-        await enqueueOp("updateReminder", { reminderId: id, data });
-        return updated;
-      });
-    }
+  if (await shouldUseLocalWrites()) return updateReminderLocal(id, data);
+  try {
+    return await remote.updateReminder(id, data);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+    const updated = await updateReminderLocal(id, data);
+    await enqueueOp("updateReminder", { reminderId: id, data });
+    return updated;
   }
-  return updateReminderLocal(id, data);
 }
 
-async function updateReminderLocal(
+export async function updateReminderLocal(
   id: number,
   data: Partial<ReminderInterface>,
 ): Promise<ReminderInterface | null> {
@@ -280,22 +272,18 @@ async function updateReminderLocal(
 }
 
 export async function deleteReminder(id: number): Promise<void> {
-  if (isServerMode()) {
-    try {
-      return await remote.deleteReminder(id);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-      return withLocalExecution(async () => {
-        await deleteReminderLocal(id);
-        await enqueueOp("deleteReminder", { reminderId: id });
-      });
-    }
+  if (await shouldUseLocalWrites()) return deleteReminderLocal(id);
+  try {
+    return await remote.deleteReminder(id);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+    await deleteReminderLocal(id);
+    await enqueueOp("deleteReminder", { reminderId: id });
   }
-  return deleteReminderLocal(id);
 }
 
-async function deleteReminderLocal(id: number): Promise<void> {
+export async function deleteReminderLocal(id: number): Promise<void> {
   const db = await getDb();
   // A liability may link to this reminder (see local/liability-service.ts) —
   // clear that reference first so it doesn't dangle if the reminder is

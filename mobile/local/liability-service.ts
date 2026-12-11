@@ -1,4 +1,4 @@
-import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
+import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/liabilities";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -7,10 +7,10 @@ import { SQLiteBindValue } from "expo-sqlite";
 import { getDb } from "./db";
 import {
   advanceOverdueRecurringReminders,
-  createReminder,
+  createReminderLocal,
   deleteReminder,
-  pauseReminder,
-  updateReminder,
+  deleteReminderLocal,
+  updateReminderLocal,
 } from "./reminder-service";
 
 // Ported from backend/internal/liability (Go) — keep in sync if that changes.
@@ -102,22 +102,18 @@ export async function getLiabilityById(id: number): Promise<LiabilityInterface |
 export async function createLiability(
   data: Partial<LiabilityInterface>,
 ): Promise<LiabilityInterface> {
-  if (isServerMode()) {
-    try {
-      return await remote.createLiability(data);
-    } catch (err) {
-      if (!isOfflineError(err)) throw err;
-      noteOfflineFallback();
-      return withLocalExecution(async () => {
-        const created = await createLiabilityLocal(data);
-        // The local reminder made below stays local-only: the server create
-        // makes its own reminder from reminder_due_date in the same transaction.
-        await enqueueOp("createLiability", { ...data, localLiabilityId: created.id });
-        return created;
-      });
-    }
+  if (await shouldUseLocalWrites()) return createLiabilityLocal(data);
+  try {
+    return await remote.createLiability(data);
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+    const created = await createLiabilityLocal(data);
+    // The local reminder made below stays local-only: the server create
+    // makes its own reminder from reminder_due_date in the same transaction.
+    await enqueueOp("createLiability", { ...data, localLiabilityId: created.id });
+    return created;
   }
-  return createLiabilityLocal(data);
 }
 
 async function createLiabilityLocal(
@@ -135,7 +131,7 @@ async function createLiabilityLocal(
   );
 
   if (data.reminder_due_date) {
-    const reminder = await createReminder({
+    const reminder = await createReminderLocal({
       name: `${data.name ?? "Liability"} Payment`,
       recurrence: "monthly",
       next_due_date: data.reminder_due_date,
@@ -157,7 +153,14 @@ export async function updateLiability(
   id: number,
   data: Partial<LiabilityInterface>,
 ): Promise<LiabilityInterface | null> {
-  if (isServerMode()) return remote.updateLiability(id, data);
+  if (await shouldUseLocalWrites()) return updateLiabilityLocal(id, data);
+  return remote.updateLiability(id, data);
+}
+
+export async function updateLiabilityLocal(
+  id: number,
+  data: Partial<LiabilityInterface>,
+): Promise<LiabilityInterface | null> {
   const existing = await getLiabilityById(id);
   if (!existing) throw new Error("liability not found");
 
@@ -181,20 +184,20 @@ export async function updateLiability(
   // with nothing pointing at it. Pausing (not deleting) keeps history and
   // lets a future "reactivate" flow resume it if one is ever added.
   if (data.status === "INACTIVE" && existing.reminder_id) {
-    await pauseReminder(existing.reminder_id);
+    await updateReminderLocal(existing.reminder_id, { status: "PAUSED" });
   }
 
   if (data.reminder_due_date !== undefined) {
     if (data.reminder_due_date === null) {
-      if (existing.reminder_id) await deleteReminder(existing.reminder_id);
+      if (existing.reminder_id) await deleteReminderLocal(existing.reminder_id);
       setField("reminder_id", null);
     } else if (existing.reminder_id) {
-      await updateReminder(existing.reminder_id, {
+      await updateReminderLocal(existing.reminder_id, {
         next_due_date: data.reminder_due_date,
         status: "ACTIVE",
       });
     } else {
-      const reminder = await createReminder({
+      const reminder = await createReminderLocal({
         name: `${data.name ?? existing.name ?? "Liability"} Payment`,
         recurrence: "monthly",
         next_due_date: data.reminder_due_date,
@@ -213,7 +216,7 @@ export async function updateLiability(
 }
 
 export async function deleteLiability(id: number): Promise<void> {
-  if (isServerMode()) return remote.deleteLiability(id);
+  if (!(await shouldUseLocalWrites())) return remote.deleteLiability(id);
   const existing = await getLiabilityById(id);
   if (existing?.reminder_id) await deleteReminder(existing.reminder_id);
 

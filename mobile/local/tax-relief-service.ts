@@ -8,7 +8,7 @@ import {
 } from "@/interface/tax-relief";
 import { getDb } from "./db";
 import { round2 } from "./money";
-import { isServerMode, shouldUseLocalReads } from "./data-source";
+import { shouldUseLocalReads, shouldUseLocalWrites } from "./data-source";
 import * as remote from "./remote/tax-relief";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
@@ -64,7 +64,7 @@ export async function updateCap(
   categoryKey: TaxReliefCategoryKey,
   capAmount: number,
 ): Promise<void> {
-  if (isServerMode()) return remote.updateCap(year, categoryKey, capAmount);
+  if (!(await shouldUseLocalWrites())) return remote.updateCap(year, categoryKey, capAmount);
   const db = await getDb();
   await db.runAsync(
     `INSERT INTO tax_relief_caps (assessment_year, category_key, cap_amount, updated_at)
