@@ -41,20 +41,23 @@ d("dev resets (seed flag + delete-all)", () => {
   });
 
   afterAll(async () => {
-    cfg.authDevUserHeader = false;
+    cfg.devResetSecret = "";
   });
 
-  test("refused (403) unless the server runs in dev mode", async () => {
-    cfg.authDevUserHeader = false;
-    await expect(imp.devResetFlag(user)).rejects.toMatchObject({ status: 403 });
-    await expect(imp.devResetAll(user)).rejects.toThrow(/AUTH_DEV_USER_HEADER/);
+  test("refused (403) unless DEV_RESET_SECRET is set and presented correctly", async () => {
+    cfg.devResetSecret = "";
+    await expect(imp.devResetFlag(user, "anything")).rejects.toMatchObject({ status: 403 });
+    await expect(imp.devResetAll(user, "anything")).rejects.toThrow(/DEV_RESET_SECRET/);
+    cfg.devResetSecret = "test-secret";
+    await expect(imp.devResetFlag(user, "wrong")).rejects.toThrow(/Invalid dev reset secret/);
+    await expect(imp.devResetFlag(user, undefined)).rejects.toThrow(/Invalid dev reset secret/);
     expect(storage.getObject(seededKey)?.toString()).toBe("hello");
     expect((await imp.seedState(user)).seeded).toBe(true);
   });
 
   test("flag reset clears only the flag, data and files stay", async () => {
-    cfg.authDevUserHeader = true;
-    await imp.devResetFlag(user);
+    cfg.devResetSecret = "test-secret";
+    await imp.devResetFlag(user, "test-secret");
     expect(await imp.seedState(user)).toMatchObject({ seeded: false });
     expect((await assets.listAccounts(user)).length).toBe(1);
     expect(storage.getObject(seededKey)?.toString()).toBe("hello");
@@ -62,7 +65,7 @@ d("dev resets (seed flag + delete-all)", () => {
 
   test("delete-all wipes this user's rows, objects and flag — nobody else's", async () => {
     await query("INSERT INTO data_seed_state (user_id, source_id) VALUES (?, 'dev-seed')", [user]);
-    const result: any = await imp.devResetAll(user);
+    const result: any = await imp.devResetAll(user, "test-secret");
     expect(result.seeded).toBe(false);
     expect(result.deleted.assets).toBeGreaterThan(0);
     expect(await imp.seedState(user)).toMatchObject({ seeded: false });

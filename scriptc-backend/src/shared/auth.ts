@@ -1,4 +1,3 @@
-import { config } from "./config";
 import { query } from "./db";
 import { HttpError } from "./errors";
 import { json, Router } from "./http";
@@ -46,15 +45,7 @@ function bearer(ctx: Ctx): string | null {
 export function requireUser(next: Handler): Handler {
   return async (ctx: Ctx): Promise<Result> => {
     const token = bearer(ctx);
-    if (token === null && config.authDevUserHeader) {
-      // Development only (AUTH_DEV_USER_HEADER=1): seed scripts and live tests act as a named user.
-      const dev = ctx.headers["x-user-id"];
-      if (dev !== undefined && dev !== "") {
-        ctx.auth = { userId: dev, sessionId: null, method: "dev" };
-        await rememberTz(dev, ctx.headers["x-tz-offset"]);
-        return next(ctx);
-      }
-    }
+    // No header-trust bypass: a valid session key is the only way in.
     const session = token === null ? null : await authenticate(token);
     if (session === null) return json({ error: token === null ? "Sign in required" : "Session expired. Sign in again." }, 401);
     ctx.auth = { userId: session.userId, sessionId: session.sessionId, method: session.method };

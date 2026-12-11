@@ -69,16 +69,11 @@ d("authentication", () => {
     expect((await call("GET", "/auth/me", undefined, token)).body).toMatchObject({ id: userId, email });
   });
 
-  test("the dev header works only when AUTH_DEV_USER_HEADER is on", async () => {
-    config.authDevUserHeader = true;
-    try {
-      expect((await call("GET", "/assets", undefined, undefined, { "x-user-id": `dev-${stamp}` })).status).toBe(200);
-      // A session key always wins over the header.
-      const r = await call("GET", "/auth/me", undefined, token, { "x-user-id": `dev-${stamp}` });
-      expect(r.body).toMatchObject({ id: userId });
-    } finally {
-      config.authDevUserHeader = false;
-    }
+  test("an x-user-id header alone never authenticates (no dev bypass)", async () => {
+    expect((await call("GET", "/assets", undefined, undefined, { "x-user-id": `dev-${stamp}` })).status).toBe(401);
+    // With a session key the header is simply ignored.
+    const r = await call("GET", "/auth/me", undefined, token, { "x-user-id": `dev-${stamp}` });
+    expect(r.body).toMatchObject({ id: userId });
   });
 
   test("login: right password works, wrong one is 401, and ten failures lock for a while", async () => {

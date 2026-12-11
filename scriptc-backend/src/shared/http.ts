@@ -161,7 +161,7 @@ export function startServer(router: Router, port: number, onListening: () => voi
     // file upload, and a declared oversize body gets its 413 straight away. What is
     // still being sent is read and thrown away (closing mid-upload makes the client
     // see a connection reset, not the refusal).
-    if (isFileRoute(rawPath) && !config.authDevUserHeader && req.headers.authorization === undefined) {
+    if (isFileRoute(rawPath) && req.headers.authorization === undefined) {
       refuse(401, "Sign-in required");
     } else if (Number(req.headers["content-length"] ?? 0) > limit) {
       refuse(413, "Request body is too large (max " + Math.floor(limit / 1024) + " KB for this route)");

@@ -8,6 +8,7 @@ import { readBool, readString } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
 import { SPECS, SINGLETONS, IGNORED } from "./import.tables";
 import { deleteObject, newStorageKey, putObject } from "../../shared/storage";
+import { timingSafeEqual } from "node:crypto";
 import { config } from "../../shared/config";
 import { allTables } from "../../shared/schema";
 import type { Spec } from "./import.tables";
@@ -219,23 +220,31 @@ function tableRows(tables: Record<string, unknown>, name: string): unknown[] | n
 
 // ------------------------------------------------------------ dev resets (dev builds only)
 
-function assertDevEnabled(): void {
-  // These destructive endpoints exist only when the server runs in dev mode
-  // (AUTH_DEV_USER_HEADER=1, for seed scripts and live tests). Off in production.
-  // Callers are already authenticated (protect()), so a plain explanation is safe.
-  if (!config.authDevUserHeader) throw new HttpError(403, "Dev resets disabled: start the server with AUTH_DEV_USER_HEADER=1 to use them.");
+function assertDevEnabled(secretHeader: string | undefined): void {
+  // Destructive dev endpoints, enabled only by a shared secret the caller must
+  // present in x-dev-reset-secret (constant-time compare). Callers are already
+  // authenticated (protect()), so resets only ever touch the caller's own data.
+  const expected = config.devResetSecret;
+  if (expected === "") {
+    throw new HttpError(403, "Dev resets disabled: set DEV_RESET_SECRET on the server to enable them.");
+  }
+  const given = Buffer.from(secretHeader ?? "", "utf8");
+  const want = Buffer.from(expected, "utf8");
+  if (given.length !== want.length || !timingSafeEqual(given, want)) {
+    throw new HttpError(403, "Invalid dev reset secret.");
+  }
 }
 
 /** Clears the one-time seed flag so the replace push can be tried again. */
-export async function devResetFlag(userId: string): Promise<Row> {
-  assertDevEnabled();
+export async function devResetFlag(userId: string, secretHeader: string | undefined): Promise<Row> {
+  assertDevEnabled(secretHeader);
   await query("DELETE FROM data_seed_state WHERE user_id = ?", [userId]);
   return { seeded: false };
 }
 
 /** Deletes every user-data row for this account (files included), seed flag too. */
-export async function devResetAll(userId: string): Promise<Row> {
-  assertDevEnabled();
+export async function devResetAll(userId: string, secretHeader: string | undefined): Promise<Row> {
+  assertDevEnabled(secretHeader);
   const keys = (await query(
     "SELECT storage_key FROM receipt_attachments WHERE user_id = ? AND storage_key IS NOT NULL UNION ALL SELECT storage_key FROM vault_documents WHERE user_id = ? AND storage_key IS NOT NULL",
     [userId, userId],

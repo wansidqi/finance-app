@@ -42,9 +42,9 @@ export const config = {
   // Required for POST /api/zakat/nisab-states/refresh.
   adminRefreshSecret: process.env.ADMIN_REFRESH_SECRET ?? "",
   databaseUrl: process.env.DATABASE_URL ?? "mysql://root:password@localhost:3306/finance",
-  // Development only: trust an x-user-id header when a request has no session key (seed
-  // scripts, live tests). Never set this on a server other people can reach.
-  authDevUserHeader: process.env.AUTH_DEV_USER_HEADER === "1",
+  // Shared secret for the dev-only reset endpoints (x-dev-reset-secret header).
+  // Empty = disabled. This is the only dev gate: there is no header-trust auth bypass.
+  devResetSecret: process.env.DEV_RESET_SECRET ?? "",
   // Set to "0" to stop new accounts being created (existing ones can still sign in).
   authAllowRegistration: process.env.AUTH_ALLOW_REGISTRATION !== "0",
   // Email sign-in codes: resend | brevo | console (see features/auth/auth.mailer.ts). Empty = off.

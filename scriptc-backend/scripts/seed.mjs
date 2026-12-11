@@ -1,7 +1,8 @@
 // Seeds demo data for one user through the HTTP API, so every figure goes through the real ledger,
 // settlement and recurrence code (balances, history, haul, progress all agree).
 //
-//   node scripts/seed.mjs [--url http://127.0.0.1:3000] [--user dev-user] [--reset]
+//   node scripts/seed.mjs [--url http://127.0.0.1:3000] [--token <session key>] [--reset]
+// Without --token a fresh account is registered on the server and seeded there.
 //
 // --reset first deletes that user's rows (needs the `finance-mariadb` docker container).
 // Without --reset it refuses to run when the user already has accounts.
@@ -15,7 +16,8 @@ const opt = (name, dflt) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : dflt;
 };
 const BASE = opt("--url", "http://127.0.0.1:3000").replace(/\/+$/, "");
-const USER = opt("--user", "dev-user");
+let USER = opt("--user", "dev-user");
+let TOKEN = opt("--token", process.env.SEED_TOKEN ?? "");
 const RESET = args.includes("--reset");
 const TZ = "480"; // Malaysia, for "today"-style endpoints
 
@@ -34,7 +36,7 @@ function sql(statement) {
 async function api(method, path, body, extraHeaders = {}) {
   const resp = await fetch(BASE + path, {
     method,
-    headers: { "content-type": "application/json", "x-user-id": USER, "x-tz-offset": TZ, ...extraHeaders },
+    headers: { "content-type": "application/json", ...(TOKEN ? { authorization: `Bearer ${TOKEN}` } : {}), "x-tz-offset": TZ, ...extraHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await resp.text();
@@ -58,7 +60,24 @@ const ago = (days, hour = 12) => {
 const ymd = (iso) => iso.slice(0, 10);
 const inDays = (days) => new Date(now + days * DAY).toISOString();
 
+async function ensureAuth() {
+  if (TOKEN) return;
+  const resp = await fetch(BASE + "/api/auth/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: `seed-${Date.now()}@example.com`, password: "password123" }),
+  });
+  const text = await resp.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch { /* keep text */ }
+  if (!resp.ok) throw new Error(`register -> ${resp.status} ${json?.error ?? text} (or pass --token <session key>)`);
+  TOKEN = json.token;
+  USER = json.user.id;
+  console.log(`Registered ${json.user.email} (${USER})`);
+}
+
 async function main() {
+  await ensureAuth();
   await api("GET", "/health");
 
   if (RESET) {
