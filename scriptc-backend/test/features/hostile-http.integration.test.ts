@@ -202,6 +202,18 @@ d("hostile input through the HTTP routes", () => {
     }
   });
 
+  test("capture log: after/0 is from the beginning, bad ids are 400", async () => {
+    // A fresh user's log is empty and reports last id 0; after/0 must answer (200, the
+    // rows so far) exactly like the device's WHERE id > 0, not reject the id.
+    const started = await call("GET", "/capture/log/after/0", undefined, tokenA);
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    expect(Array.isArray(started.body)).toBe(true);
+    for (const bad of ["-1", "abc", "1.5"]) {
+      const r = await call("GET", `/capture/log/after/${bad}`, undefined, tokenA);
+      expect(r.status, bad).toBe(400);
+    }
+  });
+
   test("path segments: a malformed percent escape is a client error, not a crash", async () => {
     for (const p of ["/assets/%", "/assets/%E0%A4%A", "/assets/%zz", "/tax-relief/years/2026/caps/%"]) {
       const r = await call("GET", p, undefined, tokenA);

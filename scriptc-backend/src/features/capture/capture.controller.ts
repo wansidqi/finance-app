@@ -1,4 +1,5 @@
 import { currentUserId } from "../../shared/auth";
+import { HttpError } from "../../shared/errors";
 import { json, parseBody, parseId } from "../../shared/http";
 import type { Ctx, Result } from "../../shared/http";
 import * as captureService from "./capture.service";
@@ -41,7 +42,12 @@ export async function lastLogId(ctx: Ctx): Promise<Result> {
 }
 
 export async function logAfter(ctx: Ctx): Promise<Result> {
-  return json(await captureService.logAfter(currentUserId(ctx), parseId(ctx)));
+  // 0 is valid here: "from the beginning". An empty log reports last id 0 (the dev
+  // capture test snapshots it, then asks for everything after it), and the device's
+  // WHERE id > 0 accepts it too. Every other id route still requires a positive id.
+  const raw = Number(ctx.params.id);
+  if (!Number.isInteger(raw) || raw < 0) throw new HttpError(400, "Invalid id");
+  return json(await captureService.logAfter(currentUserId(ctx), raw));
 }
 
 export async function prune(ctx: Ctx): Promise<Result> {
