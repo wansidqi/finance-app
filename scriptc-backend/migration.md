@@ -13,12 +13,13 @@ that must not be re-litigated, plus what is still open.
 - **Seed rules.** Phone→server data move is a one-time overwrite (prune server, copy
   phone; enforced server-side by `data_seed_state`, second replace = 409).
   Server→phone is exact replace. No merge for user-initiated moves.
-- **Mode is automatic (device-mode retirement phase 1, 2026-12-11).** Seeded installs
-  are Server mode (flag cached on-device in secure storage `data_seed_state_cache`);
-  unseeded installs stay on this phone until the one-time seed. The manual toggle is
-  gone. Phase 2a done 2026-12-11 (sign-in gate for fresh installs, auto-activate);
-  phase 2b in progress (read dispatch collapsed to remote-first + mirror fallback,
-  write dispatch collapse follows; flag itself deleted last).
+- **Server-first always (device mode retired, phase 2b complete 2026-12-11).** No
+  mode flag/toggle exists: every signed-in install is server-first (seeded cache +
+  server `data_seed_state` latch, auto-activated for fresh accounts); signed-out is
+  always sign-in-gated. SQLite is mirror (reads) + outbox queue (writes) only.
+  Backup shows account management + conditional failed-sync + a rescue-only
+  move-data block (signed-in + unseeded + local data); manual copy/upload buttons
+  removed (mirror pull is automatic; push/pull machinery stays internal).
 - **Account ownership on device.** Outbox rows and the mirror stamp carry the owning
   `userId`. Signing in as a different account wipes the previous account's local
   mirror data + its queued ops before any pull (never two users' data usable at
@@ -87,13 +88,13 @@ that must not be re-litigated, plus what is still open.
       (fake-alert dev test passes 8/8; a real bank notification is the last unproven link).
 
 ### Decisions
-- [ ] Device-mode retirement phase 2b: delete device branches (remote-only
-      services, local impls survive only for outbox replay + offline read fallback).
-      Chunk 1 (reads collapse) done 2026-12-11; writes/capture/flag chunks follow.
-      Phase 2a done 2026-12-11: fresh installs gated to sign-in/up, empty accounts
-      auto-activate via POST /api/import/activate (idempotent latch flip, nullable
-      source_id migration) straight into Server mode; legacy installs with local
-      data keep the guided seed path.
+- [x] Device-mode retirement phase 2b: device branches deleted (remote-only dispatch;
+      local bodies survive only as mirror-read fallback + outbox optimistic-apply).
+      Chunks: 1 reads collapse, 2 writes collapse (+withLocalExecution deleted),
+      3 capture device path deleted, 4 preseed removal (signed-out always gated),
+      5 mode-flag deletion + Backup button removal (rescue-only move-data remains).
+      Phase 2a: fresh installs gated to sign-in/up, empty accounts auto-activate via
+      POST /api/import/activate (idempotent latch flip, nullable source_id migration).
 - [ ] Sync rule beyond replace for two-way edits.
 - [ ] Encryption-at-rest — `[HOLD]` by user decision (2026-12-11); when revisited:
       volume encryption + encrypted off-server backups first, receipt/vault object
