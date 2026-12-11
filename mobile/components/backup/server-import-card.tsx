@@ -1,9 +1,9 @@
 import { SilverButton } from "@/components/silver/silver-button";
 import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
-import { dataSourceControlsVisible, DataSource, getDataSource, setDataSource } from "@/local/data-source";
+import { dataSourceControlsVisible, DataSource, getDataSource } from "@/local/data-source";
 import { getDb } from "@/local/db";
-import { cacheSeeded, getCachedSeeded, shouldShowDataSourceToggle } from "@/local/seed-state-cache";
+import { cacheSeeded, getCachedSeeded } from "@/local/seed-state-cache";
 import { getLastImportAt } from "@/local/server-import-state";
 import { discardOp, FailedOp, listFailedOps, retryFailedOps } from "@/local/sync-outbox";
 import { ServerAccountCard, useServerSession } from "@/components/server-auth/server-account-card";
@@ -12,7 +12,7 @@ import { copyServerDataToDevice, refreshServerMirror, ServerCopyProgress, Server
 import { downloadServerExport, getSeedState, ImportProgress, ImportReport, previewReplaceImport, runReplaceImport, SeedState, uploadMissingFiles } from "@/services/server-import";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Alert, Switch, Text, View } from "react-native";
+import { Alert, Text, View } from "react-native";
 
 const FAILED_KIND_LABELS: Record<string, string> = {
   createTransaction: "Transaction",
@@ -67,9 +67,11 @@ function summary(report: ImportReport): { label: string; text: string }[] {
 }
 
 /**
- * Data-source switch and "move this phone's data" tools. Shown in every build;
+ * Data-source row and "move this phone's data" tools. Shown in every build;
  * the server address itself is fixed by the build (EXPO_PUBLIC_DATA_API_URL)
- * or DEFAULT_SERVER_URL — there is no address UI.
+ * or DEFAULT_SERVER_URL — there is no address UI. There is no manual
+ * data-source choice (retirement phase 1): seeded installs are Server mode,
+ * unseeded installs stay on this phone until the one-time seed below.
  */
 export function ServerImportCard() {
   const queryClient = useQueryClient();
@@ -95,7 +97,7 @@ export function ServerImportCard() {
     getLastImportAt().then(setLastAt).catch(() => {});
     getDataSource().then(setSource).catch(() => {});
     // Last-known seeded flag from this phone, so an offline launch keeps the
-    // seeded (no-toggle) UI instead of falling back to the switch.
+    // seeded UI (no data-source row) instead of falling back to the unseeded row.
     getCachedSeeded()
       .then((v) => {
         if (v !== null) setSeeded({ seeded: v, source_id: null, seeded_at: null });
@@ -115,7 +117,7 @@ export function ServerImportCard() {
   }, [source]);
 
   useEffect(() => {
-    if (!session) return; // keep the cached seeded flag: signed-out/offline must not resurrect the toggle
+    if (!session) return; // keep the cached seeded flag: signed-out/offline must not resurrect the unseeded row
     let live = true;
     getSeedState()
       .then((s) => {
@@ -132,14 +134,6 @@ export function ServerImportCard() {
   }, [session]);
 
   if (!dataSourceControlsVisible()) return null;
-
-  const onToggle = async (useServer: boolean) => {
-    const next: DataSource = useServer ? "server" : "device";
-    await setDataSource(next);
-    setSource(next);
-    haptic.success();
-    if (useServer) refreshServerMirror().catch(() => {});
-  };
 
   const reloadFailedOps = async () => {
     try {
@@ -283,7 +277,9 @@ export function ServerImportCard() {
     : [];
 
   const rows = report ? summary(report) : [];
-  const showToggle = shouldShowDataSourceToggle(seeded?.seeded ?? null, localHasData);
+  // The old toggle case, now an informational row: not (known) seeded and this
+  // phone has local data — or that check has not landed yet, as before.
+  const showLocalDataInfo = seeded?.seeded !== true && localHasData !== false;
 
   const rule = { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft };
   const head = "font-sans-semibold text-[17px] leading-6 text-ink-bright";
@@ -306,31 +302,15 @@ export function ServerImportCard() {
           borderBottomColor: palette.hairlineSoft,
         }}
       >
-        {showToggle ? (
+        {seeded?.seeded ? null : showLocalDataInfo ? (
           <View className="py-3.5" style={rule}>
-            <View className="flex-row items-center justify-between">
-              <View className="flex-1 pr-3">
-                <Text className={rowHead}>Data source (temporary)</Text>
-                <Text className={sub}>
-                  {source === "server"
-                    ? "Server — switch back to this phone's own data"
-                    : "This phone (SQLite) — switch to the data server"}
-                </Text>
-              </View>
-              <Switch
-                value={source === "server"}
-                onValueChange={onToggle}
-                trackColor={{ false: palette.trackOff, true: palette.verdigris }}
-                thumbColor={palette.ink}
-                accessibilityLabel={source === "server" ? "Server" : "This phone (SQLite)"}
-              />
-            </View>
-            <Text className={note}>
-              On Server, every screen reads and writes the data server and this phone&apos;s own data is left
-              untouched. Theme, Drive backup and payment-alert capture stay on this phone.
+            <Text className={rowHead}>Data source</Text>
+            <Text className={sub}>
+              This phone&apos;s data is shown until it is moved to the server. Sign in below, then use &quot;Move this
+              phone&apos;s data to the server&quot; below.
             </Text>
           </View>
-        ) : seeded?.seeded ? null : (
+        ) : (
           <View className="py-3.5" style={rule}>
             <Text className={rowHead}>Data source</Text>
             <Text className={sub}>

@@ -4,14 +4,23 @@ import * as SecureStore from "expo-secure-store";
 /**
  * Where the app reads its data from, plus the data server's address.
  *
+ * Retirement phase 1: the manual data-source toggle is removed and the mode is
+ * automatic — seeded installs are Server mode, unseeded installs stay on this
+ * phone until the one-time seed. Phase 2 (a sign-in gate plus deleting the
+ * device-mode branches) is pending offline-write/outbox coverage, so this
+ * machinery stays: dev tools and tests still flip modes with `setDataSource`,
+ * and the outbox replay engine depends on `withLocalExecution`.
+ *
  * Every `local/*-service.ts` function that owns app data starts with
- * `if (isServerMode()) return remote...`, so flipping the choice moves all screens at once.
+ * `if (isServerMode()) return remote...`, so the automatic mode moves all screens at once.
  * Device-only things (Drive backup, nisab/Hijri/location caches) stay local; theme, dock
  * and capture follow the server in Server mode like everything else.
  *
- * The choice is kept in secure storage, not in the database: a switch kept in the database it
+ * The mode is kept in secure storage, not in the database: a switch kept in the database it
  * switches away from would be carried along by a backup restore. It is mirrored in memory so
  * `isServerMode()` can be synchronous; `initDataSource()` loads it once at startup.
+ * Seeded installs are flipped to Server mode once, at seed/startup
+ * (`ensureSeededServerMode` in services/server-export.ts).
  */
 export type DataSource = "device" | "server";
 
@@ -43,9 +52,9 @@ export function appVariant(): string {
 }
 
 /**
- * The data-source switch and address field are shown in every build. The toggle
- * itself defaults to this phone and only contacts the server once the user
- * flips it to Server and sets an address.
+ * The data-server controls are shown in every build. There is no manual
+ * data-source toggle (retirement phase 1, see the header above): the mode is
+ * automatic, and unseeded installs only contact the server for sign-in/seed.
  */
 export function dataSourceControlsVisible(): boolean {
   return true;
