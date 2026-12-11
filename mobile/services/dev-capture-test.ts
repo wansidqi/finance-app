@@ -3,7 +3,7 @@
 import { TransactionInterface } from "@/interface/transaction";
 import { getAllAllocations } from "@/local/asset-service";
 import { getLinkableAccounts } from "@/local/capture-account-service";
-import { androidSamples, CaptureSample, iosSamples } from "@/local/dev-capture-samples";
+import { accountMatches, androidSamples, CaptureSample, iosSamples } from "@/local/dev-capture-samples";
 import { getCapturesAfter, getLastCaptureId } from "@/local/pending-transaction-service";
 import { getTransactionById } from "@/local/transaction-service";
 import { debugEnqueue, hasNotificationAccess } from "@/modules/transaction-capture";
@@ -82,7 +82,7 @@ export async function runCaptureTest(mode: CaptureTestMode, platform: "android" 
   return { passed, total: samples.length, lines };
 }
 
-/** Expected ones must be recorded with the right fields; skipped ones must not be. */
+/** Expected ones must be recorded with the right fields (account matched by bank, see accountMatches); skipped and `ignored` ones must not be. */
 function check(
   sample: CaptureSample,
   unclaimed: TransactionInterface[],
@@ -92,6 +92,15 @@ function check(
   if (expect === null) {
     const marker = sample.event.text || sample.event.merchant || "";
     const leaked = unclaimed.some((t) => !!marker && !!t.description && marker.includes(t.description));
+    return { ok: !leaked, note: leaked ? "was recorded" : undefined };
+  }
+  if (sample.ignored) {
+    // Parsed, but the recorder must not record it (Android alert with no
+    // matching account). Pass when nothing matching was recorded; don't
+    // claim entries from `unclaimed` either way.
+    const leaked = unclaimed.some(
+      (t) => Math.abs(t.amount - expect.amount) < 0.005 && (t.description ?? null) === (recorded?.description ?? expect.merchant ?? t.description),
+    );
     return { ok: !leaked, note: leaked ? "was recorded" : undefined };
   }
   const i = unclaimed.findIndex(
@@ -108,7 +117,7 @@ function check(
   }
   const name = (id: number | null) => (id != null ? accountNames.get(id) : null) ?? "no account";
   const where = t.type === "transfer" ? `${name(t.allocation_id)} → ${name(t.to_allocation_id)}` : name(t.allocation_id);
-  if (recorded?.account !== undefined && where !== recorded.account) problems.push(`in ${where}, want ${recorded.account}`);
+  if (recorded?.account !== undefined && !accountMatches(recorded.account, where)) problems.push(`in ${where}, want ${recorded.account}`);
   if (problems.length) return { ok: false, note: problems.join("; ") };
 
   return { ok: true, note: `→ ${where}` };

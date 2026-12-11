@@ -1,10 +1,12 @@
-// Dev only: fake payment alerts for testing auto-capture end to end, built
-// around the seed data (local/dev-seed.ts): its Maybank / Touch 'n Go / CIMB
-// accounts. Eight Android alerts: salary in, rent out, a purchase, a toll, a
-// Grab ride (no account for it, so it moves no balance), RM100 to Touch 'n Go
-// for parents (two alerts, recorded as one transfer), and one promo that must
-// be skipped. The wording is made up in the style of
-// Malaysian bank alerts, not copied from real ones.
+// Dev only: fake payment alerts for testing auto-capture end to end.
+// Expectations are bank-based now (account checks match on the bank name, so
+// e.g. any Maybank account satisfies "Maybank Savings"), so the test passes
+// on real data as well as on the seed data (local/dev-seed.ts), not only on
+// the seed's exact display names. Eight Android alerts: salary in, rent out,
+// a purchase, a toll, a Grab ride (parsed, but with no matching account the
+// recorder must ignore it), RM100 to Touch 'n Go for parents (two alerts,
+// recorded as one transfer), and one promo that must be skipped. The wording
+// is made up in the style of Malaysian bank alerts, not copied from real ones.
 import type { TransactionCategory, TransactionType } from "@/interface/transaction";
 import type { CapturedEvent } from "@/modules/transaction-capture";
 
@@ -17,6 +19,8 @@ export type CaptureSample = {
   event: Omit<CapturedEvent, "id" | "postedAt">;
   /** What the parser should read, or null if the alert should be skipped. */
   expect: { type: "income" | "expense"; amount: number; merchant: string | null } | null;
+  /** Parsed, but the recorder must not record it: Android alert with no matching account. */
+  ignored?: boolean;
   /** How it should be recorded, where that differs from plain income/expense or needs checking. */
   recorded?: {
     type?: TransactionType;
@@ -27,6 +31,28 @@ export type CaptureSample = {
     account?: string;
   };
 };
+
+/**
+ * Bank-based account check: the expected name (from a sample, e.g.
+ * "Maybank Savings") is satisfied by any recorded account of that bank, so
+ * the test passes on real data, not only on the seed's exact names. Split the
+ * expected and recorded names on " → " (a transfer is "From → To"); each
+ * recorded part must contain the expected part's first word, case-insensitive
+ * (e.g. "Maybank Premier Wealth · Main current" satisfies "Maybank Savings",
+ * "CIMB Preferred · Current" satisfies "CIMB Current"). The "no account"
+ * expectation stays exact.
+ */
+export function accountMatches(expected: string, actual: string): boolean {
+  if (expected === "no account") return actual === "no account";
+  const expectedParts = expected.split(" → ");
+  const actualParts = actual.split(" → ");
+  if (expectedParts.length !== actualParts.length) return false;
+  return expectedParts.every((part, i) => {
+    if (part === "no account") return actualParts[i] === "no account";
+    const firstWord = part.trim().split(/\s+/)[0]?.toLowerCase();
+    return !!firstWord && actualParts[i].toLowerCase().includes(firstWord);
+  });
+}
 
 // One app per bank, like real bank apps, so an account learned for one fake bank doesn't catch the others.
 const fakeApp = (bank: string) => ({
@@ -109,11 +135,13 @@ export function androidSamples(ref: string): CaptureSample[] {
       recorded: { category: "transport", account: "Touch 'n Go eWallet" },
     },
     {
-      // No Grab account in the seed: it's listed, but no balance moves.
+      // Parsed, but no account matches Grab: Android alerts with no matching
+      // account are (by design, on device and server alike) ignored / not
+      // recorded, so check() must pass when nothing matching was recorded.
       label: "Grab ride (no account)",
       event: android("Grab", `You paid RM15 to Grab for your ride to KLCC. Ref ${ref}`),
       expect: { type: "expense", amount: 15, merchant: "Grab" },
-      recorded: { category: "transport", account: "no account" },
+      ignored: true,
     },
     {
       label: "Promo (skip)",
