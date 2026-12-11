@@ -158,10 +158,11 @@ export default function RootLayout() {
       refreshGate();
       if (s !== null) {
         // Drop results cached while signed out (mirror-empty fallbacks resolve
-        // to [] and would render as empty states during the refetch); with no
-        // cache, first paint is the queries' loading state until data lands.
-        queryClient.removeQueries();
-        queryClient.invalidateQueries();
+        // to [] and would render as empty states during the refetch). resetQueries
+        // returns every query to pending AND refetches the active ones, so first
+        // paint is the loading skeleton until fresh data lands. (removeQueries
+        // would leave active queries idle with no refetch trigger.)
+        void queryClient.resetQueries().catch(() => {});
       }
     });
     return () => {
