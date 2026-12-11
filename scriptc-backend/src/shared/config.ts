@@ -28,6 +28,16 @@ export const config = {
   // file routes (receipts, vault: a 10 MB file is ~13.4 MB as base64) have separate limits.
   maxBodyBytes: Number(process.env.MAX_BODY_BYTES ?? 4 * 1024 * 1024),
   maxFileBodyBytes: Number(process.env.MAX_FILE_BODY_BYTES ?? 14 * 1024 * 1024),
+  // Receipt/vault bytes live here (shared/storage.ts), keyed by storage_key in the DB.
+  fileStorageDir: process.env.FILE_STORAGE_DIR ?? "data/files",
+  // Per-account cap on stored receipt+vault bytes; 0 = unlimited.
+  userFileQuotaBytes: Number(process.env.USER_FILE_QUOTA_BYTES ?? 0),
+  // Fixed-window limits per client address (shared/rate-limit.ts). 0 turns one off.
+  rateLimitPerMinute: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 300),
+  authRateLimitPerMinute: Number(process.env.AUTH_RATE_LIMIT_PER_MINUTE ?? 30),
+  // Only behind a trusted reverse proxy: rate limits then key on the last
+  // x-forwarded-for entry instead of the socket address. Never set it otherwise.
+  trustProxy: process.env.TRUST_PROXY === "1",
   googleAiApiKey: process.env.GOOGLE_AI_API_KEY ?? "",
   // Required for POST /api/zakat/nisab-states/refresh.
   adminRefreshSecret: process.env.ADMIN_REFRESH_SECRET ?? "",

@@ -28,6 +28,7 @@ const DEVICE_ONLY: Record<string, string> = {
   user_location: "saved GPS state",
   transactions_new: "temporary table used inside a migration",
   server_import_state: "which server this phone moved its data to, and when",
+  sync_outbox: "queued offline writes waiting to push to the server",
 };
 
 /** Tables that exist only on the server, on purpose. */
@@ -38,6 +39,8 @@ const SERVER_ONLY: Record<string, string> = {
   auth_failures: "sign-in throttle",
   nisab_meta: "server nisab refresh bookkeeping",
   import_map: "device id -> server id map kept by the import",
+  data_seed_state: "one-time phone->server replace flag per account",
+  sync_dedup: "client uuid -> server row id for offline write retries",
 };
 
 /** Same name, different purpose or shape on purpose: not compared column by column. */
@@ -46,7 +49,12 @@ const DIFFERENT_ON_PURPOSE: Record<string, string> = {
 };
 
 /** Columns the server adds or the phone keeps, per table, on purpose. */
-const SERVER_ONLY_COLUMNS: Record<string, string[]> = {};
+const SERVER_ONLY_COLUMNS: Record<string, string[]> = {
+  // File bytes live in object storage on the server; the phone mirrors them as BLOBs.
+  receipt_attachments: ["storage_key"],
+  vault_documents: ["storage_key"],
+  ui_settings: ["state_key", "tz_offset_minutes"],
+};
 const DEVICE_ONLY_COLUMNS: Record<string, string[]> = {
   lhdn_sync_state: ["id"], // the phone keeps one row with id = 1; the server keeps one row per user (user_id)
 };

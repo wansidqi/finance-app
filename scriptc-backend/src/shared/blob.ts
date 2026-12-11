@@ -1,6 +1,7 @@
 import { HttpError } from "./errors";
 
-// Files travel as base64 strings in JSON and are stored as LONGBLOB (see shared/crud.ts).
+// Files travel as base64 strings in JSON and are stored via shared/storage.ts
+// (legacy rows still hold their bytes in the LONGBLOB data column).
 // Capped so the whole upload fits in one MySQL packet (16 MB) once base64-encoded.
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 

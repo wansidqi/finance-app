@@ -4,6 +4,7 @@ import type { Row } from "../../shared/crud";
 import { config } from "../../shared/config";
 import { HttpError } from "../../shared/errors";
 import { allTables } from "../../shared/schema";
+import { deleteObject } from "../../shared/storage";
 import {
   DUMMY_PASSWORD_HASH,
   hashPassword,
@@ -293,6 +294,10 @@ export async function deleteAccount(session: SessionInfo, body: Record<string, u
   if (found.length === 0) throw new HttpError(401, "Signed out");
   await confirmIdentity(session, body.password, found[0].password_hash);
   const email = String(found[0].email);
+  const fileKeys = (await query(
+    "SELECT storage_key FROM receipt_attachments WHERE user_id = ? AND storage_key IS NOT NULL UNION ALL SELECT storage_key FROM vault_documents WHERE user_id = ? AND storage_key IS NOT NULL",
+    [session.userId, session.userId],
+  )) as Row[];
   const deleted = (await transaction(async (q) => {
     const counts: Record<string, number> = {};
     for (const t of allTables) {
@@ -306,5 +311,6 @@ export async function deleteAccount(session: SessionInfo, body: Record<string, u
     await q("DELETE FROM users WHERE id = ?", [session.userId]);
     return counts;
   })) as Record<string, number>;
+  for (const k of fileKeys) deleteObject(k.storage_key as string);
   return { deleted };
 }

@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { config } from "./config";
 import { HttpError } from "./errors";
+import { clientAddress, RateLimiter } from "./rate-limit";
 
 // Tiny router on node:http. Replaces Hono + @hono/node-server (neither reaches
 // 100% static under scriptc). Intentionally small: exact segments + ":param".
@@ -101,31 +102,47 @@ export class Router {
   }
 }
 
+/** The routes that carry a base64 file (receipts, vault): large body, sign-in checked before reading. */
+export function isFileRoute(path: string): boolean {
+  return path === "/api/receipts" || path.startsWith("/api/receipts/") || path === "/api/vault" || path.startsWith("/api/vault/");
+}
+
 /** Request body limit for a path: the file routes may carry a base64 file, everything else is small JSON. */
 export function bodyLimitFor(path: string, maxBody: number, maxFileBody: number): number {
-  const isFileRoute = path === "/api/receipts" || path.startsWith("/api/receipts/") || path === "/api/vault" || path.startsWith("/api/vault/");
-  return isFileRoute ? maxFileBody : maxBody;
+  return isFileRoute(path) ? maxFileBody : maxBody;
 }
 
 /** How much of a refused upload is read and discarded so the client can receive the 413. */
 const DRAIN_LIMIT_BYTES = 64 * 1024 * 1024;
 
 export function startServer(router: Router, port: number, onListening: () => void): void {
+  const generalLimiter = config.rateLimitPerMinute > 0 ? new RateLimiter(config.rateLimitPerMinute, 60000) : null;
+  const authLimiter = config.authRateLimitPerMinute > 0 ? new RateLimiter(config.authRateLimitPerMinute, 60000) : null;
   const server = createServer((req, res) => {
     const rawPath = (req.url ?? "/").split("?")[0];
+    // Rate limits first: fixed window per client address, stricter on /api/auth*.
+    const now = Date.now();
+    const addr = clientAddress({ headers: req.headers, socket: req.socket ? { remoteAddress: req.socket.remoteAddress } : null }, config.trustProxy);
+    let wait = 0;
+    if (authLimiter !== null && rawPath.startsWith("/api/auth")) wait = authLimiter.hit(addr, now);
+    if (wait === 0 && generalLimiter !== null) wait = generalLimiter.hit(addr, now);
+    if (wait > 0) {
+      req.resume();
+      res.writeHead(429, { "Content-Type": "application/json", "Retry-After": String(wait) });
+      res.end(JSON.stringify({ error: "Too many requests" }));
+      return;
+    }
     const limit = bodyLimitFor(rawPath, config.maxBodyBytes, config.maxFileBodyBytes);
     const chunks: Buffer[] = [];
     let received = 0;
     let tooLarge = false;
-    const refuse = (): void => {
+    const refuse = (status: number, message: string): void => {
+      if (tooLarge) return;
       tooLarge = true;
       chunks.length = 0;
-      res.writeHead(413, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "Request body is too large (max " + Math.floor(limit / 1024) + " KB for this route)" }));
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: message }));
     };
-    // Answer 413 straight away from the declared size, but keep reading (and throwing away) what
-    // is still being sent: closing mid-upload makes the client see a connection reset, not the 413.
-    if (Number(req.headers["content-length"] ?? 0) > limit) refuse();
     req.on("data", (c: Buffer) => {
       received += c.length;
       if (tooLarge) {
@@ -135,11 +152,20 @@ export function startServer(router: Router, port: number, onListening: () => voi
       }
       if (received > limit) {
         // No (or a false) Content-Length and the body turned out too big.
-        refuse();
+        refuse(413, "Request body is too large (max " + Math.floor(limit / 1024) + " KB for this route)");
         return;
       }
       chunks.push(c);
     });
+    // Refuse before reading the body: a signed-out client must not make us buffer a
+    // file upload, and a declared oversize body gets its 413 straight away. What is
+    // still being sent is read and thrown away (closing mid-upload makes the client
+    // see a connection reset, not the refusal).
+    if (isFileRoute(rawPath) && !config.authDevUserHeader && req.headers.authorization === undefined) {
+      refuse(401, "Sign-in required");
+    } else if (Number(req.headers["content-length"] ?? 0) > limit) {
+      refuse(413, "Request body is too large (max " + Math.floor(limit / 1024) + " KB for this route)");
+    }
     req.on("end", () => {
       if (tooLarge) return;
       const headers: Record<string, string> = {};

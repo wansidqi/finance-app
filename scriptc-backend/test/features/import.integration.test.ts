@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 
 const url = process.env.MYSQL_TEST_URL;
@@ -47,11 +49,13 @@ d("importing a device's SQLite data", () => {
   let txns: typeof import("../../src/features/transactions/transactions.service");
   let goals: typeof import("../../src/features/goals/goals.service");
   let receipts: typeof import("../../src/features/receipts/receipts.service");
+  let liabilities: typeof import("../../src/features/liabilities/liabilities.service");
   let uiSettings: typeof import("../../src/shared/crud");
   const user = "imp-" + Date.now();
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
+    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-import-test-" + Date.now());
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     imp = await import("../../src/features/import/import.service");
@@ -59,6 +63,7 @@ d("importing a device's SQLite data", () => {
     txns = await import("../../src/features/transactions/transactions.service");
     goals = await import("../../src/features/goals/goals.service");
     receipts = await import("../../src/features/receipts/receipts.service");
+    liabilities = await import("../../src/features/liabilities/liabilities.service");
     uiSettings = await import("../../src/shared/crud");
   });
 
@@ -103,7 +108,8 @@ d("importing a device's SQLite data", () => {
     const loan = all.find((t) => t.category === "loan");
     expect(loan.allocation_id).toBe(main.id);
     expect(loan.applied_delta).toBe(-500);
-    expect(loan.liability_id).not.toBe(2);
+    const car = (await liabilities.list(user)).find((l: any) => l.name === "Car") as any;
+    expect(loan.liability_id).toBe(car.id);
     const dangling = all.find((t) => t.category === "x");
     expect(dangling.allocation_id).toBeNull();
 
@@ -135,6 +141,42 @@ d("importing a device's SQLite data", () => {
     expect(out.tables.pending_transactions).toMatchObject({ imported: 0, merged: 1 });
     // Entity rows are different records on a different device, so they are added.
     expect(out.tables.assets).toMatchObject({ imported: 2 });
+  });
+
+  test("replace is one-time: it wipes existing data, sets the seed flag, then refuses", async () => {
+    const ru = user + "-replace";
+    await assets.createAccount(ru, { name: "Existing", category: "cash", amount: 1, label: "L" });
+    await imp.importData(ru, { source_id: "dev-r", tables: dump() });
+    expect(await imp.seedState(ru)).toMatchObject({ seeded: false });
+    expect((await assets.listAccounts(ru)).length).toBe(3);
+
+    // Empty replace is refused before anything is touched.
+    await expect(imp.importData(ru, { source_id: "dev-r", replace: true, tables: {} })).rejects.toThrow(/empty/);
+
+    // Dry-run replace reports against the emptied set and keeps everything (including no flag).
+    const dry = (await imp.importData(ru, { source_id: "dev-r", replace: true, dry_run: true, tables: dump() })) as any;
+    expect(dry).toMatchObject({ dry_run: true, replace: true, seeded: true });
+    expect(dry.tables.assets).toMatchObject({ imported: 2 });
+    expect((await assets.listAccounts(ru)).length).toBe(3);
+    expect(await imp.seedState(ru)).toMatchObject({ seeded: false });
+
+    // Real replace: pre-existing server data is gone, only the phone's dump remains.
+    const out = (await imp.importData(ru, { source_id: "dev-r", replace: true, tables: dump() })) as any;
+    expect(out).toMatchObject({ replace: true, seeded: true });
+    const names = (await assets.listAccounts(ru)).map((a: any) => a.name).sort();
+    expect(names).toEqual(["Bars", "Savings"]);
+    expect(await imp.seedState(ru)).toMatchObject({ seeded: true, source_id: "dev-r" });
+
+    // A second replace is refused, from the same device and from any other.
+    await expect(imp.importData(ru, { source_id: "dev-r", replace: true, tables: dump() })).rejects.toThrow(/already replaced/);
+    await expect(imp.importData(ru, { source_id: "dev-other", replace: true, tables: dump() })).rejects.toThrow(/already replaced/);
+
+    // Additive imports still work after seeding (file uploads, retries) and skip what is there.
+    const again = (await imp.importData(ru, { source_id: "dev-r", tables: dump() })) as any;
+    expect(again.tables.assets).toMatchObject({ imported: 0, already_imported: 2 });
+
+    // The other user's data is untouched.
+    expect((await assets.listAccounts(user)).length).toBeGreaterThan(0);
   });
 
   test("tables can arrive in separate requests, parents first", async () => {

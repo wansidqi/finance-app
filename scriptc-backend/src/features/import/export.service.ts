@@ -3,6 +3,7 @@ import type { Row, TableDef } from "../../shared/crud";
 import { transaction } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
 import { SPECS, SINGLETONS } from "./import.tables";
+import { getObject } from "../../shared/storage";
 
 // The reverse of the import: returns the user's rows for every table, in the shape the import
 // reads ({ tables: { <table>: [rows] } }). Ids are the SERVER's ids and every reference column
@@ -44,7 +45,19 @@ export async function exportData(userId: string, tables: string | undefined): Pr
     const result: Record<string, Row[]> = {};
     for (const t of chosen) {
       const rows = hasBlob(t) ? await crud.listWithBlobs(t, userId, "id", q) : await crud.list(t, userId, "id", q);
-      for (const r of rows) delete r.user_id;
+      for (const r of rows) {
+        if (hasBlob(t)) {
+          // File bytes live in storage now: materialize them as base64 for the wire.
+          const key = r.storage_key as string | null;
+          delete r.storage_key;
+          if (key) {
+            const bytes = getObject(key);
+            if (bytes === null) throw new Error("stored file is missing for " + t.name + " " + String(r.id));
+            r.data = bytes.toString("base64");
+          }
+        }
+        delete r.user_id;
+      }
       result[t.name] = rows;
     }
     return result;

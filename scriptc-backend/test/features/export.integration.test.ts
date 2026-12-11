@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 
 const url = process.env.MYSQL_TEST_URL;
@@ -26,6 +28,7 @@ d("exporting a user's data", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
+    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-export-test-" + Date.now());
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     imp = await import("../../src/features/import/import.service");

@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 
 // Runs only when MYSQL_TEST_URL is set (see test/shared/mysql-client.integration.test.ts).
@@ -33,6 +35,7 @@ d("account export and delete", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
+    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-delete-test-" + Date.now());
     process.env.MAIL_PROVIDER = "console";
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();

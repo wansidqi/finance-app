@@ -97,7 +97,15 @@ export async function getAllCategories(userId: string, state: string | undefined
   }
 
   const stored = await trackers(userId);
-  const resolved = await resolveNisab(state);
+  // No X-State header: fall back to the state stored per user (ui_settings.state_key,
+  // synced from the phone's GPS detection), then PPZ inside resolveNisab.
+  let effectiveState = state;
+  if (effectiveState === undefined || effectiveState === "") {
+    const rows = (await query("SELECT state_key FROM ui_settings WHERE user_id = ? LIMIT 1", [userId])) as Row[];
+    const saved = rows.length > 0 ? rows[0].state_key : null;
+    effectiveState = typeof saved === "string" && saved !== "" ? saved : undefined;
+  }
+  const resolved = await resolveNisab(effectiveState);
   const nisab = resolved.nisabRM;
   const out: Row[] = [];
 

@@ -20,7 +20,8 @@ import { captureAccountRulesTable } from "../features/capture/capture.model";
 import { backupMetadataTable } from "../features/backup/backup.model";
 import { backupSettingsTable } from "../features/backup/backup.model";
 import { uiSettingsTable } from "../features/ui-settings/ui-settings.model";
-import { importMapTable } from "../features/import/import.model";
+import { dataSeedStateTable, importMapTable } from "../features/import/import.model";
+import { syncDedupTable } from "../features/sync/sync.model";
 import { authFailuresTable, authLoginCodesTable, authSessionsTable, usersTable } from "../features/auth/auth.model";
 import { nisabMetaTable, nisabStateRatesTable } from "../features/nisab/nisab.model";
 
@@ -52,6 +53,8 @@ export const allTables: TableDef[] = [
   nisabStateRatesTable,
   nisabMetaTable,
   importMapTable,
+  dataSeedStateTable,
+  syncDedupTable,
   usersTable,
   authSessionsTable,
   authLoginCodesTable,

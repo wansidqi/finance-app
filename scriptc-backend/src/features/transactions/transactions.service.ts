@@ -188,14 +188,27 @@ export async function create(userId: string, data: Body): Promise<Row | null> {
   const source = readString(data, "capture_source");
   const app = readString(data, "capture_app");
   const hint = readString(data, "capture_hint");
+  // Offline outbox retry: a client_uuid already applied returns the existing row
+  // (sync_dedup, written in this same transaction), so a lost ack never double-applies.
+  const uuidRead = readString(data, "client_uuid");
+  const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
+  if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
   const captured = (source !== undefined && source !== null) || (app !== undefined && app !== null) || (hint !== undefined && hint !== null);
   const id = (await transaction(async (q) => {
+    if (clientUuid !== null) {
+      const seen = (await q("SELECT entity_id FROM sync_dedup WHERE user_id = ? AND client_uuid = ? LIMIT 1", [userId, clientUuid])) as Row[];
+      if (seen.length > 0) return seen[0].entity_id as number;
+    }
     if (liabilityId !== undefined && liabilityId !== null) await mustOwn(q, userId, "liabilities", liabilityId, "commitment");
     if (recurringId !== undefined && recurringId !== null) await mustOwn(q, userId, "recurring_transactions", recurringId, "repeat");
     const capture: Body | null = captured
       ? { capture_source: source === undefined ? null : source, capture_app: app === undefined ? null : app, capture_hint: hint === undefined ? null : hint }
       : null;
-    return createWithin(q, userId, data, liabilityId === undefined ? null : liabilityId, recurringId === undefined ? null : recurringId, capture);
+    const newId = await createWithin(q, userId, data, liabilityId === undefined ? null : liabilityId, recurringId === undefined ? null : recurringId, capture);
+    if (clientUuid !== null) {
+      await q("INSERT INTO sync_dedup (user_id, client_uuid, entity, entity_id) VALUES (?, ?, 'transaction', ?)", [userId, clientUuid, newId]);
+    }
+    return newId;
   })) as number;
   return getById(userId, id);
 }

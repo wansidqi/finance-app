@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 
 // Runs only when MYSQL_TEST_URL is set (see test/shared/mysql-client.integration.test.ts).
@@ -36,6 +38,7 @@ d("data isolation between users", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
+    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-isolation-test-" + Date.now());
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     api = (await import("../../src/routes/index")).apiRouter;
@@ -113,6 +116,7 @@ d("data isolation between users", () => {
       "PATCH /transactions/:id": ["PATCH", `/transactions/${A.tx}`, { description: "hacked", amount: 1 }],
       "DELETE /transactions/:id": ["DELETE", `/transactions/${A.tx}`],
       "GET /recurring/:id": ["GET", `/recurring/${A.recurring}`],
+      "PATCH /recurring/:id": ["PATCH", `/recurring/${A.recurring}`, { frequency: "DAILY" }],
       "POST /recurring/:id/record": ["POST", `/recurring/${A.recurring}/record`, {}],
       "POST /recurring/:id/skip": ["POST", `/recurring/${A.recurring}/skip`, {}],
       "POST /recurring/:id/stop": ["POST", `/recurring/${A.recurring}/stop`, {}],

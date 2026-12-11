@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import { base64Size } from "../../src/shared/blob";
 
@@ -25,17 +27,24 @@ d("receipts, vault and backup against a database", () => {
   let vault: typeof import("../../src/features/vault/vault.service");
   let backup: typeof import("../../src/features/backup/backup.service");
   let txns: typeof import("../../src/features/transactions/transactions.service");
+  let dbm: typeof import("../../src/shared/db");
+  let storage: typeof import("../../src/shared/storage");
+  let cfg: typeof import("../../src/shared/config").config;
   const user = "files-" + Date.now();
   const other = user + "-b";
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
+    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-files-test-" + Date.now());
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     receipts = await import("../../src/features/receipts/receipts.service");
     vault = await import("../../src/features/vault/vault.service");
     backup = await import("../../src/features/backup/backup.service");
     txns = await import("../../src/features/transactions/transactions.service");
+    dbm = await import("../../src/shared/db");
+    storage = await import("../../src/shared/storage");
+    cfg = (await import("../../src/shared/config")).config;
   });
 
   test("receipts: size is computed, lists have no bytes, other users' transactions are refused, deleting the transaction removes them", async () => {
@@ -88,6 +97,51 @@ d("receipts, vault and backup against a database", () => {
 
     await vault.remove(user, b?.id as number);
     expect((await vault.list(user)).length).toBe(1);
+  });
+
+  test("bytes live in storage, not the row: key recorded, data placeholder empty, missing object fails loudly", async () => {
+    const t = await txns.create(user, { type: "expense", amount: 5, category: "x" });
+    const tid = t?.id as number;
+    const added: any = await receipts.add(user, { transaction_id: tid, file_name: " scan.pdf ", mime_type: "application/pdf", data: "aGVsbG8=" });
+    expect(added).not.toHaveProperty("storage_key");
+    expect(added.data).toBe("aGVsbG8=");
+
+    const rows = (await dbm.query("SELECT data, storage_key FROM receipt_attachments WHERE id = ?", [added.id])) as any[];
+    expect(rows[0].storage_key).toMatch(new RegExp("^" + user + "/[0-9a-f]{32}$"));
+    expect(rows[0].data?.length ?? 0).toBe(0);
+    expect(storage.getObject(rows[0].storage_key)?.toString()).toBe("hello");
+
+    const doc: any = await vault.create(user, { name: "Scan", file_name: "s.pdf", mime_type: "application/pdf", data: "aGk=" });
+    const vrows = (await dbm.query("SELECT storage_key FROM vault_documents WHERE id = ?", [doc.id])) as any[];
+    const oldKey = vrows[0].storage_key as string;
+    expect(storage.getObject(oldKey)?.toString()).toBe("hi");
+
+    // Swapping the file stores the new object and deletes the old one.
+    const keyRows1 = (await dbm.query("SELECT storage_key FROM vault_documents WHERE id = ?", [doc.id])) as any[];
+    await vault.update(user, doc.id, { name: "Scan", file: { file_name: "s2.pdf", mime_type: "application/pdf", data: "aGVsbG8=" } });
+    const keyRows2 = (await dbm.query("SELECT storage_key FROM vault_documents WHERE id = ?", [doc.id])) as any[];
+    expect(keyRows2[0].storage_key).not.toBe(keyRows1[0].storage_key);
+    expect(storage.getObject(oldKey)).toBeNull();
+    expect(storage.getObject(keyRows2[0].storage_key)?.toString()).toBe("hello");
+
+    // A missing object is a loud error, never an empty file.
+    storage.deleteObject(keyRows2[0].storage_key);
+    await expect(vault.getById(user, doc.id)).rejects.toThrow(/missing/);
+  });
+
+  test("per-user file quota counts receipts and vault together", async () => {
+    const q = user + "-quota";
+    const t = await txns.create(q, { type: "expense", amount: 5, category: "x" });
+    const tid = t?.id as number;
+    const prev = cfg.userFileQuotaBytes;
+    cfg.userFileQuotaBytes = 3;
+    try {
+      await receipts.add(q, { transaction_id: tid, file_name: "a.png", mime_type: "image/png", data: "aGk=" }); // 2 bytes
+      await expect(receipts.add(q, { transaction_id: tid, file_name: "b.png", mime_type: "image/png", data: "aGk=" })).rejects.toThrow(/quota/);
+      await expect(vault.create(q, { name: "Doc", file_name: "d.pdf", mime_type: "application/pdf", data: "aGk=" })).rejects.toThrow(/quota/);
+    } finally {
+      cfg.userFileQuotaBytes = prev;
+    }
   });
 
   test("backup: settings default, merge, validate; history newest first", async () => {

@@ -1,4 +1,6 @@
 import * as crud from "../../shared/crud";
+import type { Row } from "../../shared/crud";
+import { query } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
 import { transactionsTable } from "../transactions/transactions.model";
 import { PERIOD_KINDS, buildPeriodHistory, buildPeriodReport, periodContaining, toLocal, uncategorisedInPeriod, zakatPaidInYear } from "./reports.calc";
@@ -16,6 +18,14 @@ export function parseOffset(header: string | undefined): number {
   const n = Number(header);
   if (!Number.isInteger(n) || n < -840 || n > 840) throw new HttpError(400, "X-Tz-Offset must be whole minutes east of UTC (-840..840)");
   return n;
+}
+
+/** Header wins; when absent, the offset last stored for this user (0 if never seen). */
+export async function resolveOffset(header: string | undefined, userId: string): Promise<number> {
+  if (header !== undefined && header.trim() !== "") return parseOffset(header);
+  const rows = (await query("SELECT tz_offset_minutes FROM ui_settings WHERE user_id = ? LIMIT 1", [userId])) as Row[];
+  const saved = rows.length > 0 ? rows[0].tz_offset_minutes : null;
+  return typeof saved === "number" && Number.isInteger(saved) && saved >= -840 && saved <= 840 ? saved : 0;
 }
 
 function pad(n: number): string {

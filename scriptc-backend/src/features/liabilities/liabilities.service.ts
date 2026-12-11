@@ -106,10 +106,18 @@ export async function pay(userId: string, id: number, data: Body): Promise<Row |
   const assetId = assetRead === undefined ? null : assetRead;
   const paidRead = readString(data, "paid_at");
   const paidAt = paidRead === undefined || paidRead === null ? new Date().toISOString() : paidRead;
+  // Offline outbox retry: a client_uuid already applied returns its transaction as-is.
+  const uuidRead = readString(data, "client_uuid");
+  const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
+  if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
   // Stored as "commitment", "Commitment" or "COMMITMENT" depending on where it was created.
   const isDebt = String(liability.category).toLowerCase() !== "commitment";
   const name = liability.name as string;
   const txnId = (await transaction(async (q) => {
+    if (clientUuid !== null) {
+      const seen = (await q("SELECT entity_id FROM sync_dedup WHERE user_id = ? AND client_uuid = ? LIMIT 1", [userId, clientUuid])) as Row[];
+      if (seen.length > 0) return seen[0].entity_id as number;
+    }
     const line = assetId === null ? null : await paymentLine(q, userId, assetId);
     const description = name !== "" ? name : isDebt ? "Debt payment" : "Commitment";
     const category = isDebt ? "debt" : "bills";
@@ -124,6 +132,9 @@ export async function pay(userId: string, id: number, data: Body): Promise<Row |
       newId = await createTransactionWithin(q, userId, { type: "expense", amount, occurred_at: paidAt, description, category, allocation_id: line }, id, null);
     }
     await settleLiability(q, userId, liability, amount, paidAt, newId, assetId, null);
+    if (clientUuid !== null) {
+      await q("INSERT INTO sync_dedup (user_id, client_uuid, entity, entity_id) VALUES (?, ?, 'pay', ?)", [userId, clientUuid, newId]);
+    }
     return newId;
   })) as number;
   return getTransaction(userId, txnId);
