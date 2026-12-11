@@ -25,7 +25,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { ServerImportCard } from "./server-import-card";
 import { DevTools } from "@/components/dev/dev-tools";
-import { ServerDevTools } from "@/components/dev/server-dev-tools";
+import { AllDevTools } from "@/components/dev/all-dev-tools";
 import { RecoveryKeyModal } from "./recovery-key-modal";
 import { RestoreModal } from "./restore-modal";
 
@@ -126,7 +126,7 @@ export function Backup() {
       dock={false}
       right={
         <DevTools>
-          <ServerDevTools />
+          <AllDevTools />
         </DevTools>
       }
     >

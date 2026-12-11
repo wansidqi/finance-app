@@ -1,5 +1,5 @@
+import { AllDevTools } from "@/components/dev/all-dev-tools";
 import { DevTools } from "@/components/dev/dev-tools";
-import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { IconButton } from "@/components/silver/icon-button";
 import { Plate } from "@/components/silver/plate";
 import { DOCK_CLEARANCE, ScreenFrame } from "@/components/silver/screen-frame";
@@ -206,7 +206,7 @@ export function Reports() {
             onPress={() => setHideAmounts(!hideAmounts)}
           />
           <DevTools>
-            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+            <AllDevTools skeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }} />
           </DevTools>
         </>
       }

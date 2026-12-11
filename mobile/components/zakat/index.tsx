@@ -1,5 +1,5 @@
+import { AllDevTools } from "@/components/dev/all-dev-tools";
 import { DevTools } from "@/components/dev/dev-tools";
-import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { ZakatSkeletonLoader } from "@/components/zakat/skeleton-loader";
 import { HeroCard } from "@/components/silver/hero-card";
 import { IconButton } from "@/components/silver/icon-button";
@@ -212,7 +212,7 @@ export function ZakatTrackerScreen() {
         onPress={() => setHideAmounts(!hideAmounts)}
       />
       <DevTools>
-        <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+        <AllDevTools skeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }} />
       </DevTools>
     </>
   );

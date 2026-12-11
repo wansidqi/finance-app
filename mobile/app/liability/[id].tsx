@@ -26,8 +26,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useDestinationNav } from "@/hooks/use-destination-nav";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
+import { AllDevTools } from "@/components/dev/all-dev-tools";
 import { DevTools } from "@/components/dev/dev-tools";
-import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { LiabilityDetailSkeletonLoader } from "@/components/liability/detail-skeleton-loader";
 import {
   Animated,
@@ -62,7 +62,7 @@ export default function LiabilityDetailPage() {
         onPress={() => setHideAmounts(!hideAmounts)}
       />
       <DevTools>
-        <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+        <AllDevTools skeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }} />
       </DevTools>
     </>
   );

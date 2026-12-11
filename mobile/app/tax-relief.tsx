@@ -1,5 +1,5 @@
+import { AllDevTools } from "@/components/dev/all-dev-tools";
 import { DevTools } from "@/components/dev/dev-tools";
-import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { TaxReliefSkeletonLoader } from "@/components/tax-relief/skeleton-loader";
 import { HeroCard } from "@/components/silver/hero-card";
 import { MoneyInput } from "@/components/silver/money-input";
@@ -183,7 +183,7 @@ export function TaxReliefScreen() {
             onPress={() => setHideAmounts(!hideAmounts)}
           />
           <DevTools>
-            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+            <AllDevTools skeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }} />
           </DevTools>
         </>
       }

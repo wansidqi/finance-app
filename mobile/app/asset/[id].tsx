@@ -9,8 +9,8 @@ import { canMoveMoney, MoveMoneySheet } from "@/components/asset/move-money-shee
 import { canTakeDifference, SetTotalSheet } from "@/components/asset/set-total-sheet";
 import { AccountOptionsSheet } from "@/components/asset/account-options-sheet";
 import { AssetDetailSkeletonLoader } from "@/components/asset/detail-skeleton-loader";
+import { AllDevTools } from "@/components/dev/all-dev-tools";
 import { DevTools } from "@/components/dev/dev-tools";
-import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
@@ -62,7 +62,7 @@ export default function AssetDetailPage() {
         onPress={() => setHideAmounts(!hideAmounts)}
       />
       <DevTools>
-        <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+        <AllDevTools skeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }} />
       </DevTools>
       <IconButton
         icon="create-outline"

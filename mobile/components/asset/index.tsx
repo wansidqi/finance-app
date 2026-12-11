@@ -8,10 +8,8 @@ import { TransactionInterface } from "@/interface/transaction";
 import { Ionicons } from "@expo/vector-icons";
 import { EditAmountFlow } from "@/components/asset/edit-amount";
 import { ReorderAccountsSheet } from "@/components/asset/reorder-accounts-sheet";
+import { AllDevTools } from "@/components/dev/all-dev-tools";
 import { DevTools } from "@/components/dev/dev-tools";
-import { SeedButton } from "@/components/dev/seed-button";
-import { SkeletonButton } from "@/components/dev/skeleton-button";
-import { WipeButton } from "@/components/dev/wipe-button";
 import { IconButton } from "@/components/silver/icon-button";
 import { PageAddButton } from "@/components/silver/page-add";
 import { Plate } from "@/components/silver/plate";
@@ -296,9 +294,7 @@ export function Asset() {
             onPress={() => setHideAmounts(!hideAmounts)}
           />
           <DevTools>
-            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
-            <SeedButton />
-            <WipeButton />
+            <AllDevTools skeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }} />
           </DevTools>
           <PageAddButton label="Add asset" onPress={openAddModal} />
         </>

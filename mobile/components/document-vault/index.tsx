@@ -15,8 +15,8 @@ import { useRouter } from "expo-router";
 import { ScreenFrame } from "@/components/silver/screen-frame";
 import { VerdictFigure } from "@/components/silver/verdict-figure";
 import { SilverButton } from "@/components/silver/silver-button";
+import { AllDevTools } from "@/components/dev/all-dev-tools";
 import { DevTools } from "@/components/dev/dev-tools";
-import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { VaultHeroSkeleton, VaultSkeletonLoader } from "./skeleton-loader";
 import {
   Alert,
@@ -203,7 +203,7 @@ export function DocumentVault() {
       right={
         <>
           <DevTools>
-            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
+            <AllDevTools skeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }} />
           </DevTools>
           <PageAddButton label="Add document" onPress={() => setModalVisible(true)} keepInTab />
         </>

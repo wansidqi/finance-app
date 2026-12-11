@@ -1,6 +1,5 @@
+import { AllDevTools } from "@/components/dev/all-dev-tools";
 import { DevTools } from "@/components/dev/dev-tools";
-import { CaptureTestButton } from "@/components/dev/capture-test-button";
-import { SkeletonButton } from "@/components/dev/skeleton-button";
 import { ConfirmDeleteModal } from "@/components/modal/confirm-delete-modal";
 import { ErrorModal } from "@/components/modal/error-modal";
 import { useErrorModal } from "@/components/modal/useErrorModal";
@@ -303,8 +302,7 @@ export function Transactions() {
       right={
         <>
           <DevTools>
-            <SkeletonButton active={previewSkeleton} onToggle={() => setPreviewSkeleton((v) => !v)} />
-            {canCapture && <CaptureTestButton />}
+            <AllDevTools skeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }} />
           </DevTools>
           {canCapture && (
             <IconButton
