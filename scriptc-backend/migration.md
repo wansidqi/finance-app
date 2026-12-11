@@ -550,7 +550,7 @@ Today only SQLite to MySQL exists (app: services/server-import.ts, server: POST 
 - [x] Server to device copy, and a rule for two-way data (see the section above): replace or merge, with conflict handling for rows changed on both sides. (done 2026-12-10: replace-not-merge, see "[NEW FEATURE] Server to device" above)
 - [x] Offline behaviour in server mode: every screen needs the network, nothing queues writes. Decide between clear errors and a write queue with retry. (decided + phase A built 2026-12-11: reads fall back to the SQLite mirror with an offline banner, writes fail clearly with no queue yet — the queue is phase B; see Phase 3a mirror notes)
 - [ ] Capture on the server (alerts, pending transactions, capture accounts), so it follows the user to a second device.
-- [x] Settings on the server: UI settings, saved GPS state, Hijri and nisab caches (they are SQLite-only today). (done 2026-12-11 scoped: per-user `state_key` + `tz_offset_minutes` + `hide_amounts` sync via server `ui_settings`; theme/dock and the Hijri/nisab caches stay device-local by design — caches are regenerable, not user settings)
+- [x] Settings on the server: UI settings, saved GPS state, Hijri and nisab caches (they are SQLite-only today). (done 2026-12-11 scoped: per-user `state_key` + `tz_offset_minutes` + `hide_amounts` sync via server `ui_settings`; theme/dock followed on 2026-12-11 (same sync pattern, raced against a 1.5s budget so startup never blocks; Hijri/nisab caches stay device-local by design — caches are regenerable, not user settings)
 
 ### [GAP] Data that stays in SQLite even in server mode
 These local files read SQLite directly and have no server switch:
