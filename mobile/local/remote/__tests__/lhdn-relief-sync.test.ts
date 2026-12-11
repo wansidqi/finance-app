@@ -24,11 +24,13 @@ function reply(status: number, body?: unknown) {
     return { ok: status >= 200 && status < 300, status, text: async () => (body === undefined ? "" : JSON.stringify(body)) };
   });
 }
-beforeEach(() => {
+beforeEach(async () => {
   calls.length = 0;
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
 });
 
 import { applySyncDiffs, checkForUpdates, dismissPendingDiffs, getSyncState, runAndRecordSyncCheck, shouldRunScheduledCheck } from "../lhdn-relief-sync";
+import { setServerSession } from "../../server-session";
 
 const state = {
   last_checked_at: "2026-01-01T00:00:00.000Z",

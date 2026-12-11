@@ -55,6 +55,13 @@ export async function serverRequest<T = any>(method: string, path: string, body?
   const base = await getServerUrl();
   if (!base) throw new ServerApiError(0, "No data server address is set. Enter your computer's IP address on the Backup screen.");
   const session = getServerSession();
+  // Signed out, nothing can succeed except the auth endpoints themselves: classify
+  // as offline (status 0) without a round-trip, so reads fall back to the mirror
+  // instead of storming 401s behind the sign-in gate. Writes queue behind it —
+  // unreachable in the gated UI, and capture ingest simply stays queued.
+  if (!session && !path.startsWith("/api/auth/")) {
+    throw new ServerApiError(0, "Not signed in.");
+  }
   const headers: Record<string, string> = {
     ...(session ? { authorization: `Bearer ${session.token}` } : {}),
     "x-tz-offset": String(tzOffsetMinutes()),

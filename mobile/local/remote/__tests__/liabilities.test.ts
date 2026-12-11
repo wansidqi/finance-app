@@ -20,12 +20,14 @@ import {
   unsettleLiability,
   updateLiability,
 } from "../liabilities";
+import { setServerSession } from "../../server-session";
 
 type Call = { url: string; method: string; body: any };
 let calls: Call[];
 let responder: (c: Call) => { status?: number; json?: any };
 
-beforeEach(() => {
+beforeEach(async () => {
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://srv:3000";
   calls = [];
   responder = () => ({ json: {} });

@@ -24,11 +24,13 @@ function reply(status: number, body?: unknown) {
     return { ok: status >= 200 && status < 300, status, text: async () => (body === undefined ? "" : JSON.stringify(body)) };
   });
 }
-beforeEach(() => {
+beforeEach(async () => {
   calls.length = 0;
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
 });
 
 import { addVaultDocument, deleteVaultDocument, getAllDocuments, getVaultDocumentData, updateVaultDocument } from "../vault";
+import { setServerSession } from "../../server-session";
 
 const doc = {
   id: 5, user_id: "u", category: "document", name: "IC", file_name: "ic.pdf", mime_type: "application/pdf", size_bytes: "4",

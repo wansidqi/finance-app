@@ -30,68 +30,41 @@ export const invalidateAssetQueries = (queryClient: QueryClient) => {
   queryClient.invalidateQueries({ queryKey: ["goals"] });
 };
 
+// Query fns must not swallow errors into an implicit undefined return:
+// React Query treats a resolved undefined as a console error (seen on
+// sign-out, when the 401 was swallowed here). Let failures land in error state.
 export const useGetAssets = () => {
   return useQuery({
     queryKey: ["assets"],
-    queryFn: async () => {
-      try {
-        return await getAllAssets();
-      } catch (error) {
-        console.log(error);
-      }
-    },
+    queryFn: () => getAllAssets(),
   });
 };
 
 export const useGetAssetsById = (id: string | number) => {
   return useQuery({
     queryKey: [`assets/${id}`],
-    queryFn: async () => {
-      try {
-        return await getAssetById(Number(id));
-      } catch (error) {
-        console.log(error);
-      }
-    },
+    queryFn: () => getAssetById(Number(id)),
   });
 };
 
 export const useGetAssetHistory = (assetId: string | number) => {
   return useQuery({
     queryKey: [`assets/${assetId}/history`],
-    queryFn: async () => {
-      try {
-        return await getAssetHistory(Number(assetId));
-      } catch (error) {
-        console.log(error);
-      }
-    },
+    queryFn: () => getAssetHistory(Number(assetId)),
   });
 };
 
 export const useGetAllocations = (assetId: number) => {
   return useQuery({
     queryKey: [`assets/${assetId}/allocations`],
-    queryFn: async () => {
-      try {
-        return await getAllocations(Number(assetId));
-      } catch (error) {
-        console.log(error);
-      }
-    },
+    queryFn: () => getAllocations(Number(assetId)),
   });
 };
 
 export const useGetAllAllocations = () => {
   return useQuery({
     queryKey: ["assets/allocations"],
-    queryFn: async () => {
-      try {
-        return await getAllAllocations();
-      } catch (error) {
-        console.log(error);
-      }
-    },
+    queryFn: () => getAllAllocations(),
   });
 };
 

@@ -192,13 +192,15 @@ test("sign out keeps local data when the account was never seeded", async () => 
   expect((await db.getAllAsync<any>("SELECT id FROM assets")).map((a) => a.id)).toEqual([1]);
 });
 
-test("no user header is ever sent; only the session bearer (no dev bypass)", async () => {
-  replies.push({ status: 200, body: [] }, { status: 200, body: [] });
-  await serverGet("/api/assets");
-  expect(calls[0].headers["x-user-id"]).toBeUndefined();
-  expect(calls[0].headers.authorization).toBeUndefined();
+test("signed-out data requests short-circuit as offline (no round-trip); only the bearer is ever sent", async () => {
+  // No session + non-auth path: classified offline locally, fetch never happens
+  // (this is what keeps signed-out screens behind the gate from 401-storming).
+  await expect(serverGet("/api/assets")).rejects.toMatchObject({ status: 0, message: "Not signed in." });
+  expect(calls).toHaveLength(0);
+
+  replies.push({ status: 200, body: [] });
   await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
   await serverGet("/api/assets");
-  expect(calls[1].headers["x-user-id"]).toBeUndefined();
-  expect(calls[1].headers.authorization).toBe("Bearer k");
+  expect(calls[0].headers["x-user-id"]).toBeUndefined();
+  expect(calls[0].headers.authorization).toBe("Bearer k");
 });

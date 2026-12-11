@@ -31,6 +31,7 @@ jest.mock("@/local/capture-account-service", () => ({
 import { learnAccountRule } from "@/local/capture-account-service";
 import { ackQueue, peekQueue, type CapturedEvent } from "@/modules/transaction-capture";
 import { ingestCapturedEvents, learnFromLinkedTransaction } from "../transaction-capture";
+import { setServerSession } from "@/local/server-session";
 
 const peekMock = peekQueue as jest.Mock;
 const ackMock = ackQueue as jest.Mock;
@@ -71,6 +72,7 @@ beforeEach(async () => {
   responses = [];
   offline = false;
   jest.clearAllMocks();
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
   peekMock.mockImplementation(() => [...queue]);
   ackMock.mockImplementation((ids: string[]) => {
     queue = queue.filter((e) => !ids.includes(e.id));

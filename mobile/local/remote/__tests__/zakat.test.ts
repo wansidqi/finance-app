@@ -24,8 +24,9 @@ function reply(status: number, body?: unknown) {
     return { ok: status >= 200 && status < 300, status, text: async () => (body === undefined ? "" : JSON.stringify(body)) };
   });
 }
-beforeEach(() => {
+beforeEach(async () => {
   calls.length = 0;
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
 });
 
 jest.mock("../../state-location-service", () => ({
@@ -33,6 +34,7 @@ jest.mock("../../state-location-service", () => ({
 }));
 
 import { getAllCategories, setHaulStart, upsertTracker } from "../zakat";
+import { setServerSession } from "../../server-session";
 
 const entry = {
   id: 4,

@@ -9,6 +9,7 @@ import { PlusJakartaSans_500Medium } from "@expo-google-fonts/plus-jakarta-sans/
 import { PlusJakartaSans_600SemiBold } from "@expo-google-fonts/plus-jakarta-sans/600SemiBold";
 import { PlusJakartaSans_700Bold } from "@expo-google-fonts/plus-jakarta-sans/700Bold";
 import { palette } from "@/constants/palette";
+import { getDestination, tabHref } from "@/constants/destinations";
 import { useFonts } from "expo-font";
 import { router, Stack, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -125,12 +126,25 @@ export default function RootLayout() {
         refreshGate();
         setSourceLoaded(true);
       });
-    // Signing in or out changes whose server data the screens show: drop
-    // whatever was fetched for the previous account.
+    // Signing in changes whose server data the screens show: drop whatever was
+    // fetched for the previous account, and land on the first dock tab (the
+    // customisable home). Signing out only lifts the gate over the screens —
+    // no invalidation (nothing may fetch successfully signed-out anyway).
     const offSession = onServerSessionChange((s) => {
+      const wasSignedIn = signedIn;
       signedIn = s !== null;
       refreshGate();
-      queryClient.invalidateQueries();
+      if (s !== null) {
+        queryClient.invalidateQueries();
+        if (!wasSignedIn) {
+          getDockSlots()
+            .then((slots) => {
+              // Dock slots hold destination ids; tabHref wants the tab route name.
+              router.navigate(tabHref(getDestination(slots[0])?.tab ?? "index"));
+            })
+            .catch(() => {});
+        }
+      }
     });
     return () => {
       offSession();

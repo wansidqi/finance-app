@@ -24,11 +24,13 @@ function reply(status: number, body?: unknown) {
     return { ok: status >= 200 && status < 300, status, text: async () => (body === undefined ? "" : JSON.stringify(body)) };
   });
 }
-beforeEach(() => {
+beforeEach(async () => {
   calls.length = 0;
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
 });
 
 import { addReceipt, deleteReceipt, deleteReceiptsByTransaction, getReceiptData, getReceiptsByTransaction } from "../receipts";
+import { setServerSession } from "../../server-session";
 
 const meta = { id: 3, transaction_id: 7, file_name: "a.png", mime_type: "image/png", size_bytes: "4", created_at: "2026-01-01T00:00:00.000Z", user_id: "u", data: "AAECAw==" };
 

@@ -24,11 +24,13 @@ function reply(status: number, body?: unknown) {
     return { ok: status >= 200 && status < 300, status, text: async () => (body === undefined ? "" : JSON.stringify(body)) };
   });
 }
-beforeEach(() => {
+beforeEach(async () => {
   calls.length = 0;
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
 });
 
 import { getCapsForYear, getReliefSummary, getReliefTransactions, updateCap } from "../tax-relief";
+import { setServerSession } from "../../server-session";
 
 test("getCapsForYear maps rows", async () => {
   reply(200, [{ assessment_year: 2026, category_key: "lifestyle", cap_amount: "2500" }]);
