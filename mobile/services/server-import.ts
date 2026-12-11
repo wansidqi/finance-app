@@ -1,4 +1,5 @@
 import { getServerUrl } from "@/local/data-source";
+import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
 import { getImportSourceId, markImported } from "@/local/server-import-state";
 import { bytesToBase64 } from "./base64";
@@ -101,10 +102,13 @@ async function post(body: object): Promise<ServerReport> {
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let resp: Response;
   try {
-    // TODO: send the signed-in user once the server has real auth; it uses a placeholder user today.
+    const session = getServerSession();
     resp = await fetch(`${base.replace(/\/+$/, "")}/api/import`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(session ? { authorization: `Bearer ${session.token}` } : {}),
+      },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -121,6 +125,7 @@ async function post(body: object): Promise<ServerReport> {
     } catch {
       // keep the status message
     }
+    if (resp.status === 401) await clearServerSession();
     throw new Error(msg);
   }
   return (await resp.json()) as ServerReport;

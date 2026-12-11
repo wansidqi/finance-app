@@ -35,25 +35,29 @@ jest.mock("expo-secure-store", () => ({
 let mockUuidCounter = 0;
 jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
 
+import { DEFAULT_SERVER_URL } from "@/local/data-source";
 import { getDb } from "@/local/db";
 import { getImportSourceId, getLastImportAt } from "@/local/server-import-state";
+import { clearServerSession, getServerSession, setServerSession } from "@/local/server-session";
 import { bytesToBase64 } from "../base64";
 import { chunk, IMPORT_TABLES, previewImport, ROWS_PER_REQUEST, runImport } from "../server-import";
 
 interface Req {
   body: any;
+  headers: any;
 }
 let requests: Req[] = [];
 let failNext = false;
 
-beforeEach(() => {
+beforeEach(async () => {
   requests = [];
   failNext = false;
+  await clearServerSession();
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
   (global as any).fetch = jest.fn(async (url: string, init: any) => {
     expect(url).toBe("http://server.test/api/import");
     const body = JSON.parse(init.body);
-    requests.push({ body });
+    requests.push({ body, headers: init.headers });
     if (failNext) {
       failNext = false;
       return { ok: false, status: 500, json: async () => ({ error: "boom" }) };
@@ -164,8 +168,28 @@ describe("export to the data server", () => {
     expect(await getLastImportAt()).toBeNull();
   });
 
-  test("no server configured is a clear error", async () => {
+  test("sends the signed-in session token, and a 401 drops the session", async () => {
+    await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
+    await previewImport();
+    expect(requests[0].headers).toMatchObject({ authorization: "Bearer tok-1" });
+
+    (global as any).fetch = jest.fn(async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: "Session expired. Sign in again." }),
+    }));
+    await expect(previewImport()).rejects.toThrow(/Session expired/);
+    expect(getServerSession()).toBeNull();
+  });
+
+  test("with nothing baked in, falls back to the Tailscale default address", async () => {
     delete process.env.EXPO_PUBLIC_DATA_API_URL;
-    await expect(previewImport()).rejects.toThrow(/No data server/);
+    let seenUrl = "";
+    (global as any).fetch = jest.fn(async (url: string) => {
+      seenUrl = url;
+      return { ok: true, status: 200, json: async () => ({ tables: {}, warnings: [], warnings_total: 0 }) };
+    });
+    await previewImport();
+    expect(seenUrl).toBe(`${DEFAULT_SERVER_URL}/api/import`);
   });
 });

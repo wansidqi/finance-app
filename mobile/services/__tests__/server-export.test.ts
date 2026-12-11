@@ -44,10 +44,12 @@ jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` 
 
 import { getDb } from "@/local/db";
 import { getImportSourceId } from "@/local/server-import-state";
+import { clearServerSession, setServerSession } from "@/local/server-session";
 import { copyServerDataToDevice, REPLACED_TABLES } from "../server-export";
 
 let serverTables: Record<string, any[]> = {};
 let requested: string[] = [];
+let requestedHeaders: any[] = [];
 
 function emptyServer() {
   const t: Record<string, any[]> = {};
@@ -64,11 +66,14 @@ function fullServer() {
   return t;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   requested = [];
+  requestedHeaders = [];
+  await clearServerSession();
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
-  (global as any).fetch = jest.fn(async (url: string) => {
+  (global as any).fetch = jest.fn(async (url: string, init: any) => {
     requested.push(url);
+    requestedHeaders.push(init?.headers);
     const q = new URL(url);
     expect(q.pathname).toBe("/api/export");
     const names = (q.searchParams.get("tables") ?? "").split(",");
@@ -174,4 +179,13 @@ test("downloads plain tables in one request and each file table on its own", asy
   expect(requested[0]).not.toContain("backup_metadata");
   expect(requested[1]).toContain("tables=receipt_attachments");
   expect(requested[2]).toContain("tables=vault_documents");
+});
+
+test("sends the signed-in session token on every export request", async () => {
+  await seedPhone();
+  serverTables = fullServer();
+  await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
+  await copyServerDataToDevice(async () => {});
+  expect(requestedHeaders.length).toBe(3);
+  for (const h of requestedHeaders) expect(h).toMatchObject({ authorization: "Bearer tok-1" });
 });

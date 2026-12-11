@@ -1,4 +1,5 @@
 import { getServerUrl } from "@/local/data-source";
+import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
 import * as Crypto from "expo-crypto";
 import { base64ToBytes } from "./base64";
@@ -44,8 +45,11 @@ async function get(path: string): Promise<{ tables: Record<string, Rows> }> {
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let resp: Response;
   try {
-    // TODO: send the signed-in user once the server has real auth; it uses a placeholder user today.
-    resp = await fetch(`${base.replace(/\/+$/, "")}${path}`, { signal: controller.signal });
+    const session = getServerSession();
+    resp = await fetch(`${base.replace(/\/+$/, "")}${path}`, {
+      signal: controller.signal,
+      headers: session ? { authorization: `Bearer ${session.token}` } : undefined,
+    });
   } catch (err: any) {
     throw new Error(err?.name === "AbortError" ? "The server took too long to answer." : "Could not reach the server.");
   } finally {
@@ -59,6 +63,7 @@ async function get(path: string): Promise<{ tables: Record<string, Rows> }> {
     } catch {
       // keep the status message
     }
+    if (resp.status === 401) await clearServerSession();
     throw new Error(msg);
   }
   const json = (await resp.json()) as { tables?: Record<string, Rows> };
