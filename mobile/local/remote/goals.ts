@@ -28,6 +28,7 @@ export function mapGoal(g: any): GoalWithProgress {
     target_amount: Number(g.target_amount),
     target_date: g.target_date ?? null,
     note: g.note ?? null,
+    folder: g.folder ?? null,
     priority: Number(g.priority),
     status: g.status === "COMPLETED" ? "COMPLETED" : "ACTIVE",
     completed_amount: numOrNull(g.completed_amount),

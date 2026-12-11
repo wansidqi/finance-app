@@ -30,6 +30,8 @@ export interface Goal {
   target_amount: number;
   target_date: string | null;
   note: string | null;
+  /** Freeform folder for grouping on the goals screen; null = Unfiled. */
+  folder: string | null;
   /** Lower = funded first when an account runs short. */
   priority: number;
   status: GoalStatus;
@@ -76,5 +78,7 @@ export interface GoalInput {
   target_amount: number;
   target_date?: string | null;
   note?: string | null;
+  /** Freeform folder for grouping; null/empty = Unfiled. */
+  folder?: string | null;
   sources: GoalSourceInput[];
 }

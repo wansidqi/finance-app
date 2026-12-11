@@ -15,6 +15,7 @@ import { GoalSourceInput, GoalSourceOption, GoalWithProgress } from "@/interface
 import {
   useCompleteGoal,
   useCreateGoal,
+  useGetGoals,
   useGetGoalSourceOptions,
   useMoveGoal,
   useReopenGoal,
@@ -80,13 +81,22 @@ export function GoalSheet({
   const [date, setDate] = useState<Date | null>(null);
   const [note, setNote] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
+  const [folder, setFolder] = useState("");
   const [picks, setPicks] = useState<Map<number, Pick>>(new Map());
   // Only matters once a source exists (with none, the "add" link always shows).
   // Open when editing; a new goal's first source opens it via addSource.
   const [sourcesOpen, setSourcesOpen] = useState(false);
 
   const { data: options = [] } = useGetGoalSourceOptions(goal?.id, visible && !isCompleted);
+  const { data: allGoals = [] } = useGetGoals(visible);
   const optionById = useMemo(() => new Map(options.map((o) => [o.allocation_id, o])), [options]);
+  const existingFolders = useMemo(
+    () =>
+      [...new Set(allGoals.map((g) => g.folder?.trim()).filter((f): f is string => !!f))].sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [allGoals],
+  );
   const { mutateAsync: createGoal, isPending: isCreating } = useCreateGoal();
   const { mutateAsync: updateGoal, isPending: isUpdating } = useUpdateGoal();
   const { mutateAsync: completeGoal, isPending: isCompleting } = useCompleteGoal();
@@ -103,6 +113,7 @@ export function GoalSheet({
     setDate(goal?.target_date ? isoToCalendarDate(goal.target_date) : null);
     setNote(goal?.note ?? "");
     setNoteOpen(!!goal?.note);
+    setFolder(goal?.folder ?? "");
     setSourcesOpen(!!goal);
     setPicks(
       new Map(
@@ -179,6 +190,7 @@ export function GoalSheet({
         target_amount: targetNum,
         target_date: date ? calendarDateToIso(date) : null,
         note: note.trim() || null,
+        folder: folder.trim() || null,
       };
       if (goal) await updateGoal({ id: goal.id, data: isCompleted ? fields : { ...fields, sources } });
       else await createGoal({ ...fields, sources });
@@ -293,6 +305,48 @@ export function GoalSheet({
                 </View>
                 <DateField value={date} onChange={setDate} accentColor={palette.verdigrisLt} />
               </View>
+            </View>
+
+            <View className="mt-4">
+              <Text className={labelClass}>Folder (optional)</Text>
+              <TextInput
+                placeholder='e.g., "Family", "Long term"'
+                accessibilityLabel="Goal folder"
+                value={folder}
+                onChangeText={setFolder}
+                placeholderTextColor={palette.inkFaint}
+                selectionColor={palette.verdigrisLt}
+                className={fieldClass}
+              />
+              {existingFolders.length > 0 && (
+                <View className="mt-2 flex-row flex-wrap gap-2">
+                  {existingFolders.map((f) => (
+                    <TouchableOpacity
+                      key={f}
+                      activeOpacity={PRESSED_OPACITY}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Use folder ${f}`}
+                      accessibilityState={{ selected: folder === f }}
+                      onPress={() => {
+                        haptic.select();
+                        setFolder(f);
+                      }}
+                      className={`min-h-[44px] justify-center rounded-full border px-4 ${
+                        folder === f ? "border-gold bg-verdigris-deep" : "border-verdigris-deep"
+                      }`}
+                    >
+                      <Text
+                        maxFontSizeMultiplier={1.3}
+                        className={`font-sans text-[14px] leading-5 ${
+                          folder === f ? "text-ink-bright" : "text-ink"
+                        }`}
+                      >
+                        {f}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
             </View>
 
             {/* Sources: only what's picked, never the whole account list */}

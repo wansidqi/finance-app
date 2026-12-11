@@ -18,8 +18,8 @@ const useInvalidateGoals = () => {
   return () => queryClient.invalidateQueries({ queryKey: ["goals"] });
 };
 
-export const useGetGoals = () =>
-  useQuery({ queryKey: ["goals"], queryFn: getGoals });
+export const useGetGoals = (enabled = true) =>
+  useQuery({ queryKey: ["goals"], queryFn: getGoals, enabled });
 
 export const useGetGoalSourceOptions = (excludeGoalId?: number, enabled = true) =>
   useQuery({

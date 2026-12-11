@@ -25,6 +25,28 @@ import { goalGlyph } from "./goal-icons";
 import { GoalSheet } from "./goal-sheet";
 import { GoalsSkeletonLoader } from "./skeleton-loader";
 
+type FolderGroup = { folder: string; goals: GoalWithProgress[] };
+
+// A freeform tag on each goal, grouped client-side rather than a separate folders table —
+// the same shape as the vault's folders.
+function groupByFolder(goals: GoalWithProgress[]): { groups: FolderGroup[]; ungrouped: GoalWithProgress[] } {
+  const map = new Map<string, GoalWithProgress[]>();
+  const ungrouped: GoalWithProgress[] = [];
+  for (const goal of goals) {
+    const folder = goal.folder?.trim();
+    if (!folder) {
+      ungrouped.push(goal);
+      continue;
+    }
+    if (!map.has(folder)) map.set(folder, []);
+    map.get(folder)!.push(goal);
+  }
+  const groups = Array.from(map.entries())
+    .map(([folder, groupGoals]) => ({ folder, goals: groupGoals }))
+    .sort((a, b) => a.folder.localeCompare(b.folder));
+  return { groups, ungrouped };
+}
+
 export function Goals() {
   const router = useRouter();
   const { data: goals = [], isLoading } = useGetGoals();
@@ -36,14 +58,31 @@ export function Goals() {
   const [sheetVisible, setSheetVisible] = useState(false);
   const [editing, setEditing] = useState<GoalWithProgress | null>(null);
   const [deleting, setDeleting] = useState<GoalWithProgress | null>(null);
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   const { mutateAsync: deleteGoal, isPending: isDeleting } = useDeleteGoal();
   const { error, isVisible, hideError, showError } = useErrorModal();
 
   const active = goals.filter((g) => g.status === "ACTIVE");
   const completed = goals.filter((g) => g.status === "COMPLETED");
+  const { groups, ungrouped } = groupByFolder(active);
   const saved = active.reduce((s, g) => s + g.current, 0);
   const target = active.reduce((s, g) => s + g.target_amount, 0);
   const shortfall = active.reduce((s, g) => s + g.shortfall, 0);
+  const allFoldersCollapsed = groups.length > 0 && groups.every((g) => collapsedFolders.has(g.folder));
+
+  const toggleFolder = (folder: string) => {
+    haptic.select();
+    setCollapsedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(folder)) next.delete(folder);
+      else next.add(folder);
+      return next;
+    });
+  };
+  const toggleAllFolders = () => {
+    haptic.select();
+    setCollapsedFolders(allFoldersCollapsed ? new Set() : new Set(groups.map((g) => g.folder)));
+  };
 
   const openAdd = () => {
     setEditing(null);
@@ -66,20 +105,24 @@ export function Goals() {
     }
   };
 
-  const renderList = (list: GoalWithProgress[]) => (
-    <Plate>
+  const renderRows = (list: GoalWithProgress[]) => (
+    <>
       {list.map((g, i) => (
         <Animated.View
           key={g.id}
           entering={reduceMotion ? undefined : FadeIn.delay(i < 6 ? i * 40 : 0).duration(duration.base).easing(easeOut)}
           layout={reduceMotion ? undefined : LinearTransition.duration(duration.base)}
-          className={`${i === 0 ? "pb-[14px]" : "py-[14px]"} ${i === list.length - 1 ? "pb-0" : ""}`}
-          style={i === list.length - 1 ? undefined : { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft }}
+          className="px-[18px] py-[14px]"
+          style={i < list.length - 1 ? { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft } : undefined}
         >
           <GoalRow goal={g} onPress={() => openEdit(g)} />
         </Animated.View>
       ))}
-    </Plate>
+    </>
+  );
+
+  const renderList = (list: GoalWithProgress[]) => (
+    <Plate padded={false}>{renderRows(list)}</Plate>
   );
 
   return (
@@ -129,14 +172,78 @@ export function Goals() {
           )}
         </HeroCard>
 
-        <Text className="mt-7 font-sans-semibold text-[17px] leading-6 text-ink-bright">Your goals</Text>
+        <View className="mt-7 flex-row items-center justify-between">
+          <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright">Your goals</Text>
+          {groups.length > 0 && (
+            <TouchableOpacity
+              onPress={toggleAllFolders}
+              accessibilityRole="button"
+              accessibilityLabel={allFoldersCollapsed ? "Expand all folders" : "Collapse all folders"}
+              className="min-h-[44px] justify-center"
+              hitSlop={8}
+              activeOpacity={PRESSED_OPACITY}
+            >
+              <Text className="font-sans-semibold text-[14px] leading-[20px] text-verdigris-lt" maxFontSizeMultiplier={1.3}>
+                {allFoldersCollapsed ? "Expand all" : "Collapse all"}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
         <Text className="mb-3 mt-1 font-sans text-[13px] leading-[18px] text-ink-soft">
           Progress follows your real account balances. Listed by priority: when an account runs short, goals lower in
           this list lose their backing first.
         </Text>
 
         {active.length > 0 ? (
-          renderList(active)
+          <>
+            {groups.map((group) => {
+              const isCollapsed = collapsedFolders.has(group.folder);
+              return (
+                <Animated.View
+                  key={group.folder}
+                  layout={reduceMotion ? undefined : LinearTransition.duration(duration.base)}
+                  className="mb-3"
+                >
+                  <Plate padded={false}>
+                    <TouchableOpacity
+                      onPress={() => toggleFolder(group.folder)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Folder ${group.folder}, ${group.goals.length} ${group.goals.length === 1 ? "goal" : "goals"}`}
+                      className="min-h-[52px] flex-row items-center gap-2 px-[18px]"
+                      activeOpacity={PRESSED_OPACITY}
+                      accessibilityState={{ expanded: !isCollapsed }}
+                    >
+                      <Text className="font-sans-semibold text-[16px] leading-6 text-ink-bright">{group.folder}</Text>
+                      <Text className="flex-1 font-sans text-[12px] leading-[16px] text-ink-soft" maxFontSizeMultiplier={1.3}>
+                        {group.goals.length} {group.goals.length === 1 ? "goal" : "goals"}
+                      </Text>
+                      <Ionicons
+                        name={isCollapsed ? "chevron-forward" : "chevron-down"}
+                        size={16}
+                        color={palette.gold}
+                      />
+                    </TouchableOpacity>
+                    {!isCollapsed && (
+                      <Animated.View entering={reduceMotion ? undefined : FadeIn.duration(duration.base)}>
+                        {renderRows(group.goals)}
+                      </Animated.View>
+                    )}
+                  </Plate>
+                </Animated.View>
+              );
+            })}
+
+            {ungrouped.length > 0 && (
+              <Plate padded={false}>
+                {groups.length > 0 && (
+                  <View className="min-h-[52px] justify-center px-[18px]">
+                    <Text className="font-sans-semibold text-[16px] leading-6 text-ink-bright">Unfiled</Text>
+                  </View>
+                )}
+                {renderRows(ungrouped)}
+              </Plate>
+            )}
+          </>
         ) : (
           <Plate>
             <View className="items-start gap-4">

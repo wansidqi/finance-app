@@ -58,10 +58,10 @@ d("goals against a database", () => {
     await expect(goals.create(user, { name: "x", target_amount: 5, sources: [{ allocation_id: 999999 }] })).rejects.toThrow(/not found/);
     await expect(goals.create(user, { name: "x", target_amount: 5, sources: [{ allocation_id: line }, { allocation_id: line }] })).rejects.toThrow(/added to a goal once/);
 
-    const a = await goals.create(user, { name: "Trip", target_amount: 200, sources: [{ allocation_id: line, earmark_amount: 150 }] });
+    const a = await goals.create(user, { name: "Trip", target_amount: 200, folder: " Travel ", sources: [{ allocation_id: line, earmark_amount: 150 }] });
     const b = await goals.create(user, { name: "Laptop", target_amount: 400, sources: [{ allocation_id: line }] });
-    expect(a).toMatchObject({ priority: 0, current: 150, shortfall: 0, reached: false });
-    expect(b).toMatchObject({ priority: 1, current: 150 });
+    expect(a).toMatchObject({ priority: 0, current: 150, shortfall: 0, reached: false, folder: "Travel" });
+    expect(b).toMatchObject({ priority: 1, current: 150, folder: null });
 
     const opts = await goals.sourceOptions(user, null);
     expect(opts.find((o) => o.allocation_id === line)).toMatchObject({ value: 300, reserved_by_others: 150, free: 150 });
@@ -84,8 +84,8 @@ d("goals against a database", () => {
     const re = await goals.reopen(user, a?.id as number);
     expect(re).toMatchObject({ status: "ACTIVE", priority: 1, current: 0, completed_at: null });
 
-    const patched = await goals.update(user, b?.id as number, { name: "Laptop 2", sources: [] });
-    expect(patched).toMatchObject({ name: "Laptop 2", current: 0, sources: [] });
+    const patched = await goals.update(user, b?.id as number, { name: "Laptop 2", folder: " Family ", sources: [] });
+    expect(patched).toMatchObject({ name: "Laptop 2", current: 0, sources: [], folder: "Family" });
 
     await goals.remove(user, b?.id as number);
     expect((await goals.getById(user, a?.id as number))?.priority).toBe(0);

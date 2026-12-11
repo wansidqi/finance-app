@@ -81,6 +81,7 @@ interface Fields {
   target_amount?: number;
   target_date?: string | null;
   note?: string | null;
+  folder?: string | null;
 }
 
 function emptyToNull(v: string | null): string | null {
@@ -106,6 +107,8 @@ function validateFields(d: Body, partial: boolean): Fields {
   if (date !== undefined) out.target_date = emptyToNull(date);
   const note = readString(d, "note");
   if (note !== undefined) out.note = note === null ? null : emptyToNull(note.trim());
+  const folder = readString(d, "folder");
+  if (folder !== undefined) out.folder = folder === null ? null : emptyToNull(folder.trim());
   return out;
 }
 
@@ -171,6 +174,7 @@ export async function create(userId: string, data: Body): Promise<Row | null> {
       target_amount: f.target_amount,
       target_date: f.target_date === undefined ? null : f.target_date,
       note: f.note === undefined ? null : f.note,
+      folder: f.folder === undefined ? null : f.folder,
       priority: await nextPriority(q, userId),
       status: "ACTIVE",
     }, q);

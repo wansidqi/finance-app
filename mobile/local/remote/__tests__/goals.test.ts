@@ -35,7 +35,7 @@ beforeEach(() => {
 });
 
 const goal = (over: any = {}) => ({
-  id: 2, user_id: "u", name: "Trip", icon: null, target_amount: 1000, target_date: null, note: null, priority: 0, status: "ACTIVE",
+  id: 2, user_id: "u", name: "Trip", icon: null, target_amount: 1000, target_date: null, note: null, folder: null, priority: 0, status: "ACTIVE",
   completed_amount: null, completed_at: null, created_at: "2026-01-01T00:00:00.000Z", updated_at: null,
   sources: [{ id: 7, user_id: "u", goal_id: 2, allocation_id: 4, earmark_amount: null, created_at: "x", allocation_label: "Cash", account_id: 1, account_name: "Maybank", backed: 400, shortfall: 0, missing: false }],
   current: 400, progress: 0.4, shortfall: 0, reached: false, ...over,
@@ -46,7 +46,7 @@ test("getGoals maps goals and sources to the device shape", async () => {
   const [g] = await getGoals();
   expect(calls[0]).toMatchObject({ url: "/api/goals", method: "GET" });
   expect(g).toEqual({
-    id: 2, name: "Trip", icon: null, target_amount: 1000, target_date: null, note: null, priority: 0, status: "ACTIVE",
+    id: 2, name: "Trip", icon: null, target_amount: 1000, target_date: null, note: null, folder: null, priority: 0, status: "ACTIVE",
     completed_amount: null, completed_at: null, created_at: "2026-01-01T00:00:00.000Z", updated_at: null,
     sources: [{ id: 7, goal_id: 2, allocation_id: 4, earmark_amount: null, allocation_label: "Cash", account_id: 1, account_name: "Maybank", backed: 400, shortfall: 0, missing: false }],
     current: 400, progress: 0.4, shortfall: 0, reached: false,

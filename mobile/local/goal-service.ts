@@ -41,6 +41,7 @@ interface GoalRow {
   target_amount: number;
   target_date: string | null;
   note: string | null;
+  folder: string | null;
   priority: number;
   status: string;
   completed_amount: number | null;
@@ -207,7 +208,7 @@ export async function getGoalSourceOptions(excludeGoalId?: number): Promise<Goal
 // ----------------------------------------------------------------- validation
 
 function validateFields(data: Partial<GoalInput>, partial: boolean) {
-  const out: { name?: string; icon?: string | null; target_amount?: number; target_date?: string | null; note?: string | null } = {};
+  const out: { name?: string; icon?: string | null; target_amount?: number; target_date?: string | null; note?: string | null; folder?: string | null } = {};
   if (!partial || data.name !== undefined) {
     const name = (data.name ?? "").trim();
     if (!name) throw new Error("goal name is required");
@@ -221,6 +222,7 @@ function validateFields(data: Partial<GoalInput>, partial: boolean) {
   if (data.icon !== undefined) out.icon = data.icon || null;
   if (data.target_date !== undefined) out.target_date = data.target_date || null;
   if (data.note !== undefined) out.note = data.note?.trim() || null;
+  if (data.folder !== undefined) out.folder = data.folder?.trim() || null;
   return out;
 }
 
@@ -268,13 +270,14 @@ export async function createGoal(data: GoalInput): Promise<GoalWithProgress> {
   const sources = await validateSources(data.sources ?? []);
   const db = await getDb();
   const result = await db.runAsync(
-    `INSERT INTO goals (name, icon, target_amount, target_date, note, priority, status)
-     VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')`,
+    `INSERT INTO goals (name, icon, target_amount, target_date, note, folder, priority, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')`,
     f.name!,
     f.icon ?? null,
     f.target_amount!,
     f.target_date ?? null,
     f.note ?? null,
+    f.folder ?? null,
     await nextPriority(),
   );
   const id = result.lastInsertRowId;

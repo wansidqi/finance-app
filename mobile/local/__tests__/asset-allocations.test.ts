@@ -335,7 +335,7 @@ describe("setAccountTotal and reorderAssets", () => {
 });
 
 test("schema version", async () => {
-  expect(CURRENT_SCHEMA_VERSION).toBe(32);
+  expect(CURRENT_SCHEMA_VERSION).toBe(33);
   const db = await getDb();
   const [{ user_version }] = await db.getAllAsync<{ user_version: number }>("PRAGMA user_version");
   expect(user_version).toBe(CURRENT_SCHEMA_VERSION);

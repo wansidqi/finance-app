@@ -61,6 +61,7 @@ const goal = (id: number, priority: number, target = 1000, status: Goal["status"
   target_amount: target,
   target_date: null,
   note: null,
+  folder: null,
   priority,
   status,
   completed_amount: null,
@@ -176,6 +177,13 @@ describe("goal-service against SQLite", () => {
     expect(g.shortfall).toBe(500);
     // The reservation itself is untouched.
     expect(g.sources.find((s) => s.allocation_id === maybank)!.earmark_amount).toBe(1000);
+  });
+
+  test("folders are freeform, trimmed, and can be changed or cleared", async () => {
+    const g = await createGoal({ name: "Trip", target_amount: 100, folder: " Travel ", sources: [] });
+    expect(g.folder).toBe("Travel");
+    expect((await updateGoal(g.id, { folder: "Family" })).folder).toBe("Family");
+    expect((await updateGoal(g.id, { folder: "" })).folder).toBeNull();
   });
 
   test("source options exclude the goal being edited and report free money", async () => {

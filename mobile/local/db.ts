@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS goals (
   target_amount REAL NOT NULL,
   target_date TEXT NULL,
   note TEXT NULL,
+  folder TEXT NULL,
   priority INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'ACTIVE',
   completed_amount REAL NULL,
@@ -853,6 +854,11 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
       );
       await db.runAsync(`DELETE FROM transactions WHERE ${unlinked}`);
     },
+  },
+  {
+    // Goals can be filed in freeform folders, grouped in the goals screen like vault documents.
+    version: 33,
+    run: (db) => ensureColumn(db, "goals", "folder", "folder TEXT NULL"),
   },
 ];
 
