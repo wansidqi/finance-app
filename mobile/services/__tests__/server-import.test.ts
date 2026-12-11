@@ -355,7 +355,7 @@ describe("dev resets", () => {
     calls = [];
     sentHeaders = [];
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
-    process.env.EXPO_DEV_RESET_SECRET = "s3cret";
+    process.env.EXPO_PUBLIC_DEV_RESET_SECRET = "s3cret";
     (global as any).fetch = jest.fn(async (url: string, init: any) => {
       calls.push(`${init?.method ?? "GET"} ${url}`);
       sentHeaders.push(init?.headers);

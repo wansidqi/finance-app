@@ -254,8 +254,9 @@ export async function getSeedState(): Promise<SeedState> {
 }
 
 function devResetHeaders(): Record<string, string> {
-  // Debug builds bake EXPO_DEV_RESET_SECRET at build time; it must match DEV_RESET_SECRET on the server.
-  const secret = process.env.EXPO_DEV_RESET_SECRET ?? "";
+  // Debug builds bake EXPO_PUBLIC_DEV_RESET_SECRET at build time (EXPO_PUBLIC_ is what
+  // Expo inlines into the bundle); it must match DEV_RESET_SECRET on the server.
+  const secret = process.env.EXPO_PUBLIC_DEV_RESET_SECRET ?? "";
   return secret !== "" ? { "x-dev-reset-secret": secret } : {};
 }
 
