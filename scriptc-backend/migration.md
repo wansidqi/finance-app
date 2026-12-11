@@ -16,7 +16,14 @@ that must not be re-litigated, plus what is still open.
 - **Mode is automatic (device-mode retirement phase 1, 2026-12-11).** Seeded installs
   are Server mode (flag cached on-device in secure storage `data_seed_state_cache`);
   unseeded installs stay on this phone until the one-time seed. The manual toggle is
-  gone. Phase 2 (sign-in gate + deleting device branches) is pending outbox coverage.
+  gone. Phase 2a done 2026-12-11 (sign-in gate for fresh installs, auto-activate);
+  phase 2b in progress (read dispatch collapsed to remote-first + mirror fallback,
+  write dispatch collapse follows; flag itself deleted last).
+- **Account ownership on device.** Outbox rows and the mirror stamp carry the owning
+  `userId`. Signing in as a different account wipes the previous account's local
+  mirror data + its queued ops before any pull (never two users' data usable at
+  once). Sign-out prunes local data only when seeded with an empty outbox (mirror
+  regenerable); otherwise data stays locked behind the sign-in gate.
 - **Offline.** Reads fall back to the SQLite mirror automatically (refresh throttled
   15 min, flush-before-pull). Queued writes sync on reconnect via `sync_outbox`
   (transaction create, Pay now, record-repeat, receipt/vault create+edit+delete,
@@ -82,6 +89,7 @@ that must not be re-litigated, plus what is still open.
 ### Decisions
 - [ ] Device-mode retirement phase 2b: delete device branches (remote-only
       services, local impls survive only for outbox replay + offline read fallback).
+      Chunk 1 (reads collapse) done 2026-12-11; writes/capture/flag chunks follow.
       Phase 2a done 2026-12-11: fresh installs gated to sign-in/up, empty accounts
       auto-activate via POST /api/import/activate (idempotent latch flip, nullable
       source_id migration) straight into Server mode; legacy installs with local
