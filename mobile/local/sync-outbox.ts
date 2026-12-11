@@ -1,4 +1,5 @@
 import * as Crypto from "expo-crypto";
+import type { ReminderInterface } from "@/interface/reminder";
 import { base64ToBytes } from "@/services/base64";
 import { getDb } from "./db";
 import { isServerMode } from "./data-source";
@@ -7,6 +8,7 @@ import * as remoteTxn from "./remote/transaction";
 import * as remoteLiabilities from "./remote/liabilities";
 import * as remoteRecurring from "./remote/recurring";
 import * as remoteReceipts from "./remote/receipts";
+import * as remoteReminders from "./remote/reminders";
 import * as remoteVault from "./remote/vault";
 
 /**
@@ -18,11 +20,13 @@ import * as remoteVault from "./remote/vault";
  * Mirror refresh must flush (or be blocked by) this queue — see
  * refreshServerMirror in services/server-export.ts.
  *
- * Ops that create a transaction also carry the local row's id
- * (localTransactionId). When a create is acked, pending receipt ops behind
- * it are rewritten in their stored payloads to the server id (persistRemap),
- * so a receipt queued behind its offline transaction lands against the
- * server id even if the flush stopped between the two.
+ * Ops that create a transaction, reminder, or vault document also carry the
+ * local row's id (localTransactionId / localReminderId / localDocumentId).
+ * When a create is acked, pending ops behind it are rewritten in their
+ * stored payloads to the server id (persistRemap): receipts behind a
+ * transaction, reminder edits/deletes behind a reminder create, and vault
+ * edits/deletes behind a document create — so they land against the server
+ * id even if the flush stopped between the two.
  */
 
 export type OutboxKind =
@@ -30,7 +34,12 @@ export type OutboxKind =
   | "payLiability"
   | "recordRepeat"
   | "createReceipt"
-  | "createVaultDocument";
+  | "createVaultDocument"
+  | "createReminder"
+  | "updateReminder"
+  | "deleteReminder"
+  | "updateVaultDocument"
+  | "deleteVaultDocument";
 
 export interface PayPayload {
   liabilityId: number;
@@ -64,6 +73,30 @@ export interface CreateVaultPayload {
   expiry_date?: string | null;
   note?: string | null;
   folder?: string | null;
+  /** Local id of the document the offline create made (vault remap). */
+  localDocumentId?: number;
+}
+
+export interface UpdateReminderPayload {
+  reminderId: number;
+  data: Partial<ReminderInterface>;
+}
+
+export interface DeleteReminderPayload {
+  reminderId: number;
+}
+
+export interface UpdateVaultPayload {
+  documentId: number;
+  name: string;
+  expiry_date: string | null;
+  note: string | null;
+  folder: string | null;
+  file: { file_name: string; mime_type: string; data: string } | null;
+}
+
+export interface DeleteVaultPayload {
+  documentId: number;
 }
 
 export interface FailedOp {
@@ -121,19 +154,33 @@ let flushing = false;
 
 type OutboxDb = Awaited<ReturnType<typeof getDb>>;
 
+/** One pending op kind whose payload field holds an id a create may remap. */
+interface RemapTarget {
+  kind: OutboxKind;
+  field: string;
+}
+
 /**
- * Rewrites still-pending receipt ops to the server transaction id just acked, in the
+ * Rewrites still-pending ops behind an acked create to its server id, in the
  * stored payloads as well as this flush's in-memory rows — so a flush that stops
- * after the transaction (offline again) does not strand its receipts on the local
- * temp id at the next flush.
+ * after the create (offline again) does not strand dependent ops on the local
+ * temp id at the next flush. `targets` says which op kinds carry which id
+ * field (receipts' transaction_id, reminder edits' reminderId, …).
  */
-async function persistRemap(db: OutboxDb, rows: OutboxRow[], localId: number, serverId: number): Promise<void> {
+async function persistRemap(
+  db: OutboxDb,
+  rows: OutboxRow[],
+  localId: number,
+  serverId: number,
+  targets: readonly RemapTarget[],
+): Promise<void> {
   for (const r of rows) {
-    if (r.kind !== "createReceipt") continue;
+    const target = targets.find((t) => t.kind === r.kind);
+    if (!target) continue;
     try {
-      const p = JSON.parse(r.payload) as { transaction_id?: unknown };
-      if (p.transaction_id === localId) {
-        p.transaction_id = serverId;
+      const p = JSON.parse(r.payload) as Record<string, unknown>;
+      if (p[target.field] === localId) {
+        p[target.field] = serverId;
         r.payload = JSON.stringify(p);
         await db.runAsync("UPDATE sync_outbox SET payload = ? WHERE id = ?", r.payload, r.id);
       }
@@ -142,6 +189,16 @@ async function persistRemap(db: OutboxDb, rows: OutboxRow[], localId: number, se
     }
   }
 }
+
+const TRANSACTION_REMAP_TARGETS: readonly RemapTarget[] = [{ kind: "createReceipt", field: "transaction_id" }];
+const REMINDER_REMAP_TARGETS: readonly RemapTarget[] = [
+  { kind: "updateReminder", field: "reminderId" },
+  { kind: "deleteReminder", field: "reminderId" },
+];
+const VAULT_REMAP_TARGETS: readonly RemapTarget[] = [
+  { kind: "updateVaultDocument", field: "documentId" },
+  { kind: "deleteVaultDocument", field: "documentId" },
+];
 
 /**
  * Pushes pending ops oldest-first. Network failure stops the flush (ops stay
@@ -152,9 +209,12 @@ export async function flushSyncOutbox(): Promise<number> {
   if (flushing || !isServerMode()) return 0;
   flushing = true;
   let done = 0;
-  // Local transaction id -> server transaction id, from ops acked in this
-  // flush (oldest first, so a receipt lands after the transaction it hangs on).
-  const remap = new Map<number, number>();
+  // Local id -> server id per entity kind, from ops acked in this flush
+  // (oldest first, so dependents land after the create they hang on). Kept
+  // alongside persistRemap's stored-payload rewrite for same-flush ops.
+  const transactionRemap = new Map<number, number>();
+  const reminderRemap = new Map<number, number>();
+  const vaultRemap = new Map<number, number>();
   try {
     const db = await getDb();
     const rows = await db.getAllAsync<OutboxRow>(
@@ -167,8 +227,8 @@ export async function flushSyncOutbox(): Promise<number> {
           const { localTransactionId, ...createPayload } = payload as Record<string, unknown> & { localTransactionId?: number };
           const created = await remoteTxn.createTransaction({ ...createPayload, client_uuid: row.client_uuid });
           if (typeof localTransactionId === "number") {
-            remap.set(localTransactionId, created.id);
-            await persistRemap(db, rows, localTransactionId, created.id);
+            transactionRemap.set(localTransactionId, created.id);
+            await persistRemap(db, rows, localTransactionId, created.id, TRANSACTION_REMAP_TARGETS);
           }
         } else if (row.kind === "payLiability") {
           const p = payload as unknown as PayPayload;
@@ -179,20 +239,20 @@ export async function flushSyncOutbox(): Promise<number> {
             client_uuid: row.client_uuid,
           });
           if (typeof p.localTransactionId === "number") {
-            remap.set(p.localTransactionId, created.id);
-            await persistRemap(db, rows, p.localTransactionId, created.id);
+            transactionRemap.set(p.localTransactionId, created.id);
+            await persistRemap(db, rows, p.localTransactionId, created.id, TRANSACTION_REMAP_TARGETS);
           }
         } else if (row.kind === "recordRepeat") {
           const p = payload as unknown as RecordRepeatPayload;
           const created = await remoteRecurring.recordRepeat(p.repeatId, row.client_uuid);
           if (typeof p.localTransactionId === "number") {
-            remap.set(p.localTransactionId, created.id);
-            await persistRemap(db, rows, p.localTransactionId, created.id);
+            transactionRemap.set(p.localTransactionId, created.id);
+            await persistRemap(db, rows, p.localTransactionId, created.id, TRANSACTION_REMAP_TARGETS);
           }
         } else if (row.kind === "createReceipt") {
           const p = payload as unknown as CreateReceiptPayload;
           await remoteReceipts.addReceipt({
-            transaction_id: remap.get(p.transaction_id) ?? p.transaction_id,
+            transaction_id: transactionRemap.get(p.transaction_id) ?? p.transaction_id,
             file_name: p.file_name,
             mime_type: p.mime_type,
             bytes: base64ToBytes(p.data),
@@ -200,7 +260,7 @@ export async function flushSyncOutbox(): Promise<number> {
           });
         } else if (row.kind === "createVaultDocument") {
           const p = payload as unknown as CreateVaultPayload;
-          await remoteVault.addVaultDocument({
+          const created = await remoteVault.addVaultDocument({
             name: p.name,
             file_name: p.file_name,
             mime_type: p.mime_type,
@@ -210,6 +270,40 @@ export async function flushSyncOutbox(): Promise<number> {
             folder: p.folder ?? null,
             client_uuid: row.client_uuid,
           });
+          if (typeof p.localDocumentId === "number") {
+            vaultRemap.set(p.localDocumentId, created.id);
+            await persistRemap(db, rows, p.localDocumentId, created.id, VAULT_REMAP_TARGETS);
+          }
+        } else if (row.kind === "createReminder") {
+          const { localReminderId, ...createPayload } = payload as Record<string, unknown> & { localReminderId?: number };
+          const created = await remoteReminders.createReminder({
+            ...(createPayload as Partial<ReminderInterface>),
+            client_uuid: row.client_uuid,
+          });
+          if (typeof localReminderId === "number") {
+            reminderRemap.set(localReminderId, created.id);
+            await persistRemap(db, rows, localReminderId, created.id, REMINDER_REMAP_TARGETS);
+          }
+        } else if (row.kind === "updateReminder") {
+          const p = payload as unknown as UpdateReminderPayload;
+          await remoteReminders.updateReminder(reminderRemap.get(p.reminderId) ?? p.reminderId, p.data);
+        } else if (row.kind === "deleteReminder") {
+          const p = payload as unknown as DeleteReminderPayload;
+          await remoteReminders.deleteReminder(reminderRemap.get(p.reminderId) ?? p.reminderId);
+        } else if (row.kind === "updateVaultDocument") {
+          const p = payload as unknown as UpdateVaultPayload;
+          await remoteVault.updateVaultDocument(vaultRemap.get(p.documentId) ?? p.documentId, {
+            name: p.name,
+            expiry_date: p.expiry_date ?? null,
+            note: p.note ?? null,
+            folder: p.folder ?? null,
+            file: p.file
+              ? { file_name: p.file.file_name, mime_type: p.file.mime_type, bytes: base64ToBytes(p.file.data) }
+              : null,
+          });
+        } else if (row.kind === "deleteVaultDocument") {
+          const p = payload as unknown as DeleteVaultPayload;
+          await remoteVault.deleteVaultDocument(vaultRemap.get(p.documentId) ?? p.documentId);
         } else {
           throw new Error("unknown outbox kind " + row.kind);
         }

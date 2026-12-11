@@ -54,11 +54,13 @@ import { createTransaction, getAllTransactions } from "../transaction-service";
 import { payLiability } from "../commitment-payment";
 import { recordRepeat, repeatMonthly, getRepeat } from "../recurring-service";
 import { addReceipt } from "../receipt-service";
-import { addVaultDocument } from "../vault-service";
+import { createReminder, deleteReminder, pauseReminder, updateReminder } from "../reminder-service";
+import { addVaultDocument, deleteVaultDocument, updateVaultDocument } from "../vault-service";
 import { discardOp, flushSyncOutbox, listFailedOps, pendingOutboxCount, retryFailedOps } from "../sync-outbox";
 
-const posts: { url: string; body: any }[] = [];
-let mode: "offline" | "online" | "reject" = "offline";
+const posts: { url: string; body: any; method?: string }[] = [];
+let mode: "offline" | "online" | "reject" | "failAfterFirst" = "offline";
+let failAfterFirstUsed = false;
 
 function txnRow(body: any, id: number) {
   return {
@@ -85,14 +87,39 @@ function txnRow(body: any, id: number) {
   };
 }
 
+function reminderRow(body: any, id: number) {
+  return {
+    id,
+    user_id: "u",
+    name: body?.name ?? "Reminder",
+    recurrence: body?.recurrence ?? "monthly",
+    recurrence_interval_days: body?.recurrence_interval_days ?? null,
+    next_due_date: body?.next_due_date ?? "2027-01-15T00:00:00.000Z",
+    last_paid_date: null,
+    note: body?.note ?? null,
+    status: body?.status ?? "ACTIVE",
+    notification_mode: body?.notification_mode ?? "global",
+    notification_offsets_days: body?.notification_offsets_days ?? null,
+    notification_hour: body?.notification_hour ?? null,
+    notification_minute: body?.notification_minute ?? null,
+    created_at: "2026-12-11T00:00:00.000Z",
+    updated_at: "2026-12-11T00:00:00.000Z",
+  };
+}
+
 beforeEach(async () => {
   posts.length = 0;
   mode = "offline";
+  failAfterFirstUsed = false;
 {}  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
   (global as any).fetch = jest.fn(async (url: string, init: any) => {
     const body = init?.body ? JSON.parse(init.body) : undefined;
-    posts.push({ url, body });
+    posts.push({ url, body, method: init?.method });
     if (mode === "offline") throw new TypeError("network down");
+    if (mode === "failAfterFirst") {
+      if (failAfterFirstUsed) throw new TypeError("network down");
+      failAfterFirstUsed = true;
+    }
     if (mode === "reject") {
       return { ok: false, status: 400, text: async () => JSON.stringify({ error: "bad allocation" }), json: async () => ({ error: "bad allocation" }) };
     }
@@ -135,6 +162,37 @@ beforeEach(async () => {
         updated_at: "2026-12-11T00:00:00.000Z",
       };
       return { ok: true, status: 201, text: async () => JSON.stringify(row), json: async () => row };
+    }
+    if (url.endsWith("/api/reminders") && init?.method === "POST") {
+      const row = reminderRow(body, 9301);
+      return { ok: true, status: 201, text: async () => JSON.stringify(row), json: async () => row };
+    }
+    const reminderMatch = /\/api\/reminders\/(\d+)$/.exec(url);
+    if (reminderMatch) {
+      if (init?.method === "DELETE") {
+        return { ok: true, status: 204, text: async () => "", json: async () => ({}) };
+      }
+      const row = reminderRow(body, Number(reminderMatch[1]));
+      return { ok: true, status: 200, text: async () => JSON.stringify(row), json: async () => row };
+    }
+    const vaultMatch = /\/api\/vault\/(\d+)$/.exec(url);
+    if (vaultMatch) {
+      if (init?.method === "DELETE") {
+        return { ok: true, status: 204, text: async () => "", json: async () => ({}) };
+      }
+      const row = {
+        id: Number(vaultMatch[1]),
+        name: body.name,
+        file_name: body.file?.file_name ?? "file.pdf",
+        mime_type: body.file?.mime_type ?? "application/pdf",
+        size_bytes: 3,
+        expiry_date: body.expiry_date ?? null,
+        note: body.note ?? null,
+        folder: body.folder ?? null,
+        created_at: "2026-12-11T00:00:00.000Z",
+        updated_at: "2026-12-11T00:00:00.000Z",
+      };
+      return { ok: true, status: 200, text: async () => JSON.stringify(row), json: async () => row };
     }
     return { ok: true, status: 200, text: async () => "{}", json: async () => ({}) };
   });
@@ -352,5 +410,286 @@ describe("offline write queue (phase B1)", () => {
     await discardOp(doomed[0].id);
     expect(await listFailedOps()).toEqual([]);
     expect(await pendingOutboxCount()).toBe(0);
+  });
+
+  test("offline createReminder queues and flush posts client_uuid, op deleted", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const rem = await createReminder({
+      name: "Rent offline",
+      next_due_date: "2027-01-15T00:00:00.000Z",
+      recurrence: "monthly",
+      note: "flat",
+    });
+    expect(rem.name).toBe("Rent offline");
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ kind: string; client_uuid: string; payload: string }>(
+      "SELECT kind, client_uuid, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("createReminder");
+    expect(row?.client_uuid).toBeTruthy();
+    expect(JSON.parse(row!.payload)).toMatchObject({
+      name: "Rent offline",
+      next_due_date: "2027-01-15T00:00:00.000Z",
+      localReminderId: rem.id,
+    });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const post = posts.find((p) => p.url.endsWith("/api/reminders"));
+    expect(post?.method).toBe("POST");
+    expect(post?.body).toMatchObject({ name: "Rent offline", recurrence: "monthly", note: "flat" });
+    expect(post?.body.client_uuid).toBe(row?.client_uuid);
+    expect(post?.body.localReminderId).toBeUndefined();
+  });
+
+  test("offline updateReminder and pause queue, flush sends PATCHes", async () => {
+    await setDataSource("device");
+    const base = await createReminder({ name: "To edit", next_due_date: "2027-02-01T00:00:00.000Z", recurrence: "monthly" });
+
+    await setDataSource("server");
+    mode = "offline";
+    const edited = await updateReminder(base.id, { name: "Edited offline", note: "n" });
+    expect(edited?.name).toBe("Edited offline");
+    const paused = await pauseReminder(base.id);
+    expect(paused?.status).toBe("PAUSED");
+    expect(await pendingOutboxCount()).toBe(2);
+
+    const db = await getDb();
+    const rows = await db.getAllAsync<{ kind: string; payload: string }>(
+      "SELECT kind, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id",
+    );
+    expect(rows.map((r) => r.kind)).toEqual(["updateReminder", "updateReminder"]);
+    expect(JSON.parse(rows[0].payload)).toEqual({ reminderId: base.id, data: { name: "Edited offline", note: "n" } });
+    expect(JSON.parse(rows[1].payload)).toEqual({ reminderId: base.id, data: { status: "PAUSED" } });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(2);
+    expect(await pendingOutboxCount()).toBe(0);
+    const patches = posts.filter((p) => p.method === "PATCH");
+    expect(patches).toHaveLength(2);
+    expect(patches[0].url).toBe(`http://server.test/api/reminders/${base.id}`);
+    expect(patches[0].body).toEqual({ name: "Edited offline", note: "n" });
+    expect(patches[1].url).toBe(`http://server.test/api/reminders/${base.id}`);
+    expect(patches[1].body).toEqual({ status: "PAUSED" });
+  });
+
+  test("offline deleteReminder queues and flush sends DELETE", async () => {
+    await setDataSource("device");
+    const base = await createReminder({ name: "Delete me", next_due_date: "2027-02-01T00:00:00.000Z", recurrence: "one_time" });
+
+    await setDataSource("server");
+    mode = "offline";
+    await deleteReminder(base.id);
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const gone = await db.getFirstAsync<{ id: number }>("SELECT id FROM payment_reminders WHERE id = ?", base.id);
+    expect(gone).toBeNull();
+    const row = await db.getFirstAsync<{ kind: string; payload: string }>(
+      "SELECT kind, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("deleteReminder");
+    expect(JSON.parse(row!.payload)).toEqual({ reminderId: base.id });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const del = posts.find((p) => p.method === "DELETE");
+    expect(del?.url).toBe(`http://server.test/api/reminders/${base.id}`);
+    expect(del?.body).toBeUndefined();
+  });
+
+  test("create-then-update-then-delete reminder offline flushes POST then PATCH/DELETE with the SERVER id", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const created = await createReminder({ name: "Short lived", next_due_date: "2027-03-01T00:00:00.000Z", recurrence: "monthly" });
+    await updateReminder(created.id, { note: "edited offline" });
+    await deleteReminder(created.id);
+    expect(await pendingOutboxCount()).toBe(3);
+
+    const db = await getDb();
+    const kinds = (await db.getAllAsync<{ kind: string }>("SELECT kind FROM sync_outbox WHERE status = 'pending' ORDER BY id")).map((r) => r.kind);
+    expect(kinds).toEqual(["createReminder", "updateReminder", "deleteReminder"]);
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(3);
+    expect(await pendingOutboxCount()).toBe(0);
+
+    expect(posts.map((p) => p.method)).toEqual(["POST", "PATCH", "DELETE"]);
+    const [createPost, patch, del] = posts;
+    expect(createPost.url).toBe("http://server.test/api/reminders");
+    expect(createPost.body).toMatchObject({ name: "Short lived" });
+    expect(createPost.body.client_uuid).toBeTruthy();
+    expect(createPost.body.localReminderId).toBeUndefined();
+    // The mock server assigns reminder id 9301 to the create.
+    expect(patch.url).toBe("http://server.test/api/reminders/9301");
+    expect(patch.body).toEqual({ note: "edited offline" });
+    expect(del.url).toBe("http://server.test/api/reminders/9301");
+    expect(patch.url).not.toContain(`/${created.id}`);
+    expect(del.url).not.toContain(`/${created.id}`);
+  });
+
+  test("an interrupted flush persists the reminder remap in the stored payload", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const created = await createReminder({ name: "Persist remap", next_due_date: "2027-03-01T00:00:00.000Z", recurrence: "monthly" });
+    await updateReminder(created.id, { name: "Persist remap edited" });
+    expect(await pendingOutboxCount()).toBe(2);
+
+    posts.length = 0;
+    mode = "failAfterFirst";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ kind: string; payload: string }>(
+      "SELECT kind, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("updateReminder");
+    expect(JSON.parse(row!.payload)).toEqual({ reminderId: 9301, data: { name: "Persist remap edited" } });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const patch = posts.find((p) => p.method === "PATCH");
+    expect(patch?.url).toBe("http://server.test/api/reminders/9301");
+    expect(patch?.body).toEqual({ name: "Persist remap edited" });
+  });
+
+  test("offline updateVaultDocument with a replacement file queues base64 and flush PUTs it", async () => {
+    await setDataSource("device");
+    const doc = await addVaultDocument({
+      name: "Old doc",
+      file_name: "old.pdf",
+      mime_type: "application/pdf",
+      bytes: new Uint8Array([104, 105]),
+    });
+
+    await setDataSource("server");
+    mode = "offline";
+    const updated = await updateVaultDocument(doc.id, {
+      name: "New doc",
+      expiry_date: "2031-01-01",
+      note: "n2",
+      folder: "F2",
+      file: { file_name: "new.png", mime_type: "image/png", bytes: new Uint8Array([1, 2, 3]) },
+    });
+    expect(updated).toMatchObject({ name: "New doc", file_name: "new.png", mime_type: "image/png" });
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ kind: string; payload: string }>(
+      "SELECT kind, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("updateVaultDocument");
+    expect(JSON.parse(row!.payload)).toEqual({
+      documentId: doc.id,
+      name: "New doc",
+      expiry_date: "2031-01-01",
+      note: "n2",
+      folder: "F2",
+      file: { file_name: "new.png", mime_type: "image/png", data: "AQID" },
+    });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const put = posts.find((p) => p.method === "PUT");
+    expect(put?.url).toBe(`http://server.test/api/vault/${doc.id}`);
+    expect(put?.body).toEqual({
+      name: "New doc",
+      expiry_date: "2031-01-01",
+      note: "n2",
+      folder: "F2",
+      file: { file_name: "new.png", mime_type: "image/png", data: "AQID" },
+    });
+  });
+
+  test("offline deleteVaultDocument queues and flush sends DELETE", async () => {
+    await setDataSource("device");
+    const doc = await addVaultDocument({
+      name: "Delete doc",
+      file_name: "d.pdf",
+      mime_type: "application/pdf",
+      bytes: new Uint8Array([104, 105]),
+    });
+
+    await setDataSource("server");
+    mode = "offline";
+    await deleteVaultDocument(doc.id);
+    expect(await pendingOutboxCount()).toBe(1);
+
+    const db = await getDb();
+    const gone = await db.getFirstAsync<{ id: number }>("SELECT id FROM vault_documents WHERE id = ?", doc.id);
+    expect(gone).toBeNull();
+    const row = await db.getFirstAsync<{ kind: string; payload: string }>(
+      "SELECT kind, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.kind).toBe("deleteVaultDocument");
+    expect(JSON.parse(row!.payload)).toEqual({ documentId: doc.id });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const del = posts.find((p) => p.method === "DELETE");
+    expect(del?.url).toBe(`http://server.test/api/vault/${doc.id}`);
+  });
+
+  test("create-vault-then-update (then delete) offline flush remaps the document id", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    const doc = await addVaultDocument({
+      name: "Created offline",
+      file_name: "c.pdf",
+      mime_type: "application/pdf",
+      bytes: new Uint8Array([104, 105]),
+    });
+    await updateVaultDocument(doc.id, {
+      name: "Created then edited",
+      folder: "X",
+      file: { file_name: "c2.pdf", mime_type: "application/pdf", bytes: new Uint8Array([4, 5, 6]) },
+    });
+    await deleteVaultDocument(doc.id);
+    expect(await pendingOutboxCount()).toBe(3);
+
+    const db = await getDb();
+    const rows = await db.getAllAsync<{ kind: string; payload: string }>(
+      "SELECT kind, payload FROM sync_outbox WHERE status = 'pending' ORDER BY id",
+    );
+    expect(rows.map((r) => r.kind)).toEqual(["createVaultDocument", "updateVaultDocument", "deleteVaultDocument"]);
+    expect(JSON.parse(rows[0].payload)).toMatchObject({ name: "Created offline", localDocumentId: doc.id });
+
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(3);
+    expect(await pendingOutboxCount()).toBe(0);
+
+    expect(posts.map((p) => p.method)).toEqual(["POST", "PUT", "DELETE"]);
+    const [createPost, put, del] = posts;
+    expect(createPost.url).toBe("http://server.test/api/vault");
+    expect(createPost.body).toMatchObject({ name: "Created offline", file_name: "c.pdf", data: "aGk=" });
+    expect(createPost.body.client_uuid).toBeTruthy();
+    expect(createPost.body.localDocumentId).toBeUndefined();
+    // The mock server assigns vault document id 9201 to the create.
+    expect(put.url).toBe("http://server.test/api/vault/9201");
+    expect(put.body).toMatchObject({
+      name: "Created then edited",
+      folder: "X",
+      file: { file_name: "c2.pdf", mime_type: "application/pdf", data: "BAUG" },
+    });
+    expect(del.url).toBe("http://server.test/api/vault/9201");
+    expect(put.url).not.toContain(`/${doc.id}`);
+    expect(del.url).not.toContain(`/${doc.id}`);
   });
 });

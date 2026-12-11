@@ -79,6 +79,7 @@ export async function addVaultDocument(data: {
           expiry_date: created.expiry_date,
           note: created.note,
           folder: created.folder,
+          localDocumentId: created.id,
         });
         return created;
       });
@@ -131,7 +132,41 @@ export async function updateVaultDocument(
     file?: { file_name: string; mime_type: string; bytes: Uint8Array } | null;
   },
 ): Promise<VaultDocumentInterface> {
-  if (isServerMode()) return remote.updateVaultDocument(id, data);
+  if (isServerMode()) {
+    try {
+      return await remote.updateVaultDocument(id, data);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const updated = await updateVaultDocumentLocal(id, data);
+        await enqueueOp("updateVaultDocument", {
+          documentId: id,
+          name: data.name,
+          expiry_date: data.expiry_date ?? null,
+          note: data.note ?? null,
+          folder: data.folder ?? null,
+          file: data.file
+            ? { file_name: data.file.file_name, mime_type: data.file.mime_type, data: bytesToBase64(data.file.bytes) }
+            : null,
+        });
+        return updated;
+      });
+    }
+  }
+  return updateVaultDocumentLocal(id, data);
+}
+
+async function updateVaultDocumentLocal(
+  id: number,
+  data: {
+    name: string;
+    expiry_date?: string | null;
+    note?: string | null;
+    folder?: string | null;
+    file?: { file_name: string; mime_type: string; bytes: Uint8Array } | null;
+  },
+): Promise<VaultDocumentInterface> {
   const db = await getDb();
 
   if (data.file) {
@@ -171,7 +206,22 @@ export async function updateVaultDocument(
 }
 
 export async function deleteVaultDocument(id: number): Promise<void> {
-  if (isServerMode()) return remote.deleteVaultDocument(id);
+  if (isServerMode()) {
+    try {
+      return await remote.deleteVaultDocument(id);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        await deleteVaultDocumentLocal(id);
+        await enqueueOp("deleteVaultDocument", { documentId: id });
+      });
+    }
+  }
+  return deleteVaultDocumentLocal(id);
+}
+
+async function deleteVaultDocumentLocal(id: number): Promise<void> {
   const db = await getDb();
   await db.runAsync("DELETE FROM vault_documents WHERE id = ?", id);
 }

@@ -77,7 +77,12 @@ function writableFields(data: Partial<ReminderInterface>): Record<string, unknow
   return body;
 }
 
-export async function createReminder(data: Partial<ReminderInterface>): Promise<ReminderInterface> {
+export async function createReminder(
+  data: Partial<ReminderInterface> & {
+    /** Offline outbox id set by the flush path; the server dedups retries on it. */
+    client_uuid?: string;
+  },
+): Promise<ReminderInterface> {
   if (!data.name) throw new Error("name is required");
   if (!data.next_due_date) throw new Error("next_due_date is required");
   const body = writableFields({
@@ -85,6 +90,7 @@ export async function createReminder(data: Partial<ReminderInterface>): Promise<
     notification_mode: data.notification_mode === "custom" ? "custom" : "global",
   });
   if (body.recurrence === undefined) body.recurrence = "monthly";
+  if (data.client_uuid) body.client_uuid = data.client_uuid;
   return mapReminder(await serverPost("/api/reminders", body));
 }
 

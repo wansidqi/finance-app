@@ -20,6 +20,11 @@ const FAILED_KIND_LABELS: Record<string, string> = {
   recordRepeat: "Repeat recording",
   createReceipt: "Receipt",
   createVaultDocument: "Document",
+  createReminder: "Reminder",
+  updateReminder: "Reminder update",
+  deleteReminder: "Reminder deletion",
+  updateVaultDocument: "Document update",
+  deleteVaultDocument: "Document deletion",
 };
 
 const LABELS: Record<string, string> = {

@@ -1,6 +1,7 @@
-import { isServerMode } from "./data-source";
+import { isServerMode, withLocalExecution } from "./data-source";
 import * as remote from "./remote/reminders";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
+import { enqueueOp } from "./sync-outbox";
 import { ReminderInterface, ReminderRecurrence } from "@/interface/reminder";
 import { SQLiteBindValue } from "expo-sqlite";
 import { clampHour, clampMinute, sanitizeOffsets } from "./reminder-notification-settings-service";
@@ -154,7 +155,25 @@ export async function getReminderById(id: number): Promise<ReminderInterface | n
 export async function createReminder(
   data: Partial<ReminderInterface>,
 ): Promise<ReminderInterface> {
-  if (isServerMode()) return remote.createReminder(data);
+  if (isServerMode()) {
+    try {
+      return await remote.createReminder(data);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const created = await createReminderLocal(data);
+        await enqueueOp("createReminder", { ...data, localReminderId: created.id });
+        return created;
+      });
+    }
+  }
+  return createReminderLocal(data);
+}
+
+async function createReminderLocal(
+  data: Partial<ReminderInterface>,
+): Promise<ReminderInterface> {
   if (!data.name) throw new Error("name is required");
   if (!data.next_due_date) throw new Error("next_due_date is required");
 
@@ -193,7 +212,26 @@ export async function updateReminder(
   id: number,
   data: Partial<ReminderInterface>,
 ): Promise<ReminderInterface | null> {
-  if (isServerMode()) return remote.updateReminder(id, data);
+  if (isServerMode()) {
+    try {
+      return await remote.updateReminder(id, data);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const updated = await updateReminderLocal(id, data);
+        await enqueueOp("updateReminder", { reminderId: id, data });
+        return updated;
+      });
+    }
+  }
+  return updateReminderLocal(id, data);
+}
+
+async function updateReminderLocal(
+  id: number,
+  data: Partial<ReminderInterface>,
+): Promise<ReminderInterface | null> {
   const existing = await getReminderById(id);
   if (!existing) throw new Error("reminder not found");
 
@@ -242,7 +280,22 @@ export async function updateReminder(
 }
 
 export async function deleteReminder(id: number): Promise<void> {
-  if (isServerMode()) return remote.deleteReminder(id);
+  if (isServerMode()) {
+    try {
+      return await remote.deleteReminder(id);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        await deleteReminderLocal(id);
+        await enqueueOp("deleteReminder", { reminderId: id });
+      });
+    }
+  }
+  return deleteReminderLocal(id);
+}
+
+async function deleteReminderLocal(id: number): Promise<void> {
   const db = await getDb();
   // A liability may link to this reminder (see local/liability-service.ts) —
   // clear that reference first so it doesn't dangle if the reminder is
@@ -253,6 +306,7 @@ export async function deleteReminder(id: number): Promise<void> {
 
 /** Used internally when a liability is paid off (see local/liability-service.ts) — not user-facing. */
 export async function pauseReminder(id: number): Promise<ReminderInterface | null> {
-  if (isServerMode()) return remote.pauseReminder(id);
+  // Through updateReminder (whose remote form is identical to the old
+  // remote.pauseReminder) so an offline pause queues like any other edit.
   return updateReminder(id, { status: "PAUSED" });
 }
