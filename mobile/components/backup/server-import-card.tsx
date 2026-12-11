@@ -1,6 +1,4 @@
-import { Plate } from "@/components/silver/plate";
 import { SilverButton } from "@/components/silver/silver-button";
-import { SwitchRow } from "@/components/silver/switch-row";
 import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { dataSourceControlsVisible, DataSource, getDataSource, setDataSource } from "@/local/data-source";
@@ -11,7 +9,7 @@ import { copyServerDataToDevice, ServerCopyProgress, ServerCopyReport } from "@/
 import { ImportProgress, ImportReport, previewImport, runImport } from "@/services/server-import";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Alert, Text, View } from "react-native";
+import { Alert, Switch, Text, View } from "react-native";
 
 const LABELS: Record<string, string> = {
   payment_reminders: "Reminders",
@@ -158,122 +156,152 @@ export function ServerImportCard() {
 
   const rows = report ? summary(report) : [];
 
+  const rule = { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft };
+  const head = "font-sans-semibold text-[17px] leading-6 text-ink-bright";
+  const rowHead = "font-sans-semibold text-[15px] leading-5 text-ink";
+  const sub = "mt-1 font-sans text-[14px] leading-5 text-ink-soft";
+  const note = "mt-1.5 font-sans text-[13px] leading-[18px] text-ink-soft";
+  const resultRow = "mt-0.5 flex-row justify-between gap-3";
+  const resultLabel = "flex-1 font-sans text-[14px] leading-5 text-ink-soft";
+  const resultValue = "font-sans text-[14px] leading-5 text-ink";
+
   return (
     <>
-      <Text className="font-sans-semibold text-[17px] leading-6 text-ink-bright mb-3 mt-7">Data server</Text>
-      <Plate>
-        <Text className="font-sans-semibold text-[15px] leading-5 text-ink">Data source (temporary)</Text>
-        <Text className="mt-1 mb-3 font-sans text-[14px] leading-5 text-ink-soft">
-          On Server, every screen reads and writes the data server and this phone&apos;s own data is left untouched. Theme,
-          Drive backup and payment-alert capture stay on this phone. The server is this computer over Tailscale by
-          default; no address needs to be entered.
-        </Text>
-        <SwitchRow
-          title={source === "server" ? "Server" : "This phone (SQLite)"}
-          description={source === "server" ? "Switch back to this phone's own data" : "Switch to the data server"}
-          value={source === "server"}
-          onValueChange={onToggle}
-        />
-      </Plate>
-
-      <ServerAccountCard />
-
-      <Plate className="mt-4">
-        <Text className="font-sans-semibold text-[15px] leading-5 text-ink">Move this phone&apos;s data to the server</Text>
-        <Text className="mt-1 font-sans text-[14px] leading-5 text-ink-soft">
-          Copies everything on this phone to your data server account. It is safe to run again: anything already moved
-          is not added twice. Your data stays on this phone too.
-        </Text>
-        {!session ? <Text className="mt-2 font-sans text-[13px] leading-5 text-ember">Sign in above first.</Text> : null}
-        {lastAt ? (
-          <Text className="mt-2 font-sans text-[13px] leading-5 text-ink-soft">Last moved {formatDateTime(lastAt)}</Text>
-        ) : null}
-
-        <View className="mt-4 flex-row flex-wrap items-center gap-3">
-          <SilverButton
-            label={busy === "preview" ? "Checking..." : "Preview"}
-            variant="secondary"
-            onPress={onPreview}
-            disabled={busy !== null || !session}
-          />
-          <SilverButton
-            label={busy === "import" ? "Moving..." : "Move data"}
-            onPress={onImport}
-            disabled={busy !== null || !session}
-          />
-        </View>
-
-        {progress ? (
-          <Text className="mt-3 font-sans text-[14px] leading-5 text-ink">
-            {LABELS[progress.table] ?? progress.table}: {progress.done} of {progress.total}
-          </Text>
-        ) : null}
-
-        {error ? <Text className="mt-3 font-sans text-ember text-[14px] leading-5">{error}</Text> : null}
-
-        {report ? (
-          <View className="mt-4" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
-            <Text className="mt-3 font-sans-semibold text-[14px] leading-5 text-ink">
-              {report.dryRun ? "Preview (nothing was changed)" : "Done"}
-            </Text>
-            {rows.length === 0 ? (
-              <Text className="mt-1 font-sans text-[14px] leading-5 text-ink-soft">Nothing to move.</Text>
-            ) : (
-              rows.map((r) => (
-                <View key={r.label} className="mt-1 flex-row justify-between">
-                  <Text className="font-sans text-[14px] leading-5 text-ink">{r.label}</Text>
-                  <Text className="font-sans text-[14px] leading-5 text-ink-soft">{r.text}</Text>
-                </View>
-              ))
-            )}
-            {report.warningsTotal > 0 ? (
-              <Text className="mt-3 font-sans text-[13px] leading-5 text-ink-soft">
-                {report.warningsTotal} note{report.warningsTotal === 1 ? "" : "s"}, for example: {report.warnings[0]}
+      <Text className={`${head} mb-3 mt-7`}>Data server</Text>
+      {/* One hairline group on the ground, like Settings above — no plates competing with Google Drive. */}
+      <View
+        style={{
+          borderTopWidth: 1,
+          borderBottomWidth: 1,
+          borderTopColor: palette.hairlineSoft,
+          borderBottomColor: palette.hairlineSoft,
+        }}
+      >
+        <View className="py-3.5" style={rule}>
+          <View className="flex-row items-center justify-between">
+            <View className="flex-1 pr-3">
+              <Text className={rowHead}>Data source (temporary)</Text>
+              <Text className={sub}>
+                {source === "server"
+                  ? "Server — switch back to this phone's own data"
+                  : "This phone (SQLite) — switch to the data server"}
               </Text>
-            ) : null}
+            </View>
+            <Switch
+              value={source === "server"}
+              onValueChange={onToggle}
+              trackColor={{ false: palette.trackOff, true: palette.verdigris }}
+              thumbColor={palette.ink}
+              accessibilityLabel={source === "server" ? "Server" : "This phone (SQLite)"}
+            />
           </View>
-        ) : null}
-      </Plate>
-
-      <Plate className="mt-4">
-        <Text className="font-sans-semibold text-[15px] leading-5 text-ink">Copy server data to this phone</Text>
-        <Text className="mt-1 font-sans text-[14px] leading-5 text-ink-soft">
-          Replaces this phone&apos;s data with what is on the server. A copy of this phone&apos;s data is kept first, and
-          nothing changes if anything fails. Appearance, backup settings and Drive backups stay as they are.
-        </Text>
-        {!session ? <Text className="mt-2 font-sans text-[13px] leading-5 text-ember">Sign in above first.</Text> : null}
-        <View className="mt-4 flex-row items-center gap-3">
-          <SilverButton
-            label={busy === "copy" ? "Copying..." : "Copy to this phone"}
-            variant="secondary"
-            onPress={onCopyFromServer}
-            disabled={busy !== null || !session}
-          />
-        </View>
-        {copyStep ? (
-          <Text className="mt-3 font-sans text-[14px] leading-5 text-ink">
-            {copyStep.step === "snapshot"
-              ? "Keeping a copy of this phone's data..."
-              : copyStep.step === "write"
-                ? `Writing ${LABELS[copyStep.table ?? ""] ?? copyStep.table}...`
-                : copyStep.table
-                  ? `Downloading ${LABELS[copyStep.table] ?? copyStep.table}...`
-                  : "Downloading from the server..."}
+          <Text className={note}>
+            On Server, every screen reads and writes the data server and this phone&apos;s own data is left untouched. Theme,
+            Drive backup and payment-alert capture stay on this phone.
           </Text>
-        ) : null}
-        {copyError ? <Text className="mt-3 font-sans text-ember text-[14px] leading-5">{copyError}</Text> : null}
-        {copyReport ? (
-          <View className="mt-4" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
-            <Text className="mt-3 font-sans-semibold text-[14px] leading-5 text-ink">Done</Text>
-            {copyRows.map((r) => (
-              <View key={r.label} className="mt-1 flex-row justify-between">
-                <Text className="font-sans text-[14px] leading-5 text-ink">{r.label}</Text>
-                <Text className="font-sans text-[14px] leading-5 text-ink-soft">{r.text}</Text>
-              </View>
-            ))}
-          </View>
-        ) : null}
-      </Plate>
+        </View>
+
+        <ServerAccountCard />
+
+        <View className="py-3.5" style={rule}>
+          <Text className={rowHead}>Move this phone&apos;s data to the server</Text>
+          <Text className={sub}>
+            Copies everything on this phone to your data server account. Safe to run again: anything already moved is
+            not added twice. Your data stays on this phone too.
+          </Text>
+          {lastAt ? (
+            <Text className="mt-1.5 font-sans text-[13px] leading-[18px] text-ink-faint">Last moved {formatDateTime(lastAt)}</Text>
+          ) : null}
+
+          {session ? (
+            <View className="mt-3.5 flex-row flex-wrap items-center gap-3">
+              <SilverButton
+                label={busy === "preview" ? "Checking..." : "Preview"}
+                variant="text"
+                onPress={onPreview}
+                disabled={busy !== null}
+              />
+              <SilverButton
+                label={busy === "import" ? "Moving..." : "Move data"}
+                onPress={onImport}
+                disabled={busy !== null}
+              />
+            </View>
+          ) : null}
+
+          {progress ? (
+            <Text className="mt-3 font-sans text-[14px] leading-5 text-ink">
+              {LABELS[progress.table] ?? progress.table}: {progress.done} of {progress.total}
+            </Text>
+          ) : null}
+
+          {error ? <Text className="mt-3 font-sans text-ember text-[14px] leading-5">{error}</Text> : null}
+
+          {report ? (
+            <View className="mt-3.5" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
+              <Text className="mt-3 font-sans-semibold text-[14px] leading-5 text-ink">
+                {report.dryRun ? "Preview (nothing was changed)" : "Done"}
+              </Text>
+              {rows.length === 0 ? (
+                <Text className="mt-1 font-sans text-[14px] leading-5 text-ink-soft">Nothing to move.</Text>
+              ) : (
+                rows.map((r) => (
+                  <View key={r.label} className={resultRow}>
+                    <Text className={resultLabel}>{r.label}</Text>
+                    <Text className={resultValue}>{r.text}</Text>
+                  </View>
+                ))
+              )}
+              {report.warningsTotal > 0 ? (
+                <Text className="mt-3 font-sans text-[13px] leading-5 text-ink-soft">
+                  {report.warningsTotal} note{report.warningsTotal === 1 ? "" : "s"}, for example: {report.warnings[0]}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+
+        <View className="py-3.5">
+          <Text className={rowHead}>Copy server data to this phone</Text>
+          <Text className={sub}>
+            Replaces this phone&apos;s data with what is on the server. A copy of this phone&apos;s data is kept first, and
+            nothing changes if anything fails. Appearance, backup settings and Drive backups stay as they are.
+          </Text>
+          {session ? (
+            <View className="mt-3.5 flex-row items-center gap-3">
+              <SilverButton
+                label={busy === "copy" ? "Copying..." : "Copy to this phone"}
+                variant="secondary"
+                onPress={onCopyFromServer}
+                disabled={busy !== null}
+              />
+            </View>
+          ) : null}
+          {copyStep ? (
+            <Text className="mt-3 font-sans text-[14px] leading-5 text-ink">
+              {copyStep.step === "snapshot"
+                ? "Keeping a copy of this phone's data..."
+                : copyStep.step === "write"
+                  ? `Writing ${LABELS[copyStep.table ?? ""] ?? copyStep.table}...`
+                  : copyStep.table
+                    ? `Downloading ${LABELS[copyStep.table] ?? copyStep.table}...`
+                    : "Downloading from the server..."}
+            </Text>
+          ) : null}
+          {copyError ? <Text className="mt-3 font-sans text-ember text-[14px] leading-5">{copyError}</Text> : null}
+          {copyReport ? (
+            <View className="mt-3.5" style={{ borderTopWidth: 1, borderTopColor: palette.hairlineSoft }}>
+              <Text className="mt-3 font-sans-semibold text-[14px] leading-5 text-ink">Done</Text>
+              {copyRows.map((r) => (
+                <View key={r.label} className={resultRow}>
+                  <Text className={resultLabel}>{r.label}</Text>
+                  <Text className={resultValue}>{r.text}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      </View>
     </>
   );
 }
