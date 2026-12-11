@@ -1,17 +1,16 @@
-import { ensureSeededServerMode, refreshServerMirror } from "@/services/server-export";
+import { ensureAccountActivated, refreshServerMirror } from "@/services/server-export";
 import { checkApiVersion } from "@/local/api-version";
 import { onServerSessionChange } from "@/local/server-session";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 
 /**
- * Seeded installs are server-first: on launch, sign-in and every return to the
- * foreground, make sure a seeded account is in Server mode, then keep this
- * phone's SQLite mirror fresh (services/server-export.ts) so offline reads can
- * fall back to it. Phase 2a: a signed-in, unseeded account with no local user
- * data auto-activates into Server mode on these same kicks; unseeded installs
- * WITH local data are left in device mode (their data still needs the guided
- * one-time seed push via Backup).
+ * The app is server-first: on launch, sign-in and every return to the
+ * foreground, make sure the signed-in account is activated (seeded — or a
+ * newcomer with no local data, auto-activated), then keep this phone's SQLite
+ * mirror fresh (services/server-export.ts) so offline reads can fall back to
+ * it. Unseeded installs WITH local data are left alone (their data still needs
+ * the guided one-time seed push via Backup).
  */
 export function ServerMirrorSync() {
   useEffect(() => {
@@ -19,7 +18,7 @@ export function ServerMirrorSync() {
     const kick = async () => {
       // Advisory version probe (local/api-version.ts): fire-and-forget, never blocks the mirror.
       void checkApiVersion();
-      if (!(await ensureSeededServerMode().catch(() => false))) return;
+      if (!(await ensureAccountActivated().catch(() => false))) return;
       if (live) await refreshServerMirror().catch(() => {});
     };
     // Defer the cold-launch kick a few seconds so the mirror pull/outbox flush

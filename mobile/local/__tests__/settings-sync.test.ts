@@ -51,7 +51,6 @@ jest.mock("expo-location", () => ({
 }));
 
 import { getDb } from "../db";
-import { setDataSource } from "../data-source";
 import { cacheSeeded } from "../seed-state-cache";
 import { clearServerSession, setServerSession } from "../server-session";
 {}import { getDockSlots, getHideAmounts, getThemeSettings, setDockSlots, setHideAmounts, setThemeSettings } from "../ui-settings-service";
@@ -88,13 +87,9 @@ beforeEach(async () => {
   await getDb();
 });
 
-afterEach(async () => {
-  await setDataSource("device");
-});
 
 describe("hide_amounts sync", () => {
   test("set pushes to the server, get pulls and mirrors locally", async () => {
-    await setDataSource("server");
     await useServerReads();
     settingsBody = { hide_amounts: 0 };
     await setHideAmounts(true);
@@ -110,7 +105,6 @@ describe("hide_amounts sync", () => {
   });
 
   test("offline: reads fall back to the local copy and record it", async () => {
-    await setDataSource("server");
     await useServerReads();
     await setHideAmounts(true);
     offline = true;
@@ -141,7 +135,6 @@ describe("state sync", () => {
   });
 
   test("getStoredLocation pulls the server state when nothing is stored locally", async () => {
-    await setDataSource("server");
     await useServerReads();
     settingsBody = { state_key: "johor" };
     const loc = await getStoredLocation();
@@ -152,7 +145,6 @@ describe("state sync", () => {
   });
 
   test("dock slots pull from the server and push on set", async () => {
-    await setDataSource("server");
     await useServerReads();
     settingsBody = { dock_slots: JSON.stringify(["home", "goals", "backup"]) };
     await expect(getDockSlots()).resolves.toEqual(["home", "goals", "backup"]);

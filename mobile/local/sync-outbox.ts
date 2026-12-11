@@ -5,7 +5,6 @@ import type { LiabilityInterface } from "@/interface/liability";
 import type { ReminderInterface } from "@/interface/reminder";
 import { base64ToBytes } from "@/services/base64";
 import { getDb } from "./db";
-import { isServerMode } from "./data-source";
 import { getServerSession } from "./server-session";
 import { pricePerGram } from "./nisab";
 import { isOfflineError } from "./remote/offline";
@@ -325,9 +324,8 @@ const RECURRING_REMAP_TARGETS: readonly RemapTarget[] = [{ kind: "recordRepeat",
  * flush as they always have.
  */
 export async function flushSyncOutbox(): Promise<number> {
-  if (flushing || !isServerMode()) return 0;
   const session = getServerSession();
-  if (!session) return 0;
+  if (flushing || !session) return 0;
   flushing = true;
   let done = 0;
   // Local id -> server id per entity kind, from ops acked in this flush

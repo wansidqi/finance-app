@@ -28,7 +28,6 @@ jest.mock("@/local/capture-account-service", () => ({
   learnAccountRule: jest.fn(async () => {}),
 }));
 
-import { setDataSource } from "@/local/data-source";
 import { learnAccountRule } from "@/local/capture-account-service";
 import { ackQueue, peekQueue, type CapturedEvent } from "@/modules/transaction-capture";
 import { ingestCapturedEvents, learnFromLinkedTransaction } from "../transaction-capture";
@@ -83,12 +82,8 @@ beforeEach(async () => {
     const r = responses.shift() ?? { status: 204 };
     return { ok: r.status < 400, status: r.status, text: async () => (r.body === undefined ? "" : JSON.stringify(r.body)) };
   });
-  await setDataSource("device");
 });
 
-afterEach(async () => {
-  await setDataSource("device");
-});
 
 test("a recorded alert is posted (queue id stripped), acked and counted", async () => {
   queue = [android("e1", "You have spent RM46 at TESCO")];

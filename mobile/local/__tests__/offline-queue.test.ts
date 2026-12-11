@@ -52,7 +52,6 @@ jest.mock("../state-location-service", () => ({
 }));
 
 import { getDb } from "../db";
-import { setDataSource } from "../data-source";
 import { cacheSeeded } from "../seed-state-cache";
 import { clearServerSession, setServerSession } from "../server-session";
 import { createAsset, addAllocation, getAllocations } from "../asset-service";
@@ -370,12 +369,8 @@ describe("offline write queue (phase B1)", () => {
     await clearOutbox();
   }, 60000);
 
-  afterAll(async () => {
-    await setDataSource("device");
-  });
 
   test("offline creates apply locally and queue with client uuids", async () => {
-    await setDataSource("server");
 
     const txn = await createTransaction({ type: "expense", amount: 100, category: "food", description: "Offline snack", allocation_id: lineId });
     expect(txn.amount).toBe(100);
@@ -444,7 +439,6 @@ describe("offline write queue (phase B1)", () => {
     expect(repeat.next_due).toBe("2026-12-25");
     await clearOutbox();
 
-    await setDataSource("server");
     mode = "offline";
     const recorded = await recordRepeat(repeat.id);
     expect(recorded).toMatchObject({ amount: 40, recurring_id: repeat.id });
@@ -468,7 +462,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("a receipt queued behind an offline transaction flushes against the server transaction id", async () => {
-    await setDataSource("server");
     mode = "offline";
     const txn = await createTransaction({ type: "expense", amount: 55, category: "food", description: "With receipt", allocation_id: lineId });
     const receipt = await addReceipt({
@@ -499,7 +492,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("offline vault upload queues and flushes with its uuid", async () => {
-    await setDataSource("server");
     mode = "offline";
     const doc = await addVaultDocument({
       name: "Passport",
@@ -535,7 +527,6 @@ describe("offline write queue (phase B1)", () => {
     for (const op of await listFailedOps()) await discardOp(op.id);
     expect(await listFailedOps()).toEqual([]);
 
-    await setDataSource("server");
     mode = "offline";
     await createTransaction({ type: "expense", amount: 10, category: "food", description: "Retry me", allocation_id: lineId });
     const db = await getDb();
@@ -571,7 +562,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("offline createReminder queues and flush posts client_uuid, op deleted", async () => {
-    await setDataSource("server");
     mode = "offline";
     const rem = await createReminder({
       name: "Rent offline",
@@ -610,7 +600,6 @@ describe("offline write queue (phase B1)", () => {
     const base = await createReminder({ name: "To edit", next_due_date: "2027-02-01T00:00:00.000Z", recurrence: "monthly" });
     await clearOutbox();
 
-    await setDataSource("server");
     mode = "offline";
     const edited = await updateReminder(base.id, { name: "Edited offline", note: "n" });
     expect(edited?.name).toBe("Edited offline");
@@ -643,7 +632,6 @@ describe("offline write queue (phase B1)", () => {
     const base = await createReminder({ name: "Delete me", next_due_date: "2027-02-01T00:00:00.000Z", recurrence: "one_time" });
     await clearOutbox();
 
-    await setDataSource("server");
     mode = "offline";
     await deleteReminder(base.id);
     expect(await pendingOutboxCount()).toBe(1);
@@ -667,7 +655,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("create-then-update-then-delete reminder offline flushes POST then PATCH/DELETE with the SERVER id", async () => {
-    await setDataSource("server");
     mode = "offline";
     const created = await createReminder({ name: "Short lived", next_due_date: "2027-03-01T00:00:00.000Z", recurrence: "monthly" });
     await updateReminder(created.id, { note: "edited offline" });
@@ -698,7 +685,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("an interrupted flush persists the reminder remap in the stored payload", async () => {
-    await setDataSource("server");
     mode = "offline";
     const created = await createReminder({ name: "Persist remap", next_due_date: "2027-03-01T00:00:00.000Z", recurrence: "monthly" });
     await updateReminder(created.id, { name: "Persist remap edited" });
@@ -735,7 +721,6 @@ describe("offline write queue (phase B1)", () => {
     });
     await clearOutbox();
 
-    await setDataSource("server");
     mode = "offline";
     const updated = await updateVaultDocument(doc.id, {
       name: "New doc",
@@ -786,7 +771,6 @@ describe("offline write queue (phase B1)", () => {
     });
     await clearOutbox();
 
-    await setDataSource("server");
     mode = "offline";
     await deleteVaultDocument(doc.id);
     expect(await pendingOutboxCount()).toBe(1);
@@ -809,7 +793,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("create-vault-then-update (then delete) offline flush remaps the document id", async () => {
-    await setDataSource("server");
     mode = "offline";
     const doc = await addVaultDocument({
       name: "Created offline",
@@ -856,7 +839,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("offline createAsset queues and flush POSTs client_uuid, op deleted", async () => {
-    await setDataSource("server");
     mode = "offline";
     const acct = await createAsset({ name: "Offline bank", platform: "GX", category: "CASH", amount: 500 });
     expect(acct.name).toBe("Offline bank");
@@ -882,7 +864,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("offline createAllocation queues and flush POSTs client_uuid against its account", async () => {
-    await setDataSource("server");
     mode = "offline";
     const line = await addAllocation({ asset_id: assetId, label: "Offline line", category: "CASH", amount: 250 });
     expect(line.asset_id).toBe(assetId);
@@ -906,7 +887,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("createAsset-then-createAllocation offline flush remaps the asset id", async () => {
-    await setDataSource("server");
     mode = "offline";
     const acct = await createAsset({ name: "Remap bank", category: "CASH" });
     const line = await addAllocation({ asset_id: acct.id, label: "After create", category: "CASH", amount: 300 });
@@ -933,7 +913,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("an interrupted flush persists the allocation's asset remap in the stored payload", async () => {
-    await setDataSource("server");
     mode = "offline";
     const acct = await createAsset({ name: "Persist bank", category: "CASH" });
     await addAllocation({ asset_id: acct.id, label: "Persist line", category: "CASH", amount: 100 });
@@ -961,7 +940,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("offline createLiability queues and flush POSTs client_uuid (server makes its own reminder)", async () => {
-    await setDataSource("server");
     mode = "offline";
     const debt = await createLiability({
       name: "Offline debt",
@@ -1003,7 +981,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("createAsset-then-createLiability offline flush remaps pay_from_asset_id", async () => {
-    await setDataSource("server");
     mode = "offline";
     const acct = await createAsset({ name: "Pay-from bank", category: "CASH" });
     await createLiability({ name: "Linked debt", category: "debt", total_balance: 100, monthly_payment: 10, pay_from_asset_id: acct.id });
@@ -1019,7 +996,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("createLiability-then-payLiability offline flush remaps the liability id", async () => {
-    await setDataSource("server");
     mode = "offline";
     const debt = await createLiability({ name: "Pay me", category: "debt", total_balance: 300, monthly_payment: 100 });
     const paid = await payLiability(debt.id, { amount: 100, assetId });
@@ -1042,7 +1018,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("offline createGoal queues and flush POSTs client_uuid with its sources", async () => {
-    await setDataSource("server");
     mode = "offline";
     const goal = await createGoal({ name: "Offline goal", target_amount: 1000, sources: [{ allocation_id: lineId, earmark_amount: 200 }] });
     expect(goal.name).toBe("Offline goal");
@@ -1071,7 +1046,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("createAsset-then-createAllocation-then-createGoal offline flush remaps the goal's source allocation id", async () => {
-    await setDataSource("server");
     mode = "offline";
     const acct = await createAsset({ name: "Goal bank", category: "CASH" });
     const line = await addAllocation({ asset_id: acct.id, label: "Goal line", category: "CASH", amount: 800 });
@@ -1096,7 +1070,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("an interrupted flush persists the goal-source remap in the stored payload", async () => {
-    await setDataSource("server");
     mode = "offline";
     const acct = await createAsset({ name: "Persist goal bank", category: "CASH" });
     const line = await addAllocation({ asset_id: acct.id, label: "Persist goal line", category: "CASH", amount: 800 });
@@ -1125,7 +1098,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("offline repeatTransaction queues createRecurring; flush remaps the transaction id and a following recordRepeat the repeat id", async () => {
-    await setDataSource("server");
     mode = "offline";
     const txn = await createTransaction({
       type: "expense",
@@ -1166,7 +1138,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("enqueue stamps the current session user on the queued op", async () => {
-    await setDataSource("server");
     mode = "offline";
     await createTransaction({ type: "expense", amount: 21, category: "food", description: "Stamped", allocation_id: lineId });
     const db = await getDb();
@@ -1182,7 +1153,6 @@ describe("offline write queue (phase B1)", () => {
   });
 
   test("flush no-ops without a session, skips another account's ops, and flushes legacy NULL rows", async () => {
-    await setDataSource("server");
     mode = "offline";
     // One op owned by u1, then one legacy op with no owner. Signed-out is
     // gated now, so the legacy NULL-stamped row is enqueued directly (signed

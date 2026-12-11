@@ -47,7 +47,6 @@ let mockUuidCounter = 0;
 jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
 jest.mock("../nisab", () => ({ pricePerGram: async () => 300 }));
 
-import { setDataSource } from "../data-source";
 import { cacheSeeded } from "../seed-state-cache";
 import { clearServerSession, setServerSession } from "../server-session";
 {}import { getAllAssets, createAsset, getAllocations } from "../asset-service";
@@ -88,14 +87,10 @@ describe("server-mode offline reads fall back to the SQLite mirror", () => {
   }, 60000);
 
   beforeEach(async () => {
-    await setDataSource("server");
     await useServerReads();
     goOffline();
   });
 
-  afterAll(async () => {
-    await setDataSource("device");
-  });
 
   test("reads serve the mirror and record the fallback", async () => {
     const assets = await getAllAssets();
@@ -111,10 +106,8 @@ describe("server-mode offline reads fall back to the SQLite mirror", () => {
     const txn = await createTransaction({ type: "expense", amount: 1, category: "food", description: "Nope", allocation_id: lineId });
     expect(txn.description).toBe("Nope");
     expect(await pendingOutboxCount()).toBe(1);
-    await setDataSource("device");
     await clearServerSession();
     expect((await getAllTransactions()).map((t) => t.description)).toContain("Nope");
-    await setDataSource("server");
     await useServerReads();
   });
 

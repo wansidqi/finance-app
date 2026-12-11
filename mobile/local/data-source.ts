@@ -2,31 +2,34 @@ import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
 
 /**
- * Where the app reads its data from, plus the data server's address.
+ * The data server's address, plus build/gate helpers — nothing about a
+ * data-source choice, because there isn't one anymore.
  *
- * Retirement phase 1: the manual data-source toggle is removed and the mode is
- * automatic — seeded installs are Server mode, unseeded installs stay on this
- * phone until the one-time seed. Phase 2b chunk 4 (Option A): signed-out is
- * ALWAYS gated (`shouldShowSignInGate`), and signed-in reads/writes are
- * remote-first unconditionally — there is no preseed local shortcut anymore;
- * the local mirror/outbox is only the offline fallback. `isServerMode()` /
- * `setDataSource` remain for the outbox flush gate, server-export/import, the
- * root layout and tests until later chunks delete them.
+ * Retirement phase 2b chunk 5 (final): the app is server-first always.
+ * Signed-out is ALWAYS gated (`shouldShowSignInGate`) and signed-in
+ * reads/writes are remote-first unconditionally; this phone's SQLite is
+ * only the offline mirror + write queue (services/server-export.ts), never
+ * a browsable alternative store. The old mode flag in secure storage is
+ * purged once at startup (`purgeLegacyDataSourceKey`).
  *
- * Device-only things (Drive backup, nisab/Hijri/location caches) stay local; theme, dock
- * and capture follow the server in Server mode like everything else.
- *
- * The mode is kept in secure storage, not in the database: a switch kept in the database it
- * switches away from would be carried along by a backup restore. It is mirrored in memory so
- * `isServerMode()` can be synchronous; `initDataSource()` loads it once at startup.
- * Seeded installs are flipped to Server mode once, at seed/startup
- * (`ensureSeededServerMode` in services/server-export.ts).
+ * Device-only things (Drive backup, nisab/Hijri/location caches) stay local;
+ * theme, dock and capture follow the server like everything else.
  */
-export type DataSource = "device" | "server";
-
 const SOURCE_KEY = "data_source_mode";
 const URL_KEY = "data_server_url";
 const HEALTH_TIMEOUT_MS = 5000;
+
+/**
+ * One-time startup cleanup of the retired mode machinery: deletes the legacy
+ * mode key, and also any server address saved by an older build (there is no
+ * server-address UI anymore, so the baked-in address or DEFAULT_SERVER_URL
+ * applies — the discard the old startup init used to do). Fire-and-forget;
+ * never throws.
+ */
+export async function purgeLegacyDataSourceKey(): Promise<void> {
+  await SecureStore.deleteItemAsync(SOURCE_KEY).catch(() => {});
+  await SecureStore.deleteItemAsync(URL_KEY).catch(() => {});
+}
 
 /**
  * Default data-server address for every build when nothing is typed in the app
@@ -53,59 +56,19 @@ export function appVariant(): string {
 
 /**
  * The data-server controls are shown in every build. There is no manual
- * data-source toggle (retirement phase 1, see the header above): the mode is
- * automatic, and unseeded installs only contact the server for sign-in/seed.
+ * data-source toggle (see the header above): the app is server-first always.
  */
 export function dataSourceControlsVisible(): boolean {
   return true;
 }
 
-let current: DataSource = "device";
-const listeners = new Set<(mode: DataSource) => void>();
-
-/** True when screens should read and write the data server instead of this phone's SQLite. */
-export function isServerMode(): boolean {
-  return current === "server";
-}
-
 /**
- * Sign-in gate (pure). Retirement phase 2b chunk 4 (Option A): signed-out is
- * ALWAYS gated — every screen requires a session, so legacy device-mode data
- * is only reachable through the guided sign-in + one-time seed flows (Backup),
- * never by browsing the app signed-out.
+ * Sign-in gate (pure). Signed-out is ALWAYS gated — every screen requires a
+ * session, so legacy on-this-phone data is only reachable through the guided
+ * sign-in + one-time seed flow (Backup), never by browsing signed-out.
  */
 export function shouldShowSignInGate(signedIn: boolean): boolean {
   return !signedIn;
-}
-
-/** Subscribe to switches (the root layout refetches every query on one). Returns the unsubscribe. */
-export function onDataSourceChange(fn: (mode: DataSource) => void): () => void {
-  listeners.add(fn);
-  return () => {
-    listeners.delete(fn);
-  };
-}
-
-/** Loads the saved choice into memory. Call once before the first screen reads data. */
-export async function initDataSource(): Promise<DataSource> {
-  current = (await SecureStore.getItemAsync(SOURCE_KEY)) === "server" ? "server" : "device";
-  // There is no server-address UI anymore: discard any address saved by an older
-  // build (typed LAN IP, or one saved by rediscovery in a previous session) so
-  // the baked-in address or DEFAULT_SERVER_URL applies. Rediscovery during a
-  // session can still save one for that session.
-  await SecureStore.deleteItemAsync(URL_KEY).catch(() => {});
-  return current;
-}
-
-export async function getDataSource(): Promise<DataSource> {
-  return current === "server" || (await SecureStore.getItemAsync(SOURCE_KEY)) === "server" ? "server" : "device";
-}
-
-export async function setDataSource(mode: DataSource): Promise<void> {
-  await SecureStore.setItemAsync(SOURCE_KEY, mode);
-  const changed = current !== mode;
-  current = mode;
-  if (changed) for (const fn of [...listeners]) fn(mode);
 }
 
 const BAD_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"];

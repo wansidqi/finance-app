@@ -13,9 +13,8 @@ import {
   useUpdateBackupSettings,
 } from "@/services/backup-hooks";
 import { Ionicons } from "@expo/vector-icons";
-import { isServerMode, onDataSourceChange } from "@/local/data-source";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ScrollView, Switch, Text, TouchableOpacity, View } from "react-native";
 import Animated, {
   interpolateColor,
@@ -105,12 +104,6 @@ export function Backup() {
       showError({ message: err?.message ?? "Failed to update setting" });
     }
   };
-
-  const [serverMode, setServerMode] = useState(isServerMode());
-  useEffect(() => {
-    setServerMode(isServerMode());
-    return onDataSourceChange((m) => setServerMode(m === "server"));
-  }, []);
 
   const switchTrack = { false: palette.trackOff, true: palette.verdigris };
 
@@ -264,9 +257,9 @@ export function Backup() {
           </>
         )}
 
-        {showDriveBackup && serverMode ? (
+        {showDriveBackup ? (
           <View className="mt-4" accessibilityRole="alert">
-            <Text className="font-sans-semibold text-[13px] leading-[18px] text-ink">Server mode is on</Text>
+            <Text className="font-sans-semibold text-[13px] leading-[18px] text-ink">Your data is on the server</Text>
             <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
               Your data is on the server now. Backups here only cover what is stored on this phone, not the server&apos;s data.
             </Text>

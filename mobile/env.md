@@ -199,7 +199,7 @@ Only two package identities exist:
 - Local preview build (bakes in the data-server address): `powershell -File mobile/scripts/build-apk.ps1 -Env preview [-ServerUrl https://<staging>]`. The address is
   `-ServerUrl`, else `EXPO_PUBLIC_DATA_API_URL`, else the Tailscale name above. The script refuses localhost/127.x/0.0.0.0.
 - The address comes from the build (`-ServerUrl`/`EXPO_PUBLIC_DATA_API_URL`) or `DEFAULT_SERVER_URL`; there is
-  no address field in the app to change it. `initDataSource()` discards any address saved by an older build at
+  no address field in the app to change it. `purgeLegacyDataSourceKey()` discards any address saved by an older build at
   startup. Do not put `EXPO_PUBLIC_DATA_API_URL` or `APP_VARIANT` in `.env`.
 - The server must be reachable at the address: it binds all interfaces on `PORT` (default 3000), so the LAN IP,
   the Tailscale name/IP, and localhost all reach it from this PC. Windows Firewall must allow that port for LAN

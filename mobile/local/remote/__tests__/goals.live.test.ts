@@ -10,7 +10,7 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
 
-import { isServerMode, setDataSource } from "../../data-source";
+import { cacheSeeded, getCachedSeeded } from "../../seed-state-cache";
 import { completeGoal, createGoal, deleteGoal, getGoalById, getGoalSourceOptions, getGoals, moveGoal, reopenGoal, updateGoal } from "../../goal-service";
 import { serverGet, serverPost } from "../../server-api";
 import { clearLiveUser, registerLiveUser } from "../../live-auth";
@@ -23,13 +23,10 @@ suite("goals against the live server (through the local service exports)", () =>
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
     await registerLiveUser(LIVE, "live-goals-");
-    await setDataSource("server");
-    expect(isServerMode()).toBe(true);
+    await cacheSeeded(true);
+    expect(await getCachedSeeded()).toBe(true);
     await serverPost("/api/assets", { name: "Bank", category: "CASH", amount: 1000 });
     alloc = (await serverGet<any[]>("/api/assets/allocations"))[0].id;
-  });
-  afterAll(async () => {
-    await setDataSource("device");
   });
 
   test("goal lifecycle", async () => {

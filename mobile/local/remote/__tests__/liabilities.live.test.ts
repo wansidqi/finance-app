@@ -11,7 +11,7 @@ jest.mock("expo-secure-store", () => ({
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
 
 import { payLiability } from "../../commitment-payment";
-import { isServerMode, setDataSource } from "../../data-source";
+import { cacheSeeded, getCachedSeeded } from "../../seed-state-cache";
 import { applyLiabilityMatch, canUndoLiabilityMatch, undoLiabilityMatch } from "../../liability-matching";
 import { createLiability, deleteLiability, getAllLiabilities, getLiabilityById, updateLiability } from "../../liability-service";
 import { canUnsettle, previousFieldsOf, resettleLiability, settleLiability, unsettleLiability } from "../../liability-settlement";
@@ -28,13 +28,10 @@ suite("liabilities against the live server (through the local service exports)",
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
     await registerLiveUser(LIVE, "live-liabilities-");
-    await setDataSource("server");
-    expect(isServerMode()).toBe(true);
+    await cacheSeeded(true);
+    expect(await getCachedSeeded()).toBe(true);
     assetId = (await serverPost("/api/assets", { name: "Bank", category: "CASH", amount: 5000 })).id;
     line = (await serverGet<any[]>("/api/assets/allocations"))[0].id;
-  });
-  afterAll(async () => {
-    await setDataSource("device");
   });
 
   const balanceOf = async (id: number) => (await getLiabilityById(id))!.total_balance;

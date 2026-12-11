@@ -22,14 +22,14 @@ const LIVE = process.env.LIVE_SERVER_URL;
 if (LIVE) process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
 const d = LIVE ? describe : describe.skip;
 
-import { setDataSource } from "../../data-source";
+import { cacheSeeded } from "../../seed-state-cache";
 import { clearLiveUser, registerLiveUser } from "../../live-auth";
 import { addVaultDocument, deleteVaultDocument, getAllDocuments, getVaultDocumentData, updateVaultDocument } from "../../vault-service";
 
 d("vault (live server)", () => {
   beforeAll(async () => {
     await registerLiveUser(LIVE, "live-vault-");
-    await setDataSource("server");
+    await cacheSeeded(true);
   });
 
   test("add, list, read, update (with and without a new file), delete", async () => {

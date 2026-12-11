@@ -1,4 +1,4 @@
-import { getServerUrl, isServerMode, setDataSource, SUPPORTED_API_VERSION } from "@/local/data-source";
+import { getServerUrl, SUPPORTED_API_VERSION } from "@/local/data-source";
 import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
 import { clearMirrorStamp, getLastMirrorAt, getMirrorUserId, writeMirrorStamp } from "@/local/remote/offline";
@@ -28,10 +28,10 @@ export const REPLACED_TABLES = IMPORT_TABLES.filter((t) => t.name !== "backup_me
 export type ReplacedTable = (typeof REPLACED_TABLES)[number];
 
 /**
- * Tables kept fresh as the offline mirror. Only the capture log stays out: in
- * server mode it lives on the server (its dedup log), and unsent alerts wait
- * in the native queue, not in this table. Capture rules mirror like any other
- * server-owned table, so offline pickers/rules reads stay correct.
+ * Tables kept fresh as the offline mirror. Only the capture log stays out: it
+ * lives on the server (its dedup log), and unsent alerts wait in the native
+ * queue, not in this table. Capture rules mirror like any other server-owned
+ * table, so offline pickers/rules reads stay correct.
  */
 export const MIRROR_TABLES = REPLACED_TABLES.filter((t) => t.name !== "pending_transactions");
 
@@ -241,27 +241,30 @@ async function localUserDataIsEmpty(): Promise<boolean> {
 }
 
 /**
- * Seeded installs are server-first permanently: if this install is signed in and the
- * account's data was already replaced from a phone, switch to Server mode (a fresh
- * phone then lands straight on server data + mirror pull, no toggle step).
+ * Is this signed-in account activated (seeded) so the mirror may be pulled?
+ * The app is server-first always — there is no mode to switch into; this only
+ * decides whether the (seeded) server data may replace the local mirror.
  *
- * Phase 2a newcomers: a signed-in account that is not seeded yet but whose phone has
- * NO local user data has nothing to seed — activate the account (flips the seed latch
- * server-side) and go straight to Server mode, so the empty server is simply mirrored
- * (its empty pull is refused by copyServerDataToDevice's guard and swallowed by
- * refreshServerMirror). Unseeded installs WITH local data stay in device mode so their
- * data remains reachable for the guided one-time seed via Backup. Activation failure
- * (offline) returns false and is retried on the next kick; this never throws.
- * Returns whether server mode is on afterwards.
- *
- * Account switch: before anything else, if the mirror on this phone was
- * pulled for a different account than the current session, the previous
- * account's local data is pruned (pruneLocalUserData) — this runs even when
- * already in Server mode and even when the new account is unseeded, so no
- * screen (or offline fallback read) can show the previous account's data.
- * The mirror-sync kick awaits this before refreshing the mirror.
+ * - Account switch first: if the mirror on this phone was pulled for a
+ *   different account than the current session, the previous account's local
+ *   data is pruned (pruneLocalUserData) — this runs even when the new account
+ *   is unseeded, so no screen (or offline fallback read) can show the previous
+ *   account's data. The mirror-sync kick awaits this before refreshing.
+ * - No session -> false.
+ * - Cached seeded === true -> true (offline shortcut: a seeded install stays
+ *   activated even when the server is unreachable, so mirror refresh can
+ *   proceed offline).
+ * - Seeded on the server -> cache it and return true.
+ * - Not seeded but this phone has NO local user data: a newcomer has nothing
+ *   to seed — activate the account (flips the seed latch server-side), cache
+ *   true, return true; the empty server is simply mirrored (its empty pull is
+ *   refused by copyServerDataToDevice's guard and swallowed by
+ *   refreshServerMirror). Unseeded installs WITH local data return false so
+ *   their data remains reachable for the guided one-time seed via Backup.
+ * Activation failure (offline) returns false and is retried on the next kick;
+ * this never throws.
  */
-export async function ensureSeededServerMode(): Promise<boolean> {
+export async function ensureAccountActivated(): Promise<boolean> {
   const session = getServerSession();
   if (session) {
     const mirrorUserId = await getMirrorUserId().catch(() => null);
@@ -269,24 +272,21 @@ export async function ensureSeededServerMode(): Promise<boolean> {
       try {
         await pruneLocalUserData(session.userId);
       } catch {
-        // Fail closed: never flip or pull over the previous account's data;
+        // Fail closed: never pull over the previous account's data;
         // the next kick retries the prune.
         return false;
       }
     }
   }
-  if (isServerMode()) return true;
-  // Last-known flag from this phone: a seeded install stays server-mode even offline.
+  if (!session) return false;
+  // Last-known flag from this phone: a seeded install stays activated even offline.
   if ((await getCachedSeeded().catch(() => null)) === true) {
-    await setDataSource("server");
     return true;
   }
-  if (!getServerSession()) return false;
   const seed = await getSeedState().catch(() => null);
   if (!seed) return false;
   await cacheSeeded(seed.seeded);
   if (seed.seeded) {
-    await setDataSource("server");
     return true;
   }
   // Not seeded: only a newcomer with nothing local to seed auto-activates.
@@ -294,7 +294,6 @@ export async function ensureSeededServerMode(): Promise<boolean> {
   const activated = await activateAccount().catch(() => null);
   if (!activated?.seeded) return false;
   await cacheSeeded(true);
-  await setDataSource("server");
   return true;
 }
 
@@ -303,19 +302,28 @@ export const MIRROR_REFRESH_TTL_MS = 15 * 60 * 1000;
 let mirrorInFlight = false;
 
 /**
- * Keeps this phone's SQLite mirror fresh while online (server mode, after the one-time
- * seed). Runs the exact-replace pull over MIRROR_TABLES only — capture tables stay
- * device-local — with no safety snapshot, because the mirror is regenerable from the
- * server at any time and the replace is transactional. Best-effort: any failure
- * (offline, signed out, empty server) just leaves the previous mirror in place.
- * Returns whether a refresh happened.
+ * Keeps this phone's SQLite mirror fresh while online (signed in, after the
+ * one-time seed). Runs the exact-replace pull over MIRROR_TABLES only — capture
+ * tables stay device-local — with no safety snapshot, because the mirror is
+ * regenerable from the server at any time and the replace is transactional.
+ * Best-effort: any failure (offline, signed out, empty server) just leaves the
+ * previous mirror in place. Returns whether a refresh happened.
  */
 export async function refreshServerMirror(): Promise<boolean> {
-  if (mirrorInFlight || !isServerMode()) return false;
+  if (mirrorInFlight || !getServerSession()) return false;
   mirrorInFlight = true;
   try {
     const seed = await getSeedState().catch(() => null);
-    if (!seed?.seeded) return false;
+    if (!seed) return false;
+    if (!seed.seeded) {
+      // Not seeded yet: only a phone with no local user data may activate
+      // (newcomer) and proceed as seeded; with local data the one-time seed
+      // via Backup owns the promotion, so leave the mirror alone.
+      if (!(await localUserDataIsEmpty())) return false;
+      const activated = await activateAccount().catch(() => null);
+      if (!activated?.seeded) return false;
+      await cacheSeeded(true);
+    }
     // Queued offline writes push first: replacing the mirror while ops are pending
     // would wipe their optimistic local rows. Dead-lettered (failed) ops do not block.
     let flushed = 0;

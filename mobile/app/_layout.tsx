@@ -17,7 +17,7 @@ import { useAtom, useSetAtom } from "jotai";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ThemeVeil } from "@/components/theme-veil";
 import { applyPalette, isLightColor, syncCssVariables } from "@/constants/themes";
-import { initDataSource, isServerMode, onDataSourceChange, shouldShowSignInGate } from "@/local/data-source";
+import { purgeLegacyDataSourceKey, shouldShowSignInGate } from "@/local/data-source";
 import { initServerSession, onServerSessionChange } from "@/local/server-session";
 import { ServerSignInGate } from "@/components/server-auth/server-sign-in-gate";
 import { getDockSlots, getThemeSettings } from "@/local/ui-settings-service";
@@ -82,7 +82,7 @@ export default function RootLayout() {
   const themeKey = themeId === "custom" ? `custom-${JSON.stringify(custom)}` : themeId;
   const [themeLoaded, setThemeLoaded] = useState(false);
   const [sourceLoaded, setSourceLoaded] = useState(false);
-  // Signed-out is always gated (phase 2b chunk 4, Option A).
+  // Signed-out is always gated.
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const appliedTheme = useRef<string | null>(null);
   // Apply before children render so they read the right palette.
@@ -109,34 +109,30 @@ export default function RootLayout() {
     Promise.all([theme, dock]).finally(() => setThemeLoaded(true));
   }, [setThemeIdAtom, setCustomAtom, setDockSlots]);
 
-  // Which data source to use must be known before the first screen reads anything.
+  // Whether anyone is signed in must be known before the first screen reads
+  // anything (the gate covers the app while signed out).
   useEffect(() => {
     let signedIn = false;
     const refreshGate = () => setNeedsSignIn(shouldShowSignInGate(signedIn));
-    Promise.all([
-      initDataSource().catch((err) => console.warn("Failed to load data source", err)),
-      initServerSession()
-        .then((s) => {
-          signedIn = s !== null;
-        })
-        .catch((err) => console.warn("Failed to load server session", err)),
-    ]).finally(() => {
-      refreshGate();
-      setSourceLoaded(true);
-    });
-    // Switching moves every screen to the other store: drop what was fetched from the old one.
-    const offSource = onDataSourceChange(() => {
-      refreshGate();
-      queryClient.invalidateQueries();
-    });
-    // Signing in or out changes whose server data the screens show.
+    // Retired mode-flag cleanup: fire-and-forget, never blocks startup.
+    void purgeLegacyDataSourceKey();
+    initServerSession()
+      .then((s) => {
+        signedIn = s !== null;
+      })
+      .catch((err) => console.warn("Failed to load server session", err))
+      .finally(() => {
+        refreshGate();
+        setSourceLoaded(true);
+      });
+    // Signing in or out changes whose server data the screens show: drop
+    // whatever was fetched for the previous account.
     const offSession = onServerSessionChange((s) => {
       signedIn = s !== null;
       refreshGate();
-      if (isServerMode()) queryClient.invalidateQueries();
+      queryClient.invalidateQueries();
     });
     return () => {
-      offSource();
       offSession();
     };
   }, [queryClient]);

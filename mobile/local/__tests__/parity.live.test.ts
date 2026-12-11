@@ -46,7 +46,8 @@ jest.mock("../state-location-service", () => ({
   getStoredLocation: async () => ({ state: "selangor", method: "gps", rawRegion: "Selangor", detectedAt: "x" }),
 }));
 
-import { setDataSource } from "../data-source";
+import { cacheSeeded } from "../seed-state-cache";
+import { clearServerSession } from "../server-session";
 import { serverGet } from "../server-api";
 import { registerLiveUser } from "../live-auth";
 import { addAllocation, adjustAllocationBalance, createAsset, getAllAssets, getAllocations, moveBetweenAllocations, setAccountTotal } from "../asset-service";
@@ -191,20 +192,22 @@ suite("device and server give the same answers (same scenario, same service func
 
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
-    await setDataSource("device");
+    await clearServerSession();
+    await cacheSeeded(false);
     await getDb();
     deviceRaw = await scenario();
     device = strip(deviceRaw);
 
     await registerLiveUser(LIVE, "parity-");
-    await setDataSource("server");
+    await cacheSeeded(true);
     serverRaw = await scenario();
     server = strip(serverRaw);
     serverReport = await serverGet<any>("/api/reports/month/2026-12-05");
     if (process.env.PARITY_DUMP) console.log(JSON.stringify({ device, server }, null, 1));
   }, 120000);
   afterAll(async () => {
-    await setDataSource("device");
+    await clearServerSession();
+    await cacheSeeded(false);
   });
 
   for (const key of ["accounts", "ledger", "liabilities", "goals", "relief", "zakat", "report", "zakatPaid", "repeats", "dueRepeats", "reminders"]) {

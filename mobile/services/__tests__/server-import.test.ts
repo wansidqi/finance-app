@@ -35,7 +35,7 @@ jest.mock("expo-secure-store", () => ({
 let mockUuidCounter = 0;
 jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
 
-import { DEFAULT_SERVER_URL, setDataSource } from "@/local/data-source";
+import { DEFAULT_SERVER_URL } from "@/local/data-source";
 import { getDb } from "@/local/db";
 import { getImportSourceId, getLastImportAt } from "@/local/server-import-state";
 import { clearServerSession, getServerSession, setServerSession } from "@/local/server-session";
@@ -330,11 +330,11 @@ describe("uploadMissingFiles (files-only recovery)", () => {
   });
 
   afterEach(async () => {
-    await setDataSource("device");
+    await clearServerSession();
   });
 
   test("uploads only the missing small files, with stable recovery uuids", async () => {
-    await setDataSource("server");
+    await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
     const report = await uploadMissingFiles();
     expect(report).toMatchObject({ receiptsUploaded: 1, vaultUploaded: 1, alreadyThere: 0, skippedTooBig: 1 });
     const receiptPost = posts.find((p) => p.url.includes("/api/receipts"));
@@ -345,7 +345,7 @@ describe("uploadMissingFiles (files-only recovery)", () => {
   });
 
   test("files already on the server are counted, not re-uploaded", async () => {
-    await setDataSource("server");
+    await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
     serverReceipts = [{ id: 77, transaction_id: 50, file_name: "a.png", mime_type: "image/png", size_bytes: 5, created_at: "2026-12-11T00:00:00.000Z" }];
     serverVault = [{ id: 78, name: "Passport", file_name: "p.pdf", mime_type: "application/pdf", size_bytes: 2, expiry_date: null, note: null, folder: null, created_at: "2026-12-11T00:00:00.000Z", updated_at: "2026-12-11T00:00:00.000Z" }];
     const report = await uploadMissingFiles();
@@ -353,9 +353,9 @@ describe("uploadMissingFiles (files-only recovery)", () => {
     expect(posts.length).toBe(0);
   });
 
-  test("device mode refuses without any traffic", async () => {
-    await setDataSource("device");
-    await expect(uploadMissingFiles()).rejects.toThrow(/Server mode/);
+  test("signed out refuses without any traffic", async () => {
+    await clearServerSession();
+    await expect(uploadMissingFiles()).rejects.toThrow(/signed-in/);
     expect(posts.length).toBe(0);
   });
 });

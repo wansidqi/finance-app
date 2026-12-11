@@ -22,7 +22,7 @@ const LIVE = process.env.LIVE_SERVER_URL;
 if (LIVE) process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
 const d = LIVE ? describe : describe.skip;
 
-import { setDataSource } from "../../data-source";
+import { cacheSeeded } from "../../seed-state-cache";
 import { serverPost } from "../../server-api";
 import { clearLiveUser, registerLiveUser } from "../../live-auth";
 import { getAllCategories, setHaulStart, upsertTracker } from "../../zakat-service";
@@ -30,7 +30,7 @@ import { getAllCategories, setHaulStart, upsertTracker } from "../../zakat-servi
 d("zakat (live server)", () => {
   beforeAll(async () => {
     await registerLiveUser(LIVE, "live-zakat-");
-    await setDataSource("server");
+    await cacheSeeded(true);
   });
 
   test("end to end through the local service exports", async () => {

@@ -1,7 +1,6 @@
 import { Plate } from "@/components/silver/plate";
-import { SilverButton } from "@/components/silver/silver-button";
 import { CONTENT_INSET, palette } from "@/constants/palette";
-import { getServerUrl, setDataSource } from "@/local/data-source";
+import { getServerUrl } from "@/local/data-source";
 import { useEffect, useState } from "react";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { Text, View } from "react-native";
@@ -9,8 +8,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SignInForm } from "./sign-in-form";
 
 /**
- * Covers the app while Server mode is on and no one is signed in. This phone mode never shows
- * it: the phone's own data needs no account. Switching back to This phone is always one tap away.
+ * Covers the app while no one is signed in: the app is server-first always,
+ * so every screen needs a session. This phone's own (mirror) data is not
+ * affected by signing in.
  */
 export function ServerSignInGate() {
   const insets = useSafeAreaInsets();
@@ -39,8 +39,8 @@ export function ServerSignInGate() {
           Data server
         </Text>
         <Text className="mt-2 font-sans text-[15px] leading-6 text-ink-soft">
-          Server mode is on, so your data comes from the data server{url ? ` (${url.replace(/^https?:\/\//, "")})` : ""}.
-          Sign in to see it. This phone&apos;s own data is not affected.
+          Your data comes from the data server{url ? ` (${url.replace(/^https?:\/\//, "")})` : ""}. Sign in to see
+          it. This phone&apos;s own data is not affected.
         </Text>
 
         <Plate className="mt-6">
@@ -53,13 +53,6 @@ export function ServerSignInGate() {
             minutes.
           </Text>
         ) : null}
-
-        <View className="mt-8 items-start">
-          <Text className="font-sans text-[14px] leading-5 text-ink-soft">Not now?</Text>
-          <View className="mt-2">
-            <SilverButton label="Use this phone's data instead" variant="secondary" onPress={() => setDataSource("device")} />
-          </View>
-        </View>
       </KeyboardAwareScrollView>
     </View>
   );

@@ -3,7 +3,7 @@
 import { DevToolRow } from "@/components/dev/dev-tools";
 import { haptic } from "@/constants/motion";
 import { saveServerOverwriteSnapshot } from "@/services/backup";
-import { ensureSeededServerMode, refreshServerMirror } from "@/services/server-export";
+import { ensureAccountActivated, refreshServerMirror } from "@/services/server-export";
 import {
   devResetSeedFlag,
   devResetServerData,
@@ -50,7 +50,7 @@ export function ServerDevTools() {
       "Seed",
       async () => {
         const report = await runReplaceImport(async () => saveServerOverwriteSnapshot(await downloadServerExport()));
-        await ensureSeededServerMode().catch(() => false);
+        await ensureAccountActivated().catch(() => false);
         await refreshServerMirror().catch(() => {});
         return `Server replaced from this phone. Previous server data saved as ${report.safetyFile}.`;
       },

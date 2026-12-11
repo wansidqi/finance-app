@@ -54,8 +54,7 @@ import * as SecureStore from "expo-secure-store";
 import { getDb } from "@/local/db";
 import { getImportSourceId } from "@/local/server-import-state";
 import { clearServerSession, setServerSession } from "@/local/server-session";
-import { isServerMode, setDataSource } from "@/local/data-source";
-import { copyServerDataToDevice, ensureSeededServerMode, pruneLocalUserData, REPLACED_TABLES } from "../server-export";
+import { copyServerDataToDevice, ensureAccountActivated, pruneLocalUserData, REPLACED_TABLES } from "../server-export";
 
 let serverTables: Record<string, any[]> = {};
 let requested: string[] = [];
@@ -200,7 +199,7 @@ test("sends the signed-in session token on every export request", async () => {
   for (const h of requestedHeaders) expect(h).toMatchObject({ authorization: "Bearer tok-1" });
 });
 
-describe("ensureSeededServerMode", () => {
+describe("ensureAccountActivated", () => {
   let calls = 0;
   let activateRequests: { url: string; method?: string; body?: string }[] = [];
 
@@ -224,10 +223,11 @@ describe("ensureSeededServerMode", () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    // Reset the secure-store read mock (the cached-seeded test overrides it).
+    (SecureStore.getItemAsync as jest.Mock).mockImplementation(async () => null);
     calls = 0;
     activateRequests = [];
     mockMirrorUserId = null;
-    await setDataSource("device");
     (global as any).fetch = jest.fn(async (url: string, init: any) => {
       calls++;
       if (url.includes("/api/import/activate")) {
@@ -244,30 +244,27 @@ describe("ensureSeededServerMode", () => {
     });
   });
 
-  test("signed in + seeded switches to server mode (fresh phone)", async () => {
+  test("signed in + seeded is activated (fresh phone)", async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/?seeded=1";
     await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
-    await expect(ensureSeededServerMode()).resolves.toBe(true);
-    expect(isServerMode()).toBe(true);
+    await expect(ensureAccountActivated()).resolves.toBe(true);
   });
 
-  test("signed in + not seeded stays on this phone", async () => {
+  test("signed in + not seeded is not activated", async () => {
     // Legacy install: local data present, so no auto-activation (the guided
     // sign-in + seed path via Backup remains reachable).
     await seedLocalAsset();
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
     await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
-    await expect(ensureSeededServerMode()).resolves.toBe(false);
-    expect(isServerMode()).toBe(false);
+    await expect(ensureAccountActivated()).resolves.toBe(false);
     expect(activateRequests).toEqual([]);
   });
 
-  test("signed in + not seeded + no local data activates the account and switches to server mode", async () => {
+  test("signed in + not seeded + no local data activates the account", async () => {
     await clearLocalUserData();
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
     await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
-    await expect(ensureSeededServerMode()).resolves.toBe(true);
-    expect(isServerMode()).toBe(true);
+    await expect(ensureAccountActivated()).resolves.toBe(true);
     expect(activateRequests).toHaveLength(1);
     expect(activateRequests[0].url).toContain("/api/import/activate");
     expect(activateRequests[0].method).toBe("POST");
@@ -279,37 +276,36 @@ describe("ensureSeededServerMode", () => {
     await seedLocalAsset();
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
     await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
-    await expect(ensureSeededServerMode()).resolves.toBe(false);
-    expect(isServerMode()).toBe(false);
+    await expect(ensureAccountActivated()).resolves.toBe(false);
     expect(activateRequests).toEqual([]);
     expect(seededCacheWrites()).not.toContain(true);
   });
 
-  test("a failed activation returns false without throwing and stays on this phone", async () => {
+  test("a failed activation returns false without throwing", async () => {
     await clearLocalUserData();
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/?activate-fails=1";
     await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
-    await expect(ensureSeededServerMode()).resolves.toBe(false);
-    expect(isServerMode()).toBe(false);
+    await expect(ensureAccountActivated()).resolves.toBe(false);
     expect(activateRequests).toHaveLength(1);
     expect(seededCacheWrites()).not.toContain(true);
   });
 
-  test("signed out never asks the server and stays on this phone", async () => {
+  test("signed out never asks the server", async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/?seeded=1";
-    await expect(ensureSeededServerMode()).resolves.toBe(false);
-    expect(isServerMode()).toBe(false);
+    await expect(ensureAccountActivated()).resolves.toBe(false);
     expect(calls).toBe(0);
   });
 
-  test("already in server mode is a no-op without asking", async () => {
-    await setDataSource("server");
-    await expect(ensureSeededServerMode()).resolves.toBe(true);
+  test("cached seeded=true is a no-op without asking (offline shortcut)", async () => {
+    await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
+    (SecureStore.getItemAsync as jest.Mock).mockImplementation(async (key: string) =>
+      key === "data_seed_state_cache" ? JSON.stringify({ seeded: true }) : null,
+    );
+    await expect(ensureAccountActivated()).resolves.toBe(true);
     expect(calls).toBe(0);
-    await setDataSource("device");
   });
 
-  test("account switch wipes the previous account's local data before the seeded flip", async () => {
+  test("account switch wipes the previous account's local data before activation", async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/?seeded=1";
     mockMirrorUserId = "u-old";
     await seedPhone();
@@ -319,8 +315,7 @@ describe("ensureSeededServerMode", () => {
       "INSERT INTO sync_outbox (client_uuid, kind, payload, user_id) VALUES ('uuid-old', 'createTransaction', '{}', 'u-old'), ('uuid-legacy', 'createTransaction', '{}', NULL), ('uuid-new', 'createTransaction', '{}', 'u-new')",
     );
     await setServerSession({ token: "tok-new", userId: "u-new", email: "new@example.com" });
-    await expect(ensureSeededServerMode()).resolves.toBe(true);
-    expect(isServerMode()).toBe(true);
+    await expect(ensureAccountActivated()).resolves.toBe(true);
     // Previous account's replaced data is gone...
     expect(await db.getAllAsync("SELECT id FROM assets")).toEqual([]);
     expect(await db.getAllAsync("SELECT id FROM transactions")).toEqual([]);
@@ -339,7 +334,7 @@ describe("ensureSeededServerMode", () => {
     mockMirrorUserId = "u1";
     await seedLocalAsset();
     await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
-    await expect(ensureSeededServerMode()).resolves.toBe(true);
+    await expect(ensureAccountActivated()).resolves.toBe(true);
     const db = await getDb();
     expect((await db.getAllAsync<any>("SELECT id FROM assets")).map((a) => a.id)).toEqual([1]);
   });
@@ -349,9 +344,8 @@ describe("ensureSeededServerMode", () => {
     mockMirrorUserId = "u-old";
     await seedLocalAsset();
     await setServerSession({ token: "tok-new", userId: "u-new", email: "new@example.com" });
-    // The wipe empties the phone, so the newcomer path auto-activates instead
-    // of stranding the previous account's data in device mode.
-    await expect(ensureSeededServerMode()).resolves.toBe(true);
+    // The wipe empties the phone, so the newcomer path auto-activates.
+    await expect(ensureAccountActivated()).resolves.toBe(true);
     const db = await getDb();
     expect(await db.getAllAsync("SELECT id FROM assets")).toEqual([]);
     expect(activateRequests).toHaveLength(1);
@@ -362,7 +356,6 @@ describe("pruneLocalUserData", () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     mockMirrorUserId = null;
-    await setDataSource("device");
   });
 
   async function seedPruneFixtures() {

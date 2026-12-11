@@ -10,7 +10,7 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
 
-import { isServerMode, setDataSource } from "../../data-source";
+import { cacheSeeded, getCachedSeeded } from "../../seed-state-cache";
 import {
   advanceOverdueRecurringReminders,
   createReminder,
@@ -30,11 +30,8 @@ suite("reminders against the live server (through the local service exports)", (
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
     await registerLiveUser(LIVE, "live-reminders-");
-    await setDataSource("server");
-    expect(isServerMode()).toBe(true);
-  });
-  afterAll(async () => {
-    await setDataSource("device");
+    await cacheSeeded(true);
+    expect(await getCachedSeeded()).toBe(true);
   });
 
   test("full reminder lifecycle", async () => {

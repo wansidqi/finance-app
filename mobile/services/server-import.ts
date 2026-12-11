@@ -1,4 +1,4 @@
-import { getServerUrl, isServerMode, SUPPORTED_API_VERSION } from "@/local/data-source";
+import { getServerUrl, SUPPORTED_API_VERSION } from "@/local/data-source";
 import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
 import { getImportSourceId, markImported } from "@/local/server-import-state";
@@ -257,7 +257,7 @@ export async function getSeedState(): Promise<SeedState> {
 /**
  * Flips this account's seed latch without moving any data (POST /api/import/activate,
  * idempotent, authenticated, empty body). For newcomers with no local data: the account
- * is marked seeded so this install can go straight to Server mode. Returns the new seed state.
+ * is marked seeded so this install can go straight to the server mirror. Returns the new seed state.
  */
 export async function activateAccount(): Promise<SeedState> {
   return requestJson("/api/import/activate", {}) as Promise<SeedState>;
@@ -372,7 +372,7 @@ function localBytes(data: unknown): Uint8Array {
  * server dedups on.
  */
 export async function uploadMissingFiles(onProgress?: (p: ImportProgress) => void): Promise<MissingFilesReport> {
-  if (!isServerMode()) throw new Error("Upload missing files needs Server mode.");
+  if (!getServerSession()) throw new Error("Upload missing files needs a signed-in server account.");
   const db = await getDb();
   const report: MissingFilesReport = { receiptsUploaded: 0, vaultUploaded: 0, alreadyThere: 0, skippedTooBig: 0 };
 

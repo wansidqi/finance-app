@@ -41,7 +41,6 @@ jest.mock("expo-secure-store", () => ({
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
 
 import { getDb } from "../../db";
-import { setDataSource } from "../../data-source";
 import { cacheSeeded } from "../../seed-state-cache";
 import { clearServerSession, setServerSession } from "../../server-session";
 import {
@@ -79,14 +78,10 @@ beforeEach(async () => {
     return { ok: r.status < 400, status: r.status, text: async () => (r.body === undefined ? "" : JSON.stringify(r.body)) };
   });
   await getDb();
-  await setDataSource("device");
   await clearServerSession();
   await cacheSeeded(false);
 });
 
-afterEach(async () => {
-  await setDataSource("device");
-});
 
 const linkableRow = {
   allocation_id: 11,
@@ -109,7 +104,6 @@ const txnRow = (over: any = {}) => ({
 });
 
 test("ingestEvent posts the raw alert without the native queue id and maps the transaction", async () => {
-  await setDataSource("server");
   await useServerReads();
   reply({ status: "recorded", transaction: txnRow() });
   const res = await remoteCapture.ingestEvent({
@@ -141,7 +135,6 @@ test("ingestEvent posts the raw alert without the native queue id and maps the t
 });
 
 test("server mode: linkable accounts, rules and suggest come from the server", async () => {
-  await setDataSource("server");
   await useServerReads();
   reply([linkableRow]);
   await expect(getLinkableAccounts()).resolves.toEqual([linkableRow]);
@@ -160,7 +153,6 @@ test("server mode: linkable accounts, rules and suggest come from the server", a
 });
 
 test("server mode: learn posts the rule; linkWaiting returns the server count", async () => {
-  await setDataSource("server");
   await useServerReads();
   reply([]);
   await learnAccountRule("com.maybank", "1155", 11);
@@ -173,7 +165,6 @@ test("server mode: learn posts the rule; linkWaiting returns the server count", 
 });
 
 test("server mode: capture log reads and prune dispatch to the server, rows mapped to device shape", async () => {
-  await setDataSource("server");
   await useServerReads();
   reply([
     {
@@ -203,7 +194,6 @@ test("server mode: capture log reads and prune dispatch to the server, rows mapp
 });
 
 test("server mode offline: linkable accounts fall back to the local mirror and record it", async () => {
-  await setDataSource("server");
   await useServerReads();
   offline = true;
   await expect(getLinkableAccounts()).resolves.toEqual([]);

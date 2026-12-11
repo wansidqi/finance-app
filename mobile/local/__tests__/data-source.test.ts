@@ -20,17 +20,13 @@ jest.mock("expo-constants", () => ({
 
 import {
   appVariant,
-  initDataSource,
-  isServerMode,
-  onDataSourceChange,
   checkServer,
   dataSourceControlsVisible,
   DEFAULT_SERVER_URL,
-  getDataSource,
   getServerUrl,
   normalizeServerUrl,
+  purgeLegacyDataSourceKey,
   ServerUrlError,
-  setDataSource,
   setServerUrl,
   shouldShowSignInGate,
 } from "../data-source";
@@ -59,14 +55,7 @@ describe("normalizeServerUrl", () => {
   });
 });
 
-describe("source and address", () => {
-  test("defaults to this phone and remembers the choice", async () => {
-    expect(await getDataSource()).toBe("device");
-    await setDataSource("server");
-    expect(await getDataSource()).toBe("server");
-    await setDataSource("device");
-    expect(await getDataSource()).toBe("device");
-  });
+describe("server address", () => {
   test("a typed address wins over the baked-in one; clearing it goes back", async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://10.0.0.5:3000/";
     expect(await getServerUrl()).toBe("http://10.0.0.5:3000");
@@ -74,34 +63,17 @@ describe("source and address", () => {
     expect(await getServerUrl()).toBe("http://192.168.100.117:3000");
     expect(await setServerUrl("")).toBe("http://10.0.0.5:3000");
   });
-  test("init discards a previously saved server address so the default applies", async () => {
+  test("purge discards the legacy mode key and any previously saved server address so the default applies", async () => {
+    mockStore.set("data_source_mode", "server");
     mockStore.set("data_server_url", "http://192.168.100.122:3000");
-    await initDataSource();
+    await purgeLegacyDataSourceKey();
+    expect(mockStore.has("data_source_mode")).toBe(false);
     expect(await getServerUrl()).toBe(DEFAULT_SERVER_URL);
   });
   test("with nothing typed or baked in, falls back to this PC's Tailscale name; a bad one is not saved", async () => {
     expect(await getServerUrl()).toBe(DEFAULT_SERVER_URL);
     await expect(setServerUrl("localhost:3000")).rejects.toThrow(ServerUrlError);
     expect(await getServerUrl()).toBe(DEFAULT_SERVER_URL);
-  });
-});
-
-describe("in-memory mode", () => {
-  test("isServerMode follows the saved choice after init, and switching notifies listeners once", async () => {
-    await setDataSource("device");
-    expect(isServerMode()).toBe(false);
-    mockStore.set("data_source_mode", "server");
-    await initDataSource();
-    expect(isServerMode()).toBe(true);
-    const seen: string[] = [];
-    const off = onDataSourceChange((m) => seen.push(m));
-    await setDataSource("server"); // no change, no event
-    await setDataSource("device");
-    await setDataSource("server");
-    off();
-    await setDataSource("device");
-    expect(seen).toEqual(["device", "server"]);
-    expect(isServerMode()).toBe(false);
   });
 });
 

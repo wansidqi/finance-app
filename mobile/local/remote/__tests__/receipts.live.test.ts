@@ -22,7 +22,7 @@ const LIVE = process.env.LIVE_SERVER_URL;
 if (LIVE) process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
 const d = LIVE ? describe : describe.skip;
 
-import { setDataSource } from "../../data-source";
+import { cacheSeeded } from "../../seed-state-cache";
 import { serverGet, serverPost } from "../../server-api";
 import { clearLiveUser, registerLiveUser } from "../../live-auth";
 import { addReceipt, deleteReceipt, deleteReceiptsByTransaction, getReceiptData, getReceiptsByTransaction } from "../../receipt-service";
@@ -30,7 +30,7 @@ import { addReceipt, deleteReceipt, deleteReceiptsByTransaction, getReceiptData,
 d("receipts (live server)", () => {
   beforeAll(async () => {
     await registerLiveUser(LIVE, "live-receipts-");
-    await setDataSource("server");
+    await cacheSeeded(true);
   });
 
   test("add, list, read bytes, delete", async () => {

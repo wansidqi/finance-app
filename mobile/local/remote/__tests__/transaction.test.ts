@@ -15,7 +15,6 @@ jest.mock("../../db", () => ({
     throw new Error("SQLite used in server mode");
   },
 }));
-import { setDataSource } from "../../data-source";
 import { cacheSeeded } from "../../seed-state-cache";
 import { setServerSession } from "../../server-session";
 
@@ -28,7 +27,6 @@ const sig = (c: Call) => `${c.method} ${path(c)}`;
 
 beforeAll(async () => {
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://srv.test";
-  await setDataSource("server");
   await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
   await cacheSeeded(true);
 });
