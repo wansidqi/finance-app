@@ -7,6 +7,7 @@
  *
  * Runs only against a live server (a throwaway database, started with AUTH_DEV_USER_HEADER=1):
  *   LIVE_SERVER_URL=http://127.0.0.1:3055 npx jest local/__tests__/parity.live.test.ts
+ * Run with TZ=Asia/Kuala_Lumpur so the near-midnight grouping case is deterministic.
  */
 jest.mock("expo-sqlite", () => {
   const { DatabaseSync } = require("node:sqlite");
@@ -54,6 +55,8 @@ import { createLiability, getAllLiabilities } from "../liability-service";
 import { buildMonthReport, zakatPaidInYear } from "../report";
 import { getReliefSummary } from "../tax-relief-service";
 import { createTransaction, deleteTransaction, getAllTransactions, updateTransaction } from "../transaction-service";
+import { getDueRepeats, getRepeats, recordRepeat, repeatTransaction, skipRepeat, stopRepeat, today, updateRepeat } from "../recurring-service";
+import { createReminder, getAllReminders } from "../reminder-service";
 import { getAllCategories } from "../zakat-service";
 import { getDb } from "../db";
 
@@ -78,6 +81,12 @@ async function scenario() {
   // Big enough to be over nisab on both sides, with cents so 2.5% needs rounding.
   await createAsset({ name: "Fixed deposit", platform: "BankY", category: "CASH", amount: 200000.37 });
   const extra = await addAllocation({ asset_id: bank.id, label: "Pocket", category: "CASH", amount: 0.3, is_zakatable: true, is_mine: true });
+  // Live-gold line: the device values it at quantity x mocked gram price (300), the server at the stored amount.
+  // Big enough to clear the server's real (fallback) nisab too, not just the mocked RM1000 on the device side.
+  const gold = await createAsset({ name: "Gold", platform: "PublicGold", category: "GOLD", amount: 100000 });
+  await addAllocation({ asset_id: gold.id, label: "10g bar", category: "GOLD", amount: 3000, quantity: 10, use_live_gold_price: true, is_zakatable: true, is_mine: true });
+  const wallet = await createAsset({ name: "Wallet", platform: "Cash", category: "CASH", amount: 10.5 });
+  const walletLine = (await getAllocations(wallet.id))[0];
 
   // Ledger: many small amounts (float noise), an income, a transfer, an edit and a delete.
   for (let i = 0; i < 10; i++) await createTransaction({ type: "expense", amount: 0.1, category: "food", description: "Snack " + i, allocation_id: bankLine.id, occurred_at: AT(5) });
@@ -88,6 +97,10 @@ async function scenario() {
   const gone = await createTransaction({ type: "expense", amount: 12.34, category: "food", description: "Oops", allocation_id: bankLine.id, occurred_at: AT(8) });
   await deleteTransaction(gone.id);
   await createTransaction({ type: "expense", amount: 300.1, category: "zakat", description: "Fitrah", allocation_id: saveLine.id, occurred_at: AT(9) });
+  // Near local midnight: 18:30Z on 30 Nov is 02:30 on 1 Dec at UTC+8, so December grouping differs by timezone handling alone.
+  await createTransaction({ type: "expense", amount: 77.77, category: "food", description: "Midnight snack", allocation_id: bankLine.id, occurred_at: "2026-11-30T18:30:00.000Z" });
+  // Overdrawn line: spending past the balance drives it negative on both sides.
+  await createTransaction({ type: "expense", amount: 25.5, category: "food", description: "Overdrawn", allocation_id: walletLine.id, occurred_at: AT(11) });
 
   // Account operations.
   for (let i = 0; i < 10; i++) await adjustAllocationBalance(extra.id, 0.1);
@@ -108,6 +121,22 @@ async function scenario() {
     await createTransaction({ type: "expense", amount, category: "other", description: "Book", tax_relief_category: "lifestyle", assessment_year: 2026, allocation_id: bankLine.id, occurred_at: AT(13) });
   }
 
+  // Repeats: record one (moves the balance, advances), skip the next, edit + stop another.
+  const rent = await createTransaction({ type: "expense", amount: 50.25, category: "bills", description: "Rent", allocation_id: bankLine.id, occurred_at: AT(3) });
+  const rentRepeat = await repeatTransaction(rent, "MONTHLY");
+  await recordRepeat(rentRepeat.id);
+  await skipRepeat(rentRepeat.id);
+  const gym = await createTransaction({ type: "expense", amount: 30, category: "health", description: "Gym", allocation_id: bankLine.id, occurred_at: AT(4) });
+  const gymRepeat = await repeatTransaction(gym, "WEEKLY");
+  await updateRepeat(gymRepeat.id, { amount: 35.5, frequency: "MONTHLY", next_due: "2027-01-15" });
+  await stopRepeat(gymRepeat.id);
+
+  // Reminders: one due in a few days, one long overdue monthly (both sides roll it forward on listing).
+  const soon = new Date();
+  soon.setDate(soon.getDate() + 3);
+  await createReminder({ name: "Rent soon", next_due_date: today(soon), recurrence: "monthly" });
+  await createReminder({ name: "Old subscription", next_due_date: "2026-10-31", recurrence: "monthly" });
+
   const accounts = await getAllAssets();
   const out: Record<string, unknown> = {};
   out.accounts = [];
@@ -122,7 +151,14 @@ async function scenario() {
   out.liabilities = (await getAllLiabilities()).map((l) => ({ name: l.name, total_balance: l.total_balance, monthly_payment: l.monthly_payment, remaining_month: l.remaining_month }));
   out.goals = (await getGoals()).map((g) => ({ name: g.name, target_amount: g.target_amount, progress: (g as any).progress, saved: (g as any).saved }));
   out.relief = (await getReliefSummary(2026)).filter((r) => r.claimed > 0);
-  out.zakat = (await getAllCategories()).map((z) => ({ category: z.category, value: z.value, zakat_due: z.zakat_due, nisab_reached: z.nisab_reached, platform_breakdown: z.platform_breakdown }));
+  out.zakat = (await getAllCategories()).map((z) => ({ category: z.category, value: z.value, zakat_due: z.zakat_due, nisab_reached: z.nisab_reached, platform_breakdown: z.platform_breakdown, next_due_date_hijri: z.next_due_date_hijri }));
+  out.repeats = (await getRepeats())
+    .map((r) => ({ description: r.description, amount: r.amount, frequency: r.frequency, next_due: r.next_due, day_of_month: r.day_of_month }))
+    .sort((a, b) => String(a.description).localeCompare(String(b.description)));
+  out.dueRepeats = (await getDueRepeats("2027-03-03")).map((r) => r.description).sort();
+  out.reminders = (await getAllReminders())
+    .map((r) => ({ name: r.name, next_due_date: r.next_due_date, status: r.status, days_until_due: r.days_until_due, is_overdue: r.is_overdue, is_due_today: r.is_due_today }))
+    .sort((a, b) => a.name.localeCompare(b.name));
   // Reports as the app builds them (over whichever side's transactions).
   const report = buildMonthReport(txns, { year: 2026, month: 11 });
   out.report = { expenses: report.expenses, income: report.income, savings: report.savings };
@@ -130,20 +166,36 @@ async function scenario() {
   return out;
 }
 
+const HIJRI_MONTHS: Record<string, number> = {
+  Muharram: 0, Safar: 1, "Rabi' al-Awwal": 2, "Rabi' al-Akhir": 3, "Jumada al-Awwal": 4, "Jumada al-Akhir": 5,
+  Rajab: 6, Rejab: 6, "Sha'ban": 7, Ramadan: 8, Shawwal: 9, "Dhu al-Qi'dah": 10, "Dhu al-Hijjah": 11,
+};
+/** Approximate ordinal for a "<day> <Month> <year>" Hijri date, good enough to bound drift to a day or two. */
+const hijriOrdinal = (s: string): number | null => {
+  const m = /^(\d+) (.+) (\d+)H?$/.exec(s.trim());
+  if (!m) return null;
+  const mon = HIJRI_MONTHS[m[2]];
+  return mon === undefined ? null : Number(m[3]) * 354 + mon * 29.53 + Number(m[1]);
+};
+
 suite("device and server give the same answers (same scenario, same service functions)", () => {
   let device: any;
   let server: any;
+  let deviceRaw: any;
+  let serverRaw: any;
   let serverReport: any;
 
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = LIVE;
     await setDataSource("device");
     await getDb();
-    device = strip(await scenario());
+    deviceRaw = await scenario();
+    device = strip(deviceRaw);
 
     setServerUserId("parity-" + Date.now());
     await setDataSource("server");
-    server = strip(await scenario());
+    serverRaw = await scenario();
+    server = strip(serverRaw);
     serverReport = await serverGet<any>("/api/reports/month/2026-12-05");
     if (process.env.PARITY_DUMP) console.log(JSON.stringify({ device, server }, null, 1));
   }, 120000);
@@ -151,11 +203,22 @@ suite("device and server give the same answers (same scenario, same service func
     await setDataSource("device");
   });
 
-  for (const key of ["accounts", "ledger", "liabilities", "goals", "relief", "zakat", "report", "zakatPaid"]) {
+  for (const key of ["accounts", "ledger", "liabilities", "goals", "relief", "zakat", "report", "zakatPaid", "repeats", "dueRepeats", "reminders"]) {
     test(key, () => {
       expect(server[key]).toEqual(device[key]);
     });
   }
+
+  test("hijri due dates drift by at most a day or two (tabular estimate vs calendar)", () => {
+    for (const dz of deviceRaw.zakat) {
+      const sz = serverRaw.zakat.find((z: any) => z.category === dz.category);
+      if (!dz.next_due_date_hijri || !sz?.next_due_date_hijri) continue;
+      const a = hijriOrdinal(dz.next_due_date_hijri);
+      const b = hijriOrdinal(sz.next_due_date_hijri);
+      if (a === null || b === null) throw new Error(`unparseable hijri date: ${dz.next_due_date_hijri} / ${sz.next_due_date_hijri}`);
+      expect(Math.abs(a - b)).toBeLessThanOrEqual(2);
+    }
+  });
 
   test("the server's own report endpoint agrees with the phone's report", () => {
     expect(serverReport.expenses.total).toBe(device.report.expenses.total);

@@ -4,6 +4,7 @@ import { getDb } from "./db";
 import { pricePerGram as goldPricePerGram } from "./nisab";
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/asset";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
 // Model: Account (one `assets` row, a named place like Luno or Maybank) holds
 // ALLOCATIONS. The allocation is the single unit carrying value, category,
@@ -172,7 +173,14 @@ async function recordEffectiveHistory(assetId: number): Promise<void> {
 
 /** Value history for an account, newest first. */
 export async function getAssetHistory(assetId: number): Promise<AssetHistoryEntry[]> {
-  if (isServerMode()) return remote.getAssetHistory(assetId);
+  if (isServerMode()) {
+    try {
+      return await remote.getAssetHistory(assetId);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   return db.getAllAsync<AssetHistoryEntry>(
     "SELECT id, asset_id, quantity, price, recorded_at FROM asset_value_history WHERE asset_id = ? ORDER BY recorded_at DESC, id DESC",
@@ -181,7 +189,14 @@ export async function getAssetHistory(assetId: number): Promise<AssetHistoryEntr
 }
 
 export async function getAllAssets(): Promise<AssetInterface[]> {
-  if (isServerMode()) return remote.getAllAssets(goldPricePerGram);
+  if (isServerMode()) {
+    try {
+      return await remote.getAllAssets(goldPricePerGram);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   const rows = await db.getAllAsync<AssetRow>("SELECT * FROM assets WHERE status = 'ACTIVE'");
   const byAccount = groupByAccount(await loadAllocations(undefined, await goldPricePerGram()));
@@ -189,7 +204,14 @@ export async function getAllAssets(): Promise<AssetInterface[]> {
 }
 
 export async function getAssetById(id: number): Promise<AssetInterface | null> {
-  if (isServerMode()) return remote.getAssetById(id, goldPricePerGram);
+  if (isServerMode()) {
+    try {
+      return await remote.getAssetById(id, goldPricePerGram);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   const row = await db.getFirstAsync<AssetRow>("SELECT * FROM assets WHERE id = ?", id);
   if (!row) return null;
@@ -422,7 +444,14 @@ async function loadAllocation(id: number): Promise<AssetAllocation | null> {
 
 /** Allocations of an account, oldest first. */
 export async function getAllocations(assetId: number): Promise<AssetAllocation[]> {
-  if (isServerMode()) return remote.getAllocations(assetId, goldPricePerGram);
+  if (isServerMode()) {
+    try {
+      return await remote.getAllocations(assetId, goldPricePerGram);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   return loadAllocations(assetId, await goldPricePerGram());
 }
 
@@ -430,7 +459,14 @@ export async function getAllocations(assetId: number): Promise<AssetAllocation[]
 export async function getAllAllocations(): Promise<
   (AssetAllocation & { account_name: string; account_platform: string | null })[]
 > {
-  if (isServerMode()) return remote.getAllAllocations(goldPricePerGram);
+  if (isServerMode()) {
+    try {
+      return await remote.getAllAllocations(goldPricePerGram);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   const accounts = await db.getAllAsync<{ id: number; name: string; platform: string | null }>(
     "SELECT id, name, platform FROM assets WHERE status = 'ACTIVE'",

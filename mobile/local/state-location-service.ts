@@ -1,6 +1,9 @@
 import { DetectedLocation, MALAYSIA_STATES, MalaysiaStateKey } from "@/interface/nisab-state";
 import * as Location from "expo-location";
 import { getDb } from "./db";
+import { isServerMode } from "./data-source";
+import * as remote from "./remote/ui-settings";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
 /**
  * Aliases seen in reverse-geocode results across iOS (Apple) and Android
@@ -56,16 +59,46 @@ export async function getStoredLocation(): Promise<DetectedLocation | null> {
   const row = await db.getFirstAsync<LocationRow>(
     "SELECT state_key, method, raw_region, detected_at FROM user_location WHERE id = 1",
   );
-  if (!row || !row.detected_at) return null;
-  return {
-    state: (row.state_key as MalaysiaStateKey | null) ?? null,
-    method: (row.method as DetectedLocation["method"]) ?? "unavailable",
-    rawRegion: row.raw_region,
-    detectedAt: row.detected_at,
-  };
+  const local: DetectedLocation | null =
+    row && row.detected_at
+      ? {
+          state: (row.state_key as MalaysiaStateKey | null) ?? null,
+          method: (row.method as DetectedLocation["method"]) ?? "unavailable",
+          rawRegion: row.raw_region,
+          detectedAt: row.detected_at,
+        }
+      : null;
+  if (local?.state) return local;
+  // No locally detected state (fresh phone): pull the per-user state stored on the
+  // server (synced from another device's GPS) instead of falling straight to PPZ.
+  if (isServerMode()) {
+    try {
+      const settings = await remote.getUiSettings();
+      const key = settings.state_key;
+      if (typeof key === "string" && (MALAYSIA_STATES as string[]).includes(key)) {
+        const pulled: DetectedLocation = {
+          state: key as MalaysiaStateKey,
+          method: "server",
+          rawRegion: local?.rawRegion ?? null,
+          detectedAt: local?.detectedAt ?? new Date().toISOString(),
+        };
+        await storeLocation(pulled, false);
+        return pulled;
+      }
+    } catch (err) {
+      if (isOfflineError(err)) noteOfflineFallback();
+    }
+  }
+  return local;
 }
 
-async function storeLocation(result: DetectedLocation): Promise<void> {
+/** Mirrors a detected state to the server's per-user settings (best effort, server mode only). */
+export async function syncStateToServer(state: MalaysiaStateKey | null): Promise<void> {
+  if (!isServerMode() || !state) return;
+  await remote.putUiSettings({ state_key: state }).catch(() => {});
+}
+
+async function storeLocation(result: DetectedLocation, sync = true): Promise<void> {
   const db = await getDb();
   await db.runAsync(
     `INSERT INTO user_location (id, state_key, method, raw_region, detected_at)
@@ -80,6 +113,7 @@ async function storeLocation(result: DetectedLocation): Promise<void> {
     result.rawRegion,
     result.detectedAt,
   );
+  if (sync) await syncStateToServer(result.state);
 }
 
 /**

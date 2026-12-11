@@ -4,6 +4,7 @@ import { getDb } from "./db";
 import { round2 } from "./money";
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/zakat";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { addHijriYear, format as formatHijri } from "./hijri";
 import { resolveNisab } from "./nisab-resolver";
 
@@ -125,7 +126,14 @@ async function ensureTrackerRow(category: string): Promise<ZakatTrackerRow | nul
 }
 
 export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
-  if (isServerMode()) return remote.getAllCategories();
+  if (isServerMode()) {
+    try {
+      return await remote.getAllCategories();
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   // Zakat is aggregated from allocations: each carries its own category, and
   // only zakatable, is_mine ones count.
   const allocations = await getAllAllocations();

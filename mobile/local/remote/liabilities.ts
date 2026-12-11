@@ -111,11 +111,12 @@ export async function deleteLiability(id: number): Promise<void> {
 /** POST /api/liabilities/:id/pay: expense on the account's payment line + payment log + balance, atomically. */
 export async function payLiability(
   liabilityId: number,
-  payment: { amount: number; assetId: number | null; paidAt?: string },
+  payment: { amount: number; assetId: number | null; paidAt?: string; client_uuid?: string },
 ): Promise<TransactionInterface> {
   if (!(payment.amount > 0)) throw new Error("amount must be greater than zero");
   const body: Record<string, unknown> = { amount: payment.amount, asset_id: payment.assetId };
   if (payment.paidAt) body.paid_at = payment.paidAt;
+  if (payment.client_uuid) body.client_uuid = payment.client_uuid;
   try {
     return mapTransaction(await serverPost(`/api/liabilities/${liabilityId}/pay`, body));
   } catch (err) {

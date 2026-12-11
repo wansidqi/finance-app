@@ -3,6 +3,7 @@ import { getCapsForYear, updateCap } from "./tax-relief-service";
 import { getDb } from "./db";
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/lhdn-relief-sync";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
 export const LHDN_RELIEF_PAGE_URL = "https://www.hasil.gov.my/en/individu/pelepasan-cukai/";
 
@@ -131,7 +132,14 @@ export async function getSyncState(): Promise<{
   unmatched: TaxReliefCategoryKey[];
   lastError: string | null;
 }> {
-  if (isServerMode()) return remote.getSyncState();
+  if (isServerMode()) {
+    try {
+      return await remote.getSyncState();
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   const row = await db.getFirstAsync<SyncStateRow>(
     "SELECT last_checked_at, pending_diffs, last_unmatched, last_error FROM lhdn_sync_state WHERE id = 1",
@@ -145,7 +153,14 @@ export async function getSyncState(): Promise<{
 }
 
 export async function shouldRunScheduledCheck(): Promise<boolean> {
-  if (isServerMode()) return remote.shouldRunScheduledCheck();
+  if (isServerMode()) {
+    try {
+      return await remote.shouldRunScheduledCheck();
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const { lastCheckedAt } = await getSyncState();
   if (!lastCheckedAt) return true;
   const elapsedDays = (Date.now() - new Date(lastCheckedAt).getTime()) / (1000 * 60 * 60 * 24);

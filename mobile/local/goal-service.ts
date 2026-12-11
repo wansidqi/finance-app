@@ -1,5 +1,6 @@
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/goals";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import {
   Goal,
   GoalInput,
@@ -165,13 +166,27 @@ async function loadGoalsAndSources(): Promise<{ goals: Goal[]; sources: GoalSour
 
 /** Every goal with its progress, in list order (active by priority, then completed). */
 export async function getGoals(): Promise<GoalWithProgress[]> {
-  if (isServerMode()) return remote.getGoals();
+  if (isServerMode()) {
+    try {
+      return await remote.getGoals();
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const { goals, sources } = await loadGoalsAndSources();
   return computeGoalProgress(goals, sources, await loadBackingAllocations());
 }
 
 export async function getGoalById(id: number): Promise<GoalWithProgress | null> {
-  if (isServerMode()) return remote.getGoalById(id);
+  if (isServerMode()) {
+    try {
+      return await remote.getGoalById(id);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   return (await getGoals()).find((g) => g.id === id) ?? null;
 }
 
@@ -181,7 +196,14 @@ export async function getGoalById(id: number): Promise<GoalWithProgress | null> 
  * don't count against it.
  */
 export async function getGoalSourceOptions(excludeGoalId?: number): Promise<GoalSourceOption[]> {
-  if (isServerMode()) return remote.getGoalSourceOptions(excludeGoalId);
+  if (isServerMode()) {
+    try {
+      return await remote.getGoalSourceOptions(excludeGoalId);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const { goals, sources } = await loadGoalsAndSources();
   const activeIds = new Set(goals.filter((g) => g.status === "ACTIVE").map((g) => g.id));
   const reserved = new Map<number, number>();

@@ -23,6 +23,20 @@ CREATE TABLE IF NOT EXISTS asset_allocations (
 CREATE INDEX IF NOT EXISTS idx_asset_allocations_asset ON asset_allocations(asset_id);
 `;
 
+const SYNC_OUTBOX_DDL = `
+CREATE TABLE IF NOT EXISTS sync_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client_uuid TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status, id);
+`;
+
 const ITEMS_DDL = `
 CREATE TABLE IF NOT EXISTS asset_items (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -142,6 +156,7 @@ CREATE TABLE IF NOT EXISTS recurring_transactions (
 `;
 
 const SCHEMA = `
+${SYNC_OUTBOX_DDL}
 ${ALLOCATIONS_DDL}
 ${ITEMS_DDL}
 ${GOALS_DDL}
@@ -859,6 +874,11 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     // Goals can be filed in freeform folders, grouped in the goals screen like vault documents.
     version: 33,
     run: (db) => ensureColumn(db, "goals", "folder", "folder TEXT NULL"),
+  },
+  {
+    // Offline write outbox (local/sync-outbox.ts): queued creates pushed to the server on reconnect.
+    version: 34,
+    run: (db) => db.execAsync(SYNC_OUTBOX_DDL),
   },
 ];
 

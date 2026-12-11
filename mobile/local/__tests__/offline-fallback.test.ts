@@ -1,0 +1,106 @@
+/**
+ * Offline reads in server mode: when the server cannot be reached, read
+ * functions fall back to this phone's SQLite mirror (and record it), while
+ * writes keep failing loudly and non-network errors (401) never fall back.
+ */
+jest.mock("expo-sqlite", () => {
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  const facade = {
+    execAsync: async (sql: string) => {
+      db.exec(sql);
+    },
+    getAllAsync: async (sql: string, ...params: any[]) => db.prepare(sql).all(...params),
+    getFirstAsync: async (sql: string, ...params: any[]) => db.prepare(sql).get(...params) ?? null,
+    runAsync: async (sql: string, ...params: any[]) => {
+      const info = db.prepare(sql).run(...params);
+      return { lastInsertRowId: Number(info.lastInsertRowid), changes: Number(info.changes) };
+    },
+  };
+  return {
+    openDatabaseAsync: async () => ({
+      ...facade,
+      withExclusiveTransactionAsync: async (task: (txn: typeof facade) => Promise<void>) => {
+        await task(facade);
+      },
+    }),
+  };
+});
+
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async () => null,
+  setItemAsync: async () => {},
+  deleteItemAsync: async () => {},
+}));
+
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+jest.mock("../nisab", () => ({ pricePerGram: async () => 300 }));
+
+import { setDataSource } from "../data-source";
+import { resetDiscoveryState } from "../server-discovery";
+import { getAllAssets, createAsset, getAllocations } from "../asset-service";
+import { createTransaction, getAllTransactions } from "../transaction-service";
+import { pendingOutboxCount } from "../sync-outbox";
+import { getLastOfflineFallbackAt } from "../remote/offline";
+import { getDb } from "../db";
+
+describe("server-mode offline reads fall back to the SQLite mirror", () => {
+  let assetId: number;
+  let lineId: number;
+
+  beforeAll(async () => {
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+    await setDataSource("device");
+    await getDb();
+    const asset = await createAsset({ name: "Bank", platform: "MaybankX", category: "CASH", amount: 500 });
+    assetId = asset.id;
+    lineId = (await getAllocations(assetId))[0].id;
+    await createTransaction({ type: "expense", amount: 42.5, category: "food", description: "Seeded offline", allocation_id: lineId });
+  }, 60000);
+
+  beforeEach(async () => {
+    resetDiscoveryState();
+    await setDataSource("server");
+    (global as any).fetch = jest.fn(async () => {
+      throw new TypeError("network down");
+    });
+  });
+
+  afterAll(async () => {
+    await setDataSource("device");
+  });
+
+  test("reads serve the mirror and record the fallback", async () => {
+    const assets = await getAllAssets();
+    expect(assets.map((a) => a.id)).toEqual([assetId]);
+
+    const txns = await getAllTransactions();
+    expect(txns.map((t) => t.description)).toEqual(["Seeded offline"]);
+
+    expect(getLastOfflineFallbackAt()).not.toBeNull();
+  });
+
+  test("writes queue offline (phase B): applied locally and pending in the outbox", async () => {
+    const txn = await createTransaction({ type: "expense", amount: 1, category: "food", description: "Nope", allocation_id: lineId });
+    expect(txn.description).toBe("Nope");
+    expect(await pendingOutboxCount()).toBe(1);
+    await setDataSource("device");
+    expect((await getAllTransactions()).map((t) => t.description)).toContain("Nope");
+    await setDataSource("server");
+  });
+
+  test("a 401 does not fall back", async () => {
+    const before = getLastOfflineFallbackAt();
+    (global as any).fetch = jest.fn(async () => ({
+      ok: false,
+      status: 401,
+      text: async () => JSON.stringify({ error: "Signed out" }),
+      json: async () => ({ error: "Signed out" }),
+    }));
+    await expect(getAllAssets()).rejects.toMatchObject({ status: 401 });
+    expect(getLastOfflineFallbackAt()).toBe(before);
+  });
+});

@@ -10,6 +10,7 @@ import { getDb } from "./db";
 import { round2 } from "./money";
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/tax-relief";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
 interface CapRow {
   assessment_year: number;
@@ -36,7 +37,14 @@ async function seedDefaultCaps(year: number): Promise<void> {
 }
 
 export async function getCapsForYear(year: number): Promise<TaxReliefCapInterface[]> {
-  if (isServerMode()) return remote.getCapsForYear(year);
+  if (isServerMode()) {
+    try {
+      return await remote.getCapsForYear(year);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   await seedDefaultCaps(year);
 
   const db = await getDb();
@@ -76,7 +84,14 @@ interface ClaimedRow {
 }
 
 export async function getReliefSummary(year: number): Promise<TaxReliefCategorySummary[]> {
-  if (isServerMode()) return remote.getReliefSummary(year);
+  if (isServerMode()) {
+    try {
+      return await remote.getReliefSummary(year);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const caps = await getCapsForYear(year);
   const capByCategory = new Map(caps.map((c) => [c.category_key, c.cap_amount]));
 
@@ -127,7 +142,14 @@ export interface ReliefTransactionDetail {
 
 /** All relief-tagged transactions for a year, for the evidence export report — grouped by category, newest first within each. */
 export async function getReliefTransactions(year: number): Promise<ReliefTransactionDetail[]> {
-  if (isServerMode()) return remote.getReliefTransactions(year);
+  if (isServerMode()) {
+    try {
+      return await remote.getReliefTransactions(year);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   const rows = await db.getAllAsync<ReliefTransactionRow>(
     `SELECT

@@ -48,7 +48,23 @@ const listeners = new Set<(mode: DataSource) => void>();
 
 /** True when screens should read and write the data server instead of this phone's SQLite. */
 export function isServerMode(): boolean {
-  return current === "server";
+  return current === "server" && forceLocalDepth === 0;
+}
+
+let forceLocalDepth = 0;
+
+/**
+ * Runs fn with every service dispatcher taking its local (SQLite) branch, whatever
+ * the persisted choice. Used to execute an offline-queued write through the local
+ * implementations (including their nested calls) exactly as device mode would.
+ */
+export async function withLocalExecution<T>(fn: () => Promise<T>): Promise<T> {
+  forceLocalDepth++;
+  try {
+    return await fn();
+  } finally {
+    forceLocalDepth--;
+  }
 }
 
 /** Subscribe to switches (the root layout refetches every query on one). Returns the unsubscribe. */

@@ -40,7 +40,7 @@ import { getDb } from "@/local/db";
 import { getImportSourceId, getLastImportAt } from "@/local/server-import-state";
 import { clearServerSession, getServerSession, setServerSession } from "@/local/server-session";
 import { bytesToBase64 } from "../base64";
-import { chunk, IMPORT_TABLES, previewImport, ROWS_PER_REQUEST, runImport } from "../server-import";
+import { chunk, getSeedState, IMPORT_SINGLETONS, IMPORT_TABLES, previewImport, previewReplaceImport, ROWS_PER_REQUEST, runImport, runReplaceImport } from "../server-import";
 
 interface Req {
   body: any;
@@ -191,5 +191,89 @@ describe("export to the data server", () => {
     });
     await previewImport();
     expect(seenUrl).toBe(`${DEFAULT_SERVER_URL}/api/import`);
+  });
+});
+
+describe("replace import (one-time phone -> server seed)", () => {
+  const order: string[] = [];
+  const bodies: any[] = [];
+
+  beforeEach(() => {
+    order.length = 0;
+    bodies.length = 0;
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
+    (global as any).fetch = jest.fn(async (url: string, init: any) => {
+      order.push(url.replace("http://server.test", ""));
+      if (url.includes("/api/import/seed-state")) {
+        return { ok: true, status: 200, json: async () => ({ seeded: true, source_id: "uuid-1", seeded_at: "2026-12-11T00:00:00.000Z" }) };
+      }
+      if (url.includes("/api/export")) {
+        return { ok: true, status: 200, json: async () => ({ tables: { assets: [{ id: 9 }] } }) };
+      }
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      const tables: Record<string, any> = {};
+      for (const [name, rows] of Object.entries<any[]>(body.tables)) {
+        tables[name] = { imported: rows.length, already_imported: 0, merged: 0, skipped: 0 };
+      }
+      return { ok: true, status: 200, json: async () => ({ tables, warnings: [], warnings_total: 0, replace: !!body.replace }) };
+    });
+  });
+
+  test("seed state is read from the server flag", async () => {
+    await expect(getSeedState()).resolves.toMatchObject({ seeded: true, source_id: "uuid-1" });
+  });
+
+  test("a replace preview is one dry-run replace request with no files", async () => {
+    const report = await previewReplaceImport();
+    expect(bodies.length).toBe(1);
+    expect(bodies[0]).toMatchObject({ dry_run: true, replace: true });
+    expect(Object.keys(bodies[0].tables)).not.toContain("receipt_attachments");
+    expect(report.filesToSend).toMatchObject({ receipt_attachments: 2 });
+  });
+
+  test("snapshot first, then one replace request for plain tables, then files one by one", async () => {
+    const report = await runReplaceImport(async () => {
+      order.push("snapshot");
+      return "pre-server-overwrite-test.json";
+    });
+    expect(order[0]).toBe("snapshot");
+    const main = bodies[0];
+    expect(main.replace).toBe(true);
+    expect(main.tables.transactions.length).toBe(ROWS_PER_REQUEST + 5); // single request, not chunked
+    expect(Object.keys(main.tables)).not.toContain("receipt_attachments");
+    expect(main.tables.ui_settings[0]).toMatchObject({ theme_id: "rose" });
+    const fileReqs = bodies.filter((b) => b.tables.receipt_attachments);
+    expect(fileReqs.length).toBe(1);
+    expect(fileReqs[0].replace).toBeUndefined();
+    expect(fileReqs[0].tables.receipt_attachments[0].data).toBe("aGVsbG8=");
+    expect(report.safetyFile).toBe("pre-server-overwrite-test.json");
+    expect(report.tables.receipt_attachments.skipped).toBe(1);
+    expect(await getLastImportAt()).not.toBeNull();
+  });
+
+  test("if saving the server copy fails, nothing is sent", async () => {
+    await expect(
+      runReplaceImport(async () => {
+        throw new Error("snapshot failed");
+      }),
+    ).rejects.toThrow("snapshot failed");
+    expect(bodies.length).toBe(0);
+  });
+
+  test("an empty phone refuses before any snapshot or request", async () => {
+    const db = await getDb();
+    for (const t of [...IMPORT_TABLES.map((x) => x.name), ...IMPORT_SINGLETONS]) {
+      await db.runAsync(`DELETE FROM ${t}`);
+    }
+    let snapped = false;
+    await expect(
+      runReplaceImport(async () => {
+        snapped = true;
+        return "unused.json";
+      }),
+    ).rejects.toThrow(/no data/);
+    expect(snapped).toBe(false);
+    expect(bodies.length).toBe(0);
   });
 });

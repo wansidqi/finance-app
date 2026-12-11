@@ -27,6 +27,8 @@ import { AppState, AppStateStatus, Platform } from "react-native";
 import "react-native-reanimated";
 
 import { BackupForegroundSync } from "@/components/backup/backup-foreground-sync";
+import { OfflineBanner } from "@/components/offline-banner";
+import { ServerMirrorSync } from "@/components/server-mirror-sync";
 import { PrivacySync } from "@/components/privacy/privacy-sync";
 import { TransactionCaptureSync } from "@/components/transactions/capture-sync";
 import { PaymentReminderSync } from "@/components/reminders/reminder-sync";
@@ -209,6 +211,8 @@ export default function RootLayout() {
                 <BackupForegroundSync />
                 <PrivacySync />
                 <TransactionCaptureSync />
+                <ServerMirrorSync />
+                <OfflineBanner />
                 <Stack screenOptions={{ contentStyle: { backgroundColor: palette.ground } }}>
                   <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                   <Stack.Screen

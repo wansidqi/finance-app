@@ -2,12 +2,20 @@ import { VaultDocumentInterface } from "@/interface/document-vault";
 import { getDb } from "./db";
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/vault";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
 const META_COLUMNS =
   "id, name, file_name, mime_type, size_bytes, expiry_date, note, folder, created_at, updated_at";
 
 export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
-  if (isServerMode()) return remote.getAllDocuments();
+  if (isServerMode()) {
+    try {
+      return await remote.getAllDocuments();
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   return db.getAllAsync<VaultDocumentInterface>(
     `SELECT ${META_COLUMNS} FROM vault_documents ORDER BY created_at DESC, id DESC`,
@@ -18,7 +26,14 @@ export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
 export async function getVaultDocumentData(
   id: number,
 ): Promise<{ mime_type: string; file_name: string; data: Uint8Array } | null> {
-  if (isServerMode()) return remote.getVaultDocumentData(id);
+  if (isServerMode()) {
+    try {
+      return await remote.getVaultDocumentData(id);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   const row = await db.getFirstAsync<{ mime_type: string; file_name: string; data: Uint8Array }>(
     "SELECT mime_type, file_name, data FROM vault_documents WHERE id = ?",

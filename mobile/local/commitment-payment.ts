@@ -1,5 +1,7 @@
-import { isServerMode } from "./data-source";
+import { isServerMode, withLocalExecution } from "./data-source";
 import * as remote from "./remote/liabilities";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
+import { enqueueOp } from "./sync-outbox";
 import type { TransactionInterface } from "@/interface/transaction";
 import { getLinkableAccounts, paymentLine } from "./capture-account-service";
 import { getLiabilityById } from "./liability-service";
@@ -14,11 +16,10 @@ import { createTransaction, getTransactionById, updateTransaction } from "./tran
  * debt paid off is closed. If the bank's alert for this payment was already
  * captured, that transaction becomes the payment instead of a second one.
  */
-export async function payLiability(
+async function payLiabilityLocal(
   liabilityId: number,
   payment: { amount: number; assetId: number | null; paidAt?: string },
 ): Promise<TransactionInterface> {
-  if (isServerMode()) return remote.payLiability(liabilityId, payment);
   const liability = await getLiabilityById(liabilityId);
   if (!liability) throw new Error("commitment not found");
   if (!(payment.amount > 0)) throw new Error("amount must be greater than zero");
@@ -51,6 +52,38 @@ export async function payLiability(
   await settleLiability(liability, payment.amount, paidAt, txn.id, payment.assetId);
 
   return (await getTransactionById(txn.id)) ?? txn;
+}
+
+/**
+ * Server mode: try the server first. Offline, pay locally (expense + settlement move
+ * balances on this phone) and queue the whole Pay now operation for the next sync —
+ * the server replays it atomically under the client UUID, so a lost ack cannot
+ * double-pay. The local execution is forced through the local branches of every
+ * nested dispatcher (twin matching, settlement) via withLocalExecution.
+ */
+export async function payLiability(
+  liabilityId: number,
+  payment: { amount: number; assetId: number | null; paidAt?: string },
+): Promise<TransactionInterface> {
+  if (isServerMode()) {
+    try {
+      return await remote.payLiability(liabilityId, payment);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const txn = await payLiabilityLocal(liabilityId, payment);
+        await enqueueOp("payLiability", {
+          liabilityId,
+          amount: payment.amount,
+          assetId: payment.assetId,
+          paidAt: txn.occurred_at,
+        });
+        return txn;
+      });
+    }
+  }
+  return payLiabilityLocal(liabilityId, payment);
 }
 
 export { settleLiability, unsettleLiability } from "./liability-settlement";

@@ -1,9 +1,11 @@
-import { getServerUrl } from "@/local/data-source";
+import { getServerUrl, isServerMode, setDataSource } from "@/local/data-source";
 import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
+import { getLastMirrorAt, writeMirrorStamp } from "@/local/remote/offline";
+import { flushSyncOutbox, pendingOutboxCount } from "@/local/sync-outbox";
 import * as Crypto from "expo-crypto";
 import { base64ToBytes } from "./base64";
-import { IMPORT_TABLES } from "./server-import";
+import { IMPORT_TABLES, getSeedState } from "./server-import";
 
 /**
  * Copies the data server's data onto this phone (GET /api/export), replacing what is here.
@@ -21,6 +23,15 @@ import { IMPORT_TABLES } from "./server-import";
 
 /** Tables that are replaced, parents first (same order the import uses). Device-only state is not in it. */
 export const REPLACED_TABLES = IMPORT_TABLES.filter((t) => t.name !== "backup_metadata");
+
+export type ReplacedTable = (typeof REPLACED_TABLES)[number];
+
+/**
+ * Tables kept fresh as the offline mirror. Capture tables stay out: in server
+ * mode capture is device-local (alerts wait on this phone), and a mirror
+ * refresh must never delete pending captures that have not been sent yet.
+ */
+export const MIRROR_TABLES = REPLACED_TABLES.filter((t) => t.name !== "pending_transactions" && t.name !== "capture_account_rules");
 
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -74,16 +85,19 @@ async function get(path: string): Promise<{ tables: Record<string, Rows> }> {
 }
 
 /** Downloads everything that would be copied. Files come one table per request (they are large). */
-export async function downloadServerData(onProgress?: (p: ServerCopyProgress) => void): Promise<Record<string, Rows>> {
-  const plain = REPLACED_TABLES.filter((t) => !t.blob).map((t) => t.name);
+export async function downloadServerData(
+  onProgress?: (p: ServerCopyProgress) => void,
+  tables: ReplacedTable[] = REPLACED_TABLES,
+): Promise<Record<string, Rows>> {
+  const plain = tables.filter((t) => !t.blob).map((t) => t.name);
   const out: Record<string, Rows> = {};
   onProgress?.({ step: "download" });
   Object.assign(out, (await get(`/api/export?tables=${plain.join(",")}`)).tables);
-  for (const t of REPLACED_TABLES.filter((x) => x.blob)) {
+  for (const t of tables.filter((x) => x.blob)) {
     onProgress?.({ step: "download", table: t.name });
     Object.assign(out, (await get(`/api/export?tables=${t.name}`)).tables);
   }
-  for (const t of REPLACED_TABLES) {
+  for (const t of tables) {
     if (!Array.isArray(out[t.name])) throw new Error(`The server did not send ${t.name}.`);
   }
   return out;
@@ -113,9 +127,9 @@ function toDeviceRow(row: Record<string, unknown>, columns: string[]): { names: 
   return { names, values };
 }
 
-function countRows(data: Record<string, Rows>): number {
+function countRows(data: Record<string, Rows>, tables: ReplacedTable[]): number {
   let n = 0;
-  for (const t of REPLACED_TABLES) if (!t.blob) n += data[t.name].length;
+  for (const t of tables) if (!t.blob) n += data[t.name].length;
   return n;
 }
 
@@ -128,9 +142,11 @@ function countRows(data: Record<string, Rows>): number {
 export async function copyServerDataToDevice(
   snapshot: () => Promise<void>,
   onProgress?: (p: ServerCopyProgress) => void,
+  opts?: { tables?: ReplacedTable[]; rotateSourceId?: boolean },
 ): Promise<ServerCopyReport> {
-  const data = await downloadServerData(onProgress);
-  if (countRows(data) === 0) {
+  const tables = opts?.tables ?? REPLACED_TABLES;
+  const data = await downloadServerData(onProgress, tables);
+  if (countRows(data, tables) === 0) {
     throw new Error("The server has no data for this phone yet. Move this phone's data to the server first; nothing was changed.");
   }
 
@@ -141,12 +157,12 @@ export async function copyServerDataToDevice(
   const report: ServerCopyReport = { tables: {}, replaced: {} };
   await db.withExclusiveTransactionAsync(async (txn) => {
     // Children first, so nothing is deleted from under a row that still points at it.
-    for (const t of [...REPLACED_TABLES].reverse()) {
+    for (const t of [...tables].reverse()) {
       const before = await txn.getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t.name}`);
       report.replaced[t.name] = before?.n ?? 0;
       await txn.runAsync(`DELETE FROM ${t.name}`);
     }
-    for (const t of REPLACED_TABLES) {
+    for (const t of tables) {
       onProgress?.({ step: "write", table: t.name });
       const info = await txn.getAllAsync<{ name: string }>(`PRAGMA table_info(${t.name})`);
       const columns = info.map((c) => c.name);
@@ -162,7 +178,63 @@ export async function copyServerDataToDevice(
     // Ids on this phone are now the server's ids. Sending this phone's data to the server again
     // under the old device id would match rows by the wrong ids, so this install becomes a new
     // device in the server's eyes (a later "move data" would add copies, not skip silently).
-    await txn.runAsync("UPDATE server_import_state SET source_id = ?, last_import_at = NULL WHERE id = 1", Crypto.randomUUID());
+    // Mirror refreshes skip this: the upload-missing-files recovery keeps its source id.
+    if (opts?.rotateSourceId !== false) {
+      await txn.runAsync("UPDATE server_import_state SET source_id = ?, last_import_at = NULL WHERE id = 1", Crypto.randomUUID());
+    }
   });
+  await writeMirrorStamp(new Date().toISOString());
   return report;
+}
+
+/**
+ * Seeded installs are server-first permanently: if this install is signed in and the
+ * account's data was already replaced from a phone, switch to Server mode (a fresh
+ * phone then lands straight on server data + mirror pull, no toggle step). Unseeded
+ * installs stay in device mode so their local data remains reachable for the seed.
+ * Returns whether server mode is on afterwards.
+ */
+export async function ensureSeededServerMode(): Promise<boolean> {
+  if (isServerMode()) return true;
+  if (!getServerSession()) return false;
+  const seed = await getSeedState().catch(() => null);
+  if (!seed?.seeded) return false;
+  await setDataSource("server");
+  return true;
+}
+
+export const MIRROR_REFRESH_TTL_MS = 15 * 60 * 1000;
+
+let mirrorInFlight = false;
+
+/**
+ * Keeps this phone's SQLite mirror fresh while online (server mode, after the one-time
+ * seed). Runs the exact-replace pull over MIRROR_TABLES only — capture tables stay
+ * device-local — with no safety snapshot, because the mirror is regenerable from the
+ * server at any time and the replace is transactional. Best-effort: any failure
+ * (offline, signed out, empty server) just leaves the previous mirror in place.
+ * Returns whether a refresh happened.
+ */
+export async function refreshServerMirror(): Promise<boolean> {
+  if (mirrorInFlight || !isServerMode()) return false;
+  mirrorInFlight = true;
+  try {
+    const seed = await getSeedState().catch(() => null);
+    if (!seed?.seeded) return false;
+    // Queued offline writes push first: replacing the mirror while ops are pending
+    // would wipe their optimistic local rows. Dead-lettered (failed) ops do not block.
+    let flushed = 0;
+    if ((await pendingOutboxCount().catch(() => 0)) > 0) {
+      flushed = await flushSyncOutbox();
+      if ((await pendingOutboxCount().catch(() => 1)) > 0) return false;
+    }
+    const last = await getLastMirrorAt();
+    if (last && flushed === 0 && Date.now() - new Date(last).getTime() < MIRROR_REFRESH_TTL_MS) return false;
+    await copyServerDataToDevice(async () => {}, undefined, { tables: MIRROR_TABLES, rotateSourceId: false });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    mirrorInFlight = false;
+  }
 }

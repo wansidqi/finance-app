@@ -1,0 +1,133 @@
+/**
+ * Per-user settings sync: hide_amounts and the detected state mirror to the
+ * server's ui_settings in server mode; reads pull server values down and fall
+ * back to the local copy when offline. Theme/dock stay device-local.
+ */
+jest.mock("expo-sqlite", () => {
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  const facade = {
+    execAsync: async (sql: string) => {
+      db.exec(sql);
+    },
+    getAllAsync: async (sql: string, ...params: any[]) => db.prepare(sql).all(...params),
+    getFirstAsync: async (sql: string, ...params: any[]) => db.prepare(sql).get(...params) ?? null,
+    runAsync: async (sql: string, ...params: any[]) => {
+      const info = db.prepare(sql).run(...params);
+      return { lastInsertRowId: Number(info.lastInsertRowid), changes: Number(info.changes) };
+    },
+  };
+  return {
+    openDatabaseAsync: async () => ({
+      ...facade,
+      withExclusiveTransactionAsync: async (task: (txn: typeof facade) => Promise<void>) => {
+        await task(facade);
+      },
+    }),
+  };
+});
+
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async () => null,
+  setItemAsync: async () => {},
+  deleteItemAsync: async () => {},
+}));
+
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+// themes.ts pulls in uniwind (untransformed ESM under jest); these tests never touch theme parsing.
+jest.mock("@/constants/themes", () => ({ parseCustom: () => null }));
+jest.mock("expo-location", () => ({
+  requestForegroundPermissionsAsync: async () => ({ status: "denied" }),
+  getCurrentPositionAsync: async () => ({ coords: { latitude: 3, longitude: 101 } }),
+  reverseGeocodeAsync: async () => [],
+  Accuracy: { Low: 1 },
+}));
+
+import { getDb } from "../db";
+import { setDataSource } from "../data-source";
+import { resetDiscoveryState } from "../server-discovery";
+import { getHideAmounts, setHideAmounts } from "../ui-settings-service";
+import { getStoredLocation, syncStateToServer } from "../state-location-service";
+import { getLastOfflineFallbackAt } from "../remote/offline";
+
+interface Call {
+  method: string;
+  url: string;
+  body: any;
+}
+let calls: Call[] = [];
+let settingsBody: Record<string, unknown> = {};
+let offline = false;
+
+beforeEach(async () => {
+  calls = [];
+  offline = false;
+  settingsBody = {};
+  resetDiscoveryState();
+  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+  (global as any).fetch = jest.fn(async (url: string, init: any) => {
+    calls.push({ method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(init.body) : undefined });
+    if (offline) throw new TypeError("network down");
+    return { ok: true, status: 200, text: async () => JSON.stringify(settingsBody), json: async () => settingsBody };
+  });
+  await getDb();
+});
+
+afterEach(async () => {
+  await setDataSource("device");
+});
+
+describe("hide_amounts sync", () => {
+  test("device mode: local only, no server traffic", async () => {
+    await setDataSource("device");
+    await setHideAmounts(true);
+    expect(await getHideAmounts()).toBe(true);
+    expect(calls.length).toBe(0);
+  });
+
+  test("server mode: set pushes to the server, get pulls and mirrors locally", async () => {
+    await setDataSource("server");
+    settingsBody = { hide_amounts: 0 };
+    await setHideAmounts(true);
+    const put = calls.find((c) => c.method === "PUT");
+    expect(put?.url).toContain("/api/ui-settings");
+    expect(put?.body).toMatchObject({ hide_amounts: true });
+
+    settingsBody = { hide_amounts: 0 };
+    await expect(getHideAmounts()).resolves.toBe(false);
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ hide_amounts: number }>("SELECT hide_amounts FROM ui_settings WHERE id = 1");
+    expect(row?.hide_amounts).toBe(0);
+  });
+
+  test("offline: reads fall back to the local copy and record it", async () => {
+    await setDataSource("server");
+    await setHideAmounts(true);
+    offline = true;
+    await expect(getHideAmounts()).resolves.toBe(true);
+    expect(getLastOfflineFallbackAt()).not.toBeNull();
+  });
+});
+
+describe("state sync", () => {
+  test("syncStateToServer pushes the detected state in server mode only", async () => {
+    await setDataSource("device");
+    await syncStateToServer("kedah");
+    expect(calls.length).toBe(0);
+
+    await setDataSource("server");
+    await syncStateToServer("kedah");
+    const put = calls.find((c) => c.method === "PUT");
+    expect(put?.body).toMatchObject({ state_key: "kedah" });
+  });
+
+  test("getStoredLocation pulls the server state when nothing is stored locally", async () => {
+    await setDataSource("server");
+    settingsBody = { state_key: "johor" };
+    const loc = await getStoredLocation();
+    expect(loc).toMatchObject({ state: "johor", method: "server" });
+    const callsAfterPull = calls.length;
+    await expect(getStoredLocation()).resolves.toMatchObject({ state: "johor" });
+    expect(calls.length).toBe(callsAfterPull); // stored locally now, no second pull
+  });
+});

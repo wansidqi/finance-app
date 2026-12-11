@@ -7,8 +7,10 @@ import {
 import { SQLiteBindValue } from "expo-sqlite";
 import { adjustAllocationBalance } from "./asset-service";
 import { getDb } from "./db";
-import { isServerMode } from "./data-source";
+import { isServerMode, withLocalExecution } from "./data-source";
 import * as remote from "./remote/transaction";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
+import { enqueueOp } from "./sync-outbox";
 import { resettleLiability, unsettleLiability } from "./liability-settlement";
 import { deleteReceiptsByTransaction } from "./receipt-service";
 
@@ -61,7 +63,14 @@ function rowToDto(row: TransactionRow): TransactionInterface {
 }
 
 export async function getAllTransactions(): Promise<TransactionInterface[]> {
-  if (isServerMode()) return remote.getAllTransactions();
+  if (isServerMode()) {
+    try {
+      return await remote.getAllTransactions();
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   // Newest day first, then the most recently added first within a day. The time of
   // day is deliberately ignored: a hand-added transaction is stored at the start of
@@ -80,7 +89,14 @@ export async function getAllTransactions(): Promise<TransactionInterface[]> {
 }
 
 export async function getTransactionById(id: number): Promise<TransactionInterface | null> {
-  if (isServerMode()) return remote.getTransactionById(id);
+  if (isServerMode()) {
+    try {
+      return await remote.getTransactionById(id);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   const row = await db.getFirstAsync<TransactionRow>("SELECT * FROM transactions WHERE id = ?", id);
   return row ? rowToDto(row) : null;
@@ -106,6 +122,8 @@ export type CreateTransactionInput = {
   liability_id?: number | null;
   /** Recorded from this repeat. */
   recurring_id?: number | null;
+  /** Offline outbox id set by the flush path; the server dedups retries on it. */
+  client_uuid?: string;
 };
 
 function validate(data: CreateTransactionInput): void {
@@ -166,8 +184,7 @@ async function settleSide(
   await db.runAsync(`UPDATE transactions SET ${SIDES[side].applied} = ? WHERE id = ?`, applied, id);
 }
 
-export async function createTransaction(data: CreateTransactionInput): Promise<TransactionInterface> {
-  if (isServerMode()) return remote.createTransaction(data);
+async function createTransactionLocal(data: CreateTransactionInput): Promise<TransactionInterface> {
   validate(data);
 
   const db = await getDb();
@@ -200,6 +217,29 @@ export async function createTransaction(data: CreateTransactionInput): Promise<T
   const created = await getTransactionById(id);
   if (!created) throw new Error("failed to load created transaction");
   return created;
+}
+
+/**
+ * Server mode: try the server first. Offline, apply locally (optimistic, balances move
+ * on this phone) and queue the create in the outbox for the next sync — the server
+ * re-applies it with the client UUID dedup on flush. Other errors keep failing loudly.
+ */
+export async function createTransaction(data: CreateTransactionInput): Promise<TransactionInterface> {
+  if (isServerMode()) {
+    try {
+      return await remote.createTransaction(data);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const created = await createTransactionLocal(data);
+        const { client_uuid: _drop, ...payload } = data;
+        await enqueueOp("createTransaction", { ...payload, occurred_at: created.occurred_at });
+        return created;
+      });
+    }
+  }
+  return createTransactionLocal(data);
 }
 
 /** Fields a user (or the account learner) can change; where it was captured from stays fixed. */

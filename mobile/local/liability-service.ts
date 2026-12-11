@@ -1,5 +1,6 @@
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/liabilities";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { LiabilityInterface } from "@/interface/liability";
 import { SQLiteBindValue } from "expo-sqlite";
 import { getDb } from "./db";
@@ -63,7 +64,14 @@ function rowToDto(row: LiabilityRow): LiabilityInterface {
 }
 
 export async function getAllLiabilities(): Promise<LiabilityInterface[]> {
-  if (isServerMode()) return remote.getAllLiabilities();
+  if (isServerMode()) {
+    try {
+      return await remote.getAllLiabilities();
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   await advanceOverdueRecurringReminders();
   const db = await getDb();
   const rows = await db.getAllAsync<LiabilityRow>(
@@ -73,7 +81,14 @@ export async function getAllLiabilities(): Promise<LiabilityInterface[]> {
 }
 
 export async function getLiabilityById(id: number): Promise<LiabilityInterface | null> {
-  if (isServerMode()) return remote.getLiabilityById(id);
+  if (isServerMode()) {
+    try {
+      return await remote.getLiabilityById(id);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   await advanceOverdueRecurringReminders();
   const db = await getDb();
   const row = await db.getFirstAsync<LiabilityRow>(

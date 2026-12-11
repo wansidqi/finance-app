@@ -86,6 +86,19 @@ export async function createServerCopySafetySnapshot(): Promise<void> {
 }
 
 /**
+ * Saves a downloaded server export as JSON in the safety directory, before a
+ * phone -> server replace overwrites the server. Returns the file name.
+ */
+export async function saveServerOverwriteSnapshot(exportJson: unknown): Promise<string> {
+  ensureDir(SAFETY_DIR);
+  const name = `pre-server-overwrite-${Date.now()}.json`;
+  const file = new File(SAFETY_DIR, name);
+  deleteQuietly(file);
+  file.write(JSON.stringify(exportJson));
+  return name;
+}
+
+/**
  * Runs the full "Backup Now" flow: snapshot the live database, optionally
  * encrypt it, upload it to the app's hidden Drive folder, record the
  * attempt locally, and delete any older backups so exactly one remains.

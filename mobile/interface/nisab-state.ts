@@ -80,7 +80,7 @@ export interface StateNisabRate {
   asOf: string;
 }
 
-export type LocationDetectionMethod = "gps" | "unavailable";
+export type LocationDetectionMethod = "gps" | "unavailable" | "server";
 
 export interface DetectedLocation {
   state: MalaysiaStateKey | null;

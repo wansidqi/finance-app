@@ -2,6 +2,7 @@ import { ReceiptAttachmentInterface } from "@/interface/receipt";
 import { getDb } from "./db";
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/receipts";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
 interface ReceiptMetaRow {
   id: number;
@@ -17,7 +18,14 @@ const META_COLUMNS = "id, transaction_id, file_name, mime_type, size_bytes, crea
 export async function getReceiptsByTransaction(
   transactionId: number,
 ): Promise<ReceiptAttachmentInterface[]> {
-  if (isServerMode()) return remote.getReceiptsByTransaction(transactionId);
+  if (isServerMode()) {
+    try {
+      return await remote.getReceiptsByTransaction(transactionId);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   return db.getAllAsync<ReceiptMetaRow>(
     `SELECT ${META_COLUMNS} FROM receipt_attachments WHERE transaction_id = ? ORDER BY created_at DESC, id DESC`,
@@ -29,7 +37,14 @@ export async function getReceiptsByTransaction(
 export async function getReceiptData(
   id: number,
 ): Promise<{ mime_type: string; file_name: string; data: Uint8Array } | null> {
-  if (isServerMode()) return remote.getReceiptData(id);
+  if (isServerMode()) {
+    try {
+      return await remote.getReceiptData(id);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   const row = await db.getFirstAsync<{ mime_type: string; file_name: string; data: Uint8Array }>(
     "SELECT mime_type, file_name, data FROM receipt_attachments WHERE id = ?",

@@ -4,9 +4,9 @@ import { palette } from "@/constants/palette";
 import { dataSourceControlsVisible, DataSource, getDataSource, setDataSource } from "@/local/data-source";
 import { getLastImportAt } from "@/local/server-import-state";
 import { ServerAccountCard, useServerSession } from "@/components/server-auth/server-account-card";
-import { createServerCopySafetySnapshot } from "@/services/backup";
-import { copyServerDataToDevice, ServerCopyProgress, ServerCopyReport } from "@/services/server-export";
-import { ImportProgress, ImportReport, previewImport, runImport } from "@/services/server-import";
+import { createServerCopySafetySnapshot, saveServerOverwriteSnapshot } from "@/services/backup";
+import { copyServerDataToDevice, refreshServerMirror, ServerCopyProgress, ServerCopyReport } from "@/services/server-export";
+import { downloadServerExport, getSeedState, ImportProgress, ImportReport, previewReplaceImport, runImport, runReplaceImport, SeedState } from "@/services/server-import";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Alert, Switch, Text, View } from "react-native";
@@ -62,7 +62,10 @@ function summary(report: ImportReport): { label: string; text: string }[] {
  */
 export function ServerImportCard() {
   const queryClient = useQueryClient();
-  const [busy, setBusy] = useState<"preview" | "import" | "copy" | null>(null);
+  const [busy, setBusy] = useState<"import" | "replacePreview" | "replace" | "copy" | null>(null);
+  const [seeded, setSeeded] = useState<SeedState | null>(null);
+  const [replaceStep, setReplaceStep] = useState<string | null>(null);
+  const [safetyFile, setSafetyFile] = useState<string | null>(null);
   const [copyStep, setCopyStep] = useState<ServerCopyProgress | null>(null);
   const [copyReport, setCopyReport] = useState<ServerCopyReport | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -78,6 +81,24 @@ export function ServerImportCard() {
     getDataSource().then(setSource).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (!session) {
+      setSeeded(null);
+      return;
+    }
+    let live = true;
+    getSeedState()
+      .then((s) => {
+        if (live) setSeeded(s);
+      })
+      .catch(() => {
+        if (live) setSeeded(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [session]);
+
   if (!dataSourceControlsVisible()) return null;
 
   const onToggle = async (useServer: boolean) => {
@@ -85,19 +106,7 @@ export function ServerImportCard() {
     await setDataSource(next);
     setSource(next);
     haptic.success();
-  };
-
-  const onPreview = async () => {
-    setBusy("preview");
-    setError(null);
-    try {
-      setReport(await previewImport());
-    } catch (err: any) {
-      haptic.error();
-      setError(err?.message ?? "Preview failed");
-    } finally {
-      setBusy(null);
-    }
+    if (useServer) refreshServerMirror().catch(() => {});
   };
 
   const onImport = async () => {
@@ -115,6 +124,56 @@ export function ServerImportCard() {
       setBusy(null);
       setProgress(null);
     }
+  };
+
+  const onPreviewReplace = async () => {
+    setBusy("replacePreview");
+    setError(null);
+    try {
+      setReport(await previewReplaceImport());
+    } catch (err: any) {
+      haptic.error();
+      setError(err?.message ?? "Preview failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runReplace = async () => {
+    setBusy("replace");
+    setError(null);
+    setProgress(null);
+    setReplaceStep("Saving a copy of the server's current data on this phone...");
+    try {
+      const report = await runReplaceImport(async () => saveServerOverwriteSnapshot(await downloadServerExport()), setProgress);
+      setReport(report);
+      setSafetyFile(report.safetyFile);
+      setSeeded(await getSeedState().catch(() => null));
+      setLastAt(await getLastImportAt());
+      haptic.success();
+      // Mirror the just-seeded server copy (with server ids) back down.
+      refreshServerMirror().catch(() => {});
+    } catch (err: any) {
+      haptic.error();
+      setError(
+        `${err?.message ?? "Replace failed"} Nothing is replaced if saving that copy failed. Files that did not upload can be re-sent with "Upload missing files".`,
+      );
+    } finally {
+      setBusy(null);
+      setProgress(null);
+      setReplaceStep(null);
+    }
+  };
+
+  const onReplaceFromPhone = () => {
+    Alert.alert(
+      "Replace server data with this phone's?",
+      "Everything on this phone will replace what is on the server. A copy of the server's current data is saved on this phone first, and nothing changes if that fails. Afterwards the server is the master copy and this cannot be done again.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Replace", style: "destructive", onPress: runReplace },
+      ],
+    );
   };
 
   const runCopy = async () => {
@@ -178,55 +237,99 @@ export function ServerImportCard() {
         }}
       >
         <View className="py-3.5" style={rule}>
-          <View className="flex-row items-center justify-between">
-            <View className="flex-1 pr-3">
-              <Text className={rowHead}>Data source (temporary)</Text>
+          {seeded?.seeded ? (
+            <>
+              <Text className={rowHead}>Data source</Text>
               <Text className={sub}>
-                {source === "server"
-                  ? "Server — switch back to this phone's own data"
-                  : "This phone (SQLite) — switch to the data server"}
+                Server — your data lives on the data server; this phone keeps a synced copy in SQLite for offline use.
               </Text>
-            </View>
-            <Switch
-              value={source === "server"}
-              onValueChange={onToggle}
-              trackColor={{ false: palette.trackOff, true: palette.verdigris }}
-              thumbColor={palette.ink}
-              accessibilityLabel={source === "server" ? "Server" : "This phone (SQLite)"}
-            />
-          </View>
-          <Text className={note}>
-            On Server, every screen reads and writes the data server and this phone&apos;s own data is left untouched. Theme,
-            Drive backup and payment-alert capture stay on this phone.
-          </Text>
+              <Text className={note}>
+                Every screen reads and writes the data server when online. Theme, Drive backup and payment-alert
+                capture stay on this phone.
+              </Text>
+            </>
+          ) : (
+            <>
+              <View className="flex-row items-center justify-between">
+                <View className="flex-1 pr-3">
+                  <Text className={rowHead}>Data source (temporary)</Text>
+                  <Text className={sub}>
+                    {source === "server"
+                      ? "Server — switch back to this phone's own data"
+                      : "This phone (SQLite) — switch to the data server"}
+                  </Text>
+                </View>
+                <Switch
+                  value={source === "server"}
+                  onValueChange={onToggle}
+                  trackColor={{ false: palette.trackOff, true: palette.verdigris }}
+                  thumbColor={palette.ink}
+                  accessibilityLabel={source === "server" ? "Server" : "This phone (SQLite)"}
+                />
+              </View>
+              <Text className={note}>
+                On Server, every screen reads and writes the data server and this phone&apos;s own data is left
+                untouched. Theme, Drive backup and payment-alert capture stay on this phone.
+              </Text>
+            </>
+          )}
         </View>
 
         <ServerAccountCard />
 
         <View className="py-3.5" style={rule}>
           <Text className={rowHead}>Move this phone&apos;s data to the server</Text>
-          <Text className={sub}>
-            Copies everything on this phone to your data server account. Safe to run again: anything already moved is
-            not added twice. Your data stays on this phone too.
-          </Text>
+          {seeded?.seeded ? (
+            <Text className={sub}>
+              Done{seeded.seeded_at ? ` on ${formatDateTime(seeded.seeded_at)}` : ""} — this phone&apos;s data replaced
+              the server, which is now the master copy. This phone mirrors it; refresh the copy with &quot;Copy server
+              data to this phone&quot; below.
+            </Text>
+          ) : (
+            <Text className={sub}>
+              One-time move: everything on this phone replaces what is on the server. A copy of the server&apos;s
+              current data is saved on this phone first, and nothing changes if that fails. Afterwards the server is
+              master and this cannot be done again. Your data stays on this phone too.
+            </Text>
+          )}
           {lastAt ? (
             <Text className="mt-1.5 font-sans text-[13px] leading-[18px] text-ink-faint">Last moved {formatDateTime(lastAt)}</Text>
           ) : null}
 
-          {session ? (
+          {session && seeded?.seeded ? (
             <View className="mt-3.5 flex-row flex-wrap items-center gap-3">
               <SilverButton
-                label={busy === "preview" ? "Checking..." : "Preview"}
+                label={busy === "import" ? "Sending..." : "Upload missing files"}
                 variant="text"
-                onPress={onPreview}
-                disabled={busy !== null}
-              />
-              <SilverButton
-                label={busy === "import" ? "Moving..." : "Move data"}
                 onPress={onImport}
                 disabled={busy !== null}
               />
             </View>
+          ) : null}
+
+          {session && seeded && !seeded.seeded ? (
+            <View className="mt-3.5 flex-row flex-wrap items-center gap-3">
+              <SilverButton
+                label={busy === "replacePreview" ? "Checking..." : "Preview"}
+                variant="text"
+                onPress={onPreviewReplace}
+                disabled={busy !== null}
+              />
+              <SilverButton
+                label={busy === "replace" ? "Replacing..." : "Replace server data"}
+                onPress={onReplaceFromPhone}
+                disabled={busy !== null}
+              />
+            </View>
+          ) : null}
+
+          {replaceStep ? (
+            <Text className="mt-3 font-sans text-[14px] leading-5 text-ink">{replaceStep}</Text>
+          ) : null}
+          {safetyFile ? (
+            <Text className="mt-1 font-sans text-[13px] leading-[18px] text-ink-faint">
+              The server&apos;s previous data was saved on this phone as {safetyFile} first.
+            </Text>
           ) : null}
 
           {progress ? (

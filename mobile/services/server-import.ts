@@ -96,6 +96,10 @@ interface ServerReport {
 }
 
 async function post(body: object): Promise<ServerReport> {
+  return requestJson("/api/import", body) as Promise<ServerReport>;
+}
+
+async function requestJson(path: string, body?: object): Promise<any> {
   const base = await getServerUrl();
   if (!base) throw new Error("No data server address is set. Enter your computer's IP address first.");
   const controller = new AbortController();
@@ -103,13 +107,13 @@ async function post(body: object): Promise<ServerReport> {
   const session = getServerSession();
   let resp: Response;
   try {
-    resp = await fetch(`${base.replace(/\/+$/, "")}/api/import`, {
-      method: "POST",
+    resp = await fetch(`${base.replace(/\/+$/, "")}${path}`, {
+      method: body === undefined ? "GET" : "POST",
       headers: {
-        "content-type": "application/json",
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
         ...(session ? { authorization: `Bearer ${session.token}` } : {}),
       },
-      body: JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
     });
   } catch (err: any) {
@@ -155,21 +159,32 @@ function merge(report: ImportReport, server: ServerReport) {
   for (const w of server.warnings) if (report.warnings.length < MAX_WARNINGS) report.warnings.push(w);
 }
 
-/** What would happen, without keeping anything on the server. */
-export async function previewImport(): Promise<ImportReport> {
-  const source_id = await getImportSourceId();
-  const db = await getDb();
+async function readNonBlobTables(): Promise<Record<string, unknown[]>> {
   const tables: Record<string, unknown[]> = {};
+  for (const t of IMPORT_TABLES) {
+    if (!t.blob) tables[t.name] = await readRows(t.name);
+  }
+  for (const name of IMPORT_SINGLETONS) tables[name] = await readRows(name);
+  return tables;
+}
+
+async function countFilesToSend(): Promise<Record<string, number>> {
+  const db = await getDb();
   const filesToSend: Record<string, number> = {};
   for (const t of IMPORT_TABLES) {
     if (t.blob) {
       const r = await db.getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t.name}`);
       filesToSend[t.name] = r?.n ?? 0;
-    } else {
-      tables[t.name] = await readRows(t.name);
     }
   }
-  for (const name of IMPORT_SINGLETONS) tables[name] = await readRows(name);
+  return filesToSend;
+}
+
+/** What would happen, without keeping anything on the server. */
+export async function previewImport(): Promise<ImportReport> {
+  const source_id = await getImportSourceId();
+  const tables = await readNonBlobTables();
+  const filesToSend = await countFilesToSend();
 
   const report: ImportReport = { dryRun: true, tables: {}, warnings: [], warningsTotal: 0, filesToSend };
   merge(report, await post({ source_id, dry_run: true, tables }));
@@ -219,6 +234,88 @@ export async function runImport(onProgress?: (p: ImportProgress) => void): Promi
   const singles: Record<string, unknown[]> = {};
   for (const name of IMPORT_SINGLETONS) singles[name] = await readRows(name);
   merge(report, await post({ source_id, tables: singles }));
+
+  await markImported();
+  return report;
+}
+
+export interface SeedState {
+  seeded: boolean;
+  source_id: string | null;
+  seeded_at: string | null;
+}
+
+/** Whether this account's data was already replaced from a phone (one-time seed, server-side flag). */
+export async function getSeedState(): Promise<SeedState> {
+  return requestJson("/api/import/seed-state") as Promise<SeedState>;
+}
+
+/** The server's current full export (plain tables plus receipt/vault files), merged into one object. */
+export async function downloadServerExport(): Promise<unknown> {
+  const plain = await requestJson("/api/export");
+  const files = await requestJson("/api/export?tables=receipt_attachments,vault_documents");
+  return { ...plain, tables: { ...(plain?.tables ?? {}), ...(files?.tables ?? {}) } };
+}
+
+/** What a replace would do, without keeping anything on the server. */
+export async function previewReplaceImport(): Promise<ImportReport> {
+  const source_id = await getImportSourceId();
+  const tables = await readNonBlobTables();
+  const filesToSend = await countFilesToSend();
+  const report: ImportReport = { dryRun: true, tables: {}, warnings: [], warningsTotal: 0, filesToSend };
+  merge(report, await post({ source_id, dry_run: true, replace: true, tables }));
+  return report;
+}
+
+export interface ReplaceReport extends ImportReport {
+  /** File the server's previous data was saved to before it was replaced. */
+  safetyFile: string;
+}
+
+/**
+ * One-time phone -> server seed: snapshot the server's current data first (injected so the
+ * file writing stays in backup.ts), then replace everything on the server with this phone's
+ * rows in a single request, then upload files one by one (additive; a failure there can be
+ * retried with the normal import). The server refuses a second replace from any device.
+ */
+export async function runReplaceImport(
+  snapshotServer: () => Promise<string>,
+  onProgress?: (p: ImportProgress) => void,
+): Promise<ReplaceReport> {
+  const tables = await readNonBlobTables();
+  const total = Object.values(tables).reduce((n, rows) => n + rows.length, 0);
+  if (total === 0) throw new Error("This phone has no data to replace the server with.");
+
+  const safetyFile = await snapshotServer();
+
+  const source_id = await getImportSourceId();
+  const report: ReplaceReport = { dryRun: false, tables: {}, warnings: [], warningsTotal: 0, filesToSend: {}, safetyFile };
+  const warn = (msg: string) => {
+    report.warningsTotal++;
+    if (report.warnings.length < MAX_WARNINGS) report.warnings.push(msg);
+  };
+
+  merge(report, await post({ source_id, replace: true, tables }));
+
+  const db = await getDb();
+  for (const t of IMPORT_TABLES) {
+    if (!t.blob) continue;
+    const ids = await db.getAllAsync<{ id: number; size_bytes: number }>(`SELECT id, size_bytes FROM ${t.name} ORDER BY id`);
+    let done = 0;
+    onProgress?.({ table: t.name, done, total: ids.length });
+    for (const { id, size_bytes } of ids) {
+      if (size_bytes > MAX_FILE_BYTES) {
+        const c = (report.tables[t.name] ??= emptyCounts());
+        c.skipped++;
+        warn(`${t.name}[id ${id}]: skipped, file is larger than 10 MB`);
+      } else {
+        const row = await readFileRow(t.name, id);
+        if (row) merge(report, await post({ source_id, tables: { [t.name]: [row] } }));
+      }
+      done++;
+      onProgress?.({ table: t.name, done, total: ids.length });
+    }
+  }
 
   await markImported();
   return report;

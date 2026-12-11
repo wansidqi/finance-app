@@ -1,5 +1,6 @@
 import { isServerMode } from "./data-source";
 import * as remote from "./remote/liabilities";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import type { LiabilityInterface } from "@/interface/liability";
 import type { TransactionCategory } from "@/interface/transaction";
 import { getDb } from "./db";
@@ -65,13 +66,27 @@ async function paymentFor(transactionId: number): Promise<PaymentRow | null> {
 
 /** Whether a transaction's payment was logged in a way that can be taken back (older ones were not). */
 export async function canUnsettle(transactionId: number): Promise<boolean> {
-  if (isServerMode()) return remote.canUnsettle(transactionId);
+  if (isServerMode()) {
+    try {
+      return await remote.canUnsettle(transactionId);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   return (await paymentFor(transactionId)) != null;
 }
 
 /** What linking this transaction overwrote, or null if nothing was kept. */
 export async function previousFieldsOf(transactionId: number): Promise<PreviousFields | null> {
-  if (isServerMode()) return remote.previousFieldsOf(transactionId);
+  if (isServerMode()) {
+    try {
+      return await remote.previousFieldsOf(transactionId);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const row = await paymentFor(transactionId);
   return row?.previous_fields ? (JSON.parse(row.previous_fields) as PreviousFields) : null;
 }

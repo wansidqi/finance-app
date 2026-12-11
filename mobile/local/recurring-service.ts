@@ -4,6 +4,7 @@ import { getDb } from "./db";
 import { isServerMode } from "./data-source";
 import { findCapturedTwin, linkTransaction } from "./payment-matching";
 import * as remote from "./remote/recurring";
+import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { createTransaction, getTransactionById, updateTransaction } from "./transaction-service";
 
 export type Frequency = "DAILY" | "WEEKLY" | "MONTHLY";
@@ -117,14 +118,28 @@ export async function repeatTransaction(txn: TransactionInterface, frequency: Fr
 export const repeatMonthly = (txn: TransactionInterface) => repeatTransaction(txn, "MONTHLY");
 
 export async function getRepeat(id: number): Promise<Repeat | null> {
-  if (isServerMode()) return remote.getRepeat(id);
+  if (isServerMode()) {
+    try {
+      return await remote.getRepeat(id);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   return db.getFirstAsync<Repeat>("SELECT * FROM recurring_transactions WHERE id = ?", id);
 }
 
 /** Every repeat still running, soonest due first. */
 export async function getRepeats(): Promise<Repeat[]> {
-  if (isServerMode()) return remote.getRepeats();
+  if (isServerMode()) {
+    try {
+      return await remote.getRepeats();
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   const db = await getDb();
   return db.getAllAsync<Repeat>(
     "SELECT * FROM recurring_transactions WHERE status = 'ACTIVE' ORDER BY next_due, id",
@@ -133,7 +148,14 @@ export async function getRepeats(): Promise<Repeat[]> {
 
 /** Repeats due today or earlier, waiting to be recorded or skipped. */
 export async function getDueRepeats(on = today()): Promise<Repeat[]> {
-  if (isServerMode()) return remote.getDueRepeats(on);
+  if (isServerMode()) {
+    try {
+      return await remote.getDueRepeats(on);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+    }
+  }
   return (await getRepeats()).filter((r) => r.next_due <= on);
 }
 

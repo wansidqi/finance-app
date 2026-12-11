@@ -45,7 +45,8 @@ jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` 
 import { getDb } from "@/local/db";
 import { getImportSourceId } from "@/local/server-import-state";
 import { clearServerSession, setServerSession } from "@/local/server-session";
-import { copyServerDataToDevice, REPLACED_TABLES } from "../server-export";
+import { isServerMode, setDataSource } from "@/local/data-source";
+import { copyServerDataToDevice, ensureSeededServerMode, REPLACED_TABLES } from "../server-export";
 
 let serverTables: Record<string, any[]> = {};
 let requested: string[] = [];
@@ -188,4 +189,47 @@ test("sends the signed-in session token on every export request", async () => {
   await copyServerDataToDevice(async () => {});
   expect(requestedHeaders.length).toBe(3);
   for (const h of requestedHeaders) expect(h).toMatchObject({ authorization: "Bearer tok-1" });
+});
+
+describe("ensureSeededServerMode", () => {
+  let calls = 0;
+
+  beforeEach(async () => {
+    calls = 0;
+    await setDataSource("device");
+    (global as any).fetch = jest.fn(async (url: string) => {
+      calls++;
+      const seeded = url.includes("seeded=1");
+      const body = { seeded, source_id: seeded ? "dev-1" : null, seeded_at: seeded ? "2026-12-11T00:00:00.000Z" : null };
+      return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
+    });
+  });
+
+  test("signed in + seeded switches to server mode (fresh phone)", async () => {
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/?seeded=1";
+    await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
+    await expect(ensureSeededServerMode()).resolves.toBe(true);
+    expect(isServerMode()).toBe(true);
+  });
+
+  test("signed in + not seeded stays on this phone", async () => {
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
+    await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
+    await expect(ensureSeededServerMode()).resolves.toBe(false);
+    expect(isServerMode()).toBe(false);
+  });
+
+  test("signed out never asks the server and stays on this phone", async () => {
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/?seeded=1";
+    await expect(ensureSeededServerMode()).resolves.toBe(false);
+    expect(isServerMode()).toBe(false);
+    expect(calls).toBe(0);
+  });
+
+  test("already in server mode is a no-op without asking", async () => {
+    await setDataSource("server");
+    await expect(ensureSeededServerMode()).resolves.toBe(true);
+    expect(calls).toBe(0);
+    await setDataSource("device");
+  });
 });

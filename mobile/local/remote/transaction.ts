@@ -69,7 +69,8 @@ export async function createTransaction(data: Record<string, any>): Promise<Tran
     to_allocation_id: data.to_allocation_id ?? null,
   };
   // Ties are sent only when set; the server checks each belongs to this user.
-  for (const k of ["liability_id", "recurring_id", "capture_source", "capture_app", "capture_hint"]) {
+  // client_uuid is the offline outbox id: the server dedups retries on it.
+  for (const k of ["liability_id", "recurring_id", "capture_source", "capture_app", "capture_hint", "client_uuid"]) {
     if (data[k] != null) body[k] = data[k];
   }
   return toTransaction(await serverPost<any>("/api/transactions", body));
