@@ -100,9 +100,9 @@ async function post(body: object): Promise<ServerReport> {
   if (!base) throw new Error("No data server address is set. Enter your computer's IP address first.");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const session = getServerSession();
   let resp: Response;
   try {
-    const session = getServerSession();
     resp = await fetch(`${base.replace(/\/+$/, "")}/api/import`, {
       method: "POST",
       headers: {
@@ -125,7 +125,9 @@ async function post(body: object): Promise<ServerReport> {
     } catch {
       // keep the status message
     }
-    if (resp.status === 401) await clearServerSession();
+    // Drop the session only if it is still the one that was sent: a sign-in may
+    // have replaced it while this request was out (same guard as server-api.ts).
+    if (resp.status === 401 && session && getServerSession()?.token === session.token) await clearServerSession();
     throw new Error(msg);
   }
   return (await resp.json()) as ServerReport;

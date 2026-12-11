@@ -43,9 +43,9 @@ async function get(path: string): Promise<{ tables: Record<string, Rows> }> {
   if (!base) throw new Error("No data server address is set. Enter your computer's IP address first.");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const session = getServerSession();
   let resp: Response;
   try {
-    const session = getServerSession();
     resp = await fetch(`${base.replace(/\/+$/, "")}${path}`, {
       signal: controller.signal,
       headers: session ? { authorization: `Bearer ${session.token}` } : undefined,
@@ -63,7 +63,9 @@ async function get(path: string): Promise<{ tables: Record<string, Rows> }> {
     } catch {
       // keep the status message
     }
-    if (resp.status === 401) await clearServerSession();
+    // Drop the session only if it is still the one that was sent: a sign-in may
+    // have replaced it while this request was out (same guard as server-api.ts).
+    if (resp.status === 401 && session && getServerSession()?.token === session.token) await clearServerSession();
     throw new Error(msg);
   }
   const json = (await resp.json()) as { tables?: Record<string, Rows> };
