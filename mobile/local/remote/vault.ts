@@ -40,6 +40,8 @@ export async function addVaultDocument(data: {
   expiry_date?: string | null;
   note?: string | null;
   folder?: string | null;
+  /** Offline outbox id set by the flush path; the server dedups retries on it. */
+  client_uuid?: string;
 }): Promise<VaultDocumentInterface> {
   const row = await serverPost<any>("/api/vault", {
     name: data.name,
@@ -49,6 +51,7 @@ export async function addVaultDocument(data: {
     expiry_date: data.expiry_date ?? null,
     note: data.note ?? null,
     folder: data.folder ?? null,
+    ...(data.client_uuid ? { client_uuid: data.client_uuid } : {}),
   });
   return toDoc(row);
 }

@@ -1,8 +1,10 @@
 import { VaultDocumentInterface } from "@/interface/document-vault";
+import { bytesToBase64 } from "@/services/base64";
 import { getDb } from "./db";
-import { isServerMode } from "./data-source";
+import { isServerMode, withLocalExecution } from "./data-source";
 import * as remote from "./remote/vault";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
+import { enqueueOp } from "./sync-outbox";
 
 const META_COLUMNS =
   "id, name, file_name, mime_type, size_bytes, expiry_date, note, folder, created_at, updated_at";
@@ -42,6 +44,11 @@ export async function getVaultDocumentData(
   return row ?? null;
 }
 
+/**
+ * Server mode: try the server first. Offline, store the document locally and
+ * queue the upload — the bytes are read back from the local row into the
+ * queued payload, so the flush sends exactly what is on this phone.
+ */
 export async function addVaultDocument(data: {
   name: string;
   file_name: string;
@@ -51,7 +58,44 @@ export async function addVaultDocument(data: {
   note?: string | null;
   folder?: string | null;
 }): Promise<VaultDocumentInterface> {
-  if (isServerMode()) return remote.addVaultDocument(data);
+  if (isServerMode()) {
+    try {
+      return await remote.addVaultDocument(data);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const created = await addVaultDocumentLocal(data);
+        const db = await getDb();
+        const stored = await db.getFirstAsync<{ data: Uint8Array }>(
+          "SELECT data FROM vault_documents WHERE id = ?",
+          created.id,
+        );
+        await enqueueOp("createVaultDocument", {
+          name: created.name,
+          file_name: created.file_name,
+          mime_type: created.mime_type,
+          data: bytesToBase64(new Uint8Array(stored?.data ?? data.bytes)),
+          expiry_date: created.expiry_date,
+          note: created.note,
+          folder: created.folder,
+        });
+        return created;
+      });
+    }
+  }
+  return addVaultDocumentLocal(data);
+}
+
+async function addVaultDocumentLocal(data: {
+  name: string;
+  file_name: string;
+  mime_type: string;
+  bytes: Uint8Array;
+  expiry_date?: string | null;
+  note?: string | null;
+  folder?: string | null;
+}): Promise<VaultDocumentInterface> {
   const db = await getDb();
   // `category` predates a UI simplification (search replaced category
   // browsing/filtering) but the column is still NOT NULL — kept as a

@@ -1,27 +1,77 @@
 import * as Crypto from "expo-crypto";
+import { base64ToBytes } from "@/services/base64";
 import { getDb } from "./db";
 import { isServerMode } from "./data-source";
 import { isOfflineError } from "./remote/offline";
 import * as remoteTxn from "./remote/transaction";
 import * as remoteLiabilities from "./remote/liabilities";
+import * as remoteRecurring from "./remote/recurring";
+import * as remoteReceipts from "./remote/receipts";
+import * as remoteVault from "./remote/vault";
 
 /**
- * Offline write queue (phase B1: creates only). A write that cannot reach the
- * server is applied locally for the UI and queued here with a client UUID;
- * on reconnect it is pushed with that UUID, which the server dedups
- * (sync_dedup), so a lost ack never applies twice. Ops are operations, not row
- * snapshots: the server re-applies balance effects itself, in arrival order.
+ * Offline write queue. A write that cannot reach the server is applied
+ * locally for the UI and queued here with a client UUID; on reconnect it is
+ * pushed with that UUID, which the server dedups (sync_dedup), so a lost ack
+ * never applies twice. Ops are operations, not row snapshots: the server
+ * re-applies balance effects itself, in arrival order.
  * Mirror refresh must flush (or be blocked by) this queue — see
  * refreshServerMirror in services/server-export.ts.
+ *
+ * Ops that create a transaction also carry the local row's id
+ * (localTransactionId). When a create is acked, pending receipt ops behind
+ * it are rewritten in their stored payloads to the server id (persistRemap),
+ * so a receipt queued behind its offline transaction lands against the
+ * server id even if the flush stopped between the two.
  */
 
-export type OutboxKind = "createTransaction" | "payLiability";
+export type OutboxKind =
+  | "createTransaction"
+  | "payLiability"
+  | "recordRepeat"
+  | "createReceipt"
+  | "createVaultDocument";
 
 export interface PayPayload {
   liabilityId: number;
   amount: number;
   assetId: number | null;
   paidAt?: string;
+  /** Local id of the transaction the offline payment made (receipt remap). */
+  localTransactionId?: number;
+}
+
+export interface RecordRepeatPayload {
+  repeatId: number;
+  /** Local id of the transaction recording the repeat made (receipt remap). */
+  localTransactionId?: number;
+}
+
+export interface CreateReceiptPayload {
+  transaction_id: number;
+  file_name: string;
+  mime_type: string;
+  /** Base64 bytes read back from the local row. */
+  data: string;
+}
+
+export interface CreateVaultPayload {
+  name: string;
+  file_name: string;
+  mime_type: string;
+  /** Base64 bytes read back from the local row. */
+  data: string;
+  expiry_date?: string | null;
+  note?: string | null;
+  folder?: string | null;
+}
+
+export interface FailedOp {
+  id: number;
+  client_uuid: string;
+  kind: string;
+  last_error: string | null;
+  attempts: number;
 }
 
 interface OutboxRow {
@@ -46,7 +96,52 @@ export async function pendingOutboxCount(): Promise<number> {
   return row?.n ?? 0;
 }
 
+/** Dead-lettered ops, oldest first, for the failed-sync section in Settings. */
+export async function listFailedOps(): Promise<FailedOp[]> {
+  const db = await getDb();
+  return db.getAllAsync<FailedOp>(
+    "SELECT id, client_uuid, kind, last_error, attempts FROM sync_outbox WHERE status = 'failed' ORDER BY id",
+  );
+}
+
+/** Moves every failed op back to pending (same client UUID, so server dedup still applies) and flushes. Returns how many ops were acked. */
+export async function retryFailedOps(): Promise<number> {
+  const db = await getDb();
+  await db.runAsync("UPDATE sync_outbox SET status = 'pending', last_error = NULL WHERE status = 'failed'");
+  return flushSyncOutbox();
+}
+
+/** Drops one queued op for good; its optimistic local row stays until the next mirror pull replaces it. */
+export async function discardOp(id: number): Promise<void> {
+  const db = await getDb();
+  await db.runAsync("DELETE FROM sync_outbox WHERE id = ?", id);
+}
+
 let flushing = false;
+
+type OutboxDb = Awaited<ReturnType<typeof getDb>>;
+
+/**
+ * Rewrites still-pending receipt ops to the server transaction id just acked, in the
+ * stored payloads as well as this flush's in-memory rows — so a flush that stops
+ * after the transaction (offline again) does not strand its receipts on the local
+ * temp id at the next flush.
+ */
+async function persistRemap(db: OutboxDb, rows: OutboxRow[], localId: number, serverId: number): Promise<void> {
+  for (const r of rows) {
+    if (r.kind !== "createReceipt") continue;
+    try {
+      const p = JSON.parse(r.payload) as { transaction_id?: unknown };
+      if (p.transaction_id === localId) {
+        p.transaction_id = serverId;
+        r.payload = JSON.stringify(p);
+        await db.runAsync("UPDATE sync_outbox SET payload = ? WHERE id = ?", r.payload, r.id);
+      }
+    } catch {
+      // A corrupt payload dead-letters at its own turn.
+    }
+  }
+}
 
 /**
  * Pushes pending ops oldest-first. Network failure stops the flush (ops stay
@@ -57,6 +152,9 @@ export async function flushSyncOutbox(): Promise<number> {
   if (flushing || !isServerMode()) return 0;
   flushing = true;
   let done = 0;
+  // Local transaction id -> server transaction id, from ops acked in this
+  // flush (oldest first, so a receipt lands after the transaction it hangs on).
+  const remap = new Map<number, number>();
   try {
     const db = await getDb();
     const rows = await db.getAllAsync<OutboxRow>(
@@ -66,13 +164,50 @@ export async function flushSyncOutbox(): Promise<number> {
       try {
         const payload = JSON.parse(row.payload) as Record<string, unknown>;
         if (row.kind === "createTransaction") {
-          await remoteTxn.createTransaction({ ...payload, client_uuid: row.client_uuid });
+          const { localTransactionId, ...createPayload } = payload as Record<string, unknown> & { localTransactionId?: number };
+          const created = await remoteTxn.createTransaction({ ...createPayload, client_uuid: row.client_uuid });
+          if (typeof localTransactionId === "number") {
+            remap.set(localTransactionId, created.id);
+            await persistRemap(db, rows, localTransactionId, created.id);
+          }
         } else if (row.kind === "payLiability") {
           const p = payload as unknown as PayPayload;
-          await remoteLiabilities.payLiability(p.liabilityId, {
+          const created = await remoteLiabilities.payLiability(p.liabilityId, {
             amount: p.amount,
             assetId: p.assetId,
             paidAt: p.paidAt,
+            client_uuid: row.client_uuid,
+          });
+          if (typeof p.localTransactionId === "number") {
+            remap.set(p.localTransactionId, created.id);
+            await persistRemap(db, rows, p.localTransactionId, created.id);
+          }
+        } else if (row.kind === "recordRepeat") {
+          const p = payload as unknown as RecordRepeatPayload;
+          const created = await remoteRecurring.recordRepeat(p.repeatId, row.client_uuid);
+          if (typeof p.localTransactionId === "number") {
+            remap.set(p.localTransactionId, created.id);
+            await persistRemap(db, rows, p.localTransactionId, created.id);
+          }
+        } else if (row.kind === "createReceipt") {
+          const p = payload as unknown as CreateReceiptPayload;
+          await remoteReceipts.addReceipt({
+            transaction_id: remap.get(p.transaction_id) ?? p.transaction_id,
+            file_name: p.file_name,
+            mime_type: p.mime_type,
+            bytes: base64ToBytes(p.data),
+            client_uuid: row.client_uuid,
+          });
+        } else if (row.kind === "createVaultDocument") {
+          const p = payload as unknown as CreateVaultPayload;
+          await remoteVault.addVaultDocument({
+            name: p.name,
+            file_name: p.file_name,
+            mime_type: p.mime_type,
+            bytes: base64ToBytes(p.data),
+            expiry_date: p.expiry_date ?? null,
+            note: p.note ?? null,
+            folder: p.folder ?? null,
             client_uuid: row.client_uuid,
           });
         } else {

@@ -234,7 +234,7 @@ export async function createTransaction(data: CreateTransactionInput): Promise<T
       return withLocalExecution(async () => {
         const created = await createTransactionLocal(data);
         const { client_uuid: _drop, ...payload } = data;
-        await enqueueOp("createTransaction", { ...payload, occurred_at: created.occurred_at });
+        await enqueueOp("createTransaction", { ...payload, occurred_at: created.occurred_at, localTransactionId: created.id });
         return created;
       });
     }

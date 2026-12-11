@@ -33,12 +33,15 @@ export async function addReceipt(data: {
   file_name: string;
   mime_type: string;
   bytes: Uint8Array;
+  /** Offline outbox id set by the flush path; the server dedups retries on it. */
+  client_uuid?: string;
 }): Promise<ReceiptAttachmentInterface> {
   const row = await serverPost<any>("/api/receipts", {
     transaction_id: data.transaction_id,
     file_name: data.file_name,
     mime_type: data.mime_type,
     data: bytesToBase64(data.bytes),
+    ...(data.client_uuid ? { client_uuid: data.client_uuid } : {}),
   });
   return toMeta(row);
 }

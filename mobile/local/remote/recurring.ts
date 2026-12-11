@@ -19,6 +19,7 @@ export type RemoteRepeat = {
   day_of_month: number;
   frequency: Frequency;
   next_due: string;
+  status?: string;
 };
 
 const numOrNull = (v: unknown): number | null => (v == null ? null : Number(v));
@@ -85,8 +86,8 @@ export async function updateRepeat(id: number, patch: RemoteRepeatPatch): Promis
   }
 }
 
-export async function recordRepeat(id: number): Promise<TransactionInterface> {  try {
-    return toTransaction(await serverPost<any>(`/api/recurring/${id}/record`));
+export async function recordRepeat(id: number, client_uuid?: string): Promise<TransactionInterface> {  try {
+    return toTransaction(await serverPost<any>(`/api/recurring/${id}/record`, client_uuid ? { client_uuid } : {}));
   } catch (e) {
     if (isNotFound(e)) throw new Error("repeat not found");
     throw e;

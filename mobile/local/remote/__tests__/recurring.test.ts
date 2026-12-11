@@ -117,7 +117,7 @@ test("updateRepeat patches the repeat's fields", async () => {
   await expect(svc.updateRepeat(99, { amount: 1 })).rejects.toThrow("repeat not found");
 });
 
-test("a stopped repeat cannot be recorded (server 409 surfaces)", async () => {
-  reply({ error: "This repeat has been stopped" }, 409);
-  await expect(svc.recordRepeat(4)).rejects.toThrow("This repeat has been stopped");
+test("a 409 from the server (e.g. the repeat was just recorded elsewhere) surfaces as an error", async () => {
+  reply({ error: "This repeat was just recorded" }, 409);
+  await expect(svc.recordRepeat(4)).rejects.toThrow("This repeat was just recorded");
 });

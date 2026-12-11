@@ -3,6 +3,7 @@ import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { dataSourceControlsVisible, DataSource, getDataSource, setDataSource } from "@/local/data-source";
 import { getLastImportAt } from "@/local/server-import-state";
+import { discardOp, FailedOp, listFailedOps, retryFailedOps } from "@/local/sync-outbox";
 import { ServerAccountCard, useServerSession } from "@/components/server-auth/server-account-card";
 import { createServerCopySafetySnapshot, saveServerOverwriteSnapshot } from "@/services/backup";
 import { copyServerDataToDevice, refreshServerMirror, ServerCopyProgress, ServerCopyReport } from "@/services/server-export";
@@ -10,6 +11,14 @@ import { downloadServerExport, getSeedState, ImportProgress, ImportReport, previ
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Alert, Switch, Text, View } from "react-native";
+
+const FAILED_KIND_LABELS: Record<string, string> = {
+  createTransaction: "Transaction",
+  payLiability: "Payment",
+  recordRepeat: "Repeat recording",
+  createReceipt: "Receipt",
+  createVaultDocument: "Document",
+};
 
 const LABELS: Record<string, string> = {
   payment_reminders: "Reminders",
@@ -73,6 +82,8 @@ export function ServerImportCard() {
   const [report, setReport] = useState<ImportReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastAt, setLastAt] = useState<string | null>(null);
+  const [failedOps, setFailedOps] = useState<FailedOp[]>([]);
+  const [failedBusy, setFailedBusy] = useState<"retry" | number | null>(null);
   const [source, setSource] = useState<DataSource>("device");
   const session = useServerSession();
 
@@ -80,6 +91,10 @@ export function ServerImportCard() {
     getLastImportAt().then(setLastAt).catch(() => {});
     getDataSource().then(setSource).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    listFailedOps().then(setFailedOps).catch(() => {});
+  }, [source]);
 
   useEffect(() => {
     if (!session) {
@@ -107,6 +122,39 @@ export function ServerImportCard() {
     setSource(next);
     haptic.success();
     if (useServer) refreshServerMirror().catch(() => {});
+  };
+
+  const reloadFailedOps = async () => {
+    try {
+      setFailedOps(await listFailedOps());
+    } catch {
+      // The section just keeps showing what it had.
+    }
+  };
+
+  const onRetryFailed = async () => {
+    setFailedBusy("retry");
+    try {
+      await retryFailedOps();
+      haptic.success();
+    } catch {
+      haptic.error();
+    } finally {
+      setFailedBusy(null);
+      await reloadFailedOps();
+    }
+  };
+
+  const onDiscardOp = async (id: number) => {
+    setFailedBusy(id);
+    try {
+      await discardOp(id);
+    } catch {
+      haptic.error();
+    } finally {
+      setFailedBusy(null);
+      await reloadFailedOps();
+    }
   };
 
   const onImport = async () => {
@@ -276,6 +324,42 @@ export function ServerImportCard() {
         </View>
 
         <ServerAccountCard />
+
+        {failedOps.length > 0 ? (
+          <View className="py-3.5" style={rule}>
+            <Text className={rowHead}>Failed to sync</Text>
+            <Text className={sub}>
+              These changes are saved on this phone, but the server refused them. Retry sends them again with the
+              same ids, so nothing is applied twice; discard drops the queued change for good.
+            </Text>
+            {failedOps.map((op) => (
+              <View key={op.id} className="mt-3">
+                <View className="flex-row items-center justify-between gap-3">
+                  <Text className="flex-1 font-sans-semibold text-[14px] leading-5 text-ink">
+                    {FAILED_KIND_LABELS[op.kind] ?? op.kind}
+                  </Text>
+                  <SilverButton
+                    label={failedBusy === op.id ? "Discarding..." : "Discard"}
+                    variant="text"
+                    onPress={() => onDiscardOp(op.id)}
+                    disabled={failedBusy !== null}
+                  />
+                </View>
+                {op.last_error ? (
+                  <Text className="mt-0.5 font-sans text-[13px] leading-[18px] text-ember">{op.last_error}</Text>
+                ) : null}
+              </View>
+            ))}
+            <View className="mt-3.5 flex-row flex-wrap items-center gap-3">
+              <SilverButton
+                label={failedBusy === "retry" ? "Retrying..." : "Retry all"}
+                variant="secondary"
+                onPress={onRetryFailed}
+                disabled={failedBusy !== null}
+              />
+            </View>
+          </View>
+        ) : null}
 
         <View className="py-3.5" style={rule}>
           <Text className={rowHead}>Move this phone&apos;s data to the server</Text>

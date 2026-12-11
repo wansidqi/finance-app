@@ -78,6 +78,7 @@ export async function payLiability(
           amount: payment.amount,
           assetId: payment.assetId,
           paidAt: txn.occurred_at,
+          localTransactionId: txn.id,
         });
         return txn;
       });

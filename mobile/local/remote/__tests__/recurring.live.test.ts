@@ -87,7 +87,14 @@ suite("recurring-service against the live server", () => {
     await svc.stopRepeat(rep.id);
     expect(await svc.getRepeats()).toEqual([]);
     expect(await svc.getRepeat(rep.id)).toMatchObject({ status: "STOPPED" });
-    await expect(svc.recordRepeat(rep.id)).rejects.toThrow("stopped");
-    expect((await assets.getAllocations(acct.id))[0].amount).toBe(920); // recorded ones stay
+    // Recording a stopped repeat still works, as on the device: a transaction is made
+    // and next_due advances, but the repeat stays STOPPED and out of the active list.
+    const afterStop = await svc.recordRepeat(rep.id);
+    expect(afterStop).toMatchObject({ amount: 40, recurring_id: rep.id, allocation_id: x.id, applied_delta: -40 });
+    const stoppedRep = (await svc.getRepeat(rep.id))!;
+    expect(stoppedRep.status).toBe("STOPPED");
+    expect(stoppedRep.next_due > after.next_due).toBe(true);
+    expect(await svc.getRepeats()).toEqual([]);
+    expect((await assets.getAllocations(acct.id))[0].amount).toBe(880); // recorded ones stay
   });
 });

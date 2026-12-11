@@ -121,7 +121,9 @@ async function scenario() {
     await createTransaction({ type: "expense", amount, category: "other", description: "Book", tax_relief_category: "lifestyle", assessment_year: 2026, allocation_id: bankLine.id, occurred_at: AT(13) });
   }
 
-  // Repeats: record one (moves the balance, advances), skip the next, edit + stop another.
+  // Repeats: record one (moves the balance, advances), skip the next, edit + stop another,
+  // then record the stopped one anyway (the device allows it and only advances next_due;
+  // the repeat stays STOPPED and out of getRepeats on both sides).
   const rent = await createTransaction({ type: "expense", amount: 50.25, category: "bills", description: "Rent", allocation_id: bankLine.id, occurred_at: AT(3) });
   const rentRepeat = await repeatTransaction(rent, "MONTHLY");
   await recordRepeat(rentRepeat.id);
@@ -130,6 +132,7 @@ async function scenario() {
   const gymRepeat = await repeatTransaction(gym, "WEEKLY");
   await updateRepeat(gymRepeat.id, { amount: 35.5, frequency: "MONTHLY", next_due: "2027-01-15" });
   await stopRepeat(gymRepeat.id);
+  await recordRepeat(gymRepeat.id);
 
   // Reminders: one due in a few days, one long overdue monthly (both sides roll it forward on listing).
   const soon = new Date();

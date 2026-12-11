@@ -1,11 +1,12 @@
 import type { TransactionCategory, TransactionInterface, TransactionType } from "@/interface/transaction";
 import { getLinkableAccounts } from "./capture-account-service";
 import { getDb } from "./db";
-import { isServerMode } from "./data-source";
+import { isServerMode, withLocalExecution } from "./data-source";
 import { findCapturedTwin, linkTransaction } from "./payment-matching";
 import * as remote from "./remote/recurring";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { createTransaction, getTransactionById, updateTransaction } from "./transaction-service";
+import { enqueueOp } from "./sync-outbox";
 
 export type Frequency = "DAILY" | "WEEKLY" | "MONTHLY";
 export const FREQUENCIES: Frequency[] = ["DAILY", "WEEKLY", "MONTHLY"];
@@ -30,6 +31,7 @@ export type Repeat = {
   frequency: Frequency;
   /** The next date it is due, YYYY-MM-DD. */
   next_due: string;
+  status?: string;
 };
 
 /** Today's date where the user is, YYYY-MM-DD. */
@@ -160,12 +162,35 @@ export async function getDueRepeats(on = today()): Promise<Repeat[]> {
 }
 
 /**
+ * Server mode: try the server first. Offline, record locally (the transaction
+ * is made and the repeat advanced on this phone) and queue the recording for
+ * the next sync — the server replays it under the client UUID, so a lost ack
+ * cannot record the same date twice. The local execution is forced through
+ * the local branches of every nested dispatcher via withLocalExecution.
+ */
+export async function recordRepeat(id: number): Promise<TransactionInterface> {
+  if (isServerMode()) {
+    try {
+      return await remote.recordRepeat(id);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const txn = await recordRepeatLocal(id);
+        await enqueueOp("recordRepeat", { repeatId: id, localTransactionId: txn.id });
+        return txn;
+      });
+    }
+  }
+  return recordRepeatLocal(id);
+}
+
+/**
  * Records a due repeat on its due date, then moves it to the next one. If the
  * bank's alert for it was already captured, that transaction is used instead
  * of adding a second one.
  */
-export async function recordRepeat(id: number): Promise<TransactionInterface> {
-  if (isServerMode()) return remote.recordRepeat(id);
+async function recordRepeatLocal(id: number): Promise<TransactionInterface> {
   const r = await getRepeat(id);
   if (!r) throw new Error("repeat not found");
   const at = dueInstant(r.next_due);

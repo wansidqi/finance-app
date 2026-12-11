@@ -1,8 +1,10 @@
 import { ReceiptAttachmentInterface } from "@/interface/receipt";
+import { bytesToBase64 } from "@/services/base64";
 import { getDb } from "./db";
-import { isServerMode } from "./data-source";
+import { isServerMode, withLocalExecution } from "./data-source";
 import * as remote from "./remote/receipts";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
+import { enqueueOp } from "./sync-outbox";
 
 interface ReceiptMetaRow {
   id: number;
@@ -53,13 +55,50 @@ export async function getReceiptData(
   return row ?? null;
 }
 
+/**
+ * Server mode: try the server first. Offline, store the receipt locally and
+ * queue the upload — the bytes are read back from the local row into the
+ * queued payload, and on flush the transaction_id is rewritten through the
+ * remap if its transaction was also created offline.
+ */
 export async function addReceipt(data: {
   transaction_id: number;
   file_name: string;
   mime_type: string;
   bytes: Uint8Array;
 }): Promise<ReceiptAttachmentInterface> {
-  if (isServerMode()) return remote.addReceipt(data);
+  if (isServerMode()) {
+    try {
+      return await remote.addReceipt(data);
+    } catch (err) {
+      if (!isOfflineError(err)) throw err;
+      noteOfflineFallback();
+      return withLocalExecution(async () => {
+        const created = await addReceiptLocal(data);
+        const db = await getDb();
+        const stored = await db.getFirstAsync<{ data: Uint8Array }>(
+          "SELECT data FROM receipt_attachments WHERE id = ?",
+          created.id,
+        );
+        await enqueueOp("createReceipt", {
+          transaction_id: created.transaction_id,
+          file_name: created.file_name,
+          mime_type: created.mime_type,
+          data: bytesToBase64(new Uint8Array(stored?.data ?? data.bytes)),
+        });
+        return created;
+      });
+    }
+  }
+  return addReceiptLocal(data);
+}
+
+async function addReceiptLocal(data: {
+  transaction_id: number;
+  file_name: string;
+  mime_type: string;
+  bytes: Uint8Array;
+}): Promise<ReceiptAttachmentInterface> {
   const db = await getDb();
   const result = await db.runAsync(
     `INSERT INTO receipt_attachments (transaction_id, file_name, mime_type, size_bytes, data)
