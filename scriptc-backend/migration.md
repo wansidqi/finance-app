@@ -71,7 +71,9 @@ that must not be re-litigated, plus what is still open.
 ## Remaining checklist
 
 ### Waiting on user / external
-- [ ] Preview APK with the server feature, building locally (user-side).
+- [x] Preview APK with the server feature, built locally (2026-12-11:
+      `mobile/scripts/build-apk.ps1 -Env preview` -> `releases/preview/preview_v1.0.0.apk`,
+      signed with the EAS preview keystore `RSRh8UH4-J` via fetched `credentials.json`).
 - [ ] Google OAuth client retry (possible propagation delay).
 - [ ] Genuine bank-alert capture verification on a real device pass
       (fake-alert dev test passes 8/8; a real bank notification is the last unproven link).
