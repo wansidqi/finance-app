@@ -13,18 +13,13 @@ const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
 
 let configured = false;
 
-/**
- * Configures Google Sign-In once (idempotent), shared by Drive backup and the
- * data-server Google sign-in: a web client ID is what makes sign-in return an
- * ID token, and the Drive scope rides along so Drive works on the same account.
- */
-export function ensureGoogleConfigured() {
+function ensureConfigured() {
   if (configured) return;
 
   const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
   if (!webClientId) {
     throw new Error(
-      "Google sign-in isn't configured yet — missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID.",
+      "Google Drive backup isn't configured yet — missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID.",
     );
   }
 
@@ -37,18 +32,18 @@ export function ensureGoogleConfigured() {
 }
 
 export function isGoogleDriveConnected(): boolean {
-  ensureGoogleConfigured();
+  ensureConfigured();
   return GoogleSignin.hasPreviousSignIn();
 }
 
 export function getConnectedAccountEmail(): string | null {
-  ensureGoogleConfigured();
+  ensureConfigured();
   return GoogleSignin.getCurrentUser()?.user.email ?? null;
 }
 
 /** Opens the account picker / consent flow. Returns the connected account's email. */
 export async function connectGoogleDrive(): Promise<string> {
-  ensureGoogleConfigured();
+  ensureConfigured();
   await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
   const response = await GoogleSignin.signIn();
   if (!isSuccessResponse(response)) {
@@ -58,7 +53,7 @@ export async function connectGoogleDrive(): Promise<string> {
 }
 
 export async function disconnectGoogleDrive(): Promise<void> {
-  ensureGoogleConfigured();
+  ensureConfigured();
   await GoogleSignin.revokeAccess().catch(() => {
     // Revoke can fail if the grant was already revoked server-side (e.g. the
     // user removed access from their Google Account settings) — sign-out
@@ -68,7 +63,7 @@ export async function disconnectGoogleDrive(): Promise<void> {
 }
 
 async function getAccessToken(): Promise<string> {
-  ensureGoogleConfigured();
+  ensureConfigured();
   const { accessToken } = await GoogleSignin.getTokens();
   return accessToken;
 }

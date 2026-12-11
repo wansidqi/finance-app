@@ -1,15 +1,14 @@
-import { serverPost } from "@/local/server-api";
+import { serverGet, serverPost } from "@/local/server-api";
 import { clearServerSession, getServerSession, setServerSession } from "@/local/server-session";
 import { getCachedSeeded } from "@/local/seed-state-cache";
 import { pendingOutboxCount } from "@/local/sync-outbox";
-import { GoogleSignin, isSuccessResponse } from "@react-native-google-signin/google-signin";
-import { ensureGoogleConfigured } from "./google-drive-client";
+import { Platform } from "react-native";
 import { pruneLocalUserData } from "./server-export";
 
 /**
- * Sign-in to the data server (Server mode only), with Google: the native Google sign-in
- * returns an ID token, the server exchanges it for a session key, and the key is stored
- * via local/server-session.ts; every later request sends it.
+ * Sign-in to the data server (Server mode only). Email + password, or a one-time code sent by
+ * email for signing in without the password. Each success stores the session key via
+ * local/server-session.ts; every later request sends it.
  */
 
 interface SignedIn {
@@ -17,45 +16,39 @@ interface SignedIn {
   user: { id: string; email: string };
 }
 
+export interface AuthOptions {
+  /** Whether this server lets new accounts be created. */
+  registration: boolean;
+  /** Whether this server can email sign-in codes. */
+  email_code: boolean;
+}
+
+const DEVICE = `${Platform.OS} phone`;
+
 async function keep(r: SignedIn): Promise<SignedIn> {
   await setServerSession({ token: r.token, userId: r.user.id, email: r.user.email });
   return r;
 }
 
-/** Interactive Google sign-in, extracting the ID token the server verifies. */
-async function interactiveGoogleIdToken(): Promise<string> {
-  const response = await GoogleSignin.signIn();
-  if (!isSuccessResponse(response)) {
-    throw new Error("Google sign-in was cancelled.");
-  }
-  const idToken = response.data.idToken;
-  if (!idToken) throw new Error("Google sign-in did not return an ID token.");
-  return idToken;
+export function getAuthOptions(): Promise<AuthOptions> {
+  return serverGet<AuthOptions>("/api/auth/options");
 }
 
-/**
- * An ID token for the Google account this phone already signed in with (Drive backup
- * uses the same native sign-in), silently where possible; otherwise the interactive
- * picker. The Drive scope configured alongside is additive — sign-in still returns
- * the ID token, and Drive keeps working on the same account.
- */
-async function googleIdToken(): Promise<string> {
-  ensureGoogleConfigured();
-  await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-  if (GoogleSignin.hasPreviousSignIn()) {
-    try {
-      const silent = await GoogleSignin.signInSilently();
-      if (silent.type === "success" && silent.data.idToken) return silent.data.idToken;
-    } catch {
-      // No usable silent sign-in — fall through to the interactive picker.
-    }
-  }
-  return interactiveGoogleIdToken();
+export async function register(email: string, password: string): Promise<void> {
+  await keep(await serverPost<SignedIn>("/api/auth/register", { email, password, device: DEVICE }));
 }
 
-export async function signInWithGoogle(): Promise<void> {
-  const idToken = await googleIdToken();
-  await keep(await serverPost<SignedIn>("/api/auth/google", { idToken }));
+export async function signIn(email: string, password: string): Promise<void> {
+  await keep(await serverPost<SignedIn>("/api/auth/login", { email, password, device: DEVICE }));
+}
+
+/** Asks for a code. The server answers the same whether or not the email has an account. */
+export async function requestSignInCode(email: string): Promise<void> {
+  await serverPost("/api/auth/code", { email });
+}
+
+export async function signInWithCode(email: string, code: string): Promise<void> {
+  await keep(await serverPost<SignedIn>("/api/auth/code/verify", { email, code, device: DEVICE }));
 }
 
 /**
@@ -77,9 +70,6 @@ export async function signOut(): Promise<void> {
   const wasSeeded = outgoing ? (await getCachedSeeded().catch(() => null)) === true : false;
   if (outgoing) await serverPost("/api/auth/logout").catch(() => {});
   await clearServerSession();
-  // Forget the native Google account too, so the next sign-in shows the picker
-  // (and a different account can be chosen). Never fails the sign-out.
-  await GoogleSignin.signOut().catch(() => {});
   if (outgoing && wasSeeded) {
     try {
       // Total pending count (this account's stamped rows and legacy NULLs alike).
@@ -95,16 +85,22 @@ export async function signOutOtherDevices(): Promise<number> {
 }
 
 /**
+ * Sets a new password. currentPassword may be left empty only shortly after signing in with an
+ * email code (the "forgot password" path). Other devices are signed out.
+ */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await serverPost("/api/auth/password", {
+    ...(currentPassword ? { current_password: currentPassword } : {}),
+    new_password: newPassword,
+  });
+}
+
+/**
  * Deletes the account and everything it owns on the server (data, receipts, documents, sign-ins), then signs out here.
- * A fresh interactive Google sign-in mints the ID token that authorises the deletion, so a
- * stale native sign-in cannot delete the account. This phone's own data is not touched.
+ * password may be left empty only shortly after signing in with an email code. This phone's own data is not touched.
  * The key is cleared only once the server has confirmed: a failed attempt leaves the phone signed in.
  */
-export async function deleteAccount(): Promise<void> {
-  ensureGoogleConfigured();
-  await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-  const idToken = await interactiveGoogleIdToken();
-  await serverPost("/api/auth/delete-account", { idToken });
+export async function deleteAccount(password: string): Promise<void> {
+  await serverPost("/api/auth/delete-account", password ? { password } : {});
   await clearServerSession();
-  await GoogleSignin.signOut().catch(() => {});
 }
