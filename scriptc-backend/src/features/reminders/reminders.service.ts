@@ -1,6 +1,6 @@
 import * as crud from "../../shared/crud";
 import type { Row } from "../../shared/crud";
-import { query } from "../../shared/db";
+import { query, transaction } from "../../shared/db";
 import type { Q } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
 import { readInt, readNumber, readString } from "../../shared/validate";
@@ -182,8 +182,22 @@ export async function createWithin(q: Q, userId: string, data: Body): Promise<Ro
   return row === null ? null : toDto(row, new Date());
 }
 
-export function create(userId: string, data: Body): Promise<Row | null> {
-  return createWithin(query, userId, data);
+export async function create(userId: string, data: Body): Promise<Row | null> {
+  // Offline outbox retry: a client_uuid already applied returns the existing row
+  // (sync_dedup, written in this same transaction), so a lost ack never creates a duplicate.
+  const uuidRead = readString(data, "client_uuid");
+  const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
+  if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
+  if (clientUuid === null) return createWithin(query, userId, data);
+  const id = (await transaction(async (q) => {
+    const seen = (await q("SELECT entity_id FROM sync_dedup WHERE user_id = ? AND client_uuid = ? LIMIT 1", [userId, clientUuid])) as Row[];
+    if (seen.length > 0) return seen[0].entity_id as number;
+    const row = await createWithin(q, userId, data);
+    const newId = row === null ? 0 : (row.id as number);
+    await q("INSERT INTO sync_dedup (user_id, client_uuid, entity, entity_id) VALUES (?, ?, 'reminder', ?)", [userId, clientUuid, newId]);
+    return newId;
+  })) as number;
+  return getById(userId, id);
 }
 
 /** Patch inside a caller's transaction. Null when the reminder does not exist. */

@@ -215,8 +215,17 @@ export async function createAccount(userId: string, data: Body): Promise<Row | n
   // Validate first so a bad first allocation leaves no orphan account.
   const first = hasFirst ? validateAllocation({ ...input, category: input.category === undefined ? "CASH" : input.category }, false) : null;
   const legacyCategory = first !== null ? first.category : input.category !== undefined ? validateCategory(input.category) : "CASH";
+  // Offline outbox retry: a client_uuid already applied returns the existing
+  // account (sync_dedup, written in this same transaction), so a lost ack never creates a duplicate.
+  const uuidRead = readString(data, "client_uuid");
+  const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
+  if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
 
   const id = (await transaction(async (q) => {
+    if (clientUuid !== null) {
+      const seen = (await q("SELECT entity_id FROM sync_dedup WHERE user_id = ? AND client_uuid = ? LIMIT 1", [userId, clientUuid])) as Row[];
+      if (seen.length > 0) return seen[0].entity_id as number;
+    }
     const account = await crud.create(assetsTable, userId, {
       platform: readString(data, "platform"),
       category: legacyCategory,
@@ -229,6 +238,9 @@ export async function createAccount(userId: string, data: Body): Promise<Row | n
       await insertAllocation(q, userId, accountId, first);
       await ensureDefaultAllocation(q, userId, accountId);
       await recordEffectiveHistory(q, userId, accountId);
+    }
+    if (clientUuid !== null) {
+      await q("INSERT INTO sync_dedup (user_id, client_uuid, entity, entity_id) VALUES (?, ?, 'asset', ?)", [userId, clientUuid, accountId]);
     }
     return accountId;
   })) as number;
@@ -303,12 +315,24 @@ export async function addAllocation(userId: string, data: Body): Promise<Row | n
   const assetId = readInt(data, "asset_id");
   if (assetId === undefined || assetId === null) throw new HttpError(400, "asset_id is required");
   const fields = validateAllocation(readAllocationInput(data) as AllocationInput, false);
+  // Offline outbox retry: a client_uuid already applied returns the existing
+  // allocation (sync_dedup, written in this same transaction), so a lost ack never creates a duplicate.
+  const uuidRead = readString(data, "client_uuid");
+  const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
+  if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
   const id = (await transaction(async (q) => {
+    if (clientUuid !== null) {
+      const seen = (await q("SELECT entity_id FROM sync_dedup WHERE user_id = ? AND client_uuid = ? LIMIT 1", [userId, clientUuid])) as Row[];
+      if (seen.length > 0) return seen[0].entity_id as number;
+    }
     if (!(await lockAccount(q, userId, assetId))) throw new HttpError(404, "account not found");
     const newId = await insertAllocation(q, userId, assetId, fields);
     // An account created without an amount gets its default from its first allocation.
     await ensureDefaultAllocation(q, userId, assetId);
     await recordEffectiveHistory(q, userId, assetId);
+    if (clientUuid !== null) {
+      await q("INSERT INTO sync_dedup (user_id, client_uuid, entity, entity_id) VALUES (?, ?, 'allocation', ?)", [userId, clientUuid, newId]);
+    }
     return newId;
   })) as number;
   return crud.getById(assetAllocationsTable, userId, id);

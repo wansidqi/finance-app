@@ -166,7 +166,16 @@ async function renumberPriorities(q: Q, userId: string): Promise<void> {
 export async function create(userId: string, data: Body): Promise<Row | null> {
   const f = validateFields(data, false);
   const sources = await validateSources(userId, data.sources === undefined ? [] : data.sources);
+  // Offline outbox retry: a client_uuid already applied returns the existing row
+  // (sync_dedup, written in this same transaction), so a lost ack never creates a duplicate.
+  const uuidRead = readString(data, "client_uuid");
+  const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
+  if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
   const id = (await transaction(async (q) => {
+    if (clientUuid !== null) {
+      const seen = (await q("SELECT entity_id FROM sync_dedup WHERE user_id = ? AND client_uuid = ? LIMIT 1", [userId, clientUuid])) as Row[];
+      if (seen.length > 0) return seen[0].entity_id as number;
+    }
     await lockGoals(q, userId);
     const row = await crud.create(goalsTable, userId, {
       name: f.name,
@@ -180,6 +189,9 @@ export async function create(userId: string, data: Body): Promise<Row | null> {
     }, q);
     const newId = row === null ? 0 : (row.id as number);
     await replaceSources(q, userId, newId, sources);
+    if (clientUuid !== null) {
+      await q("INSERT INTO sync_dedup (user_id, client_uuid, entity, entity_id) VALUES (?, ?, 'goal', ?)", [userId, clientUuid, newId]);
+    }
     return newId;
   })) as number;
   return getById(userId, id);

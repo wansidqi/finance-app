@@ -44,7 +44,16 @@ export async function create(userId: string, data: Body): Promise<Row | null> {
   const asset = readInt(data, "pay_from_asset_id");
   const due = readString(data, "reminder_due_date");
   if (due !== undefined && due !== null && !isValidDate(due)) throw new HttpError(400, "reminder_due_date must be a date");
+  // Offline outbox retry: a client_uuid already applied returns the existing row
+  // (sync_dedup, written in this same transaction), so a lost ack never creates a duplicate.
+  const uuidRead = readString(data, "client_uuid");
+  const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
+  if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
   const id = (await transaction(async (q) => {
+    if (clientUuid !== null) {
+      const seen = (await q("SELECT entity_id FROM sync_dedup WHERE user_id = ? AND client_uuid = ? LIMIT 1", [userId, clientUuid])) as Row[];
+      if (seen.length > 0) return seen[0].entity_id as number;
+    }
     const row = await crud.create(liabilitiesTable, userId, {
       category,
       name: name === undefined ? null : name,
@@ -63,6 +72,9 @@ export async function create(userId: string, data: Body): Promise<Row | null> {
         note: "Liability payment reminder",
       });
       await q("UPDATE liabilities SET reminder_id = ? WHERE id = ? AND user_id = ?", [reminder === null ? null : reminder.id, newId, userId]);
+    }
+    if (clientUuid !== null) {
+      await q("INSERT INTO sync_dedup (user_id, client_uuid, entity, entity_id) VALUES (?, ?, 'liability', ?)", [userId, clientUuid, newId]);
     }
     return newId;
   })) as number;
