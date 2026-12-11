@@ -190,6 +190,71 @@ export async function skipRepeat(id: number, all = false): Promise<void> {
   for (let i = 0; i < Math.max(1, count); i++) await advance((await getRepeat(id))!);
 }
 
+/** Fields an edit may change. Omitted fields keep their current value. */
+export type RepeatPatch = {
+  type?: TransactionType;
+  amount?: number;
+  description?: string | null;
+  category?: TransactionCategory | null;
+  allocation_id?: number | null;
+  to_allocation_id?: number | null;
+  frequency?: Frequency;
+  /** The next date it is due, YYYY-MM-DD. A monthly repeat's day follows it. */
+  next_due?: string;
+};
+
+/**
+ * Edits a running repeat. The day of the month follows `next_due`, so changing
+ * the date also changes which day a monthly repeat lands on.
+ */
+export async function updateRepeat(id: number, patch: RepeatPatch): Promise<Repeat> {
+  if (isServerMode()) return remote.updateRepeat(id, patch);
+  const current = await getRepeat(id);
+  if (!current) throw new Error("repeat not found");
+
+  const type = patch.type ?? current.type;
+  if (!["income", "expense", "transfer"].includes(type)) throw new Error("invalid transaction type");
+  const amount = patch.amount ?? current.amount;
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error("amount must be greater than zero");
+  const frequency = patch.frequency ?? current.frequency;
+  if (!FREQUENCIES.includes(frequency)) throw new Error("invalid frequency");
+  const nextDueDate = patch.next_due ?? current.next_due;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDueDate)) throw new Error("next_due must be YYYY-MM-DD");
+
+  const allocationId = patch.allocation_id !== undefined ? patch.allocation_id : current.allocation_id;
+  const toAllocationId =
+    type === "transfer"
+      ? patch.to_allocation_id !== undefined
+        ? patch.to_allocation_id
+        : current.to_allocation_id
+      : null;
+  if (type === "transfer" && allocationId != null && allocationId === toAllocationId) {
+    throw new Error("A transfer needs two different lines.");
+  }
+  const category = type === "transfer" ? null : patch.category !== undefined ? patch.category : current.category;
+  const description =
+    patch.description !== undefined ? patch.description?.trim() || null : current.description;
+
+  const db = await getDb();
+  await db.runAsync(
+    `UPDATE recurring_transactions
+       SET type = ?, amount = ?, description = ?, category = ?, allocation_id = ?, to_allocation_id = ?,
+           day_of_month = ?, frequency = ?, next_due = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`,
+    type,
+    amount,
+    description,
+    category,
+    allocationId,
+    toAllocationId,
+    Number(nextDueDate.slice(8, 10)),
+    frequency,
+    nextDueDate,
+    id,
+  );
+  return (await getRepeat(id))!;
+}
+
 /** Stops it repeating. Transactions already recorded from it stay. */
 export async function stopRepeat(id: number): Promise<void> {
   if (isServerMode()) return remote.stopRepeat(id);

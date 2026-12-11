@@ -1,5 +1,5 @@
 import type { TransactionInterface, TransactionCategory, TransactionType } from "@/interface/transaction";
-import { ServerApiError, serverGet, serverPost } from "../server-api";
+import { ServerApiError, serverGet, serverPatch, serverPost } from "../server-api";
 import { toTransaction } from "./transaction";
 
 // Server-mode implementations of local/recurring-service.ts. The server records a repeat
@@ -64,8 +64,28 @@ export async function getDueRepeats(on: string): Promise<RemoteRepeat[]> {
   return (await serverGet<any[]>("/api/recurring/due", { headers: { "x-today": on } })).map(toRepeat);
 }
 
-export async function recordRepeat(id: number): Promise<TransactionInterface> {
+/** Fields an edit may change; the server keeps anything omitted. */
+export type RemoteRepeatPatch = {
+  type?: TransactionType;
+  amount?: number;
+  description?: string | null;
+  category?: TransactionCategory | null;
+  allocation_id?: number | null;
+  to_allocation_id?: number | null;
+  frequency?: Frequency;
+  next_due?: string;
+};
+
+export async function updateRepeat(id: number, patch: RemoteRepeatPatch): Promise<RemoteRepeat> {
   try {
+    return toRepeat(await serverPatch<any>(`/api/recurring/${id}`, patch));
+  } catch (e) {
+    if (isNotFound(e)) throw new Error("repeat not found");
+    throw e;
+  }
+}
+
+export async function recordRepeat(id: number): Promise<TransactionInterface> {  try {
     return toTransaction(await serverPost<any>(`/api/recurring/${id}/record`));
   } catch (e) {
     if (isNotFound(e)) throw new Error("repeat not found");

@@ -58,6 +58,12 @@ d("repeating transactions", () => {
     expect(all?.next_due).toBe("2026-07-31");
     expect(await amountNow()).toBe(900);
 
+    const edited = await rec.update(user, r?.id as number, { amount: 60, frequency: "WEEKLY", next_due: "2026-07-10", category: "bills" });
+    expect(edited).toMatchObject({ amount: 60, frequency: "WEEKLY", next_due: "2026-07-10", day_of_month: 10 });
+    await expect(rec.update(user, r?.id as number, { next_due: "10/07" })).rejects.toThrow(/next_due/);
+    await expect(rec.update(user, r?.id as number, { type: "transfer", allocation_id: line, to_allocation_id: line })).rejects.toThrow(/two different/);
+    await expect(rec.update("other", r?.id as number, { amount: 1 })).resolves.toBeNull();
+
     const stopped = await rec.stop(user, r?.id as number);
     expect(stopped?.status).toBe("STOPPED");
     expect((await rec.list(user)).length).toBe(0);

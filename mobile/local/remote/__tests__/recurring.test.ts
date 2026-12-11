@@ -107,6 +107,16 @@ test("stopRepeat", async () => {
   await expect(svc.stopRepeat(99)).resolves.toBeUndefined();
 });
 
+test("updateRepeat patches the repeat's fields", async () => {
+  reply(repeatRow({ amount: 60, next_due: "2027-02-05" }));
+  const r = await svc.updateRepeat(4, { amount: 60, next_due: "2027-02-05" });
+  expect(sig(calls[0])).toBe("PATCH /api/recurring/4");
+  expect(calls[0].body).toEqual({ amount: 60, next_due: "2027-02-05" });
+  expect(r).toMatchObject({ id: 4, amount: 60, next_due: "2027-02-05" });
+  reply({ error: "x" }, 404);
+  await expect(svc.updateRepeat(99, { amount: 1 })).rejects.toThrow("repeat not found");
+});
+
 test("a stopped repeat cannot be recorded (server 409 surfaces)", async () => {
   reply({ error: "This repeat has been stopped" }, 409);
   await expect(svc.recordRepeat(4)).rejects.toThrow("This repeat has been stopped");

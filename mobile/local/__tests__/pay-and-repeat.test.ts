@@ -38,7 +38,7 @@ import { recordCapture } from "../capture-recorder";
 import { payLiability } from "../commitment-payment";
 import { getDb } from "../db";
 import { createLiability, getLiabilityById } from "../liability-service";
-import { getDueRepeats, missedCount, nextDue, nextMonthly, recordRepeat, repeatMonthly, repeatTransaction, skipRepeat, stopRepeat, getRepeats } from "../recurring-service";
+import { getDueRepeats, missedCount, nextDue, nextMonthly, recordRepeat, repeatMonthly, repeatTransaction, skipRepeat, stopRepeat, getRepeats, updateRepeat } from "../recurring-service";
 import { createTransaction, getAllTransactions, getTransactionById } from "../transaction-service";
 
 async function reset() {
@@ -183,6 +183,34 @@ describe("monthly repeats", () => {
     expect(await balance(maybank.line)).toBe(7000);
     expect((await getRepeats())[0].next_due).toBe("2027-01-25");
     expect(await getDueRepeats("2026-12-31")).toHaveLength(0);
+  });
+
+  test("editing changes the fields, and a new next-due date sets the monthly day", async () => {
+    const maybank = await account("Maybank Savings", 1000, "Maybank");
+    const sub = await createTransaction({
+      type: "expense",
+      amount: 50,
+      description: "Gym",
+      allocation_id: maybank.line,
+      occurred_at: new Date(2026, 10, 3, 12).toISOString(),
+    });
+    const r = await repeatMonthly(sub);
+    const edited = await updateRepeat(r.id, {
+      amount: 75,
+      description: "Gym Plus",
+      frequency: "WEEKLY",
+      next_due: "2026-11-10",
+    });
+    expect(edited).toMatchObject({
+      amount: 75,
+      description: "Gym Plus",
+      frequency: "WEEKLY",
+      next_due: "2026-11-10",
+      day_of_month: 10,
+    });
+
+    const monthly = await updateRepeat(r.id, { frequency: "MONTHLY", next_due: "2026-11-28" });
+    expect(monthly).toMatchObject({ frequency: "MONTHLY", next_due: "2026-11-28", day_of_month: 28 });
   });
 
   test("skipping moves it on without recording; stopping ends it", async () => {

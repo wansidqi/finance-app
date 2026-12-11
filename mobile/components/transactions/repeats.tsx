@@ -10,6 +10,7 @@ import { useLinkableAccounts } from "@/services/transaction-capture";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Text, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn, FadeOut, useReducedMotion } from "react-native-reanimated";
+import { RepeatSheet } from "./repeat-sheet";
 
 /** "Salary", and below it what it is and where it goes: "Income · Maybank Savings". */
 function useDescribe() {
@@ -151,6 +152,7 @@ export function RepeatList({ className = "", bare = false }: { className?: strin
   const { formatRM } = useFormatRM();
   const { mutateAsync: stop } = useStopRepeat();
   const [confirming, setConfirming] = useState<number | null>(null);
+  const [editing, setEditing] = useState<Repeat | null>(null);
 
   if (repeats.length === 0) {
     if (!bare) return null;
@@ -195,6 +197,15 @@ export function RepeatList({ className = "", bare = false }: { className?: strin
               </View>
               <TouchableOpacity
                 activeOpacity={PRESSED_OPACITY}
+                onPress={() => setEditing(r)}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit repeating ${d.title}`}
+                className="min-h-11 justify-center pl-3"
+              >
+                <Text className="font-sans-semibold text-[14px] leading-5 text-ink-soft">Edit</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={PRESSED_OPACITY}
                 onPress={async () => {
                   if (!asking) return setConfirming(r.id);
                   setConfirming(null);
@@ -213,6 +224,7 @@ export function RepeatList({ className = "", bare = false }: { className?: strin
           );
         })}
       </Plate>
+      <RepeatSheet visible={editing != null} repeat={editing} onClose={() => setEditing(null)} />
     </View>
   );
 }

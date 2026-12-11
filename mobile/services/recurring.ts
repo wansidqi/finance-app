@@ -4,8 +4,10 @@ import {
   recordRepeat,
   repeatTransaction,
   type Frequency,
+  type RepeatPatch,
   skipRepeat,
   stopRepeat,
+  updateRepeat,
 } from "@/local/recurring-service";
 import type { TransactionInterface } from "@/interface/transaction";
 import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -47,4 +49,12 @@ export const useSkipRepeat = () => {
 export const useStopRepeat = () => {
   const queryClient = useQueryClient();
   return useMutation({ mutationFn: (id: number) => stopRepeat(id), onSuccess: () => refresh(queryClient) });
+};
+
+export const useUpdateRepeat = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: number; patch: RepeatPatch }) => updateRepeat(id, patch),
+    onSuccess: () => refresh(queryClient),
+  });
 };

@@ -3,7 +3,7 @@ import type { Row } from "../../shared/crud";
 import { query, transaction } from "../../shared/db";
 import type { Q } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
-import { readBool, readInt, readString } from "../../shared/validate";
+import { readBool, readInt, readNumber, readString } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
 import { getLinkableAccounts } from "../capture/capture.accounts";
 import { findCapturedTwin, linkTransaction } from "../capture/capture.matching";
@@ -197,6 +197,69 @@ export async function skip(userId: string, id: number, data: Body, on: string | 
     let next = r.next_due as string;
     for (let i = 0; i < Math.max(1, count); i++) next = nextDue(next, r.frequency as string, r.day_of_month as number);
     await q("UPDATE recurring_transactions SET next_due = ? WHERE id = ? AND user_id = ?", [next, id, userId]);
+  });
+  return getById(userId, id);
+}
+
+const TRANSACTION_TYPES = ["income", "expense", "transfer"];
+
+/**
+ * Changes a running repeat's fields. The day of the month follows `next_due` (a monthly repeat
+ * keeps that day). A repeat that was recorded or skipped since it was read is refused, so an
+ * edit never silently undoes a move another phone just made.
+ */
+export async function update(userId: string, id: number, data: Body): Promise<Row | null> {
+  const probe = await getById(userId, id);
+  if (probe === null) return null;
+
+  const fields: Body = {};
+  const type = readString(data, "type");
+  if (type !== undefined) {
+    if (type === null || !TRANSACTION_TYPES.includes(type)) throw new HttpError(400, "type must be income, expense or transfer");
+    fields.type = type;
+  }
+  const amount = readNumber(data, "amount");
+  if (amount !== undefined) {
+    if (amount === null || amount <= 0) throw new HttpError(400, "amount must be greater than zero");
+    fields.amount = amount;
+  }
+  const description = readString(data, "description");
+  if (description !== undefined) fields.description = description === null ? null : description.trim() || null;
+  const category = readString(data, "category");
+  if (category !== undefined) fields.category = category === null || category === "" ? null : category;
+  const allocationId = readInt(data, "allocation_id");
+  if (allocationId !== undefined) fields.allocation_id = allocationId;
+  const toAllocationId = readInt(data, "to_allocation_id");
+  if (toAllocationId !== undefined) fields.to_allocation_id = toAllocationId;
+  const frequency = readString(data, "frequency");
+  if (frequency !== undefined) {
+    if (frequency === null || !FREQUENCIES.includes(frequency)) throw new HttpError(400, "frequency must be DAILY, WEEKLY or MONTHLY");
+    fields.frequency = frequency;
+  }
+  const nextDueDate = readString(data, "next_due");
+  if (nextDueDate !== undefined) {
+    if (nextDueDate === null || !validDate(nextDueDate)) throw new HttpError(400, "next_due must be YYYY-MM-DD");
+    fields.next_due = nextDueDate;
+    fields.day_of_month = Number(nextDueDate.slice(8, 10));
+  }
+
+  // A transfer keeps only its two lines; anything else drops the To line and keeps its category.
+  const finalType = (fields.type as string | undefined) ?? (probe.type as string);
+  if (finalType === "transfer" && fields.category === undefined) fields.category = null;
+  if (finalType !== "transfer" && fields.to_allocation_id === undefined) fields.to_allocation_id = null;
+  const finalFrom = fields.allocation_id !== undefined ? (fields.allocation_id as number | null) : (probe.allocation_id as number | null);
+  const finalTo =
+    fields.to_allocation_id !== undefined ? (fields.to_allocation_id as number | null) : (probe.to_allocation_id as number | null);
+  if (finalType === "transfer" && finalFrom !== null && finalFrom === finalTo) {
+    throw new HttpError(400, "A transfer needs two different lines.");
+  }
+
+  await transaction(async (q) => {
+    const r = await crud.getById(recurringTransactionsTable, userId, id, q, true);
+    if (r === null) throw new HttpError(404, "repeat not found");
+    if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
+    if (r.next_due !== probe.next_due) throw new HttpError(409, "This repeat was just recorded or skipped");
+    await crud.update(recurringTransactionsTable, userId, id, fields, q);
   });
   return getById(userId, id);
 }
