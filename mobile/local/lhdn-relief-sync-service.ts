@@ -1,7 +1,7 @@
 import { TAX_RELIEF_CATEGORIES, TaxReliefCategoryKey } from "@/interface/tax-relief";
 import { getCapsForYear, updateCap } from "./tax-relief-service";
 import { getDb } from "./db";
-import { isServerMode } from "./data-source";
+import { isServerMode, shouldUseLocalReads } from "./data-source";
 import * as remote from "./remote/lhdn-relief-sync";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
@@ -132,7 +132,7 @@ export async function getSyncState(): Promise<{
   unmatched: TaxReliefCategoryKey[];
   lastError: string | null;
 }> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getSyncState();
     } catch (err) {
@@ -153,7 +153,7 @@ export async function getSyncState(): Promise<{
 }
 
 export async function shouldRunScheduledCheck(): Promise<boolean> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.shouldRunScheduledCheck();
     } catch (err) {

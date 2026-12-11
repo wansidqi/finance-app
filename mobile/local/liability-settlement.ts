@@ -1,4 +1,4 @@
-import { isServerMode } from "./data-source";
+import { isServerMode, shouldUseLocalReads } from "./data-source";
 import * as remote from "./remote/liabilities";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import type { LiabilityInterface } from "@/interface/liability";
@@ -66,7 +66,7 @@ async function paymentFor(transactionId: number): Promise<PaymentRow | null> {
 
 /** Whether a transaction's payment was logged in a way that can be taken back (older ones were not). */
 export async function canUnsettle(transactionId: number): Promise<boolean> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.canUnsettle(transactionId);
     } catch (err) {
@@ -79,7 +79,7 @@ export async function canUnsettle(transactionId: number): Promise<boolean> {
 
 /** What linking this transaction overwrote, or null if nothing was kept. */
 export async function previousFieldsOf(transactionId: number): Promise<PreviousFields | null> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.previousFieldsOf(transactionId);
     } catch (err) {

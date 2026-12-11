@@ -1,4 +1,4 @@
-import { isServerMode, withLocalExecution } from "./data-source";
+import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
 import * as remote from "./remote/reminders";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -23,7 +23,7 @@ const MAX_CATCH_UP_CYCLES = 1000;
  * months) in one pass.
  */
 export async function advanceOverdueRecurringReminders(): Promise<void> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.advanceOverdueRecurringReminders();
     } catch (err) {
@@ -118,7 +118,7 @@ function rowToDto(row: ReminderRow, now: Date): ReminderInterface {
 }
 
 export async function getAllReminders(): Promise<ReminderInterface[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getAllReminders();
     } catch (err) {
@@ -136,7 +136,7 @@ export async function getAllReminders(): Promise<ReminderInterface[]> {
 }
 
 export async function getReminderById(id: number): Promise<ReminderInterface | null> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getReminderById(id);
     } catch (err) {

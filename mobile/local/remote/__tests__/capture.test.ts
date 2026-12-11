@@ -41,6 +41,8 @@ jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { 
 
 import { getDb } from "../../db";
 import { setDataSource } from "../../data-source";
+import { cacheSeeded } from "../../seed-state-cache";
+import { clearServerSession, setServerSession } from "../../server-session";
 import {
   getCaptureRulesForAccount,
   getLinkableAccounts,
@@ -51,6 +53,12 @@ import { linkWaitingCaptures } from "../../capture-recorder";
 import { getCapturesAfter, getLastCaptureId, pruneCaptureLog } from "../../pending-transaction-service";
 import * as remoteCapture from "../capture";
 import { getLastOfflineFallbackAt } from "../offline";
+
+/** Signed-in + seeded: reads go remote-first (offline falls back to the mirror). */
+async function useServerReads(): Promise<void> {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+}
 
 type Call = { url: string; method: string; body: any; headers: Record<string, string> };
 let calls: Call[] = [];
@@ -72,6 +80,8 @@ beforeEach(async () => {
   });
   await getDb();
   await setDataSource("device");
+  await clearServerSession();
+  await cacheSeeded(false);
 });
 
 afterEach(async () => {
@@ -100,6 +110,7 @@ const txnRow = (over: any = {}) => ({
 
 test("ingestEvent posts the raw alert without the native queue id and maps the transaction", async () => {
   await setDataSource("server");
+  await useServerReads();
   reply({ status: "recorded", transaction: txnRow() });
   const res = await remoteCapture.ingestEvent({
     source: "android_notification",
@@ -131,6 +142,7 @@ test("ingestEvent posts the raw alert without the native queue id and maps the t
 
 test("server mode: linkable accounts, rules and suggest come from the server", async () => {
   await setDataSource("server");
+  await useServerReads();
   reply([linkableRow]);
   await expect(getLinkableAccounts()).resolves.toEqual([linkableRow]);
   expect(path(calls[0])).toBe("/api/capture/accounts");
@@ -149,6 +161,7 @@ test("server mode: linkable accounts, rules and suggest come from the server", a
 
 test("server mode: learn posts the rule; linkWaiting returns the server count", async () => {
   await setDataSource("server");
+  await useServerReads();
   reply([]);
   await learnAccountRule("com.maybank", "1155", 11);
   expect(path(calls[0])).toBe("/api/capture/rules/learn");
@@ -161,6 +174,7 @@ test("server mode: learn posts the rule; linkWaiting returns the server count", 
 
 test("server mode: capture log reads and prune dispatch to the server, rows mapped to device shape", async () => {
   await setDataSource("server");
+  await useServerReads();
   reply([
     {
       id: 7, user_id: "u", source: "ios_shortcut", source_label: "Maybank Visa", type: "expense", amount: "18.5",
@@ -190,6 +204,7 @@ test("server mode: capture log reads and prune dispatch to the server, rows mapp
 
 test("server mode offline: linkable accounts fall back to the local mirror and record it", async () => {
   await setDataSource("server");
+  await useServerReads();
   offline = true;
   await expect(getLinkableAccounts()).resolves.toEqual([]);
   expect(getLastOfflineFallbackAt()).not.toBeNull();

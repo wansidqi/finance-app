@@ -2,7 +2,7 @@ import { AssetAllocation, AssetCategory, AssetInterface } from "@/interface/asse
 import { SQLiteBindValue } from "expo-sqlite";
 import { getDb } from "./db";
 import { pricePerGram as goldPricePerGram } from "./nisab";
-import { isServerMode, withLocalExecution } from "./data-source";
+import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
 import * as remote from "./remote/asset";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -174,7 +174,7 @@ async function recordEffectiveHistory(assetId: number): Promise<void> {
 
 /** Value history for an account, newest first. */
 export async function getAssetHistory(assetId: number): Promise<AssetHistoryEntry[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getAssetHistory(assetId);
     } catch (err) {
@@ -190,7 +190,7 @@ export async function getAssetHistory(assetId: number): Promise<AssetHistoryEntr
 }
 
 export async function getAllAssets(): Promise<AssetInterface[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getAllAssets(goldPricePerGram);
     } catch (err) {
@@ -205,7 +205,7 @@ export async function getAllAssets(): Promise<AssetInterface[]> {
 }
 
 export async function getAssetById(id: number): Promise<AssetInterface | null> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getAssetById(id, goldPricePerGram);
     } catch (err) {
@@ -461,7 +461,7 @@ async function loadAllocation(id: number): Promise<AssetAllocation | null> {
 
 /** Allocations of an account, oldest first. */
 export async function getAllocations(assetId: number): Promise<AssetAllocation[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getAllocations(assetId, goldPricePerGram);
     } catch (err) {
@@ -476,7 +476,7 @@ export async function getAllocations(assetId: number): Promise<AssetAllocation[]
 export async function getAllAllocations(): Promise<
   (AssetAllocation & { account_name: string; account_platform: string | null })[]
 > {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getAllAllocations(goldPricePerGram);
     } catch (err) {

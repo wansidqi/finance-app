@@ -16,6 +16,8 @@ jest.mock("../../db", () => ({
   },
 }));
 import { setDataSource } from "../../data-source";
+import { cacheSeeded } from "../../seed-state-cache";
+import { setServerSession } from "../../server-session";
 
 type Call = { url: string; method: string; body: any; headers: Record<string, string> };
 let calls: Call[] = [];
@@ -27,6 +29,8 @@ const sig = (c: Call) => `${c.method} ${path(c)}`;
 beforeAll(async () => {
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://srv.test";
   await setDataSource("server");
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
 });
 beforeEach(() => {
   calls = [];

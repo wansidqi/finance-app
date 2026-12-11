@@ -1,7 +1,7 @@
 import { DetectedLocation, MALAYSIA_STATES, MalaysiaStateKey } from "@/interface/nisab-state";
 import * as Location from "expo-location";
 import { getDb } from "./db";
-import { isServerMode } from "./data-source";
+import { shouldUseLocalReads } from "./data-source";
 import * as remote from "./remote/ui-settings";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
@@ -71,7 +71,7 @@ export async function getStoredLocation(): Promise<DetectedLocation | null> {
   if (local?.state) return local;
   // No locally detected state (fresh phone): pull the per-user state stored on the
   // server (synced from another device's GPS) instead of falling straight to PPZ.
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       const settings = await remote.getUiSettings();
       const key = settings.state_key;
@@ -92,9 +92,9 @@ export async function getStoredLocation(): Promise<DetectedLocation | null> {
   return local;
 }
 
-/** Mirrors a detected state to the server's per-user settings (best effort, server mode only). */
+/** Mirrors a detected state to the server's per-user settings (best effort; signed-in & seeded only). */
 export async function syncStateToServer(state: MalaysiaStateKey | null): Promise<void> {
-  if (!isServerMode() || !state) return;
+  if ((await shouldUseLocalReads()) || !state) return;
   await remote.putUiSettings({ state_key: state }).catch(() => {});
 }
 

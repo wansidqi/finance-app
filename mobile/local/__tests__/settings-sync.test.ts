@@ -27,10 +27,15 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
+const mockStore = new Map<string, string>();
 jest.mock("expo-secure-store", () => ({
-  getItemAsync: async () => null,
-  setItemAsync: async () => {},
-  deleteItemAsync: async () => {},
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
 }));
 
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
@@ -45,9 +50,17 @@ jest.mock("expo-location", () => ({
 
 import { getDb } from "../db";
 import { setDataSource } from "../data-source";
+import { cacheSeeded } from "../seed-state-cache";
+import { clearServerSession, setServerSession } from "../server-session";
 {}import { getDockSlots, getHideAmounts, getThemeSettings, setDockSlots, setHideAmounts, setThemeSettings } from "../ui-settings-service";
 import { getStoredLocation, syncStateToServer } from "../state-location-service";
 import { getLastOfflineFallbackAt } from "../remote/offline";
+
+/** Signed-in + seeded: settings reads pull/push the server instead of staying local. */
+async function useServerReads(): Promise<void> {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+}
 
 interface Call {
   method: string;
@@ -62,6 +75,8 @@ beforeEach(async () => {
   calls = [];
   offline = false;
   settingsBody = {};
+  await clearServerSession();
+  await cacheSeeded(false);
 {}  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
   (global as any).fetch = jest.fn(async (url: string, init: any) => {
     calls.push({ method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(init.body) : undefined });
@@ -85,6 +100,7 @@ describe("hide_amounts sync", () => {
 
   test("server mode: set pushes to the server, get pulls and mirrors locally", async () => {
     await setDataSource("server");
+    await useServerReads();
     settingsBody = { hide_amounts: 0 };
     await setHideAmounts(true);
     const put = calls.find((c) => c.method === "PUT");
@@ -100,6 +116,7 @@ describe("hide_amounts sync", () => {
 
   test("offline: reads fall back to the local copy and record it", async () => {
     await setDataSource("server");
+    await useServerReads();
     await setHideAmounts(true);
     offline = true;
     await expect(getHideAmounts()).resolves.toBe(true);
@@ -114,6 +131,7 @@ describe("state sync", () => {
     expect(calls.length).toBe(0);
 
     await setDataSource("server");
+    await useServerReads();
     await syncStateToServer("kedah");
     const put = calls.find((c) => c.method === "PUT");
     expect(put?.body).toMatchObject({ state_key: "kedah" });
@@ -125,6 +143,7 @@ describe("state sync", () => {
     expect(calls.length).toBe(0);
 
     await setDataSource("server");
+    await useServerReads();
     settingsBody = { theme_id: "rose", custom_theme: null };
     await expect(getThemeSettings()).resolves.toMatchObject({ themeId: "rose" });
     const db = await getDb();
@@ -138,6 +157,7 @@ describe("state sync", () => {
 
   test("getStoredLocation pulls the server state when nothing is stored locally", async () => {
     await setDataSource("server");
+    await useServerReads();
     settingsBody = { state_key: "johor" };
     const loc = await getStoredLocation();
     expect(loc).toMatchObject({ state: "johor", method: "server" });
@@ -148,6 +168,7 @@ describe("state sync", () => {
 
   test("dock slots pull from the server and push on set", async () => {
     await setDataSource("server");
+    await useServerReads();
     settingsBody = { dock_slots: JSON.stringify(["home", "goals", "backup"]) };
     await expect(getDockSlots()).resolves.toEqual(["home", "goals", "backup"]);
 

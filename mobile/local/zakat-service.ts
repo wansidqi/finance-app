@@ -2,7 +2,7 @@ import { PlatformShare, UpdateZakatTrackerRequest, ZakatTrackerDto } from "@/int
 import { getAllAllocations } from "./asset-service";
 import { getDb } from "./db";
 import { round2 } from "./money";
-import { isServerMode } from "./data-source";
+import { isServerMode, shouldUseLocalReads } from "./data-source";
 import * as remote from "./remote/zakat";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { addHijriYear, format as formatHijri } from "./hijri";
@@ -126,7 +126,7 @@ async function ensureTrackerRow(category: string): Promise<ZakatTrackerRow | nul
 }
 
 export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getAllCategories();
     } catch (err) {

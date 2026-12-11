@@ -27,10 +27,15 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
+const mockStore = new Map<string, string>();
 jest.mock("expo-secure-store", () => ({
-  getItemAsync: async () => null,
-  setItemAsync: async () => {},
-  deleteItemAsync: async () => {},
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
 }));
 
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
@@ -40,11 +45,19 @@ jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` 
 jest.mock("../nisab", () => ({ pricePerGram: async () => 300 }));
 
 import { setDataSource } from "../data-source";
+import { cacheSeeded } from "../seed-state-cache";
+import { clearServerSession, setServerSession } from "../server-session";
 {}import { getAllAssets, createAsset, getAllocations } from "../asset-service";
 import { createTransaction, getAllTransactions } from "../transaction-service";
 import { pendingOutboxCount } from "../sync-outbox";
 import { getLastOfflineFallbackAt } from "../remote/offline";
 import { getDb } from "../db";
+
+/** Signed-in + seeded: reads go remote-first (offline falls back to the mirror). */
+async function useServerReads(): Promise<void> {
+  await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
+  await cacheSeeded(true);
+}
 
 describe("server-mode offline reads fall back to the SQLite mirror", () => {
   let assetId: number;
@@ -53,6 +66,8 @@ describe("server-mode offline reads fall back to the SQLite mirror", () => {
   beforeAll(async () => {
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
     await setDataSource("device");
+    await clearServerSession();
+    await cacheSeeded(false);
     await getDb();
     const asset = await createAsset({ name: "Bank", platform: "MaybankX", category: "CASH", amount: 500 });
     assetId = asset.id;
@@ -62,6 +77,7 @@ describe("server-mode offline reads fall back to the SQLite mirror", () => {
 
   beforeEach(async () => {
 {}    await setDataSource("server");
+    await useServerReads();
     (global as any).fetch = jest.fn(async () => {
       throw new TypeError("network down");
     });
@@ -86,8 +102,10 @@ describe("server-mode offline reads fall back to the SQLite mirror", () => {
     expect(txn.description).toBe("Nope");
     expect(await pendingOutboxCount()).toBe(1);
     await setDataSource("device");
+    await clearServerSession();
     expect((await getAllTransactions()).map((t) => t.description)).toContain("Nope");
     await setDataSource("server");
+    await useServerReads();
   });
 
   test("a 401 does not fall back", async () => {

@@ -19,6 +19,7 @@ const mockGram = jest.fn(async () => 400);
 jest.mock("../../nisab", () => ({ pricePerGram: () => mockGram() }));
 
 import { setDataSource } from "../../data-source";
+import { cacheSeeded } from "../../seed-state-cache";
 import { setServerSession } from "../../server-session";
 import * as svc from "../../asset-service";
 
@@ -30,6 +31,7 @@ beforeAll(async () => {
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://srv.test";
   await setDataSource("server");
   await setServerSession({ token: "key-1", userId: "u_1", email: "me@example.com" });
+  await cacheSeeded(true);
 });
 beforeEach(() => {
   calls = [];

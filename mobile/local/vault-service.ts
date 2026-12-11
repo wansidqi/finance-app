@@ -1,7 +1,7 @@
 import { VaultDocumentInterface } from "@/interface/document-vault";
 import { bytesToBase64 } from "@/services/base64";
 import { getDb } from "./db";
-import { isServerMode, withLocalExecution } from "./data-source";
+import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
 import * as remote from "./remote/vault";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -10,7 +10,7 @@ const META_COLUMNS =
   "id, name, file_name, mime_type, size_bytes, expiry_date, note, folder, created_at, updated_at";
 
 export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getAllDocuments();
     } catch (err) {
@@ -28,7 +28,7 @@ export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
 export async function getVaultDocumentData(
   id: number,
 ): Promise<{ mime_type: string; file_name: string; data: Uint8Array } | null> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getVaultDocumentData(id);
     } catch (err) {

@@ -7,7 +7,7 @@ import {
 import { SQLiteBindValue } from "expo-sqlite";
 import { adjustAllocationBalance } from "./asset-service";
 import { getDb } from "./db";
-import { isServerMode, withLocalExecution } from "./data-source";
+import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
 import * as remote from "./remote/transaction";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -63,7 +63,7 @@ function rowToDto(row: TransactionRow): TransactionInterface {
 }
 
 export async function getAllTransactions(): Promise<TransactionInterface[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getAllTransactions();
     } catch (err) {
@@ -89,7 +89,7 @@ export async function getAllTransactions(): Promise<TransactionInterface[]> {
 }
 
 export async function getTransactionById(id: number): Promise<TransactionInterface | null> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getTransactionById(id);
     } catch (err) {

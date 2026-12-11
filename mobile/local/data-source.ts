@@ -1,5 +1,7 @@
 import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
+import { getCachedSeeded } from "./seed-state-cache";
+import { getServerSession } from "./server-session";
 
 /**
  * Where the app reads its data from, plus the data server's address.
@@ -95,6 +97,22 @@ export async function withLocalExecution<T>(fn: () => Promise<T>): Promise<T> {
   } finally {
     forceLocalDepth--;
   }
+}
+
+/**
+ * Transitional read predicate (retirement phase 2b, chunk 1): signed-out OR
+ * known-unseeded installs read this phone directly (no remote attempt);
+ * signed-in installs read remote-first with the local mirror as the offline
+ * fallback. A null cached seed state (never fetched) with a session still
+ * goes remote-first — an unseeded signed-in user only lands here once a
+ * seed-state fetch writes cache=false (see ensureSeededServerMode /
+ * server-import-card). `withLocalExecution` depth also forces local reads,
+ * matching its "every dispatcher takes its local branch" contract.
+ */
+export async function shouldUseLocalReads(): Promise<boolean> {
+  if (forceLocalDepth > 0) return true;
+  if (!getServerSession()) return true;
+  return (await getCachedSeeded()) === false;
 }
 
 /** Subscribe to switches (the root layout refetches every query on one). Returns the unsubscribe. */

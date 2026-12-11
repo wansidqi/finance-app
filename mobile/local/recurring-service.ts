@@ -1,7 +1,7 @@
 import type { TransactionCategory, TransactionInterface, TransactionType } from "@/interface/transaction";
 import { getLinkableAccounts } from "./capture-account-service";
 import { getDb } from "./db";
-import { isServerMode, withLocalExecution } from "./data-source";
+import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
 import { findCapturedTwin, linkTransaction } from "./payment-matching";
 import * as remote from "./remote/recurring";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
@@ -140,7 +140,7 @@ async function repeatTransactionLocal(txn: TransactionInterface, frequency: Freq
 export const repeatMonthly = (txn: TransactionInterface) => repeatTransaction(txn, "MONTHLY");
 
 export async function getRepeat(id: number): Promise<Repeat | null> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getRepeat(id);
     } catch (err) {
@@ -154,7 +154,7 @@ export async function getRepeat(id: number): Promise<Repeat | null> {
 
 /** Every repeat still running, soonest due first. */
 export async function getRepeats(): Promise<Repeat[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getRepeats();
     } catch (err) {
@@ -170,7 +170,7 @@ export async function getRepeats(): Promise<Repeat[]> {
 
 /** Repeats due today or earlier, waiting to be recorded or skipped. */
 export async function getDueRepeats(on = today()): Promise<Repeat[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getDueRepeats(on);
     } catch (err) {

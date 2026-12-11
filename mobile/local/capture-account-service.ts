@@ -1,5 +1,5 @@
 import { getDb } from "./db";
-import { isServerMode } from "./data-source";
+import { isServerMode, shouldUseLocalReads } from "./data-source";
 import * as remote from "./remote/capture";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
@@ -27,7 +27,7 @@ export type LinkableAccount = {
  * payments, so they can't be linked.
  */
 export async function getLinkableAccounts(): Promise<LinkableAccount[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getLinkableAccounts();
     } catch (err) {
@@ -248,7 +248,7 @@ export type AccountCaptureRule = { source_app: string; account_hint: string };
 
 /** Payment-alert rules that send an app's alerts to one of this account's lines. */
 export async function getCaptureRulesForAccount(assetId: number): Promise<AccountCaptureRule[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getCaptureRulesForAccount(assetId);
     } catch (err) {

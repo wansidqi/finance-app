@@ -1,4 +1,4 @@
-import { isServerMode, withLocalExecution } from "./data-source";
+import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
 import * as remote from "./remote/goals";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -167,7 +167,7 @@ async function loadGoalsAndSources(): Promise<{ goals: Goal[]; sources: GoalSour
 
 /** Every goal with its progress, in list order (active by priority, then completed). */
 export async function getGoals(): Promise<GoalWithProgress[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getGoals();
     } catch (err) {
@@ -180,7 +180,7 @@ export async function getGoals(): Promise<GoalWithProgress[]> {
 }
 
 export async function getGoalById(id: number): Promise<GoalWithProgress | null> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getGoalById(id);
     } catch (err) {
@@ -197,7 +197,7 @@ export async function getGoalById(id: number): Promise<GoalWithProgress | null> 
  * don't count against it.
  */
 export async function getGoalSourceOptions(excludeGoalId?: number): Promise<GoalSourceOption[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getGoalSourceOptions(excludeGoalId);
     } catch (err) {

@@ -8,7 +8,7 @@ import {
 } from "@/interface/tax-relief";
 import { getDb } from "./db";
 import { round2 } from "./money";
-import { isServerMode } from "./data-source";
+import { isServerMode, shouldUseLocalReads } from "./data-source";
 import * as remote from "./remote/tax-relief";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
@@ -37,7 +37,7 @@ async function seedDefaultCaps(year: number): Promise<void> {
 }
 
 export async function getCapsForYear(year: number): Promise<TaxReliefCapInterface[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getCapsForYear(year);
     } catch (err) {
@@ -84,7 +84,7 @@ interface ClaimedRow {
 }
 
 export async function getReliefSummary(year: number): Promise<TaxReliefCategorySummary[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getReliefSummary(year);
     } catch (err) {
@@ -142,7 +142,7 @@ export interface ReliefTransactionDetail {
 
 /** All relief-tagged transactions for a year, for the evidence export report — grouped by category, newest first within each. */
 export async function getReliefTransactions(year: number): Promise<ReliefTransactionDetail[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getReliefTransactions(year);
     } catch (err) {

@@ -1,4 +1,4 @@
-import { isServerMode, withLocalExecution } from "./data-source";
+import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
 import * as remote from "./remote/liabilities";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -65,7 +65,7 @@ function rowToDto(row: LiabilityRow): LiabilityInterface {
 }
 
 export async function getAllLiabilities(): Promise<LiabilityInterface[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getAllLiabilities();
     } catch (err) {
@@ -82,7 +82,7 @@ export async function getAllLiabilities(): Promise<LiabilityInterface[]> {
 }
 
 export async function getLiabilityById(id: number): Promise<LiabilityInterface | null> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getLiabilityById(id);
     } catch (err) {

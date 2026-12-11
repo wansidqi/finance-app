@@ -1,7 +1,7 @@
 import { parseDockSlots } from "@/constants/destinations";
 import { parseCustom, type CustomTheme } from "@/constants/themes";
 import { getDb } from "./db";
-import { isServerMode } from "./data-source";
+import { shouldUseLocalReads } from "./data-source";
 import * as remote from "./remote/ui-settings";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 
@@ -14,7 +14,7 @@ async function getHideAmountsLocal(): Promise<boolean> {
 }
 
 export async function getHideAmounts(): Promise<boolean> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       const settings = await remote.getUiSettings();
       if (typeof settings.hide_amounts === "number") {
@@ -61,7 +61,7 @@ async function raceSettingsPull(pending: Promise<RemoteSettings>): Promise<Remot
  * let the same request update the local copy in the background for next launch.
  */
 export async function getThemeSettings(): Promise<{ themeId: string; custom: CustomTheme }> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     const pending = remote.getUiSettings();
     let settings: RemoteSettings | null = null;
     let timedOut = false;
@@ -105,7 +105,7 @@ async function setThemeSettingsLocal(id: string, custom?: CustomTheme): Promise<
 
 export async function setThemeSettings(id: string, custom?: CustomTheme): Promise<void> {
   await setThemeSettingsLocal(id, custom);
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     await remote
       .putUiSettings({ theme_id: id, ...(custom ? { custom_theme: JSON.stringify(custom) } : {}) })
       .catch(() => {});
@@ -120,7 +120,7 @@ async function getDockSlotsLocal(): Promise<string[]> {
 
 /** Server mode: race the server's dock slots within the same budget as the theme (see getThemeSettings). */
 export async function getDockSlots(): Promise<string[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     const pending = remote.getUiSettings();
     let settings: RemoteSettings | null = null;
     let timedOut = false;
@@ -163,7 +163,7 @@ async function setDockSlotsLocal(slots: string[]): Promise<void> {
 
 export async function setDockSlots(slots: string[]): Promise<void> {
   await setDockSlotsLocal(slots);
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     await remote.putUiSettings({ dock_slots: JSON.stringify(slots) }).catch(() => {});
   }
 }
@@ -182,7 +182,7 @@ async function setHideAmountsLocal(value: boolean): Promise<void> {
 
 export async function setHideAmounts(value: boolean): Promise<void> {
   await setHideAmountsLocal(value);
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     // Best effort: offline, the local copy wins until the next successful set.
     await remote.putUiSettings({ hide_amounts: value }).catch(() => {});
   }

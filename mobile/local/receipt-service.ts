@@ -1,7 +1,7 @@
 import { ReceiptAttachmentInterface } from "@/interface/receipt";
 import { bytesToBase64 } from "@/services/base64";
 import { getDb } from "./db";
-import { isServerMode, withLocalExecution } from "./data-source";
+import { isServerMode, shouldUseLocalReads, withLocalExecution } from "./data-source";
 import * as remote from "./remote/receipts";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -20,7 +20,7 @@ const META_COLUMNS = "id, transaction_id, file_name, mime_type, size_bytes, crea
 export async function getReceiptsByTransaction(
   transactionId: number,
 ): Promise<ReceiptAttachmentInterface[]> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getReceiptsByTransaction(transactionId);
     } catch (err) {
@@ -39,7 +39,7 @@ export async function getReceiptsByTransaction(
 export async function getReceiptData(
   id: number,
 ): Promise<{ mime_type: string; file_name: string; data: Uint8Array } | null> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getReceiptData(id);
     } catch (err) {

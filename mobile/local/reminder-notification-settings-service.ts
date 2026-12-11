@@ -1,4 +1,4 @@
-import { isServerMode } from "./data-source";
+import { isServerMode, shouldUseLocalReads } from "./data-source";
 import * as remote from "./remote/reminders";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { ReminderNotificationSettingsInterface } from "@/interface/reminder";
@@ -56,7 +56,7 @@ function rowToSettings(row: SettingsRow | null): ReminderNotificationSettingsInt
 }
 
 export async function getReminderNotificationSettings(): Promise<ReminderNotificationSettingsInterface> {
-  if (isServerMode()) {
+  if (!(await shouldUseLocalReads())) {
     try {
       return await remote.getReminderNotificationSettings();
     } catch (err) {
