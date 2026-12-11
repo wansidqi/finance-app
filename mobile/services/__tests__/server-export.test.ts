@@ -34,14 +34,15 @@ jest.mock("expo-sqlite", () => {
 });
 
 jest.mock("expo-secure-store", () => ({
-  getItemAsync: async () => null,
-  setItemAsync: async () => {},
-  deleteItemAsync: async () => {},
+  getItemAsync: jest.fn(async () => null),
+  setItemAsync: jest.fn(async () => {}),
+  deleteItemAsync: jest.fn(async () => {}),
 }));
 
 let mockUuidCounter = 0;
 jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
 
+import * as SecureStore from "expo-secure-store";
 import { getDb } from "@/local/db";
 import { getImportSourceId } from "@/local/server-import-state";
 import { clearServerSession, setServerSession } from "@/local/server-session";
@@ -193,12 +194,41 @@ test("sends the signed-in session token on every export request", async () => {
 
 describe("ensureSeededServerMode", () => {
   let calls = 0;
+  let activateRequests: { url: string; method?: string; body?: string }[] = [];
+
+  async function clearLocalUserData() {
+    const db = await getDb();
+    for (const t of ["transactions", "asset_allocations", "assets", "liabilities"]) await db.runAsync(`DELETE FROM ${t}`);
+  }
+
+  async function seedLocalAsset() {
+    await clearLocalUserData();
+    const db = await getDb();
+    await db.runAsync("INSERT INTO assets (id, category, name) VALUES (1, 'cash', 'Old account')");
+  }
+
+  /** Seeded flags written to secure storage, in order. */
+  function seededCacheWrites(): boolean[] {
+    return ((SecureStore.setItemAsync as jest.Mock).mock.calls as [string, string][])
+      .filter(([key]) => key === "data_seed_state_cache")
+      .map(([, value]) => (JSON.parse(value) as { seeded: boolean }).seeded);
+  }
 
   beforeEach(async () => {
+    jest.clearAllMocks();
     calls = 0;
+    activateRequests = [];
     await setDataSource("device");
-    (global as any).fetch = jest.fn(async (url: string) => {
+    (global as any).fetch = jest.fn(async (url: string, init: any) => {
       calls++;
+      if (url.includes("/api/import/activate")) {
+        activateRequests.push({ url, method: init?.method, body: init?.body });
+        if (url.includes("activate-fails")) {
+          return { ok: false, status: 500, json: async () => ({ error: "boom" }) };
+        }
+        const body = { seeded: true, source_id: null, seeded_at: "2026-12-11T00:00:00.000Z" };
+        return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
+      }
       const seeded = url.includes("seeded=1");
       const body = { seeded, source_id: seeded ? "dev-1" : null, seeded_at: seeded ? "2026-12-11T00:00:00.000Z" : null };
       return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
@@ -213,10 +243,47 @@ describe("ensureSeededServerMode", () => {
   });
 
   test("signed in + not seeded stays on this phone", async () => {
+    // Legacy install: local data present, so no auto-activation (the guided
+    // sign-in + seed path via Backup remains reachable).
+    await seedLocalAsset();
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
     await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
     await expect(ensureSeededServerMode()).resolves.toBe(false);
     expect(isServerMode()).toBe(false);
+    expect(activateRequests).toEqual([]);
+  });
+
+  test("signed in + not seeded + no local data activates the account and switches to server mode", async () => {
+    await clearLocalUserData();
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
+    await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
+    await expect(ensureSeededServerMode()).resolves.toBe(true);
+    expect(isServerMode()).toBe(true);
+    expect(activateRequests).toHaveLength(1);
+    expect(activateRequests[0].url).toContain("/api/import/activate");
+    expect(activateRequests[0].method).toBe("POST");
+    expect(activateRequests[0].body).toBe("{}");
+    expect(seededCacheWrites()).toContain(true);
+  });
+
+  test("signed in + not seeded + local data does not activate", async () => {
+    await seedLocalAsset();
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
+    await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
+    await expect(ensureSeededServerMode()).resolves.toBe(false);
+    expect(isServerMode()).toBe(false);
+    expect(activateRequests).toEqual([]);
+    expect(seededCacheWrites()).not.toContain(true);
+  });
+
+  test("a failed activation returns false without throwing and stays on this phone", async () => {
+    await clearLocalUserData();
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/?activate-fails=1";
+    await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
+    await expect(ensureSeededServerMode()).resolves.toBe(false);
+    expect(isServerMode()).toBe(false);
+    expect(activateRequests).toHaveLength(1);
+    expect(seededCacheWrites()).not.toContain(true);
   });
 
   test("signed out never asks the server and stays on this phone", async () => {

@@ -254,6 +254,15 @@ export async function getSeedState(): Promise<SeedState> {
   return requestJson("/api/import/seed-state") as Promise<SeedState>;
 }
 
+/**
+ * Flips this account's seed latch without moving any data (POST /api/import/activate,
+ * idempotent, authenticated, empty body). For newcomers with no local data: the account
+ * is marked seeded so this install can go straight to Server mode. Returns the new seed state.
+ */
+export async function activateAccount(): Promise<SeedState> {
+  return requestJson("/api/import/activate", {}) as Promise<SeedState>;
+}
+
 function devResetHeaders(): Record<string, string> {
   // Debug builds bake EXPO_PUBLIC_DEV_RESET_SECRET at build time (EXPO_PUBLIC_ is what
   // Expo inlines into the bundle); it must match DEV_RESET_SECRET on the server.

@@ -68,6 +68,19 @@ export function isServerMode(): boolean {
   return current === "server" && forceLocalDepth === 0;
 }
 
+/**
+ * Phase 2a sign-in gate (pure). Fresh installs — no session, not yet in Server
+ * mode, and no local user data — must sign in/up before using the app, then
+ * activate straight into Server mode. Legacy device-mode users WITH local
+ * data are not gated here (they keep the guided sign-in + seed path via
+ * Backup). Signed-out seeded users are already gated via `serverMode`.
+ * `localEmpty === null` means the local check has not landed yet: only
+ * `serverMode` gates then, so the gate never flashes before the check.
+ */
+export function shouldShowSignInGate(signedIn: boolean, serverMode: boolean, localEmpty: boolean | null): boolean {
+  return !signedIn && (serverMode || localEmpty === true);
+}
+
 let forceLocalDepth = 0;
 
 /**

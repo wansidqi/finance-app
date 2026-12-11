@@ -8,8 +8,10 @@ import { AppState } from "react-native";
  * Seeded installs are server-first: on launch, sign-in and every return to the
  * foreground, make sure a seeded account is in Server mode, then keep this
  * phone's SQLite mirror fresh (services/server-export.ts) so offline reads can
- * fall back to it. Unseeded installs are left in device mode (their local data
- * still needs the one-time seed push).
+ * fall back to it. Phase 2a: a signed-in, unseeded account with no local user
+ * data auto-activates into Server mode on these same kicks; unseeded installs
+ * WITH local data are left in device mode (their data still needs the guided
+ * one-time seed push via Backup).
  */
 export function ServerMirrorSync() {
   useEffect(() => {

@@ -6,7 +6,7 @@ import { flushSyncOutbox, pendingOutboxCount } from "@/local/sync-outbox";
 import { cacheSeeded, getCachedSeeded } from "@/local/seed-state-cache";
 import * as Crypto from "expo-crypto";
 import { base64ToBytes } from "./base64";
-import { IMPORT_TABLES, getSeedState } from "./server-import";
+import { IMPORT_TABLES, activateAccount, getSeedState } from "./server-import";
 
 /**
  * Copies the data server's data onto this phone (GET /api/export), replacing what is here.
@@ -189,11 +189,31 @@ export async function copyServerDataToDevice(
   return report;
 }
 
+/** True when this phone holds no local user data (assets/transactions/liabilities all empty). Errors count as non-empty, so a legacy install is never auto-activated (and locked out of its seed path) on a failed count. */
+async function localUserDataIsEmpty(): Promise<boolean> {
+  try {
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ n: number }>(
+      "SELECT (SELECT COUNT(*) FROM assets) + (SELECT COUNT(*) FROM transactions) + (SELECT COUNT(*) FROM liabilities) AS n",
+    );
+    return (row?.n ?? 0) === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Seeded installs are server-first permanently: if this install is signed in and the
  * account's data was already replaced from a phone, switch to Server mode (a fresh
- * phone then lands straight on server data + mirror pull, no toggle step). Unseeded
- * installs stay in device mode so their local data remains reachable for the seed.
+ * phone then lands straight on server data + mirror pull, no toggle step).
+ *
+ * Phase 2a newcomers: a signed-in account that is not seeded yet but whose phone has
+ * NO local user data has nothing to seed — activate the account (flips the seed latch
+ * server-side) and go straight to Server mode, so the empty server is simply mirrored
+ * (its empty pull is refused by copyServerDataToDevice's guard and swallowed by
+ * refreshServerMirror). Unseeded installs WITH local data stay in device mode so their
+ * data remains reachable for the guided one-time seed via Backup. Activation failure
+ * (offline) returns false and is retried on the next kick; this never throws.
  * Returns whether server mode is on afterwards.
  */
 export async function ensureSeededServerMode(): Promise<boolean> {
@@ -207,7 +227,15 @@ export async function ensureSeededServerMode(): Promise<boolean> {
   const seed = await getSeedState().catch(() => null);
   if (!seed) return false;
   await cacheSeeded(seed.seeded);
-  if (!seed.seeded) return false;
+  if (seed.seeded) {
+    await setDataSource("server");
+    return true;
+  }
+  // Not seeded: only a newcomer with nothing local to seed auto-activates.
+  if (!(await localUserDataIsEmpty())) return false;
+  const activated = await activateAccount().catch(() => null);
+  if (!activated?.seeded) return false;
+  await cacheSeeded(true);
   await setDataSource("server");
   return true;
 }

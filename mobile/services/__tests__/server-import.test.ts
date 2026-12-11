@@ -40,7 +40,7 @@ import { getDb } from "@/local/db";
 import { getImportSourceId, getLastImportAt } from "@/local/server-import-state";
 import { clearServerSession, getServerSession, setServerSession } from "@/local/server-session";
 import { bytesToBase64 } from "../base64";
-import { chunk, devResetSeedFlag, devResetServerData, getSeedState, IMPORT_SINGLETONS, IMPORT_TABLES, previewImport, previewReplaceImport, ROWS_PER_REQUEST, runImport, runReplaceImport, uploadMissingFiles } from "../server-import";
+import { activateAccount, chunk, devResetSeedFlag, devResetServerData, getSeedState, IMPORT_SINGLETONS, IMPORT_TABLES, previewImport, previewReplaceImport, ROWS_PER_REQUEST, runImport, runReplaceImport, uploadMissingFiles } from "../server-import";
 
 interface Req {
   body: any;
@@ -197,13 +197,19 @@ describe("export to the data server", () => {
 describe("replace import (one-time phone -> server seed)", () => {
   const order: string[] = [];
   const bodies: any[] = [];
+  let lastInit: any = null;
 
   beforeEach(() => {
     order.length = 0;
     bodies.length = 0;
+    lastInit = null;
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
     (global as any).fetch = jest.fn(async (url: string, init: any) => {
       order.push(url.replace("http://server.test", ""));
+      lastInit = init;
+      if (url.includes("/api/import/activate")) {
+        return { ok: true, status: 200, json: async () => ({ seeded: true, source_id: null, seeded_at: "2026-12-11T00:00:00.000Z" }) };
+      }
       if (url.includes("/api/import/seed-state")) {
         return { ok: true, status: 200, json: async () => ({ seeded: true, source_id: "uuid-1", seeded_at: "2026-12-11T00:00:00.000Z" }) };
       }
@@ -222,6 +228,13 @@ describe("replace import (one-time phone -> server seed)", () => {
 
   test("seed state is read from the server flag", async () => {
     await expect(getSeedState()).resolves.toMatchObject({ seeded: true, source_id: "uuid-1" });
+  });
+
+  test("activateAccount posts an empty body to /api/import/activate and returns the seed state", async () => {
+    await expect(activateAccount()).resolves.toMatchObject({ seeded: true, source_id: null, seeded_at: "2026-12-11T00:00:00.000Z" });
+    expect(order).toEqual(["/api/import/activate"]);
+    expect(lastInit?.method).toBe("POST");
+    expect(lastInit?.body).toBe("{}");
   });
 
   test("a replace preview is one dry-run replace request with no files", async () => {
