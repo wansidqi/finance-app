@@ -3,6 +3,7 @@ import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
 import { getLastMirrorAt, writeMirrorStamp } from "@/local/remote/offline";
 import { flushSyncOutbox, pendingOutboxCount } from "@/local/sync-outbox";
+import { cacheSeeded, getCachedSeeded } from "@/local/seed-state-cache";
 import * as Crypto from "expo-crypto";
 import { base64ToBytes } from "./base64";
 import { IMPORT_TABLES, getSeedState } from "./server-import";
@@ -196,9 +197,16 @@ export async function copyServerDataToDevice(
  */
 export async function ensureSeededServerMode(): Promise<boolean> {
   if (isServerMode()) return true;
+  // Last-known flag from this phone: a seeded install stays server-mode even offline.
+  if ((await getCachedSeeded().catch(() => null)) === true) {
+    await setDataSource("server");
+    return true;
+  }
   if (!getServerSession()) return false;
   const seed = await getSeedState().catch(() => null);
-  if (!seed?.seeded) return false;
+  if (!seed) return false;
+  await cacheSeeded(seed.seeded);
+  if (!seed.seeded) return false;
   await setDataSource("server");
   return true;
 }

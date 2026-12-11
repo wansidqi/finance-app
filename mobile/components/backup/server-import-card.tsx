@@ -2,6 +2,8 @@ import { SilverButton } from "@/components/silver/silver-button";
 import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { dataSourceControlsVisible, DataSource, getDataSource, setDataSource } from "@/local/data-source";
+import { getDb } from "@/local/db";
+import { cacheSeeded, getCachedSeeded, shouldShowDataSourceToggle } from "@/local/seed-state-cache";
 import { getLastImportAt } from "@/local/server-import-state";
 import { discardOp, FailedOp, listFailedOps, retryFailedOps } from "@/local/sync-outbox";
 import { ServerAccountCard, useServerSession } from "@/components/server-auth/server-account-card";
@@ -73,6 +75,7 @@ export function ServerImportCard() {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<"import" | "replacePreview" | "replace" | "copy" | null>(null);
   const [seeded, setSeeded] = useState<SeedState | null>(null);
+  const [localHasData, setLocalHasData] = useState<boolean | null>(null);
   const [replaceStep, setReplaceStep] = useState<string | null>(null);
   const [filesResult, setFilesResult] = useState<string | null>(null);
   const [safetyFile, setSafetyFile] = useState<string | null>(null);
@@ -91,6 +94,20 @@ export function ServerImportCard() {
   useEffect(() => {
     getLastImportAt().then(setLastAt).catch(() => {});
     getDataSource().then(setSource).catch(() => {});
+    // Last-known seeded flag from this phone, so an offline launch keeps the
+    // seeded (no-toggle) UI instead of falling back to the switch.
+    getCachedSeeded()
+      .then((v) => {
+        if (v !== null) setSeeded({ seeded: v, source_id: null, seeded_at: null });
+      })
+      .catch(() => {});
+    (async () => {
+      const db = await getDb();
+      const row = await db.getFirstAsync<{ n: number }>(
+        "SELECT (SELECT COUNT(*) FROM assets) + (SELECT COUNT(*) FROM transactions) + (SELECT COUNT(*) FROM liabilities) AS n",
+      );
+      setLocalHasData((row?.n ?? 0) > 0);
+    })().catch(() => setLocalHasData(false));
   }, []);
 
   useEffect(() => {
@@ -98,17 +115,16 @@ export function ServerImportCard() {
   }, [source]);
 
   useEffect(() => {
-    if (!session) {
-      setSeeded(null);
-      return;
-    }
+    if (!session) return; // keep the cached seeded flag: signed-out/offline must not resurrect the toggle
     let live = true;
     getSeedState()
       .then((s) => {
-        if (live) setSeeded(s);
+        if (!live) return;
+        setSeeded(s);
+        void cacheSeeded(s.seeded);
       })
       .catch(() => {
-        if (live) setSeeded(null);
+        // Offline: keep whatever the cache gave us.
       });
     return () => {
       live = false;
@@ -200,7 +216,8 @@ export function ServerImportCard() {
       const report = await runReplaceImport(async () => saveServerOverwriteSnapshot(await downloadServerExport()), setProgress);
       setReport(report);
       setSafetyFile(report.safetyFile);
-      setSeeded(await getSeedState().catch(() => null));
+      setSeeded((await getSeedState().catch(() => null)) ?? { seeded: true, source_id: null, seeded_at: new Date().toISOString() });
+      void cacheSeeded(true);
       setLastAt(await getLastImportAt());
       haptic.success();
       // Mirror the just-seeded server copy (with server ids) back down.
@@ -266,6 +283,7 @@ export function ServerImportCard() {
     : [];
 
   const rows = report ? summary(report) : [];
+  const showToggle = shouldShowDataSourceToggle(seeded?.seeded ?? null, localHasData);
 
   const rule = { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft };
   const head = "font-sans-semibold text-[17px] leading-6 text-ink-bright";
@@ -289,11 +307,15 @@ export function ServerImportCard() {
         }}
       >
         <View className="py-3.5" style={rule}>
-          {seeded?.seeded ? (
+          {!showToggle ? (
             <>
               <Text className={rowHead}>Data source</Text>
               <Text className={sub}>
-                Server — your data lives on the data server; this phone keeps a synced copy in SQLite for offline use.
+                {seeded?.seeded
+                  ? "Server — your data lives on the data server; this phone keeps a synced copy in SQLite for offline use."
+                  : source === "server"
+                    ? "Server — nothing seeded yet. Sign in below, then seed to move this phone's data up."
+                    : "This phone (SQLite) — empty for now. Sign in below and seed to move data when you have some."}
               </Text>
               <Text className={note}>
                 Every screen reads and writes the data server when online. Theme, Drive backup and payment-alert
