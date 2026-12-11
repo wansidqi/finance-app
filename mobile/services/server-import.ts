@@ -1,8 +1,10 @@
-import { getServerUrl } from "@/local/data-source";
+import { getServerUrl, isServerMode } from "@/local/data-source";
 import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
 import { getImportSourceId, markImported } from "@/local/server-import-state";
-import { bytesToBase64 } from "./base64";
+import * as remoteReceipts from "@/local/remote/receipts";
+import * as remoteVault from "@/local/remote/vault";
+import { base64ToBytes, bytesToBase64 } from "./base64";
 
 /**
  * Moves this device's SQLite data to the data server (POST /api/import).
@@ -318,5 +320,94 @@ export async function runReplaceImport(
   }
 
   await markImported();
+  return report;
+}
+
+export interface MissingFilesReport {
+  receiptsUploaded: number;
+  vaultUploaded: number;
+  alreadyThere: number;
+  skippedTooBig: number;
+}
+
+function localBytes(data: unknown): Uint8Array {
+  return data instanceof Uint8Array ? data : base64ToBytes(typeof data === "string" ? data : "");
+}
+
+/**
+ * Recovery for receipt/vault files that never reached the server (e.g. a seed
+ * replace interrupted during file uploads). Files only — deliberately NOT the
+ * additive import: that re-sends every table under the current source id, so
+ * after a copy rotated the source id it would duplicate the whole dataset on
+ * the server. Here each local file is matched against the server's by
+ * (name, size) and only missing ones upload, with a stable recovery UUID the
+ * server dedups on.
+ */
+export async function uploadMissingFiles(onProgress?: (p: ImportProgress) => void): Promise<MissingFilesReport> {
+  if (!isServerMode()) throw new Error("Upload missing files needs Server mode.");
+  const db = await getDb();
+  const report: MissingFilesReport = { receiptsUploaded: 0, vaultUploaded: 0, alreadyThere: 0, skippedTooBig: 0 };
+
+  const receiptRows = await db.getAllAsync<Record<string, any>>("SELECT * FROM receipt_attachments ORDER BY id");
+  const byTransaction = new Map<number, Record<string, any>[]>();
+  for (const r of receiptRows) {
+    const tid = Number(r.transaction_id);
+    const group = byTransaction.get(tid) ?? [];
+    group.push(r);
+    byTransaction.set(tid, group);
+  }
+  let done = 0;
+  for (const [tid, rows] of byTransaction) {
+    const have = new Set((await remoteReceipts.getReceiptsByTransaction(tid)).map((r) => r.file_name + "|" + r.size_bytes));
+    for (const row of rows) {
+      const bytes = localBytes(row.data);
+      if (Number(row.size_bytes) > MAX_FILE_BYTES || bytes.length > MAX_FILE_BYTES) {
+        report.skippedTooBig++;
+      } else if (have.has(String(row.file_name) + "|" + Number(row.size_bytes))) {
+        report.alreadyThere++;
+      } else {
+        await remoteReceipts.addReceipt({
+          transaction_id: tid,
+          file_name: String(row.file_name),
+          mime_type: String(row.mime_type),
+          bytes,
+          client_uuid: `recover-receipt-${row.id}`,
+        });
+        report.receiptsUploaded++;
+      }
+      done++;
+      onProgress?.({ table: "receipt_attachments", done, total: receiptRows.length });
+    }
+  }
+
+  const vaultRows = await db.getAllAsync<Record<string, any>>("SELECT * FROM vault_documents ORDER BY id");
+  if (vaultRows.length > 0) {
+    const have = new Set((await remoteVault.getAllDocuments()).map((r) => r.name + "|" + r.file_name + "|" + r.size_bytes));
+    let vdone = 0;
+    for (const row of vaultRows) {
+      const bytes = localBytes(row.data);
+      const key = `${row.name}|${row.file_name}|${Number(row.size_bytes)}`;
+      if (Number(row.size_bytes) > MAX_FILE_BYTES || bytes.length > MAX_FILE_BYTES) {
+        report.skippedTooBig++;
+      } else if (have.has(key)) {
+        report.alreadyThere++;
+      } else {
+        await remoteVault.addVaultDocument({
+          name: String(row.name),
+          file_name: String(row.file_name),
+          mime_type: String(row.mime_type),
+          bytes,
+          expiry_date: row.expiry_date ?? null,
+          note: row.note ?? null,
+          folder: row.folder ?? null,
+          client_uuid: `recover-vault-${row.id}`,
+        });
+        report.vaultUploaded++;
+      }
+      vdone++;
+      onProgress?.({ table: "vault_documents", done: vdone, total: vaultRows.length });
+    }
+  }
+
   return report;
 }

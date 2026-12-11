@@ -7,7 +7,7 @@ import { discardOp, FailedOp, listFailedOps, retryFailedOps } from "@/local/sync
 import { ServerAccountCard, useServerSession } from "@/components/server-auth/server-account-card";
 import { createServerCopySafetySnapshot, saveServerOverwriteSnapshot } from "@/services/backup";
 import { copyServerDataToDevice, refreshServerMirror, ServerCopyProgress, ServerCopyReport } from "@/services/server-export";
-import { downloadServerExport, getSeedState, ImportProgress, ImportReport, previewReplaceImport, runImport, runReplaceImport, SeedState } from "@/services/server-import";
+import { downloadServerExport, getSeedState, ImportProgress, ImportReport, previewReplaceImport, runReplaceImport, SeedState, uploadMissingFiles } from "@/services/server-import";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Alert, Switch, Text, View } from "react-native";
@@ -74,6 +74,7 @@ export function ServerImportCard() {
   const [busy, setBusy] = useState<"import" | "replacePreview" | "replace" | "copy" | null>(null);
   const [seeded, setSeeded] = useState<SeedState | null>(null);
   const [replaceStep, setReplaceStep] = useState<string | null>(null);
+  const [filesResult, setFilesResult] = useState<string | null>(null);
   const [safetyFile, setSafetyFile] = useState<string | null>(null);
   const [copyStep, setCopyStep] = useState<ServerCopyProgress | null>(null);
   const [copyReport, setCopyReport] = useState<ServerCopyReport | null>(null);
@@ -157,17 +158,20 @@ export function ServerImportCard() {
     }
   };
 
-  const onImport = async () => {
+  const onUploadMissingFiles = async () => {
     setBusy("import");
     setError(null);
+    setFilesResult(null);
     setProgress(null);
     try {
-      setReport(await runImport(setProgress));
-      setLastAt(await getLastImportAt());
+      const r = await uploadMissingFiles(setProgress);
+      setFilesResult(
+        `Uploaded ${r.receiptsUploaded} receipt(s) and ${r.vaultUploaded} document(s); ${r.alreadyThere} already on the server${r.skippedTooBig ? `; ${r.skippedTooBig} skipped (over 10 MB)` : ""}.`,
+      );
       haptic.success();
     } catch (err: any) {
       haptic.error();
-      setError(`${err?.message ?? "Import failed"} Nothing is lost; run it again to continue.`);
+      setError(`${err?.message ?? "Upload failed"} Files already uploaded stay uploaded; run it again to continue.`);
     } finally {
       setBusy(null);
       setProgress(null);
@@ -385,7 +389,7 @@ export function ServerImportCard() {
               <SilverButton
                 label={busy === "import" ? "Sending..." : "Upload missing files"}
                 variant="text"
-                onPress={onImport}
+                onPress={onUploadMissingFiles}
                 disabled={busy !== null}
               />
             </View>
@@ -409,6 +413,9 @@ export function ServerImportCard() {
 
           {replaceStep ? (
             <Text className="mt-3 font-sans text-[14px] leading-5 text-ink">{replaceStep}</Text>
+          ) : null}
+          {filesResult ? (
+            <Text className="mt-1 font-sans text-[13px] leading-[18px] text-ink-soft">{filesResult}</Text>
           ) : null}
           {safetyFile ? (
             <Text className="mt-1 font-sans text-[13px] leading-[18px] text-ink-faint">

@@ -35,12 +35,12 @@ jest.mock("expo-secure-store", () => ({
 let mockUuidCounter = 0;
 jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
 
-import { DEFAULT_SERVER_URL } from "@/local/data-source";
+import { DEFAULT_SERVER_URL, setDataSource } from "@/local/data-source";
 import { getDb } from "@/local/db";
 import { getImportSourceId, getLastImportAt } from "@/local/server-import-state";
 import { clearServerSession, getServerSession, setServerSession } from "@/local/server-session";
 import { bytesToBase64 } from "../base64";
-import { chunk, getSeedState, IMPORT_SINGLETONS, IMPORT_TABLES, previewImport, previewReplaceImport, ROWS_PER_REQUEST, runImport, runReplaceImport } from "../server-import";
+import { chunk, getSeedState, IMPORT_SINGLETONS, IMPORT_TABLES, previewImport, previewReplaceImport, ROWS_PER_REQUEST, runImport, runReplaceImport, uploadMissingFiles } from "../server-import";
 
 interface Req {
   body: any;
@@ -275,5 +275,74 @@ describe("replace import (one-time phone -> server seed)", () => {
     ).rejects.toThrow(/no data/);
     expect(snapped).toBe(false);
     expect(bodies.length).toBe(0);
+  });
+});
+
+describe("uploadMissingFiles (files-only recovery)", () => {
+  let serverReceipts: any[] = [];
+  let serverVault: any[] = [];
+  let posts: { url: string; body: any }[] = [];
+
+  beforeEach(async () => {
+    serverReceipts = [];
+    serverVault = [];
+    posts = [];
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
+    const db = await getDb();
+    await db.runAsync("DELETE FROM receipt_attachments");
+    await db.runAsync("DELETE FROM vault_documents");
+    await db.runAsync(
+      "INSERT INTO receipt_attachments (id, transaction_id, file_name, mime_type, size_bytes, data) VALUES (1, 50, 'a.png', 'image/png', 5, ?)",
+      new Uint8Array([104, 101, 108, 108, 111]),
+    );
+    await db.runAsync(
+      "INSERT INTO receipt_attachments (id, transaction_id, file_name, mime_type, size_bytes, data) VALUES (2, 50, 'big.png', 'image/png', ?, ?)",
+      11 * 1024 * 1024,
+      new Uint8Array([1]),
+    );
+    await db.runAsync(
+      "INSERT INTO vault_documents (id, category, name, file_name, mime_type, size_bytes, data) VALUES (1, 'document', 'Passport', 'p.pdf', 'application/pdf', 2, ?)",
+      new Uint8Array([104, 105]),
+    );
+    (global as any).fetch = jest.fn(async (url: string, init: any) => {
+      const body = init?.body ? JSON.parse(init.body) : undefined;
+      if (init?.method === "POST") posts.push({ url, body });
+      const payload = (data: unknown, status = 200) => ({ ok: true, status, text: async () => JSON.stringify(data), json: async () => data });
+      if (url.includes("/api/receipts/by-transaction/")) return payload(serverReceipts);
+      if (url.includes("/api/vault") && init?.method !== "POST") return payload(serverVault);
+      if (url.includes("/api/receipts")) return payload({ id: 99, transaction_id: body.transaction_id, file_name: body.file_name, mime_type: body.mime_type, size_bytes: 5, created_at: "2026-12-11T00:00:00.000Z" }, 201);
+      if (url.includes("/api/vault")) return payload({ id: 98, name: body.name, file_name: body.file_name, mime_type: body.mime_type, size_bytes: 2, expiry_date: null, note: null, folder: null, created_at: "2026-12-11T00:00:00.000Z", updated_at: "2026-12-11T00:00:00.000Z" }, 201);
+      return payload({});
+    });
+  });
+
+  afterEach(async () => {
+    await setDataSource("device");
+  });
+
+  test("uploads only the missing small files, with stable recovery uuids", async () => {
+    await setDataSource("server");
+    const report = await uploadMissingFiles();
+    expect(report).toMatchObject({ receiptsUploaded: 1, vaultUploaded: 1, alreadyThere: 0, skippedTooBig: 1 });
+    const receiptPost = posts.find((p) => p.url.includes("/api/receipts"));
+    expect(receiptPost?.body).toMatchObject({ transaction_id: 50, file_name: "a.png", client_uuid: "recover-receipt-1", data: "aGVsbG8=" });
+    const vaultPost = posts.find((p) => p.url.includes("/api/vault"));
+    expect(vaultPost?.body).toMatchObject({ name: "Passport", client_uuid: "recover-vault-1" });
+    expect(posts.some((p) => p.url.includes("/api/import"))).toBe(false);
+  });
+
+  test("files already on the server are counted, not re-uploaded", async () => {
+    await setDataSource("server");
+    serverReceipts = [{ id: 77, transaction_id: 50, file_name: "a.png", mime_type: "image/png", size_bytes: 5, created_at: "2026-12-11T00:00:00.000Z" }];
+    serverVault = [{ id: 78, name: "Passport", file_name: "p.pdf", mime_type: "application/pdf", size_bytes: 2, expiry_date: null, note: null, folder: null, created_at: "2026-12-11T00:00:00.000Z", updated_at: "2026-12-11T00:00:00.000Z" }];
+    const report = await uploadMissingFiles();
+    expect(report).toMatchObject({ receiptsUploaded: 0, vaultUploaded: 0, alreadyThere: 2, skippedTooBig: 1 });
+    expect(posts.length).toBe(0);
+  });
+
+  test("device mode refuses without any traffic", async () => {
+    await setDataSource("device");
+    await expect(uploadMissingFiles()).rejects.toThrow(/Server mode/);
+    expect(posts.length).toBe(0);
   });
 });
