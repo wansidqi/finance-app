@@ -1,7 +1,7 @@
 import { getServerUrl, isServerMode, setDataSource, SUPPORTED_API_VERSION } from "@/local/data-source";
 import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
-import { getLastMirrorAt, writeMirrorStamp } from "@/local/remote/offline";
+import { clearMirrorStamp, getLastMirrorAt, getMirrorUserId, writeMirrorStamp } from "@/local/remote/offline";
 import { flushSyncOutbox, pendingOutboxCount } from "@/local/sync-outbox";
 import { cacheSeeded, getCachedSeeded } from "@/local/seed-state-cache";
 import * as Crypto from "expo-crypto";
@@ -189,6 +189,44 @@ export async function copyServerDataToDevice(
   return report;
 }
 
+/**
+ * Wipes this phone's local copy of a user's data, in one transaction:
+ * every REPLACED_TABLES table (parents/children order like the replace
+ * pull), the import source (server_import_state), and pending outbox rows —
+ * then forgets the seeded flag and the mirror stamp. Device-only state is
+ * kept: ui_settings, backup_settings/reminder settings, the caches,
+ * backup_metadata (Drive history) and the filesystem snapshots.
+ *
+ * Outbox rows: only rows stamped with `exceptUserId` survive. Every other
+ * row is deleted — including legacy NULL-stamped rows, at every call. NULL
+ * means "owner unknown" (queued before stamping existed, or signed out), so
+ * it is never excepted: letting such a row flush later could write into
+ * whichever account is signed in then. Callers:
+ * - account switch passes the NEW account's id (keeps only its queued ops,
+ *   drops the previous account's and all legacy rows);
+ * - sign-out passes null (no account is excepted; the caller only prunes
+ *   when its pending count is already zero, so nothing unsent is lost).
+ */
+export async function pruneLocalUserData(exceptUserId: string | null): Promise<void> {
+  const db = await getDb();
+  await db.withExclusiveTransactionAsync(async (txn) => {
+    // Children first, so nothing is deleted from under a row that still points at it.
+    for (const t of [...REPLACED_TABLES].reverse()) {
+      await txn.runAsync(`DELETE FROM ${t.name}`);
+    }
+    if (exceptUserId) {
+      await txn.runAsync("DELETE FROM sync_outbox WHERE user_id IS NULL OR user_id != ?", exceptUserId);
+    } else {
+      await txn.runAsync("DELETE FROM sync_outbox");
+    }
+    await txn.runAsync("DELETE FROM server_import_state");
+  });
+  await cacheSeeded(false);
+  // Without this the next mirror refresh would read the previous account's
+  // pull time as fresh (15-min TTL) and skip pulling the new account's data.
+  await clearMirrorStamp();
+}
+
 /** True when this phone holds no local user data (assets/transactions/liabilities all empty). Errors count as non-empty, so a legacy install is never auto-activated (and locked out of its seed path) on a failed count. */
 async function localUserDataIsEmpty(): Promise<boolean> {
   try {
@@ -215,8 +253,28 @@ async function localUserDataIsEmpty(): Promise<boolean> {
  * data remains reachable for the guided one-time seed via Backup. Activation failure
  * (offline) returns false and is retried on the next kick; this never throws.
  * Returns whether server mode is on afterwards.
+ *
+ * Account switch: before anything else, if the mirror on this phone was
+ * pulled for a different account than the current session, the previous
+ * account's local data is pruned (pruneLocalUserData) — this runs even when
+ * already in Server mode and even when the new account is unseeded, so no
+ * screen (or offline fallback read) can show the previous account's data.
+ * The mirror-sync kick awaits this before refreshing the mirror.
  */
 export async function ensureSeededServerMode(): Promise<boolean> {
+  const session = getServerSession();
+  if (session) {
+    const mirrorUserId = await getMirrorUserId().catch(() => null);
+    if (mirrorUserId && mirrorUserId !== session.userId) {
+      try {
+        await pruneLocalUserData(session.userId);
+      } catch {
+        // Fail closed: never flip or pull over the previous account's data;
+        // the next kick retries the prune.
+        return false;
+      }
+    }
+  }
   if (isServerMode()) return true;
   // Last-known flag from this phone: a seeded install stays server-mode even offline.
   if ((await getCachedSeeded().catch(() => null)) === true) {

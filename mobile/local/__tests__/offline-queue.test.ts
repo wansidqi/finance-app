@@ -48,6 +48,7 @@ jest.mock("../state-location-service", () => ({
 
 import { getDb } from "../db";
 import { setDataSource } from "../data-source";
+import { clearServerSession, setServerSession } from "../server-session";
 import { createAsset, addAllocation, getAllocations } from "../asset-service";
 import { createGoal } from "../goal-service";
 import { createLiability, getLiabilityById } from "../liability-service";
@@ -115,6 +116,9 @@ beforeEach(async () => {
   mode = "offline";
   failAfterFirstUsed = false;
   failAtPost = null;
+  // Flush requires a session (account-safety guard in sync-outbox.ts); every
+  // test starts signed in as u1, account-switch tests switch explicitly.
+  await setServerSession({ token: "tok-u1", userId: "u1", email: "u1@example.com" });
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
   (global as any).fetch = jest.fn(async (url: string, init: any) => {
     const body = init?.body ? JSON.parse(init.body) : undefined;
@@ -1127,5 +1131,59 @@ describe("offline write queue (phase B1)", () => {
     const recordPost = posts.find((p) => p.url.includes("/record"));
     expect(recordPost?.url).toBe("http://server.test/api/recurring/9801/record");
     expect(recordPost?.url).not.toContain(`/${repeat.id}/record`);
+  });
+
+  test("enqueue stamps the current session user on the queued op", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    await createTransaction({ type: "expense", amount: 21, category: "food", description: "Stamped", allocation_id: lineId });
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ user_id: string | null }>(
+      "SELECT user_id FROM sync_outbox WHERE status = 'pending' ORDER BY id DESC LIMIT 1",
+    );
+    expect(row?.user_id).toBe("u1");
+
+    // Cleanup: flush so later tests start with an empty queue.
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+  });
+
+  test("flush no-ops without a session, skips another account's ops, and flushes legacy NULL rows", async () => {
+    await setDataSource("server");
+    mode = "offline";
+    // One op owned by u1, then (signed out) one legacy op with no owner.
+    await createTransaction({ type: "expense", amount: 31, category: "food", description: "Mine", allocation_id: lineId });
+    await clearServerSession();
+    await createTransaction({ type: "expense", amount: 32, category: "food", description: "Legacy", allocation_id: lineId });
+
+    const db = await getDb();
+    const rows = await db.getAllAsync<{ user_id: string | null }>(
+      "SELECT user_id FROM sync_outbox WHERE status = 'pending' ORDER BY id",
+    );
+    expect(rows.map((r) => r.user_id)).toEqual(["u1", null]);
+
+    // No session: nothing is pushed, everything stays pending.
+    posts.length = 0;
+    mode = "online";
+    await expect(flushSyncOutbox()).resolves.toBe(0);
+    expect(posts.filter((p) => p.url.includes("/api/transactions"))).toEqual([]);
+    expect(await pendingOutboxCount()).toBe(2);
+
+    // Signed in as another account: u1's op is skipped, the legacy NULL op flushes.
+    await setServerSession({ token: "tok-u2", userId: "u2", email: "u2@example.com" });
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(1);
+    const flushedPosts = posts.filter((p) => p.url.includes("/api/transactions"));
+    expect(flushedPosts).toHaveLength(1);
+    expect(flushedPosts[0].body).toMatchObject({ amount: 32 });
+
+    // Back as the owner: the skipped op flushes.
+    await setServerSession({ token: "tok-u1", userId: "u1", email: "u1@example.com" });
+    await expect(flushSyncOutbox()).resolves.toBe(1);
+    expect(await pendingOutboxCount()).toBe(0);
+    const allPosts = posts.filter((p) => p.url.includes("/api/transactions"));
+    expect(allPosts).toHaveLength(2);
+    expect(allPosts[1].body).toMatchObject({ amount: 31 });
   });
 });

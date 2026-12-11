@@ -6,6 +6,7 @@ import type { ReminderInterface } from "@/interface/reminder";
 import { base64ToBytes } from "@/services/base64";
 import { getDb } from "./db";
 import { isServerMode } from "./data-source";
+import { getServerSession } from "./server-session";
 import { pricePerGram } from "./nisab";
 import { isOfflineError } from "./remote/offline";
 import * as remoteAsset from "./remote/asset";
@@ -182,12 +183,23 @@ interface OutboxRow {
   payload: string;
   status: string;
   attempts: number;
+  /** Owning account, stamped at enqueue; NULL on legacy rows queued before stamping existed. */
+  user_id: string | null;
 }
 
 export async function enqueueOp(kind: OutboxKind, payload: unknown): Promise<string> {
   const uuid = Crypto.randomUUID();
   const db = await getDb();
-  await db.runAsync("INSERT INTO sync_outbox (client_uuid, kind, payload) VALUES (?, ?, ?)", uuid, kind, JSON.stringify(payload));
+  // Stamp the owning account: a later account switch must never flush this
+  // op into a different account (see flushSyncOutbox and pruneLocalUserData
+  // in services/server-export.ts). No session stamps NULL, like legacy rows.
+  await db.runAsync(
+    "INSERT INTO sync_outbox (client_uuid, kind, payload, user_id) VALUES (?, ?, ?, ?)",
+    uuid,
+    kind,
+    JSON.stringify(payload),
+    getServerSession()?.userId ?? null,
+  );
   return uuid;
 }
 
@@ -305,9 +317,17 @@ const RECURRING_REMAP_TARGETS: readonly RemapTarget[] = [{ kind: "recordRepeat",
  * Pushes pending ops oldest-first. Network failure stops the flush (ops stay
  * pending); a server rejection marks that op failed (dead-letter, kept for
  * inspection) and continues with the rest. Returns how many ops were acked.
+ *
+ * Account safety: with no session nothing is pushed (a signed-out phone must
+ * not write into whoever signs in next). Rows stamped with a different
+ * account than the current session are skipped (left pending — an account
+ * switch prunes them, services/server-export.ts); legacy NULL-stamped rows
+ * flush as they always have.
  */
 export async function flushSyncOutbox(): Promise<number> {
   if (flushing || !isServerMode()) return 0;
+  const session = getServerSession();
+  if (!session) return 0;
   flushing = true;
   let done = 0;
   // Local id -> server id per entity kind, from ops acked in this flush
@@ -323,7 +343,8 @@ export async function flushSyncOutbox(): Promise<number> {
   try {
     const db = await getDb();
     const rows = await db.getAllAsync<OutboxRow>(
-      "SELECT id, client_uuid, kind, payload, status, attempts FROM sync_outbox WHERE status = 'pending' ORDER BY id",
+      "SELECT id, client_uuid, kind, payload, status, attempts, user_id FROM sync_outbox WHERE status = 'pending' AND (user_id IS NULL OR user_id = ?) ORDER BY id",
+      session.userId,
     );
     for (const row of rows) {
       try {

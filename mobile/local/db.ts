@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS sync_outbox (
   status TEXT NOT NULL DEFAULT 'pending',
   attempts INTEGER NOT NULL DEFAULT 0,
   last_error TEXT NULL,
+  user_id TEXT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status, id);
@@ -879,6 +880,14 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     // Offline write outbox (local/sync-outbox.ts): queued creates pushed to the server on reconnect.
     version: 34,
     run: (db) => db.execAsync(SYNC_OUTBOX_DDL),
+  },
+  {
+    // Owning account per queued op (local/sync-outbox.ts stamps user_id at
+    // enqueue): an account switch must never flush the previous account's ops
+    // into the new account. Rows queued before this column existed keep NULL
+    // (legacy — flushed as before, but always deleted by an account prune).
+    version: 35,
+    run: (db) => ensureColumn(db, "sync_outbox", "user_id", "user_id TEXT NULL"),
   },
 ];
 

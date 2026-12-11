@@ -10,7 +10,45 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
 
+// Sign-out pruning touches the device DB (via services/server-export.ts);
+// give it the same in-memory SQLite the other suites use.
+jest.mock("expo-sqlite", () => {
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  const facade = {
+    execAsync: async (sql: string) => {
+      db.exec(sql);
+    },
+    getAllAsync: async (sql: string, ...params: any[]) => db.prepare(sql).all(...params),
+    getFirstAsync: async (sql: string, ...params: any[]) => db.prepare(sql).get(...params) ?? null,
+    runAsync: async (sql: string, ...params: any[]) => {
+      const info = db.prepare(sql).run(...params);
+      return { lastInsertRowId: Number(info.lastInsertRowid), changes: Number(info.changes) };
+    },
+  };
+  return {
+    openDatabaseAsync: async () => ({
+      ...facade,
+      withExclusiveTransactionAsync: async (task: (txn: typeof facade) => Promise<void>) => {
+        db.exec("BEGIN");
+        try {
+          await task(facade);
+          db.exec("COMMIT");
+        } catch (err) {
+          db.exec("ROLLBACK");
+          throw err;
+        }
+      },
+    }),
+  };
+});
+
+let mockUuidCounter = 0;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
+
 import { SUPPORTED_API_VERSION } from "../data-source";
+import { getDb } from "../db";
+import { cacheSeeded, getCachedSeeded } from "../seed-state-cache";
 import { serverGet, SIGNED_OUT_MESSAGE } from "../server-api";
 import { getServerSession, initServerSession, onServerSessionChange, setServerSession } from "../server-session";
 import { changePassword, deleteAccount, register, signIn, signInWithCode, signOut } from "../../services/server-auth";
@@ -112,6 +150,46 @@ test("delete account sends the password, and signs out here only after the serve
   await deleteAccount("");
   expect(calls[1].body).toEqual({});
   expect(getServerSession()).toBeNull();
+});
+
+async function seedSignOutFixtures(pendingUserId: string | null) {
+  const db = await getDb();
+  await db.runAsync("DELETE FROM assets");
+  await db.runAsync("DELETE FROM sync_outbox");
+  await db.runAsync("INSERT INTO assets (id, category, name) VALUES (1, 'cash', 'Mirror')");
+  await db.runAsync("INSERT OR REPLACE INTO ui_settings (id, hide_amounts, theme_id) VALUES (1, 1, 'rose')");
+  if (pendingUserId) {
+    await db.runAsync("INSERT INTO sync_outbox (client_uuid, kind, payload, user_id) VALUES ('uuid-pending', 'createTransaction', '{}', ?)", pendingUserId);
+  }
+  return db;
+}
+
+test("sign out prunes local data when seeded and the outbox is empty", async () => {
+  const db = await seedSignOutFixtures(null);
+  await cacheSeeded(true);
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
+  await signOut();
+  expect(getServerSession()).toBeNull();
+  expect(await db.getAllAsync("SELECT id FROM assets")).toEqual([]);
+  expect(await db.getFirstAsync<any>("SELECT theme_id FROM ui_settings WHERE id = 1")).toEqual({ theme_id: "rose" });
+  expect(await getCachedSeeded()).toBe(false);
+});
+
+test("sign out keeps local data when ops are still pending", async () => {
+  const db = await seedSignOutFixtures("u_1");
+  await cacheSeeded(true);
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
+  await signOut();
+  expect((await db.getAllAsync<any>("SELECT id FROM assets")).map((a) => a.id)).toEqual([1]);
+  expect((await db.getAllAsync<any>("SELECT client_uuid FROM sync_outbox")).map((r) => r.client_uuid)).toEqual(["uuid-pending"]);
+});
+
+test("sign out keeps local data when the account was never seeded", async () => {
+  const db = await seedSignOutFixtures(null);
+  await cacheSeeded(false);
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
+  await signOut();
+  expect((await db.getAllAsync<any>("SELECT id FROM assets")).map((a) => a.id)).toEqual([1]);
 });
 
 test("no user header is ever sent; only the session bearer (no dev bypass)", async () => {

@@ -1,6 +1,9 @@
 import { serverGet, serverPost } from "@/local/server-api";
 import { clearServerSession, getServerSession, setServerSession } from "@/local/server-session";
+import { getCachedSeeded } from "@/local/seed-state-cache";
+import { pendingOutboxCount } from "@/local/sync-outbox";
 import { Platform } from "react-native";
+import { pruneLocalUserData } from "./server-export";
 
 /**
  * Sign-in to the data server (Server mode only). Email + password, or a one-time code sent by
@@ -51,10 +54,30 @@ export async function signInWithCode(email: string, code: string): Promise<void>
 /**
  * Ends the session on the server, then forgets it here. Forgets it here even when the server
  * cannot be reached, so signing out always works on the phone.
+ *
+ * Afterwards, a seeded install whose offline queue is empty also prunes this
+ * phone's local copy of the account's data (pruneLocalUserData in
+ * ./server-export) — nothing unsent is lost: with pending ops, or when the
+ * account was never seeded (its data on this phone is the only copy), the
+ * local data stays put. Pruning never fails the sign-out.
  */
 export async function signOut(): Promise<void> {
-  if (getServerSession()) await serverPost("/api/auth/logout").catch(() => {});
+  // Capture before anything can clear the session (the logout call itself
+  // drops it on a 401). The seeded cache is enough — sign-out must work
+  // offline, so no seed-state fetch here. No import cycle: ./server-export
+  // (and its sync-outbox/server-import chain) never imports this module.
+  const outgoing = getServerSession();
+  const wasSeeded = outgoing ? (await getCachedSeeded().catch(() => null)) === true : false;
+  if (outgoing) await serverPost("/api/auth/logout").catch(() => {});
   await clearServerSession();
+  if (outgoing && wasSeeded) {
+    try {
+      // Total pending count (this account's stamped rows and legacy NULLs alike).
+      if ((await pendingOutboxCount().catch(() => 1)) === 0) await pruneLocalUserData(null);
+    } catch (err) {
+      console.warn("Sign-out prune failed; local data kept.", err);
+    }
+  }
 }
 
 export async function signOutOtherDevices(): Promise<number> {

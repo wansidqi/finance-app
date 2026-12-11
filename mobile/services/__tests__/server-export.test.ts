@@ -42,12 +42,20 @@ jest.mock("expo-secure-store", () => ({
 let mockUuidCounter = 0;
 jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` }));
 
+// The mirror stamp lives on the real filesystem; the account-switch tests
+// only need to control which account the mirror was last pulled for.
+let mockMirrorUserId: string | null = null;
+jest.mock("@/local/remote/offline", () => {
+  const actual = jest.requireActual("@/local/remote/offline");
+  return { ...actual, getMirrorUserId: async () => mockMirrorUserId };
+});
+
 import * as SecureStore from "expo-secure-store";
 import { getDb } from "@/local/db";
 import { getImportSourceId } from "@/local/server-import-state";
 import { clearServerSession, setServerSession } from "@/local/server-session";
 import { isServerMode, setDataSource } from "@/local/data-source";
-import { copyServerDataToDevice, ensureSeededServerMode, REPLACED_TABLES } from "../server-export";
+import { copyServerDataToDevice, ensureSeededServerMode, pruneLocalUserData, REPLACED_TABLES } from "../server-export";
 
 let serverTables: Record<string, any[]> = {};
 let requested: string[] = [];
@@ -218,6 +226,7 @@ describe("ensureSeededServerMode", () => {
     jest.clearAllMocks();
     calls = 0;
     activateRequests = [];
+    mockMirrorUserId = null;
     await setDataSource("device");
     (global as any).fetch = jest.fn(async (url: string, init: any) => {
       calls++;
@@ -298,5 +307,96 @@ describe("ensureSeededServerMode", () => {
     await expect(ensureSeededServerMode()).resolves.toBe(true);
     expect(calls).toBe(0);
     await setDataSource("device");
+  });
+
+  test("account switch wipes the previous account's local data before the seeded flip", async () => {
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/?seeded=1";
+    mockMirrorUserId = "u-old";
+    await seedPhone();
+    const db = await getDb();
+    await db.runAsync("DELETE FROM sync_outbox");
+    await db.runAsync(
+      "INSERT INTO sync_outbox (client_uuid, kind, payload, user_id) VALUES ('uuid-old', 'createTransaction', '{}', 'u-old'), ('uuid-legacy', 'createTransaction', '{}', NULL), ('uuid-new', 'createTransaction', '{}', 'u-new')",
+    );
+    await setServerSession({ token: "tok-new", userId: "u-new", email: "new@example.com" });
+    await expect(ensureSeededServerMode()).resolves.toBe(true);
+    expect(isServerMode()).toBe(true);
+    // Previous account's replaced data is gone...
+    expect(await db.getAllAsync("SELECT id FROM assets")).toEqual([]);
+    expect(await db.getAllAsync("SELECT id FROM transactions")).toEqual([]);
+    expect(await db.getFirstAsync("SELECT source_id FROM server_import_state WHERE id = 1")).toBeNull();
+    // ...device-only state survives...
+    expect(await db.getFirstAsync<any>("SELECT hide_amounts, theme_id FROM ui_settings WHERE id = 1")).toEqual({ hide_amounts: 1, theme_id: "rose" });
+    // ...and only the new account's queued op survives (legacy NULL rows go too).
+    expect(await db.getAllAsync<{ client_uuid: string; user_id: string }>("SELECT client_uuid, user_id FROM sync_outbox ORDER BY id")).toEqual([
+      { client_uuid: "uuid-new", user_id: "u-new" },
+    ]);
+    expect(seededCacheWrites()).toContain(false);
+  });
+
+  test("no wipe when the mirror belongs to the signed-in account", async () => {
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/?seeded=1";
+    mockMirrorUserId = "u1";
+    await seedLocalAsset();
+    await setServerSession({ token: "tok-1", userId: "u1", email: "demo@example.com" });
+    await expect(ensureSeededServerMode()).resolves.toBe(true);
+    const db = await getDb();
+    expect((await db.getAllAsync<any>("SELECT id FROM assets")).map((a) => a.id)).toEqual([1]);
+  });
+
+  test("the account-switch wipe also runs when the new account is unseeded", async () => {
+    process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test/";
+    mockMirrorUserId = "u-old";
+    await seedLocalAsset();
+    await setServerSession({ token: "tok-new", userId: "u-new", email: "new@example.com" });
+    // The wipe empties the phone, so the newcomer path auto-activates instead
+    // of stranding the previous account's data in device mode.
+    await expect(ensureSeededServerMode()).resolves.toBe(true);
+    const db = await getDb();
+    expect(await db.getAllAsync("SELECT id FROM assets")).toEqual([]);
+    expect(activateRequests).toHaveLength(1);
+  });
+});
+
+describe("pruneLocalUserData", () => {
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    mockMirrorUserId = null;
+    await setDataSource("device");
+  });
+
+  async function seedPruneFixtures() {
+    const db = await getDb();
+    for (const t of ["transactions", "asset_allocations", "assets"]) await db.runAsync(`DELETE FROM ${t}`);
+    await db.runAsync("DELETE FROM sync_outbox");
+    await db.runAsync("INSERT INTO assets (id, category, name) VALUES (7, 'cash', 'Doomed')");
+    await db.runAsync("INSERT INTO transactions (id, type, amount) VALUES (8, 'expense', 3)");
+    await db.runAsync("INSERT OR REPLACE INTO ui_settings (id, hide_amounts, theme_id) VALUES (1, 1, 'rose')");
+    await db.runAsync("INSERT OR REPLACE INTO server_import_state (id, source_id) VALUES (1, 'src-1')");
+    await db.runAsync(
+      "INSERT INTO sync_outbox (client_uuid, kind, payload, user_id) VALUES ('o1', 'createTransaction', '{}', 'u1'), ('o2', 'createTransaction', '{}', NULL), ('o3', 'createTransaction', '{}', 'u2')",
+    );
+    return db;
+  }
+
+  test("wipes replaced tables and import state, keeps ui_settings, keeps only the excepted user's outbox rows", async () => {
+    const db = await seedPruneFixtures();
+    await pruneLocalUserData("u2");
+    expect(await db.getAllAsync("SELECT id FROM assets")).toEqual([]);
+    expect(await db.getAllAsync("SELECT id FROM transactions")).toEqual([]);
+    expect(await db.getFirstAsync("SELECT source_id FROM server_import_state WHERE id = 1")).toBeNull();
+    expect(await db.getFirstAsync<any>("SELECT hide_amounts, theme_id FROM ui_settings WHERE id = 1")).toEqual({ hide_amounts: 1, theme_id: "rose" });
+    expect((await db.getAllAsync<{ client_uuid: string }>("SELECT client_uuid FROM sync_outbox")).map((r) => r.client_uuid)).toEqual(["o3"]);
+    const writes = ((SecureStore.setItemAsync as jest.Mock).mock.calls as [string, string][])
+      .filter(([key]) => key === "data_seed_state_cache")
+      .map(([, value]) => (JSON.parse(value) as { seeded: boolean }).seeded);
+    expect(writes).toEqual([false]);
+  });
+
+  test("pruneLocalUserData(null) deletes every outbox row, stamped or legacy", async () => {
+    const db = await seedPruneFixtures();
+    await pruneLocalUserData(null);
+    expect(await db.getAllAsync("SELECT id FROM sync_outbox")).toEqual([]);
+    expect(await db.getAllAsync("SELECT id FROM assets")).toEqual([]);
   });
 });
