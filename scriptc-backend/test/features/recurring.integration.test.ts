@@ -67,7 +67,25 @@ d("repeating transactions", () => {
     const stopped = await rec.stop(user, r?.id as number);
     expect(stopped?.status).toBe("STOPPED");
     expect((await rec.list(user)).length).toBe(0);
-    await expect(rec.record(user, r?.id as number)).rejects.toThrow(/stopped/);
+
+    // Recording a stopped repeat (device parity): the transaction is still made and
+    // applied, next_due advances one step, but the repeat stays STOPPED and unlisted.
+    const madeAfterStop = await rec.record(user, r?.id as number);
+    expect(madeAfterStop).toMatchObject({ type: "expense", amount: 60, category: "bills", allocation_id: line, recurring_id: r?.id, occurred_at: "2026-07-10T12:00:00.000Z" });
+    expect(await amountNow()).toBe(840);
+    const afterStopRecord = await rec.getById(user, r?.id as number);
+    expect(afterStopRecord?.status).toBe("STOPPED");
+    expect(afterStopRecord?.next_due).toBe("2026-07-17");
+    expect((await rec.list(user)).length).toBe(0);
+    expect((await rec.due(user, "2026-07-17")).length).toBe(0);
+    expect((await txns.getById(user, madeAfterStop?.id as number))?.recurring_id).toBe(r?.id);
+
+    // Skipping/editing a stopped repeat also follows the device: allowed, status untouched.
+    const editedStopped = await rec.update(user, r?.id as number, { amount: 70 });
+    expect(editedStopped).toMatchObject({ amount: 70, status: "STOPPED", next_due: "2026-07-17" });
+    const skippedStopped = await rec.skip(user, r?.id as number, {}, undefined);
+    expect(skippedStopped).toMatchObject({ status: "STOPPED", next_due: "2026-07-24" });
+
     expect(await rec.record("other", r?.id as number)).toBeNull();
     expect((await txns.getById(user, made?.id as number))?.recurring_id).toBe(r?.id);
   });

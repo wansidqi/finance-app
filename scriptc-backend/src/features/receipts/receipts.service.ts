@@ -1,6 +1,6 @@
 import * as crud from "../../shared/crud";
 import type { Row } from "../../shared/crud";
-import { query } from "../../shared/db";
+import { query, transaction } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
 import { base64Size } from "../../shared/blob";
 import { readInt, readString } from "../../shared/validate";
@@ -45,6 +45,10 @@ export async function add(userId: string, d: Body): Promise<Row | null> {
   if (fileName === undefined || fileName === null || fileName.trim() === "") throw new HttpError(400, "file_name is required");
   if (mimeType === undefined || mimeType === null || mimeType.trim() === "") throw new HttpError(400, "mime_type is required");
   const size = base64Size("data", d.data);
+  // Offline outbox retry: a client_uuid already applied returns its receipt as-is.
+  const uuidRead = readString(d, "client_uuid");
+  const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
+  if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
 
   const owner = (await query("SELECT id FROM transactions WHERE id = ? AND user_id = ? LIMIT 1", [transactionId, userId])) as Row[];
   if (owner.length === 0) throw new HttpError(404, "transaction not found");
@@ -53,19 +57,28 @@ export async function add(userId: string, d: Body): Promise<Row | null> {
   const key = newStorageKey(userId);
   putObject(key, Buffer.from(d.data as string, "base64"));
   try {
-    const row = await crud.create(receiptAttachmentsTable, userId, {
-      transaction_id: transactionId,
-      file_name: fileName,
-      mime_type: mimeType,
-      size_bytes: size,
-      data: "",
-      storage_key: key,
-    });
-    if (row !== null) {
-      row.data = d.data;
-      delete row.storage_key;
-    }
-    return row;
+    // The row and its dedup record commit together; a retry of the same queued
+    // upload finds the receipt instead of storing a second copy of the file.
+    const result = (await transaction(async (q) => {
+      if (clientUuid !== null) {
+        const seen = (await q("SELECT entity_id FROM sync_dedup WHERE user_id = ? AND client_uuid = ? LIMIT 1", [userId, clientUuid])) as Row[];
+        if (seen.length > 0) return { id: seen[0].entity_id as number, created: false };
+      }
+      const newId = await crud.insert(receiptAttachmentsTable, userId, {
+        transaction_id: transactionId,
+        file_name: fileName,
+        mime_type: mimeType,
+        size_bytes: size,
+        data: "",
+        storage_key: key,
+      }, q);
+      if (clientUuid !== null) {
+        await q("INSERT INTO sync_dedup (user_id, client_uuid, entity, entity_id) VALUES (?, ?, 'receipt', ?)", [userId, clientUuid, newId]);
+      }
+      return { id: newId, created: true };
+    })) as { id: number; created: boolean };
+    if (!result.created) deleteObject(key);
+    return getById(userId, result.id);
   } catch (err) {
     deleteObject(key);
     throw err;

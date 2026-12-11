@@ -1,5 +1,6 @@
 import * as crud from "../../shared/crud";
 import type { Row } from "../../shared/crud";
+import { transaction } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
 import { base64Size } from "../../shared/blob";
 import { readString } from "../../shared/validate";
@@ -50,29 +51,42 @@ export async function create(userId: string, d: Body): Promise<Row | null> {
   const fileName = requiredText(d, "file_name");
   const mimeType = requiredText(d, "mime_type");
   const size = base64Size("data", d.data);
+  // Offline outbox retry: a client_uuid already applied returns its document as-is.
+  const uuidRead = readString(d, "client_uuid");
+  const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
+  if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
   await assertFileQuota(userId, size);
   const key = newStorageKey(userId);
   putObject(key, Buffer.from(d.data as string, "base64"));
   try {
-    // category predates a UI simplification (search replaced category browsing); the
-    // column is still NOT NULL, so it stays a constant like on the device.
-    const row = await crud.create(vaultDocumentsTable, userId, {
-      category: "document",
-      name,
-      file_name: fileName,
-      mime_type: mimeType,
-      size_bytes: size,
-      data: "",
-      storage_key: key,
-      expiry_date: optionalText(d, "expiry_date"),
-      note: optionalText(d, "note"),
-      folder: optionalText(d, "folder"),
-    });
-    if (row !== null) {
-      row.data = d.data;
-      delete row.storage_key;
-    }
-    return row;
+    // The row and its dedup record commit together; a retry of the same queued
+    // upload finds the document instead of storing a second copy of the file.
+    const result = (await transaction(async (q) => {
+      if (clientUuid !== null) {
+        const seen = (await q("SELECT entity_id FROM sync_dedup WHERE user_id = ? AND client_uuid = ? LIMIT 1", [userId, clientUuid])) as Row[];
+        if (seen.length > 0) return { id: seen[0].entity_id as number, created: false };
+      }
+      // category predates a UI simplification (search replaced category browsing); the
+      // column is still NOT NULL, so it stays a constant like on the device.
+      const newId = await crud.insert(vaultDocumentsTable, userId, {
+        category: "document",
+        name,
+        file_name: fileName,
+        mime_type: mimeType,
+        size_bytes: size,
+        data: "",
+        storage_key: key,
+        expiry_date: optionalText(d, "expiry_date"),
+        note: optionalText(d, "note"),
+        folder: optionalText(d, "folder"),
+      }, q);
+      if (clientUuid !== null) {
+        await q("INSERT INTO sync_dedup (user_id, client_uuid, entity, entity_id) VALUES (?, ?, 'vaultDocument', ?)", [userId, clientUuid, newId]);
+      }
+      return { id: newId, created: true };
+    })) as { id: number; created: boolean };
+    if (!result.created) deleteObject(key);
+    return getById(userId, result.id);
   } catch (err) {
     deleteObject(key);
     throw err;

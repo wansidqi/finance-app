@@ -139,15 +139,27 @@ async function advance(q: Q, userId: string, r: Row): Promise<void> {
   ]);
 }
 
-/** Records a due repeat on its due date (midday UTC), then moves it to the next one. Null if it does not exist. */
-export async function record(userId: string, id: number): Promise<Row | null> {
+/**
+ * Records a repeat on its due date (midday UTC), then moves it to the next one. Null if it does not exist.
+ * Like the device (recurring-service.ts: getRepeat has no status filter and advance() only moves
+ * next_due), a STOPPED repeat may still be recorded: the transaction is created and next_due
+ * advances one step, but status stays STOPPED, so the repeat remains excluded from list/due.
+ */
+export async function record(userId: string, id: number, data: Body = {}): Promise<Row | null> {
+  // Offline outbox retry: a client_uuid already applied returns its transaction as-is.
+  const uuidRead = readString(data, "client_uuid");
+  const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
+  if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
   const probe = await getById(userId, id);
   if (probe === null) return null;
   const txnId = (await transaction(async (q) => {
     // Read under the lock: a second phone recording the same date waits, then sees the repeat already moved on.
     const r = await crud.getById(recurringTransactionsTable, userId, id, q, true);
     if (r === null) throw new HttpError(404, "repeat not found");
-    if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
+    if (clientUuid !== null) {
+      const seen = (await q("SELECT entity_id FROM sync_dedup WHERE user_id = ? AND client_uuid = ? LIMIT 1", [userId, clientUuid])) as Row[];
+      if (seen.length > 0) return seen[0].entity_id as number;
+    }
     if (r.next_due !== probe.next_due) throw new HttpError(409, "This repeat was just recorded");
     const at = (r.next_due as string) + "T12:00:00.000Z";
     const assetOf = new Map<number, number>();
@@ -177,6 +189,9 @@ export async function record(userId: string, id: number): Promise<Row | null> {
       newId = await createTransactionWithin(q, userId, fields, null, id);
     }
     await advance(q, userId, r);
+    if (clientUuid !== null) {
+      await q("INSERT INTO sync_dedup (user_id, client_uuid, entity, entity_id) VALUES (?, ?, 'repeatRecord', ?)", [userId, clientUuid, newId]);
+    }
     return newId;
   })) as number;
   return getTransaction(userId, txnId);
@@ -191,7 +206,7 @@ export async function skip(userId: string, id: number, data: Body, on: string | 
   await transaction(async (q) => {
     const r = await crud.getById(recurringTransactionsTable, userId, id, q, true);
     if (r === null) throw new HttpError(404, "repeat not found");
-    if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
+    // No status check (device parity): skipping a stopped repeat just advances next_due; status is untouched.
     if (r.next_due !== probe.next_due) throw new HttpError(409, "This repeat was just skipped or recorded");
     const count = all ? missedCount(r.next_due as string, r.frequency as string, r.day_of_month as number, asOf) : 1;
     let next = r.next_due as string;
@@ -257,7 +272,7 @@ export async function update(userId: string, id: number, data: Body): Promise<Ro
   await transaction(async (q) => {
     const r = await crud.getById(recurringTransactionsTable, userId, id, q, true);
     if (r === null) throw new HttpError(404, "repeat not found");
-    if (r.status !== "ACTIVE") throw new HttpError(409, "This repeat has been stopped");
+    // No status check (device parity): editing a stopped repeat changes its fields; status is untouched.
     if (r.next_due !== probe.next_due) throw new HttpError(409, "This repeat was just recorded or skipped");
     await crud.update(recurringTransactionsTable, userId, id, fields, q);
   });

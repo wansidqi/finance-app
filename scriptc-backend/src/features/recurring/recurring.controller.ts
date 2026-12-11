@@ -27,7 +27,8 @@ export async function create(ctx: Ctx): Promise<Result> {
 }
 
 export async function record(ctx: Ctx): Promise<Result> {
-  return json(found(await recurringService.record(currentUserId(ctx), parseId(ctx))), 201);
+  const body = ctx.rawBody.trim() === "" ? {} : parseBody(ctx);
+  return json(found(await recurringService.record(currentUserId(ctx), parseId(ctx), body)), 201);
 }
 
 export async function update(ctx: Ctx): Promise<Result> {
