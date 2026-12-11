@@ -118,6 +118,9 @@ export function Backup() {
   const head = "font-sans-semibold text-[17px] leading-6 text-ink-bright";
   const rowHead = "font-sans-semibold text-[15px] leading-5 text-ink";
   const sub = "mt-1 font-sans text-[14px] leading-5 text-ink-soft";
+  // Google Drive backup is retired in favour of server-first (server is the master,
+  // SQLite is the mirror). Flip to true to bring this whole section back.
+  const showDriveBackup = false;
 
   return (
     <ScreenFrame
@@ -137,8 +140,10 @@ export function Backup() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       >
-        {/* Status first, as plain text — no container competing with the plate below. */}
-        <Text className="font-sans-medium text-[14px] leading-5 text-ink-soft">Last backup</Text>
+        {showDriveBackup && (
+          <>
+            {/* Status first, as plain text — no container competing with the plate below. */}
+            <Text className="font-sans-medium text-[14px] leading-5 text-ink-soft">Last backup</Text>
         <Animated.Text className="mt-0.5 font-sans-semibold text-[22px] leading-7" style={lastBackupStyle}>
           {settings?.last_backup_at ? formatDateTime(settings.last_backup_at) : "Never"}
         </Animated.Text>
@@ -253,11 +258,13 @@ export function Backup() {
             <Ionicons name="chevron-forward" size={18} color={palette.inkSoft} />
           </TouchableOpacity>
         </View>
-        <Text className="mt-3 font-sans text-[12px] leading-4 text-ink-faint" maxFontSizeMultiplier={1.3}>
-          Only the latest backup is kept; each new backup replaces the previous one.
-        </Text>
+            <Text className="mt-3 font-sans text-[12px] leading-4 text-ink-faint" maxFontSizeMultiplier={1.3}>
+              Only the latest backup is kept; each new backup replaces the previous one.
+            </Text>
+          </>
+        )}
 
-        {serverMode ? (
+        {showDriveBackup && serverMode ? (
           <View className="mt-4" accessibilityRole="alert">
             <Text className="font-sans-semibold text-[13px] leading-[18px] text-ink">Server mode is on</Text>
             <Text className="mt-0.5 font-sans text-[12px] leading-4 text-ink-soft" maxFontSizeMultiplier={1.3}>
