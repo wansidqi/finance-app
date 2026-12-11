@@ -45,7 +45,7 @@ jest.mock("expo-location", () => ({
 
 import { getDb } from "../db";
 import { setDataSource } from "../data-source";
-{}import { getHideAmounts, setHideAmounts } from "../ui-settings-service";
+{}import { getDockSlots, getHideAmounts, getThemeSettings, setDockSlots, setHideAmounts, setThemeSettings } from "../ui-settings-service";
 import { getStoredLocation, syncStateToServer } from "../state-location-service";
 import { getLastOfflineFallbackAt } from "../remote/offline";
 
@@ -120,6 +120,23 @@ describe("state sync", () => {
   });
 
   test("getStoredLocation pulls the server state when nothing is stored locally", async () => {
+    await setDataSource("device");
+    await setThemeSettings("ocean");
+    expect(calls.length).toBe(0);
+
+    await setDataSource("server");
+    settingsBody = { theme_id: "rose", custom_theme: null };
+    await expect(getThemeSettings()).resolves.toMatchObject({ themeId: "rose" });
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ theme_id: string }>("SELECT theme_id FROM ui_settings WHERE id = 1");
+    expect(row?.theme_id).toBe("rose"); // mirrored locally
+
+    await setThemeSettings("ocean");
+    const put = calls.find((c) => c.method === "PUT");
+    expect(put?.body).toMatchObject({ theme_id: "ocean" });
+  });
+
+  test("getStoredLocation pulls the server state when nothing is stored locally", async () => {
     await setDataSource("server");
     settingsBody = { state_key: "johor" };
     const loc = await getStoredLocation();
@@ -127,5 +144,15 @@ describe("state sync", () => {
     const callsAfterPull = calls.length;
     await expect(getStoredLocation()).resolves.toMatchObject({ state: "johor" });
     expect(calls.length).toBe(callsAfterPull); // stored locally now, no second pull
+  });
+
+  test("dock slots pull from the server and push on set", async () => {
+    await setDataSource("server");
+    settingsBody = { dock_slots: JSON.stringify(["home", "goals", "backup"]) };
+    await expect(getDockSlots()).resolves.toEqual(["home", "goals", "backup"]);
+
+    await setDockSlots(["home"]);
+    const put = calls.find((c) => c.method === "PUT");
+    expect(put?.body).toMatchObject({ dock_slots: '["home"]' });
   });
 });

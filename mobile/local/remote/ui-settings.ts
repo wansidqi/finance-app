@@ -9,6 +9,9 @@ export interface RemoteUiSettings {
   hide_amounts?: number;
   state_key?: string | null;
   tz_offset_minutes?: number | null;
+  theme_id?: string;
+  custom_theme?: string | null;
+  dock_slots?: string | null;
   [key: string]: unknown;
 }
 
