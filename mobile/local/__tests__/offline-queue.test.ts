@@ -48,8 +48,7 @@ jest.mock("../state-location-service", () => ({
 
 import { getDb } from "../db";
 import { setDataSource } from "../data-source";
-import { resetDiscoveryState } from "../server-discovery";
-import { createAsset, getAllocations } from "../asset-service";
+{}import { createAsset, getAllocations } from "../asset-service";
 import { createLiability, getLiabilityById } from "../liability-service";
 import { createTransaction, getAllTransactions } from "../transaction-service";
 import { payLiability } from "../commitment-payment";
@@ -89,8 +88,7 @@ function txnRow(body: any, id: number) {
 beforeEach(async () => {
   posts.length = 0;
   mode = "offline";
-  resetDiscoveryState();
-  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+{}  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
   (global as any).fetch = jest.fn(async (url: string, init: any) => {
     const body = init?.body ? JSON.parse(init.body) : undefined;
     posts.push({ url, body });

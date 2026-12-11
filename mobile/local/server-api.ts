@@ -1,5 +1,4 @@
 import { getServerUrl } from "./data-source";
-import { rediscoverServer } from "./server-discovery";
 import { clearServerSession, getServerSession } from "./server-session";
 
 /**
@@ -22,7 +21,9 @@ export class ServerApiError extends Error {
   }
 }
 
-const TIMEOUT_MS = 30_000;
+// Reads fail over to the offline mirror quickly; writes get longer (a payment shouldn't be rushed).
+const GET_TIMEOUT_MS = 8_000;
+const WRITE_TIMEOUT_MS = 30_000;
 let stateKey: string | null = null;
 
 /** Set by the nisab/state code once a state is known; sent as x-state. */
@@ -60,7 +61,7 @@ export async function serverRequest<T = any>(method: string, path: string, body?
   };
   const send = async (url: string): Promise<Response> => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), method === "GET" ? GET_TIMEOUT_MS : WRITE_TIMEOUT_MS);
     try {
       return await fetch(`${url.replace(/\/+$/, "")}${path}`, {
         method,
@@ -76,17 +77,10 @@ export async function serverRequest<T = any>(method: string, path: string, body?
   try {
     resp = await send(base);
   } catch (err: any) {
-    // The computer may have a new IP address: look for the server on the network and try once more there.
-    const moved = await rediscoverServer().catch(() => null);
-    if (moved && moved !== base.replace(/\/+$/, "")) {
-      try {
-        resp = await send(moved);
-      } catch {
-        throw new ServerApiError(0, "Could not reach the server.");
-      }
-    } else {
-      throw new ServerApiError(0, err?.name === "AbortError" ? "The server took too long to answer." : "Could not reach the server.");
-    }
+    // No LAN rediscovery: the address is a stable Tailscale MagicDNS name (or baked
+    // per build), so an unreachable server is simply unreachable — reads fall back
+    // to the SQLite mirror instead of scanning subnets.
+    throw new ServerApiError(0, err?.name === "AbortError" ? "The server took too long to answer." : "Could not reach the server.");
   }
   if (resp.status === 204) return undefined as T;
   const text = await resp.text();

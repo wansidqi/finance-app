@@ -208,9 +208,7 @@ Only two package identities exist:
 - `eas.json` profiles: `development`, `preview`, `production` (plus `preview-testflight`). Like development/preview, do not run
   EAS builds without the owner's go-ahead.
 
-- **Rediscovery fallback.** When a request cannot reach the current address, the app searches the network for the server
-  (`local/server-discovery.ts`): the /24 of the known address first, then the usual router ranges, asking each address for
-  `GET /health` and accepting only `{ app: "finance-server" }`. It saves the address it finds (for that session) and retries, so a
-  changed DHCP address needs no rebuild. It needs the server running, the firewall open on the port and the same Wi-Fi. The default
-  Tailscale name above never changes with DHCP, so discovery is only a fallback for changed LAN addresses.
+- **No LAN rediscovery (removed 2026-12-11).** The old subnet scan (`local/server-discovery.ts`) probed home-router ranges
+  for a moved DHCP address; with the stable Tailscale MagicDNS name it could never find the server and only delayed the
+  offline mirror fallback when the server was unreachable. Unreachable now fails straight to the mirror (reads) / queue (writes).
 

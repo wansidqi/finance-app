@@ -40,8 +40,7 @@ jest.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mockUuidCounter}` 
 jest.mock("../nisab", () => ({ pricePerGram: async () => 300 }));
 
 import { setDataSource } from "../data-source";
-import { resetDiscoveryState } from "../server-discovery";
-import { getAllAssets, createAsset, getAllocations } from "../asset-service";
+{}import { getAllAssets, createAsset, getAllocations } from "../asset-service";
 import { createTransaction, getAllTransactions } from "../transaction-service";
 import { pendingOutboxCount } from "../sync-outbox";
 import { getLastOfflineFallbackAt } from "../remote/offline";
@@ -62,8 +61,7 @@ describe("server-mode offline reads fall back to the SQLite mirror", () => {
   }, 60000);
 
   beforeEach(async () => {
-    resetDiscoveryState();
-    await setDataSource("server");
+{}    await setDataSource("server");
     (global as any).fetch = jest.fn(async () => {
       throw new TypeError("network down");
     });

@@ -17,7 +17,9 @@ export function ServerMirrorSync() {
       if (!(await ensureSeededServerMode().catch(() => false))) return;
       if (live) await refreshServerMirror().catch(() => {});
     };
-    kick();
+    // Defer the cold-launch kick a few seconds so the mirror pull/outbox flush
+    // don't compete with the first screen loads; foreground/sign-in kicks stay immediate.
+    const initial = setTimeout(kick, 3000);
     const offSession = onServerSessionChange((s) => {
       if (s) kick();
     });
@@ -26,6 +28,7 @@ export function ServerMirrorSync() {
     });
     return () => {
       live = false;
+      clearTimeout(initial);
       offSession();
       subscription.remove();
     };

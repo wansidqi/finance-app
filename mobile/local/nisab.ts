@@ -104,10 +104,37 @@ async function fetchFromBNM(): Promise<{ effectiveDate: string; oneOzBuying: num
   return { effectiveDate: json.data.effective_date, oneOzBuying: buying, oneOzSelling: selling };
 }
 
+async function fetchAndCache(): Promise<NisabResult> {
+  const fetched = await fetchFromBNM();
+  recordSuccess();
+  const result = computeNisab(fetched.oneOzBuying, fetched.oneOzSelling);
+  await cacheSet(fetched.effectiveDate, result.pricePerGram, result.nisabRM, todayKey());
+  return result;
+}
+
+let refreshInFlight: Promise<NisabResult> | null = null;
+
+/** Fire-and-forget BNM refresh behind a stale cache hit; deduped, breaker-aware. */
+function refreshInBackground(): void {
+  if (refreshInFlight || breakerOpen()) return;
+  refreshInFlight = (async () => {
+    try {
+      return await fetchAndCache();
+    } catch (err) {
+      recordFailure();
+      throw err;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  refreshInFlight.catch(() => {});
+}
+
 /**
  * Returns today's nisab figures, live from BNM when possible, falling back
  * to the last cached value or the fallback constants if BNM has never been
- * reachable.
+ * reachable. A stale cache is served immediately (screens must not block on
+ * BNM) and refreshed in the background for the next read.
  */
 async function current(): Promise<NisabResult> {
   const cached = await cacheGet();
@@ -117,20 +144,19 @@ async function current(): Promise<NisabResult> {
     return { pricePerGram: cached.pricePerGram, nisabRM: cached.nisabRM };
   }
 
+  if (cached) {
+    refreshInBackground();
+    return { pricePerGram: cached.pricePerGram, nisabRM: cached.nisabRM };
+  }
+
   if (breakerOpen()) {
-    if (cached) return { pricePerGram: cached.pricePerGram, nisabRM: cached.nisabRM };
     return { pricePerGram: FALLBACK_PRICE_PER_GRAM, nisabRM: FALLBACK_RM };
   }
 
   try {
-    const fetched = await fetchFromBNM();
-    recordSuccess();
-    const result = computeNisab(fetched.oneOzBuying, fetched.oneOzSelling);
-    await cacheSet(fetched.effectiveDate, result.pricePerGram, result.nisabRM, today);
-    return result;
+    return await fetchAndCache();
   } catch {
     recordFailure();
-    if (cached) return { pricePerGram: cached.pricePerGram, nisabRM: cached.nisabRM };
     return { pricePerGram: FALLBACK_PRICE_PER_GRAM, nisabRM: FALLBACK_RM };
   }
 }

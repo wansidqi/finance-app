@@ -45,8 +45,7 @@ jest.mock("expo-location", () => ({
 
 import { getDb } from "../db";
 import { setDataSource } from "../data-source";
-import { resetDiscoveryState } from "../server-discovery";
-import { getHideAmounts, setHideAmounts } from "../ui-settings-service";
+{}import { getHideAmounts, setHideAmounts } from "../ui-settings-service";
 import { getStoredLocation, syncStateToServer } from "../state-location-service";
 import { getLastOfflineFallbackAt } from "../remote/offline";
 
@@ -63,8 +62,7 @@ beforeEach(async () => {
   calls = [];
   offline = false;
   settingsBody = {};
-  resetDiscoveryState();
-  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
+{}  process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
   (global as any).fetch = jest.fn(async (url: string, init: any) => {
     calls.push({ method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(init.body) : undefined });
     if (offline) throw new TypeError("network down");
