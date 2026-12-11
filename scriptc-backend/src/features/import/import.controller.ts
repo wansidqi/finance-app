@@ -10,3 +10,11 @@ export async function run(ctx: Ctx): Promise<Result> {
 export async function seedState(ctx: Ctx): Promise<Result> {
   return json(await importService.seedState(currentUserId(ctx)));
 }
+
+export async function devResetAll(ctx: Ctx): Promise<Result> {
+  return json(await importService.devResetAll(currentUserId(ctx)));
+}
+
+export async function devResetFlag(ctx: Ctx): Promise<Result> {
+  return json(await importService.devResetFlag(currentUserId(ctx)));
+}

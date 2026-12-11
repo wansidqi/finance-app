@@ -8,6 +8,8 @@ import { readBool, readString } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
 import { SPECS, SINGLETONS, IGNORED } from "./import.tables";
 import { deleteObject, newStorageKey, putObject } from "../../shared/storage";
+import { config } from "../../shared/config";
+import { allTables } from "../../shared/schema";
 import type { Spec } from "./import.tables";
 
 // Moves a device's SQLite data into the server. The app reads each table with expo-sqlite and
@@ -213,6 +215,40 @@ function tableRows(tables: Record<string, unknown>, name: string): unknown[] | n
   if (v === undefined) return null;
   if (!Array.isArray(v)) throw new HttpError(400, "tables." + name + " must be an array of rows");
   return v;
+}
+
+// ------------------------------------------------------------ dev resets (dev builds only)
+
+function assertDevEnabled(): void {
+  // These destructive endpoints exist only when the server runs in dev mode
+  // (AUTH_DEV_USER_HEADER=1, for seed scripts and live tests). Off in production.
+  if (!config.authDevUserHeader) throw new HttpError(404, "Not found");
+}
+
+/** Clears the one-time seed flag so the replace push can be tried again. */
+export async function devResetFlag(userId: string): Promise<Row> {
+  assertDevEnabled();
+  await query("DELETE FROM data_seed_state WHERE user_id = ?", [userId]);
+  return { seeded: false };
+}
+
+/** Deletes every user-data row for this account (files included), seed flag too. */
+export async function devResetAll(userId: string): Promise<Row> {
+  assertDevEnabled();
+  const keys = (await query(
+    "SELECT storage_key FROM receipt_attachments WHERE user_id = ? AND storage_key IS NOT NULL UNION ALL SELECT storage_key FROM vault_documents WHERE user_id = ? AND storage_key IS NOT NULL",
+    [userId, userId],
+  )) as Row[];
+  const counts: Record<string, number> = {};
+  await transaction(async (q) => {
+    for (const t of allTables) {
+      if (t.name === "users" || t.name.indexOf("auth_") === 0 || t.name.indexOf("nisab_") === 0) continue;
+      const r = (await q("DELETE FROM ?? WHERE user_id = ?", [t.name, userId])) as { affectedRows: number };
+      if (r.affectedRows > 0) counts[t.name] = r.affectedRows;
+    }
+  });
+  for (const k of keys) deleteObject(k.storage_key as string);
+  return { deleted: counts, seeded: false };
 }
 
 /** Whether this account's data has already been replaced from a phone (one-time seed). */
