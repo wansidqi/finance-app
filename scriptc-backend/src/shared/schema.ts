@@ -24,6 +24,7 @@ import { dataSeedStateTable, importMapTable } from "../features/import/import.mo
 import { syncDedupTable } from "../features/sync/sync.model";
 import { authFailuresTable, authLoginCodesTable, authSessionsTable, usersTable } from "../features/auth/auth.model";
 import { nisabMetaTable, nisabStateRatesTable } from "../features/nisab/nisab.model";
+import { userDevicesTable } from "../features/devices/devices.model";
 
 // Every table the API owns. No foreign keys: the device schema has none either, and
 // rows are scoped by user_id, so ids are only meaningful per user.
@@ -59,4 +60,5 @@ export const allTables: TableDef[] = [
   authSessionsTable,
   authLoginCodesTable,
   authFailuresTable,
+  userDevicesTable,
 ];

@@ -18,6 +18,7 @@ import { reportsRouter } from "../features/reports/reports.routes";
 import { importRouter } from "../features/import/import.routes";
 import { exportRouter } from "../features/import/export.routes";
 import { nisabRouter } from "../features/nisab/nisab.routes";
+import { devicesRouter } from "../features/devices/devices.routes";
 
 // The only place feature routers are mounted. First match wins, in this order.
 // Every data router is wrapped in protect(): a session key is required. Open: /auth (how a key is
@@ -45,3 +46,4 @@ apiRouter.mount("/ui-settings", protect(uiSettingsRouter));
 apiRouter.mount("/reports", protect(reportsRouter));
 apiRouter.mount("/import", protect(importRouter));
 apiRouter.mount("/export", protect(exportRouter));
+apiRouter.mount("/devices", protect(devicesRouter));
