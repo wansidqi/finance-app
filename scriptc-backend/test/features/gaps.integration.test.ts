@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 
 // Runs only when MYSQL_TEST_URL is set (see test/shared/mysql-client.integration.test.ts).
@@ -22,6 +24,8 @@ d("endpoints the app needs in server mode: links, balance delta, bulk receipts, 
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
+    // Keep test uploads out of the live data/files tree.
+    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-gaps-test-" + Date.now());
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     assets = await import("../../src/features/assets/assets.service");

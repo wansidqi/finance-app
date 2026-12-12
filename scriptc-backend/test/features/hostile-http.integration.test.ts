@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { TEST_GOOGLE_CLIENT_ID, installGoogleStub, makeGoogleIdToken } from "./google-stub";
 
@@ -56,6 +58,8 @@ d("hostile input through the HTTP routes", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
+    // Keep hostile-upload test files out of the live data/files tree.
+    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-hostile-test-" + Date.now());
     process.env.GOOGLE_CLIENT_ID = TEST_GOOGLE_CLIENT_ID;
     installGoogleStub();
     const { runMigrations } = await import("../../src/shared/migrate");
