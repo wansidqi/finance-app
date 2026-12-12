@@ -154,6 +154,10 @@ export function Backup() {
   // Google Drive backup is retired in favour of server-first (server is the master,
   // SQLite is the mirror). Flip to true to bring this whole section back.
   const showDriveBackup = false;
+  // Server backup download is hidden: server-first sync/mirror already keeps
+  // this phone in step with the server, so a manual JSON export is only an
+  // escape hatch. Flip to true to bring this section back.
+  const showServerBackup = false;
 
   return (
     <ScreenFrame
@@ -308,34 +312,38 @@ export function Backup() {
 
         <ServerImportCard />
 
-        {/* Server backup: a user-initiated copy of the server's data, saved as a file. */}
-        <Text className={`${head} mb-3 mt-7`}>Server backup</Text>
-        <View
-          style={{
-            borderTopWidth: 1,
-            borderBottomWidth: 1,
-            borderTopColor: palette.hairlineSoft,
-            borderBottomColor: palette.hairlineSoft,
-          }}
-        >
-          <View className="py-3.5">
-            <Text className={rowHead}>Download server backup</Text>
-            <Text className={sub}>
-              Save a full copy of your server data — every table, including receipt and document files — as a JSON
-              file on this phone.
-            </Text>
-            <View className="mt-3.5 flex-row flex-wrap items-center gap-3">
-              <SilverButton
-                label={serverBackupBusy ? "Downloading..." : "Download server backup"}
-                onPress={handleDownloadServerBackup}
-                disabled={serverBackupBusy}
-              />
+        {showServerBackup && (
+          <>
+            {/* Server backup: a user-initiated copy of the server's data, saved as a file. */}
+            <Text className={`${head} mb-3 mt-7`}>Server backup</Text>
+            <View
+              style={{
+                borderTopWidth: 1,
+                borderBottomWidth: 1,
+                borderTopColor: palette.hairlineSoft,
+                borderBottomColor: palette.hairlineSoft,
+              }}
+            >
+              <View className="py-3.5">
+                <Text className={rowHead}>Download server backup</Text>
+                <Text className={sub}>
+                  Save a full copy of your server data — every table, including receipt and document files — as a JSON
+                  file on this phone.
+                </Text>
+                <View className="mt-3.5 flex-row flex-wrap items-center gap-3">
+                  <SilverButton
+                    label={serverBackupBusy ? "Downloading..." : "Download server backup"}
+                    onPress={handleDownloadServerBackup}
+                    disabled={serverBackupBusy}
+                  />
+                </View>
+                {serverBackupPath ? (
+                  <Text className="mt-3 font-sans text-[13px] leading-[18px] text-ink-faint">Saved to {serverBackupPath}</Text>
+                ) : null}
+              </View>
             </View>
-            {serverBackupPath ? (
-              <Text className="mt-3 font-sans text-[13px] leading-[18px] text-ink-faint">Saved to {serverBackupPath}</Text>
-            ) : null}
-          </View>
-        </View>
+          </>
+        )}
       </ScrollView>
 
       <RestoreModal visible={restoreVisible} onClose={() => setRestoreVisible(false)} />
