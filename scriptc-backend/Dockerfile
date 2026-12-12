@@ -14,14 +14,19 @@
 #
 # The builder stage compiles src/index.ts to a native Linux ELF with scriptc
 # (Node 24 is only needed to install scriptc; clang is the glibc Linux linker).
+# arm64 targets are cross-compiled on the builder host via zig +
+# SCRIPTC_TARGET=aarch64-linux-gnu (no QEMU emulation of the compile).
 # The runtime stage contains only the binary — no Node, no source.
 
-FROM node:24-bookworm-slim AS builder
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS builder
 
 ARG SCRIPTC_VERSION=0.5.2
+ARG ZIG_VERSION=0.16.0
+# Automatic platform arg: amd64 or arm64 (the target being built).
+ARG TARGETARCH
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends clang ca-certificates \
+ && apt-get install -y --no-install-recommends clang ca-certificates curl xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
@@ -35,8 +40,19 @@ RUN --mount=type=cache,target=/root/.npm \
 COPY tsconfig.json ./
 COPY src ./src
 
+# Native build for amd64. For arm64 targets, cross-compile on the (fast)
+# builder host instead of emulating the whole compile: install zig + the
+# arm64 runtime pack and use SCRIPTC_TARGET (scriptc cross-compile path).
 RUN mkdir -p /out \
- && scriptc build src/index.ts -o /out/server \
+ && if [ "$TARGETARCH" = "arm64" ]; then \
+      curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
+        | tar -xJ -C /opt \
+      && ln -sf "/opt/zig-x86_64-linux-${ZIG_VERSION}/zig" /usr/local/bin/zig \
+      && npm install --no-save "@scriptc/runtime-linux-arm64-gnu@${SCRIPTC_VERSION}" \
+      && SCRIPTC_TARGET=aarch64-linux-gnu scriptc build src/index.ts -o /out/server; \
+    else \
+      scriptc build src/index.ts -o /out/server; \
+    fi \
  && ls -l /out/server
 
 # ---------------------------------------------------------------------------
