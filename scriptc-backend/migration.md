@@ -83,9 +83,13 @@ that must not be re-litigated, plus what is still open.
 - [x] Preview APK with the server feature, built locally (2026-12-11:
       `mobile/scripts/build-apk.ps1 -Env preview` -> `releases/preview/preview_v1.0.0.apk`,
       signed with the EAS preview keystore `RSRh8UH4-J` via fetched `credentials.json`).
-- [ ] Google OAuth — user decision (2026-12-11): not using Google OAuth for now, deferred.
-- [ ] Genuine bank-alert capture verification on a real device pass
-      (fake-alert dev test passes 8/8; a real bank notification is the last unproven link).
+- [x] Google OAuth sign-in replaces email/password (done 2026-12-12: server verifies
+      Google ID tokens via tokeninfo, links by verified email to existing accounts
+      with data intact, password/OTP endpoints removed; Web + Android clients in
+      project `cogent-tract-427403-q8`, `GOOGLE_CLIENT_ID` wired in server/mobile/EAS envs).
+- [x] Genuine bank-alert capture verified on a real device (2026-12-12: real
+      Maybank/Touch 'n Go alerts accepted server-side. Offline alerts wait in the
+      native queue and post on reconnect — visibility deferred until online, by design).
 
 ### Decisions
 - [x] Device-mode retirement phase 2b: device branches deleted (remote-only dispatch;
