@@ -66,7 +66,7 @@ VOLUME ["/data/files"]
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
-  CMD-SHELL curl -fsS "http://127.0.0.1:${PORT:-3000}/health" >/dev/null || exit 1
+  CMD curl -fsS "http://127.0.0.1:${PORT:-3000}/health" >/dev/null || exit 1
 
 STOPSIGNAL SIGTERM
 
