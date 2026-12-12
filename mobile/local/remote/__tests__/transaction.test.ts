@@ -9,6 +9,7 @@ jest.mock("expo-secure-store", () => ({
   },
 }));
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+jest.mock("expo-crypto", () => ({ randomUUID: () => "device-uuid-1" }));
 // Server mode must never touch SQLite.
 jest.mock("../../db", () => ({
   getDb: () => {
@@ -64,10 +65,11 @@ test("getAllTransactions maps rows and orders by local day then newest id", asyn
     id: 2, type: "expense", amount: 12.5, occurred_at: day(10), description: "Lunch", note: null,
     tax_relief_category: null, assessment_year: null, category: "food", allocation_id: 11, applied_delta: -12.5,
     to_allocation_id: null, to_applied_delta: null, capture_source: null, capture_app: null, capture_hint: null,
+    attention: null,
     liability_id: null, recurring_id: null, created_at: "2026-03-10T04:00:01.000Z", updated_at: "2026-03-10T04:00:01.000Z",
   });
   expect((list[0] as any).user_id).toBeUndefined();
-  expect((list[0] as any).attention).toBeUndefined();
+  expect(list[0].attention).toBeNull();
 });
 
 test("getTransactionById returns null on 404", async () => {
@@ -88,6 +90,7 @@ test("createTransaction posts the editable fields only", async () => {
   expect(calls[0].body).toEqual({
     type: "expense", amount: 12.5, occurred_at: "2026-03-10T04:00:00.000Z", description: "Lunch", note: null,
     tax_relief_category: null, assessment_year: null, category: "food", allocation_id: 11, to_allocation_id: null,
+    device_id: "device-uuid-1",
   });
   expect(t.applied_delta).toBe(-12.5);
 });

@@ -290,7 +290,8 @@ CREATE TABLE IF NOT EXISTS transactions (
   capture_source TEXT NULL,
   capture_app TEXT NULL,
   capture_hint TEXT NULL,
-  attention TEXT NULL, -- "needs_account": captured with no account to put it in yet
+  attention TEXT NULL, -- "needs_account": captured with no account to put it in yet; "possible_duplicate": likely re-entered on another device
+  origin_device_id TEXT NULL, -- device that recorded this transaction (duplicate soft-flag, Layer 2)
   liability_id INTEGER NULL, -- a payment of this commitment or debt (Pay now)
   recurring_id INTEGER NULL, -- recorded from this repeat (recurring_transactions)
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -888,6 +889,13 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     // (legacy — flushed as before, but always deleted by an account prune).
     version: 35,
     run: (db) => ensureColumn(db, "sync_outbox", "user_id", "user_id TEXT NULL"),
+  },
+  {
+    // Device that recorded each transaction (local/device-identity.ts):
+    // the server soft-flags a near-duplicate from a different device within
+    // the hour. Existing rows keep NULL (recorded before this existed).
+    version: 36,
+    run: (db) => ensureColumn(db, "transactions", "origin_device_id", "origin_device_id TEXT"),
   },
 ];
 

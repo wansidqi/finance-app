@@ -36,12 +36,12 @@ import { CONTENT_INSET, palette } from "@/constants/palette";
 import { useFormatRM } from "@/hooks/use-format-rm";
 import { INFLOW_TRANSACTION_TYPES, TransactionInterface } from "@/interface/transaction";
 import { captureHealth, captureMode, listenerLog } from "@/modules/transaction-capture";
-import { useDeleteTransaction, useGetTransactions } from "@/services/transaction";
+import { useAcknowledgeTransaction, useDeleteTransaction, useGetTransactions } from "@/services/transaction";
 import { useLinkableAccounts } from "@/services/transaction-capture";
 import { useRepeats } from "@/services/recurring";
 import { Ionicons } from "@expo/vector-icons";
 import { ReactNode, useEffect, useMemo, useState } from "react";
-import { AppState, ScrollView, Text, TouchableOpacity, View } from "react-native";
+import { Alert, AppState, ScrollView, Text, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 
 const INFLOW_TYPES = INFLOW_TRANSACTION_TYPES;
@@ -96,6 +96,7 @@ export function Transactions() {
 
   const { error, isVisible, hideError, showError } = useErrorModal();
   const { mutateAsync: deleteTransaction, isPending: isDeleting } = useDeleteTransaction();
+  const { mutateAsync: acknowledgeTransaction } = useAcknowledgeTransaction();
 
   const [period, setPeriod] = useState<Period>(() => periodContaining("month", new Date()));
   const [shown, setShown] = useState(PAGE_SIZE);
@@ -182,6 +183,29 @@ export function Transactions() {
     }
   };
 
+  // A possible-duplicate chip: the user either keeps the row (clears the
+  // server flag) or deletes it through the usual confirmation.
+  const handleDuplicatePress = (txn: TransactionInterface) => {
+    Alert.alert(
+      "Possible duplicate",
+      "A similar payment was recorded from another device around the same time. Keep this one, or delete it?",
+      [
+        {
+          text: "Keep",
+          onPress: async () => {
+            try {
+              await acknowledgeTransaction(txn.id);
+            } catch (err: any) {
+              showError(err?.response?.data ?? { message: err?.message ?? "Failed to update transaction" });
+            }
+          },
+        },
+        { text: "Delete", style: "destructive", onPress: () => setDeletingTxnId(txn.id) },
+        { text: "Cancel", style: "cancel" },
+      ],
+    );
+  };
+
   const openAdd = () => {
     setEditingTxn(null);
     setAddVisible(true);
@@ -258,6 +282,7 @@ export function Transactions() {
                 accountName={txn.allocation_id != null ? accountNames.get(txn.allocation_id) : undefined}
                 toAccountName={txn.to_allocation_id != null ? accountNames.get(txn.to_allocation_id) : undefined}
                 onPress={() => openEdit(txn)}
+                onDuplicatePress={() => handleDuplicatePress(txn)}
               />
             ))}
           </Plate>,
@@ -664,6 +689,7 @@ function TransactionListItem({
   last,
   showDate,
   onPress,
+  onDuplicatePress,
 }: {
   transaction: TransactionInterface;
   /** Put the day in the subtitle, for lists grouped by month. */
@@ -676,6 +702,8 @@ function TransactionListItem({
   /** Last row of its group: no divider under it. */
   last: boolean;
   onPress: () => void;
+  /** Offers Keep/Delete for the possible-duplicate chip; shown only when flagged. */
+  onDuplicatePress?: () => void;
 }) {
   const { formatRM } = useFormatRM();
   const reduced = useReducedMotion();
@@ -733,6 +761,21 @@ function TransactionListItem({
             <Text numberOfLines={1} className="font-sans text-[12px] leading-4 text-ink-faint" maxFontSizeMultiplier={1.3}>
               {note}
             </Text>
+          ) : null}
+          {transaction.attention === "possible_duplicate" && onDuplicatePress ? (
+            <TouchableOpacity
+              activeOpacity={PRESSED_OPACITY}
+              onPress={onDuplicatePress}
+              accessibilityRole="button"
+              accessibilityLabel="Possible duplicate. Tap for options"
+              className="mt-0.5 flex-row items-center gap-1 self-start rounded-full px-2 py-0.5"
+              style={{ backgroundColor: palette.plateHi, borderWidth: 1, borderColor: palette.hairlineSoft }}
+            >
+              <Ionicons name="copy-outline" size={11} color={palette.gold} />
+              <Text maxFontSizeMultiplier={1.3} className="font-sans-semibold text-[11px] leading-4 text-ink-soft">
+                Possible duplicate
+              </Text>
+            </TouchableOpacity>
           ) : null}
         </View>
         <Text

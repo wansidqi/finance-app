@@ -3,6 +3,7 @@ import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
 import type { TransactionInterface } from "@/interface/transaction";
 import { getLinkableAccounts, paymentLine } from "./capture-account-service";
+import { getOrCreateDeviceId } from "./device-identity";
 import { getLiabilityById } from "./liability-service";
 import { settleLiabilityLocal } from "./liability-settlement";
 import { findCapturedTwinLocal, linkTransactionLocal } from "./payment-matching";
@@ -62,10 +63,13 @@ async function payLiabilityLocal(
  */
 export async function payLiability(
   liabilityId: number,
-  payment: { amount: number; assetId: number | null; paidAt?: string },
+  payment: { amount: number; assetId: number | null; paidAt?: string; device_id?: string | null },
 ): Promise<TransactionInterface> {
+  // Stamp this device (direct attempt and queued payload alike) so the
+  // server can soft-flag the same payment re-entered from another device.
+  const device_id = payment.device_id ?? (await getOrCreateDeviceId());
   try {
-    return await remote.payLiability(liabilityId, payment);
+    return await remote.payLiability(liabilityId, { ...payment, device_id });
   } catch (err) {
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
@@ -76,6 +80,7 @@ export async function payLiability(
       assetId: payment.assetId,
       paidAt: txn.occurred_at,
       localTransactionId: txn.id,
+      device_id,
     });
     return txn;
   }

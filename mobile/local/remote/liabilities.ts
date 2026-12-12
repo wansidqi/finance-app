@@ -48,6 +48,7 @@ export function mapTransaction(row: any): TransactionInterface {
     capture_source: row.capture_source ?? null,
     capture_app: row.capture_app ?? null,
     capture_hint: row.capture_hint ?? null,
+    attention: row.attention ?? null,
     liability_id: numOrNull(row.liability_id),
     recurring_id: numOrNull(row.recurring_id),
     created_at: row.created_at,
@@ -117,12 +118,13 @@ export async function deleteLiability(id: number): Promise<void> {
 /** POST /api/liabilities/:id/pay: expense on the account's payment line + payment log + balance, atomically. */
 export async function payLiability(
   liabilityId: number,
-  payment: { amount: number; assetId: number | null; paidAt?: string; client_uuid?: string },
+  payment: { amount: number; assetId: number | null; paidAt?: string; client_uuid?: string; device_id?: string | null },
 ): Promise<TransactionInterface> {
   if (!(payment.amount > 0)) throw new Error("amount must be greater than zero");
   const body: Record<string, unknown> = { amount: payment.amount, asset_id: payment.assetId };
   if (payment.paidAt) body.paid_at = payment.paidAt;
   if (payment.client_uuid) body.client_uuid = payment.client_uuid;
+  if (payment.device_id) body.device_id = payment.device_id;
   try {
     return mapTransaction(await serverPost(`/api/liabilities/${liabilityId}/pay`, body));
   } catch (err) {

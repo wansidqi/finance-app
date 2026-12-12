@@ -97,8 +97,8 @@ export async function updateRepeat(id: number, patch: RemoteRepeatPatch): Promis
   }
 }
 
-export async function recordRepeat(id: number, client_uuid?: string): Promise<TransactionInterface> {  try {
-    return toTransaction(await serverPost<any>(`/api/recurring/${id}/record`, client_uuid ? { client_uuid } : {}));
+export async function recordRepeat(id: number, client_uuid?: string, device_id?: string | null): Promise<TransactionInterface> {  try {
+    return toTransaction(await serverPost<any>(`/api/recurring/${id}/record`, { ...(client_uuid ? { client_uuid } : {}), ...(device_id ? { device_id } : {}) }));
   } catch (e) {
     if (isNotFound(e)) throw new Error("repeat not found");
     throw e;

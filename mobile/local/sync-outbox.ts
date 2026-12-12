@@ -65,12 +65,16 @@ export interface PayPayload {
   paidAt?: string;
   /** Local id of the transaction the offline payment made (receipt remap). */
   localTransactionId?: number;
+  /** Device that queued the payment (duplicate soft-flag, Layer 2). */
+  device_id?: string | null;
 }
 
 export interface RecordRepeatPayload {
   repeatId: number;
   /** Local id of the transaction recording the repeat made (receipt remap). */
   localTransactionId?: number;
+  /** Device that queued the recording (duplicate soft-flag, Layer 2). */
+  device_id?: string | null;
 }
 
 export interface CreateReceiptPayload {
@@ -384,6 +388,7 @@ export async function flushSyncOutbox(): Promise<number> {
             assetId: p.assetId != null ? (assetRemap.get(p.assetId) ?? p.assetId) : p.assetId,
             paidAt: p.paidAt,
             client_uuid: row.client_uuid,
+            device_id: p.device_id ?? undefined,
           });
           if (typeof p.localTransactionId === "number") {
             transactionRemap.set(p.localTransactionId, created.id);
@@ -391,7 +396,7 @@ export async function flushSyncOutbox(): Promise<number> {
           }
         } else if (row.kind === "recordRepeat") {
           const p = payload as unknown as RecordRepeatPayload;
-          const created = await remoteRecurring.recordRepeat(recurringRemap.get(p.repeatId) ?? p.repeatId, row.client_uuid);
+          const created = await remoteRecurring.recordRepeat(recurringRemap.get(p.repeatId) ?? p.repeatId, row.client_uuid, p.device_id ?? undefined);
           if (typeof p.localTransactionId === "number") {
             transactionRemap.set(p.localTransactionId, created.id);
             await persistRemap(db, rows, p.localTransactionId, created.id, TRANSACTION_REMAP_TARGETS);

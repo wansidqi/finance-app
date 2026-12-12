@@ -25,6 +25,7 @@ export function toTransaction(r: any): TransactionInterface {
     capture_source: strOrNull(r.capture_source),
     capture_app: strOrNull(r.capture_app),
     capture_hint: strOrNull(r.capture_hint),
+    attention: strOrNull(r.attention),
     liability_id: numOrNull(r.liability_id),
     recurring_id: numOrNull(r.recurring_id),
     created_at: r.created_at,
@@ -70,7 +71,9 @@ export async function createTransaction(data: Record<string, any>): Promise<Tran
   };
   // Ties are sent only when set; the server checks each belongs to this user.
   // client_uuid is the offline outbox id: the server dedups retries on it.
-  for (const k of ["liability_id", "recurring_id", "capture_source", "capture_app", "capture_hint", "client_uuid"]) {
+  // device_id (when the caller set it) stamps the origin device; the server
+  // soft-flags a near-duplicate recorded from a different device.
+  for (const k of ["liability_id", "recurring_id", "capture_source", "capture_app", "capture_hint", "client_uuid", "device_id"]) {
     if (data[k] != null) body[k] = data[k];
   }
   return toTransaction(await serverPost<any>("/api/transactions", body));
@@ -97,4 +100,9 @@ export async function updateTransaction(id: number, data: Record<string, any>): 
 
 export async function deleteTransaction(id: number): Promise<void> {
   await serverDelete(`/api/transactions/${id}`);
+}
+
+/** POST /api/transactions/:id/acknowledge: the user kept the row, clearing its possible-duplicate flag. */
+export async function acknowledgeTransaction(id: number): Promise<TransactionInterface> {
+  return toTransaction(await serverPost<any>(`/api/transactions/${id}/acknowledge`, {}));
 }

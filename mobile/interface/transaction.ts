@@ -68,6 +68,8 @@ export interface TransactionInterface {
   /** The alerting app (Android package or "apple_pay") and the card/account it named, used to learn its account. */
   capture_app: string | null;
   capture_hint: string | null;
+  /** Server attention flag: "needs_account" (captured, waiting for an account) or "possible_duplicate" (a similar payment was recorded from another device within the hour — likely entered twice). Null when nothing needs a look. */
+  attention?: string | null;
   /** Set when it is a payment of a commitment or debt (Pay now). */
   liability_id: number | null;
   /** Set when it was recorded from a monthly repeat. */

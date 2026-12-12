@@ -5,6 +5,7 @@ import { findCapturedTwinLocal, linkTransactionLocal } from "./payment-matching"
 import * as remote from "./remote/recurring";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { createTransactionLocal, getTransactionById, updateTransactionLocal } from "./transaction-service";
+import { getOrCreateDeviceId } from "./device-identity";
 import { enqueueOp } from "./sync-outbox";
 
 export type Frequency = "DAILY" | "WEEKLY" | "MONTHLY";
@@ -177,13 +178,16 @@ export async function getDueRepeats(on = today()): Promise<Repeat[]> {
  * privates of every nested dispatcher directly.
  */
 export async function recordRepeat(id: number): Promise<TransactionInterface> {
+  // Stamp this device (direct attempt and queued payload alike) so the
+  // server can soft-flag the same payment re-entered from another device.
+  const device_id = await getOrCreateDeviceId();
   try {
-    return await remote.recordRepeat(id);
+    return await remote.recordRepeat(id, undefined, device_id);
   } catch (err) {
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
     const txn = await recordRepeatLocal(id);
-    await enqueueOp("recordRepeat", { repeatId: id, localTransactionId: txn.id });
+    await enqueueOp("recordRepeat", { repeatId: id, localTransactionId: txn.id, device_id });
     return txn;
   }
 }

@@ -7,6 +7,7 @@ import {
 import { SQLiteBindValue } from "expo-sqlite";
 import { adjustAllocationBalanceLocal } from "./asset-service";
 import { getDb } from "./db";
+import { getOrCreateDeviceId } from "./device-identity";
 import * as remote from "./remote/transaction";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -29,6 +30,8 @@ interface TransactionRow {
   capture_source: string | null;
   capture_app: string | null;
   capture_hint: string | null;
+  attention: string | null;
+  origin_device_id: string | null;
   liability_id: number | null;
   recurring_id: number | null;
   created_at: string;
@@ -53,6 +56,7 @@ function rowToDto(row: TransactionRow): TransactionInterface {
     capture_source: row.capture_source ?? null,
     capture_app: row.capture_app ?? null,
     capture_hint: row.capture_hint ?? null,
+    attention: row.attention ?? null,
     liability_id: row.liability_id ?? null,
     recurring_id: row.recurring_id ?? null,
     created_at: row.created_at,
@@ -118,6 +122,8 @@ export type CreateTransactionInput = {
   recurring_id?: number | null;
   /** Offline outbox id set by the flush path; the server dedups retries on it. */
   client_uuid?: string;
+  /** Origin device for the duplicate soft-flag; createTransaction fills it from device-identity when unset. */
+  device_id?: string | null;
 };
 
 function validate(data: CreateTransactionInput): void {
@@ -185,8 +191,8 @@ export async function createTransactionLocal(data: CreateTransactionInput): Prom
   const result = await db.runAsync(
     `INSERT INTO transactions
        (type, amount, occurred_at, description, note, tax_relief_category, assessment_year, category,
-        allocation_id, to_allocation_id, capture_source, capture_app, capture_hint, liability_id, recurring_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        allocation_id, to_allocation_id, capture_source, capture_app, capture_hint, origin_device_id, liability_id, recurring_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     data.type,
     data.amount,
     data.occurred_at ?? new Date().toISOString(),
@@ -200,6 +206,7 @@ export async function createTransactionLocal(data: CreateTransactionInput): Prom
     data.capture_source ?? null,
     data.capture_app ?? null,
     data.capture_hint ?? null,
+    data.device_id ?? null,
     data.liability_id ?? null,
     data.recurring_id ?? null,
   );
@@ -219,13 +226,18 @@ export async function createTransactionLocal(data: CreateTransactionInput): Prom
  * re-applies it with the client UUID dedup on flush. Other errors keep failing loudly.
  */
 export async function createTransaction(data: CreateTransactionInput): Promise<TransactionInterface> {
+  // Stamp this device once: the direct attempt and (offline) the queued
+  // payload both carry it, so the server can soft-flag the same payment
+  // re-entered from another device. Best-effort — null sends nothing.
+  const device_id = data.device_id ?? (await getOrCreateDeviceId());
+  const stamped = { ...data, device_id };
   try {
-    return await remote.createTransaction(data);
+    return await remote.createTransaction(stamped);
   } catch (err) {
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
-    const created = await createTransactionLocal(data);
-    const { client_uuid: _drop, ...payload } = data;
+    const created = await createTransactionLocal(stamped);
+    const { client_uuid: _drop, ...payload } = stamped;
     await enqueueOp("createTransaction", { ...payload, occurred_at: created.occurred_at, localTransactionId: created.id });
     return created;
   }
@@ -317,4 +329,9 @@ export async function updateTransactionLocal(
 
 export async function deleteTransaction(id: number): Promise<void> {
   return remote.deleteTransaction(id);
+}
+
+/** The user kept a possible-duplicate row as-is: clears that flag on the server. No offline form — the flag only exists server-side. */
+export async function acknowledgeTransaction(id: number): Promise<TransactionInterface> {
+  return remote.acknowledgeTransaction(id);
 }

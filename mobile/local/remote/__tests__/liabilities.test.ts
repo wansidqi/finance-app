@@ -101,7 +101,7 @@ test("payLiability posts to /pay and maps the transaction", async () => {
   const t = await payLiability(5, { amount: 300, assetId: 2, paidAt: "2026-01-05T00:00:00.000Z" });
   expect(calls[0]).toMatchObject({ url: "/api/liabilities/5/pay", method: "POST", body: { amount: 300, asset_id: 2, paid_at: "2026-01-05T00:00:00.000Z" } });
   expect(t).toMatchObject({ id: 11, liability_id: 5, category: "debt", allocation_id: 2, applied_delta: -300 });
-  expect(Object.keys(t)).not.toContain("attention");
+  expect(t.attention).toBeNull();
   await payLiability(5, { amount: 10, assetId: null });
   expect(calls[1].body).toEqual({ amount: 10, asset_id: null });
   await expect(payLiability(5, { amount: 0, assetId: null })).rejects.toThrow("amount must be greater than zero");

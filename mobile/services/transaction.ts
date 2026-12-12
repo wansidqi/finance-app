@@ -1,4 +1,5 @@
 import {
+  acknowledgeTransaction as localAcknowledgeTransaction,
   createTransaction as localCreateTransaction,
   deleteTransaction as localDeleteTransaction,
   getAllTransactions,
@@ -52,6 +53,15 @@ export const useUpdateTransaction = () => {
       if (data.allocation_id != null) await learnFromLinkedTransaction(updated);
       return updated;
     },
+    onSuccess: () => invalidateTransactionQueries(queryClient),
+  });
+};
+
+/** "Keep" on a possible-duplicate chip: clears the server soft-flag and refreshes the list. */
+export const useAcknowledgeTransaction = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => localAcknowledgeTransaction(id),
     onSuccess: () => invalidateTransactionQueries(queryClient),
   });
 };
