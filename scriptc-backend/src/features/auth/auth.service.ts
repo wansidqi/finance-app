@@ -5,33 +5,15 @@ import { config } from "../../shared/config";
 import { HttpError } from "../../shared/errors";
 import { allTables } from "../../shared/schema";
 import { deleteObject } from "../../shared/storage";
-import {
-  DUMMY_PASSWORD_HASH,
-  hashPassword,
-  newLoginCode,
-  newSessionToken,
-  newUserId,
-  sha256Hex,
-  verifyPassword,
-} from "./auth.crypto";
-import { mailConfigured, sendLoginCode } from "./auth.mailer";
+import { newSessionToken, newUserId, sha256Hex } from "./auth.crypto";
 
 // Sessions last 90 days from their last use. last_used_at/expires_at are written at most once
 // an hour per session, so a busy phone does not turn every read into a write.
 const SESSION_DAYS = 90;
-const CODE_MINUTES = 10;
-const CODE_MAX_ATTEMPTS = 5;
-const CODE_RESEND_SECONDS = 60;
-const CODES_PER_HOUR = 5;
-const FAILURE_WINDOW_MINUTES = 15;
-const MAX_FAILURES = 10;
-// A session opened with an email code may set a new password without the old one (that is the
-// "forgot my password" path) for this long after it was opened.
-const OTP_PASSWORD_RESET_MINUTES = 15;
-const MIN_PASSWORD = 8;
-const MAX_PASSWORD = 200;
 
-export type AuthMethod = "password" | "otp";
+// "password" and "otp" are legacy values left in auth_sessions by rows opened before
+// Google sign-in; authenticate() still maps them so existing sessions keep working.
+export type AuthMethod = "google" | "password" | "otp";
 
 export interface SessionInfo {
   userId: string;
@@ -57,38 +39,14 @@ export function normaliseEmail(value: unknown): string {
   return email;
 }
 
-function checkNewPassword(value: unknown): string {
-  if (typeof value !== "string" || value.length < MIN_PASSWORD) {
-    throw new HttpError(400, `password must be at least ${MIN_PASSWORD} characters`);
-  }
-  if (value.length > MAX_PASSWORD) throw new HttpError(400, `password must be at most ${MAX_PASSWORD} characters`);
-  return value;
-}
-
 function device(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim().slice(0, 255) : null;
 }
 
-// ------------------------------------------------------------------ throttling
-
-async function tooManyFailures(email: string): Promise<boolean> {
-  const r = await rows(query, `SELECT COUNT(*) AS n FROM auth_failures WHERE email = ? AND created_at > NOW(3) - INTERVAL ${FAILURE_WINDOW_MINUTES} MINUTE`, [email]);
-  return Number(r[0]?.n ?? 0) >= MAX_FAILURES;
-}
-
-async function guard(email: string): Promise<void> {
-  if (await tooManyFailures(email)) {
-    throw new HttpError(429, `Too many attempts. Try again in ${FAILURE_WINDOW_MINUTES} minutes.`);
-  }
-}
-
-async function recordFailure(email: string): Promise<void> {
-  await query("INSERT INTO auth_failures (email) VALUES (?)", [email]);
-  await query("DELETE FROM auth_failures WHERE created_at < NOW(3) - INTERVAL 1 DAY", []);
-}
-
-async function clearFailures(email: string): Promise<void> {
-  await query("DELETE FROM auth_failures WHERE email = ?", [email]);
+function sessionMethod(value: unknown): AuthMethod {
+  if (value === "google") return "google";
+  if (value === "otp") return "otp";
+  return "password";
 }
 
 // -------------------------------------------------------------------- sessions
@@ -116,7 +74,7 @@ export async function authenticate(token: string): Promise<SessionInfo | null> {
   if (Number(s.stale) === 1) {
     await query(`UPDATE auth_sessions SET last_used_at = NOW(3), expires_at = NOW(3) + INTERVAL ${SESSION_DAYS} DAY WHERE id = ?`, [s.id]);
   }
-  return { userId: String(s.user_id), sessionId: Number(s.id), method: s.method === "otp" ? "otp" : "password" };
+  return { userId: String(s.user_id), sessionId: Number(s.id), method: sessionMethod(s.method) };
 }
 
 export async function signOut(sessionId: number): Promise<void> {
@@ -132,71 +90,112 @@ export async function signOutAll(userId: string, keepSessionId: number | null): 
   return r.affectedRows;
 }
 
-// ---------------------------------------------------------- register / password
+// --------------------------------------------------------------- google sign-in
 
-export async function register(body: Record<string, unknown>): Promise<SignedIn> {
-  if (!config.authAllowRegistration) throw new HttpError(403, "New accounts are closed on this server");
-  const email = normaliseEmail(body.email);
-  const password = checkNewPassword(body.password);
-  const id = newUserId();
-  const hash = hashPassword(password);
-  try {
-    const token = (await transaction(async (q) => {
-      await q("INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)", [id, email, hash]);
-      return openSession(q, id, "password", device(body.device));
-    })) as string;
-    return { token, user: { id, email } };
-  } catch (err) {
-    if (err instanceof HttpError) throw err;
-    if ((err as { code?: number }).code === 1062) throw new HttpError(409, "An account with this email already exists");
-    throw err;
-  }
+export interface GoogleIdentity {
+  sub: string;
+  email: string;
 }
 
-export async function login(body: Record<string, unknown>): Promise<SignedIn> {
-  const email = normaliseEmail(body.email);
-  const password = typeof body.password === "string" ? body.password : "";
-  await guard(email);
-  const found = await rows(query, "SELECT id, password_hash FROM users WHERE email = ?", [email]);
-  // Hash even for an unknown email, so the answer time does not tell which emails have accounts.
-  const ok = verifyPassword(password, found.length > 0 ? String(found[0].password_hash) : DUMMY_PASSWORD_HASH) && found.length > 0;
-  if (!ok) {
-    await recordFailure(email);
-    throw new HttpError(401, "Wrong email or password");
-  }
-  await clearFailures(email);
-  const id = String(found[0].id);
-  const token = (await transaction((q) => openSession(q, id, "password", device(body.device)))) as string;
-  return { token, user: { id, email } };
+const INVALID_GOOGLE_TOKEN = "Invalid Google sign-in token";
+
+function invalidGoogleToken(): HttpError {
+  return new HttpError(401, INVALID_GOOGLE_TOKEN);
 }
 
 /**
- * Proves the caller is the account owner: the current password, or (forgot-password path) a session that was opened
- * with an email code in the last ${OTP_PASSWORD_RESET_MINUTES} minutes.
+ * Verifies a Google ID token against Google's tokeninfo endpoint and returns the
+ * identity it proves. Every failure (non-200, unparseable body, wrong audience or
+ * issuer, expired, unverified email) is the same 401, so the answer never says
+ * which check failed. No auth_failures throttling here: token verification is the
+ * gate, and there is no guessable secret to brute-force (the /api/auth rate limit
+ * in shared/http.ts still applies to this route).
  */
-async function confirmIdentity(session: SessionInfo, password: unknown, storedHash: unknown): Promise<void> {
-  if (typeof password === "string" && password !== "") {
-    if (!verifyPassword(password, String(storedHash))) throw new HttpError(400, "Current password is wrong");
-    return;
+export async function verifyGoogleIdToken(idToken: unknown): Promise<GoogleIdentity> {
+  if (config.googleClientId === "") throw new HttpError(503, "Google sign-in is not configured");
+  if (typeof idToken !== "string" || idToken === "") throw invalidGoogleToken();
+  let resp: Response;
+  try {
+    resp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+  } catch {
+    throw invalidGoogleToken();
   }
-  const fresh = await rows(
-    query,
-    `SELECT id FROM auth_sessions WHERE id = ? AND method = 'otp' AND created_at > NOW(3) - INTERVAL ${OTP_PASSWORD_RESET_MINUTES} MINUTE`,
-    [session.sessionId],
-  );
-  if (fresh.length === 0) {
-    throw new HttpError(400, "Your password is required (or sign in with an email code first)");
+  if (!resp.ok) throw invalidGoogleToken();
+  let data: unknown;
+  try {
+    data = await resp.json();
+  } catch {
+    throw invalidGoogleToken();
   }
+  if (typeof data !== "object" || data === null) throw invalidGoogleToken();
+  const claims = data as Record<string, unknown>;
+  if (claims.aud !== config.googleClientId) throw invalidGoogleToken();
+  if (claims.iss !== "accounts.google.com" && claims.iss !== "https://accounts.google.com") throw invalidGoogleToken();
+  const exp = Number(claims.exp);
+  if (!Number.isFinite(exp) || exp <= Date.now() / 1000) throw invalidGoogleToken();
+  if (claims.email_verified !== true && claims.email_verified !== "true") throw invalidGoogleToken();
+  if (typeof claims.sub !== "string" || claims.sub === "") throw invalidGoogleToken();
+  let email: string;
+  try {
+    email = normaliseEmail(claims.email);
+  } catch {
+    throw invalidGoogleToken();
+  }
+  return { sub: claims.sub, email };
 }
 
-export async function changePassword(session: SessionInfo, body: Record<string, unknown>): Promise<{ signed_out_others: number }> {
-  const next = checkNewPassword(body.new_password);
-  const found = await rows(query, "SELECT password_hash FROM users WHERE id = ?", [session.userId]);
-  if (found.length === 0) throw new HttpError(401, "Signed out");
-  await confirmIdentity(session, body.current_password, found[0].password_hash);
-  await query("UPDATE users SET password_hash = ? WHERE id = ?", [hashPassword(next), session.userId]);
-  // A new password signs out every other device: if the old one leaked, its sessions end too.
-  return { signed_out_others: await signOutAll(session.userId, session.sessionId) };
+function isUniqueViolation(err: unknown): boolean {
+  return (err as { code?: number }).code === 1062;
+}
+
+/** Opens a "google" session for a verified identity, linking or creating the account. */
+export async function signInWithGoogle(body: Record<string, unknown>): Promise<SignedIn> {
+  const { sub, email } = await verifyGoogleIdToken(body.idToken);
+  const deviceName = device(body.device);
+
+  // (Re-)lookup after a lost race against the unique keys below.
+  async function findAccount(): Promise<{ id: string; email: string } | null> {
+    const bySub = await rows(query, "SELECT id, email FROM users WHERE google_sub = ?", [sub]);
+    if (bySub.length > 0) return { id: String(bySub[0].id), email: String(bySub[0].email) };
+    const byEmail = await rows(query, "SELECT id, email FROM users WHERE email = ?", [email]);
+    if (byEmail.length > 0) return { id: String(byEmail[0].id), email: String(byEmail[0].email) };
+    return null;
+  }
+
+  const existing = await findAccount();
+  if (existing !== null) {
+    // A verified Google email proves ownership of the account with that email, so
+    // link this Google subject to it (a legacy password account gets its first
+    // google_sub here; password_hash is left as-is and simply unused).
+    try {
+      const token = (await transaction(async (q) => {
+        await q("UPDATE users SET google_sub = ? WHERE id = ?", [sub, existing.id]);
+        return openSession(q, existing.id, "google", deviceName);
+      })) as string;
+      return { token, user: existing };
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      const raced = await findAccount();
+      if (raced === null) throw new HttpError(409, "An account with this email already exists");
+      const token = (await transaction((q) => openSession(q, raced.id, "google", deviceName))) as string;
+      return { token, user: raced };
+    }
+  }
+
+  const id = newUserId();
+  try {
+    const token = (await transaction(async (q) => {
+      await q("INSERT INTO users (id, email, password_hash, google_sub) VALUES (?, ?, NULL, ?)", [id, email, sub]);
+      return openSession(q, id, "google", deviceName);
+    })) as string;
+    return { token, user: { id, email } };
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    const raced = await findAccount();
+    if (raced === null) throw new HttpError(409, "An account with this email already exists");
+    const token = (await transaction((q) => openSession(q, raced.id, "google", deviceName))) as string;
+    return { token, user: raced };
+  }
 }
 
 export async function me(userId: string): Promise<Row> {
@@ -205,76 +204,8 @@ export async function me(userId: string): Promise<Row> {
   return found[0];
 }
 
-// ------------------------------------------------------------ email sign-in code
-
-export function options(): { registration: boolean; email_code: boolean } {
-  return { registration: config.authAllowRegistration, email_code: config.mailProvider !== "" && mailConfigured() };
-}
-
-/**
- * Emails a sign-in code to an existing account. Answers the same whether or not the email has
- * an account (and when a code was sent moments ago), so it cannot be used to find accounts.
- */
-export async function requestCode(body: Record<string, unknown>): Promise<void> {
-  if (!options().email_code) throw new HttpError(503, "Email sign-in is not set up on this server");
-  const email = normaliseEmail(body.email);
-  const users = await rows(query, "SELECT id FROM users WHERE email = ?", [email]);
-  if (users.length === 0) return;
-  const userId = String(users[0].id);
-  const recent = await rows(
-    query,
-    `SELECT COUNT(*) AS n, COALESCE(MAX(created_at > NOW(3) - INTERVAL ${CODE_RESEND_SECONDS} SECOND), 0) AS just_sent FROM auth_login_codes WHERE user_id = ? AND created_at > NOW(3) - INTERVAL 1 HOUR`,
-    [userId],
-  );
-  if (Number(recent[0]?.just_sent ?? 0) === 1 || Number(recent[0]?.n ?? 0) >= CODES_PER_HOUR) return;
-  const code = newLoginCode();
-  // A new code replaces any earlier one still waiting.
-  await query("UPDATE auth_login_codes SET used_at = NOW(3) WHERE user_id = ? AND used_at IS NULL", [userId]);
-  await query(`INSERT INTO auth_login_codes (user_id, code_hash, expires_at) VALUES (?, ?, NOW(3) + INTERVAL ${CODE_MINUTES} MINUTE)`, [
-    userId,
-    sha256Hex(userId + ":" + code),
-  ]);
-  await query("DELETE FROM auth_login_codes WHERE created_at < NOW(3) - INTERVAL 1 DAY", []);
-  try {
-    await sendLoginCode(email, code);
-  } catch (err) {
-    console.error("[auth] sending a sign-in code failed:", err);
-    throw new HttpError(502, "The email could not be sent. Try again later.");
-  }
-}
-
-export async function verifyCode(body: Record<string, unknown>): Promise<SignedIn> {
-  const email = normaliseEmail(body.email);
-  const code = typeof body.code === "string" ? body.code.trim() : "";
-  await guard(email);
-  const users = await rows(query, "SELECT id FROM users WHERE email = ?", [email]);
-  const userId = users.length > 0 ? String(users[0].id) : "";
-  const pending =
-    userId === ""
-      ? []
-      : await rows(
-          query,
-          "SELECT id, code_hash, attempts FROM auth_login_codes WHERE user_id = ? AND used_at IS NULL AND expires_at > NOW(3) ORDER BY id DESC LIMIT 1",
-          [userId],
-        );
-  let ok = false;
-  if (pending.length > 0 && Number(pending[0].attempts) < CODE_MAX_ATTEMPTS) {
-    const row = pending[0];
-    if (sha256Hex(userId + ":" + code) === String(row.code_hash)) {
-      // used_at IS NULL in the WHERE makes the code single-use even if two requests race.
-      const used = (await query("UPDATE auth_login_codes SET used_at = NOW(3) WHERE id = ? AND used_at IS NULL", [row.id])) as { affectedRows: number };
-      ok = used.affectedRows === 1;
-    } else {
-      await query("UPDATE auth_login_codes SET attempts = attempts + 1 WHERE id = ?", [row.id]);
-    }
-  }
-  if (!ok) {
-    await recordFailure(email);
-    throw new HttpError(401, "The code is wrong or has expired");
-  }
-  await clearFailures(email);
-  const token = (await transaction((q) => openSession(q, userId, "otp", device(body.device)))) as string;
-  return { token, user: { id: userId, email } };
+export function options(): { google: boolean; registration: boolean; email_code: boolean } {
+  return { google: config.googleClientId !== "", registration: config.authAllowRegistration, email_code: false };
 }
 
 // ------------------------------------------------------------ delete account
@@ -286,13 +217,18 @@ function isUserData(name: string): boolean {
 
 /**
  * Removes the account and everything it owns (every data table, receipt and vault files included, sessions, codes,
- * sign-in failures) in one transaction. Needs the password, or a session opened with an email code a moment ago.
+ * sign-in failures) in one transaction. Needs a Google ID token whose subject or verified email matches this
+ * account, so a stolen session key alone cannot delete the account.
  * Returns the number of data rows removed per table that held any.
  */
 export async function deleteAccount(session: SessionInfo, body: Record<string, unknown>): Promise<{ deleted: Record<string, number> }> {
-  const found = await rows(query, "SELECT email, password_hash FROM users WHERE id = ?", [session.userId]);
+  const verified = await verifyGoogleIdToken(body.idToken);
+  const found = await rows(query, "SELECT email, google_sub FROM users WHERE id = ?", [session.userId]);
   if (found.length === 0) throw new HttpError(401, "Signed out");
-  await confirmIdentity(session, body.password, found[0].password_hash);
+  const storedSub = typeof found[0].google_sub === "string" && found[0].google_sub !== "" ? found[0].google_sub : null;
+  const subMatches = storedSub !== null && verified.sub === storedSub;
+  const emailMatches = verified.email === String(found[0].email).trim().toLowerCase();
+  if (!subMatches && !emailMatches) throw new HttpError(403, "This Google sign-in does not match the account");
   const email = String(found[0].email);
   const fileKeys = (await query(
     "SELECT storage_key FROM receipt_attachments WHERE user_id = ? AND storage_key IS NOT NULL UNION ALL SELECT storage_key FROM vault_documents WHERE user_id = ? AND storage_key IS NOT NULL",

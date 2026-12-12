@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
+import { TEST_GOOGLE_CLIENT_ID, installGoogleStub, registerGoogleToken } from "./google-stub";
 
 // Runs only when MYSQL_TEST_URL is set (see test/shared/mysql-client.integration.test.ts).
 const url = process.env.MYSQL_TEST_URL;
@@ -39,14 +40,13 @@ d("data isolation between users", () => {
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
     process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-isolation-test-" + Date.now());
+    process.env.GOOGLE_CLIENT_ID = TEST_GOOGLE_CLIENT_ID;
+    installGoogleStub();
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     api = (await import("../../src/routes/index")).apiRouter;
-    const reg = async (n: string) => {
-      const r = await call("POST", "/auth/register", { email: `iso-${n}-${stamp}@example.com`, password: "password123" });
-      expect(r.status).toBe(201);
-      return (r.body as { token: string }).token;
-    };
+    (await import("../../src/shared/config")).config.googleClientId = TEST_GOOGLE_CLIENT_ID;
+    const reg = async (n: string) => registerGoogleToken(call, `iso-${n}-${stamp}@example.com`);
     tokenA = await reg("a");
     tokenB = await reg("b");
 

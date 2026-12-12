@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test, vi } from "vitest";
+import { TEST_GOOGLE_CLIENT_ID, installGoogleStub, registerGoogleToken } from "./google-stub";
 
 const url = process.env.MYSQL_TEST_URL;
 const d = url ? describe : describe.skip;
@@ -185,16 +186,15 @@ d("offline write dedup over HTTP (client_uuid)", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
-    process.env.MAIL_PROVIDER = "console";
+    process.env.GOOGLE_CLIENT_ID = TEST_GOOGLE_CLIENT_ID;
+    installGoogleStub();
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     api = (await import("../../src/routes/index")).apiRouter;
-    (await import("../../src/shared/config")).config.mailProvider = "console";
+    (await import("../../src/shared/config")).config.googleClientId = TEST_GOOGLE_CLIENT_ID;
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const reg = await call("POST", "/auth/register", { email: `dedup-http-${stamp}@example.com`, password: "password123" });
-    expect(reg.status, JSON.stringify(reg.body)).toBe(201);
-    token = (reg.body as { token: string }).token;
+    token = await registerGoogleToken(call, `dedup-http-${stamp}@example.com`);
   });
 
   test("POST /assets with the same client_uuid twice creates one account; without, two", async () => {

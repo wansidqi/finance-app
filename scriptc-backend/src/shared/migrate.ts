@@ -14,6 +14,11 @@ export async function runMigrations(): Promise<void> {
   await ensureColumn("ui_settings", "tz_offset_minutes", "tz_offset_minutes INT NULL");
   // POST /import/activate records a seeded account with no source device (NULL source_id).
   await ensureNullableColumn("data_seed_state", "source_id", "VARCHAR(64) NULL");
+  // Google sign-in: link column + uniqueness for existing DBs (fresh DBs get both from the
+  // users DDL), and legacy password accounts no longer require a password hash.
+  await ensureColumn("users", "google_sub", "google_sub VARCHAR(255) NULL");
+  await ensureUniqueKey("users", "uq_users_google_sub", "google_sub");
+  await ensureNullableColumn("users", "password_hash", "VARCHAR(255) NULL");
 }
 
 /** Adds a column to an existing table when an older CREATE TABLE left it out. */
@@ -22,7 +27,30 @@ async function ensureColumn(table: string, column: string, ddl: string): Promise
     "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ? LIMIT 1",
     [table, column],
   )) as unknown[];
-  if (rows.length === 0) await query("ALTER TABLE `" + table + "` ADD COLUMN " + ddl);
+  if (rows.length === 0) {
+    try {
+      await query("ALTER TABLE `" + table + "` ADD COLUMN " + ddl);
+    } catch (err) {
+      // A concurrent migration (parallel test workers on one DB) added it first.
+      if ((err as { code?: number }).code !== 1060) throw err;
+    }
+  }
+}
+
+/** Adds a named UNIQUE KEY to an existing table when an older CREATE TABLE left it out. */
+async function ensureUniqueKey(table: string, index: string, column: string): Promise<void> {
+  const rows = (await query(
+    "SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1",
+    [table, index],
+  )) as unknown[];
+  if (rows.length === 0) {
+    try {
+      await query("ALTER TABLE `" + table + "` ADD UNIQUE KEY `" + index + "` (`" + column + "`)");
+    } catch (err) {
+      // A concurrent migration added the same key first (1061 = duplicate key name).
+      if ((err as { code?: number }).code !== 1061) throw err;
+    }
+  }
 }
 
 /** Drops NOT NULL from a column an older CREATE TABLE left required, when it still is. */

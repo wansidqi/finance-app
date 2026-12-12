@@ -1,6 +1,17 @@
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
+import {
+  TEST_GOOGLE_CLIENT_ID,
+  installGoogleStub,
+  makeGoogleIdToken,
+  registerGoogleUser,
+  setGoogleStubHttp500,
+  setGoogleStubMalformed,
+  resetGoogleStub,
+} from "./google-stub";
 
 // Runs only when MYSQL_TEST_URL is set (see test/shared/mysql-client.integration.test.ts).
+// Google's tokeninfo endpoint is stubbed (test/features/google-stub.ts): fake tokens
+// look like "test:<sub>:<email>:<aud>:<verified>:<exp>".
 const url = process.env.MYSQL_TEST_URL;
 const d = url ? describe : describe.skip;
 
@@ -10,22 +21,17 @@ d("authentication", () => {
   let config: typeof import("../../src/shared/config").config;
   const stamp = Date.now();
   const email = `auth-${stamp}@example.com`;
-  const codes: string[] = [];
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
-    process.env.MAIL_PROVIDER = "console";
+    process.env.GOOGLE_CLIENT_ID = TEST_GOOGLE_CLIENT_ID;
+    installGoogleStub();
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     api = (await import("../../src/routes/index")).apiRouter;
     query = (await import("../../src/shared/db")).query;
     config = (await import("../../src/shared/config")).config;
-    config.mailProvider = "console";
-    // The console mailer prints "[auth] sign-in code for <email>: 123456".
-    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
-      const m = /sign-in code for .*: (\d{6})$/.exec(String(args[0]));
-      if (m) codes.push(m[1]);
-    });
+    config.googleClientId = TEST_GOOGLE_CLIENT_ID;
   });
 
   async function call(method: string, path: string, body?: unknown, token?: string, extra: Record<string, string> = {}) {
@@ -39,19 +45,31 @@ d("authentication", () => {
     });
   }
 
+  /** POST /auth/google with a stub token for the given email/options. */
+  async function google(body?: unknown) {
+    return call("POST", "/auth/google", body ?? { idToken: makeGoogleIdToken(email) });
+  }
+
   let token = "";
   let userId = "";
 
-  test("register opens a session; the email is normalised and unique", async () => {
-    const r = await call("POST", "/auth/register", { email: `  ${email.toUpperCase()} `, password: "password123", device: "test" });
-    expect(r.status).toBe(201);
+  test("google sign-in creates the account, normalises the email, and repeat sign-in is the same user", async () => {
+    const r = await call("POST", "/auth/google", { idToken: makeGoogleIdToken(email.toUpperCase()), device: "test" });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
     const body = r.body as { token: string; user: { id: string; email: string } };
     expect(body.user.email).toBe(email);
     token = body.token;
     userId = body.user.id;
-    expect((await call("POST", "/auth/register", { email, password: "password123" })).status).toBe(409);
-    expect((await call("POST", "/auth/register", { email: "x" + email, password: "short" })).status).toBe(400);
-    expect((await call("POST", "/auth/register", { email: "not-an-email", password: "password123" })).status).toBe(400);
+
+    // The second sign-in with the same Google identity opens a new session for the same user.
+    const again = await google();
+    expect(again.status).toBe(200);
+    const againBody = again.body as { token: string; user: { id: string } };
+    expect(againBody.user.id).toBe(userId);
+    expect(againBody.token).not.toBe(token);
+    const linked = (await query("SELECT google_sub, password_hash FROM users WHERE id = ?", [userId])) as { google_sub: string; password_hash: string | null }[];
+    expect(linked[0].google_sub).toBeTruthy();
+    expect(linked[0].password_hash).toBeNull();
   });
 
   test("data routes need a session; with one they see only that user's rows", async () => {
@@ -76,20 +94,59 @@ d("authentication", () => {
     expect(r.body).toMatchObject({ id: userId });
   });
 
-  test("login: right password works, wrong one is 401, and ten failures lock for a while", async () => {
-    const ok = await call("POST", "/auth/login", { email, password: "password123" });
-    expect(ok.status).toBe(200);
-    expect((ok.body as { token: string }).token).not.toBe(token);
-    expect((await call("POST", "/auth/login", { email, password: "wrong-one" })).status).toBe(401);
-    expect((await call("POST", "/auth/login", { email: "nobody-" + email, password: "x" })).status).toBe(401);
-    const victim = `lock-${stamp}@example.com`;
-    for (let i = 0; i < 10; i++) await call("POST", "/auth/login", { email: victim, password: "nope" });
-    expect((await call("POST", "/auth/login", { email: victim, password: "nope" })).status).toBe(429);
+  test("bad google tokens are 401: wrong audience, unverified email, expired, garbage, invalid email", async () => {
+    expect((await call("POST", "/auth/google", { idToken: makeGoogleIdToken(email, { aud: "bad" }) })).status).toBe(401);
+    expect((await call("POST", "/auth/google", { idToken: makeGoogleIdToken(email, { verified: false }) })).status).toBe(401);
+    expect((await call("POST", "/auth/google", { idToken: makeGoogleIdToken(email, { expired: true }) })).status).toBe(401);
+    expect((await call("POST", "/auth/google", { idToken: "not-a-google-token" })).status).toBe(401);
+    expect((await call("POST", "/auth/google", { idToken: makeGoogleIdToken("not-an-email") })).status).toBe(401);
+    expect((await call("POST", "/auth/google", {})).status).toBe(401);
+    expect((await call("POST", "/auth/google", { idToken: 42 })).status).toBe(401);
+  });
+
+  test("a tokeninfo outage or unparseable answer is 401, never a sign-in or a 500", async () => {
+    setGoogleStubHttp500(true);
+    try {
+      expect((await google()).status).toBe(401);
+    } finally {
+      resetGoogleStub();
+    }
+    setGoogleStubMalformed(true);
+    try {
+      expect((await google()).status).toBe(401);
+    } finally {
+      resetGoogleStub();
+    }
+    expect((await google()).status).toBe(200);
+  });
+
+  test("google sign-in is 503 when GOOGLE_CLIENT_ID is not configured", async () => {
+    const saved = config.googleClientId;
+    config.googleClientId = "";
+    try {
+      expect((await google()).status).toBe(503);
+    } finally {
+      config.googleClientId = saved;
+    }
+  });
+
+  test("options advertises google and no email code", async () => {
+    const r = await call("GET", "/auth/options");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ google: true, email_code: false });
+  });
+
+  test("the legacy email/password/code/password endpoints are gone (404)", async () => {
+    expect((await call("POST", "/auth/login", { email, password: "password123" })).status).toBe(404);
+    expect((await call("POST", "/auth/register", { email, password: "password123" })).status).toBe(404);
+    expect((await call("POST", "/auth/code", { email })).status).toBe(404);
+    expect((await call("POST", "/auth/code/verify", { email, code: "123456" })).status).toBe(404);
+    expect((await call("POST", "/auth/password", { new_password: "newpassword1" }, token)).status).toBe(404);
   });
 
   test("logout ends only that session; logout-others ends the rest", async () => {
-    const second = ((await call("POST", "/auth/login", { email, password: "password123" })).body as { token: string }).token;
-    const third = ((await call("POST", "/auth/login", { email, password: "password123" })).body as { token: string }).token;
+    const second = (await registerGoogleUser(call, email)).token;
+    const third = (await registerGoogleUser(call, email)).token;
     expect((await call("POST", "/auth/logout", undefined, second)).status).toBe(204);
     expect((await call("GET", "/auth/me", undefined, second)).status).toBe(401);
     expect((await call("GET", "/auth/me", undefined, third)).status).toBe(200);
@@ -100,56 +157,55 @@ d("authentication", () => {
   });
 
   test("an expired session is refused", async () => {
-    const t = ((await call("POST", "/auth/login", { email, password: "password123" })).body as { token: string }).token;
+    const t = (await registerGoogleUser(call, email)).token;
     const { sha256Hex } = await import("../../src/features/auth/auth.crypto");
     await query("UPDATE auth_sessions SET expires_at = NOW(3) - INTERVAL 1 SECOND WHERE token_hash = ?", [sha256Hex(t)]);
     expect((await call("GET", "/auth/me", undefined, t)).status).toBe(401);
   });
 
-  test("email code: sent only to accounts, single use, wrong codes counted", async () => {
-    expect((await call("GET", "/auth/options")).body).toMatchObject({ email_code: true });
-    expect((await call("POST", "/auth/code", { email: "nobody-" + email })).body).toEqual({ sent: true });
-    expect(codes.length).toBe(0);
-    expect((await call("POST", "/auth/code", { email })).status).toBe(200);
-    expect(codes.length).toBe(1);
-    // Asking again within a minute answers the same but sends nothing.
-    await call("POST", "/auth/code", { email });
-    expect(codes.length).toBe(1);
-    const code = codes[0];
-    const wrongCode = code === "000000" ? "000001" : "000000";
-    expect((await call("POST", "/auth/code/verify", { email, code: wrongCode })).status).toBe(401);
-    const ok = await call("POST", "/auth/code/verify", { email, code });
-    expect(ok.status).toBe(200);
-    expect((ok.body as { user: { id: string } }).user.id).toBe(userId);
-    expect((await call("POST", "/auth/code/verify", { email, code })).status).toBe(401);
+  test("google sign-in links to a pre-existing account with the same email, data intact", async () => {
+    const legacyEmail = `legacy-${stamp}@example.com`;
+    const legacyId = `u_legacy_${stamp}`;
+    // A pre-Google password account: password_hash set, google_sub still NULL, and it owns data.
+    await query("INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)", [legacyId, legacyEmail, "scrypt$16384$8$1$deadbeef$deadbeef"]);
+    await query("INSERT INTO assets (user_id, name, category) VALUES (?, 'Legacy stash', 'CASH')", [legacyId]);
+
+    const r = await call("POST", "/auth/google", { idToken: makeGoogleIdToken(legacyEmail) });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const body = r.body as { token: string; user: { id: string; email: string } };
+    expect(body.user.id).toBe(legacyId);
+    expect(body.user.email).toBe(legacyEmail);
+
+    const rows = (await query("SELECT google_sub, password_hash FROM users WHERE id = ?", [legacyId])) as { google_sub: string; password_hash: string }[];
+    expect(rows[0].google_sub).toBeTruthy();
+    expect(rows[0].password_hash).toBe("scrypt$16384$8$1$deadbeef$deadbeef"); // untouched by the link
+
+    // The pre-existing data is still there and reachable with the Google session.
+    const assets = (await call("GET", "/assets", undefined, body.token)).body as { name: string }[];
+    expect(assets.map((a) => a.name)).toContain("Legacy stash");
+
+    // And a repeat sign-in finds the account by google_sub.
+    const again = await call("POST", "/auth/google", { idToken: makeGoogleIdToken(legacyEmail) });
+    expect((again.body as { user: { id: string } }).user.id).toBe(legacyId);
   });
 
-  test("five wrong guesses burn a code", async () => {
-    const other = `burn-${stamp}@example.com`;
-    await call("POST", "/auth/register", { email: other, password: "password123" });
-    codes.length = 0;
-    await call("POST", "/auth/code", { email: other });
-    const code = codes[0];
-    const wrongCode = code === "000000" ? "000001" : "000000";
-    for (let i = 0; i < 5; i++) await call("POST", "/auth/code/verify", { email: other, code: wrongCode });
-    expect((await call("POST", "/auth/code/verify", { email: other, code })).status).toBe(401);
-  });
+  test("delete-account needs a google token matching the account", async () => {
+    const delEmail = `del-${stamp}@example.com`;
+    const session = await registerGoogleUser(call, delEmail);
+    const someoneElse = `someone-${stamp}@example.com`;
 
-  test("password change: needs the old one, except right after an email-code sign-in", async () => {
-    const pwSession = ((await call("POST", "/auth/login", { email, password: "password123" })).body as { token: string }).token;
-    expect((await call("POST", "/auth/password", { new_password: "newpassword1" }, pwSession)).status).toBe(400);
-    expect((await call("POST", "/auth/password", { current_password: "nope", new_password: "newpassword1" }, pwSession)).status).toBe(400);
-    const changed = await call("POST", "/auth/password", { current_password: "password123", new_password: "newpassword1" }, pwSession);
-    expect(changed.status).toBe(200);
-    expect((await call("GET", "/auth/me", undefined, token)).status).toBe(401); // other sessions ended
-    expect((await call("POST", "/auth/login", { email, password: "newpassword1" })).status).toBe(200);
+    // No token at all, and a token for a different person (wrong sub AND wrong email): refused, account intact.
+    expect((await call("POST", "/auth/delete-account", {}, session.token)).status).toBe(401);
+    expect((await call("POST", "/auth/delete-account", { idToken: makeGoogleIdToken(someoneElse) }, session.token)).status).toBe(403);
+    expect((await call("GET", "/auth/me", undefined, session.token)).status).toBe(200); // untouched
+    expect((await call("POST", "/auth/delete-account", { idToken: makeGoogleIdToken(delEmail, { sub: "other-sub" }) }, session.token)).status).toBe(200); // verified email matches: the documented fallback
+    expect((await call("GET", "/auth/me", undefined, session.token)).status).toBe(401);
 
-    // Forgot it: sign in with a code, then set a new one without the old.
-    await query("DELETE FROM auth_login_codes WHERE user_id = ?", [userId]);
-    codes.length = 0;
-    await call("POST", "/auth/code", { email });
-    const otp = ((await call("POST", "/auth/code/verify", { email, code: codes[0] })).body as { token: string }).token;
-    expect((await call("POST", "/auth/password", { new_password: "resetpass99" }, otp)).status).toBe(200);
-    expect((await call("POST", "/auth/login", { email, password: "resetpass99" })).status).toBe(200);
+    // The matching-sub case deletes too.
+    const again = await registerGoogleUser(call, delEmail);
+    expect(again.user.id).not.toBe(session.user.id);
+    const r = await call("POST", "/auth/delete-account", { idToken: makeGoogleIdToken(delEmail) }, again.token);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((await call("GET", "/auth/me", undefined, again.token)).status).toBe(401);
   });
 });

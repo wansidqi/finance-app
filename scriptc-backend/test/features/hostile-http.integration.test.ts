@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
+import { TEST_GOOGLE_CLIENT_ID, installGoogleStub, makeGoogleIdToken } from "./google-stub";
 
 // Runs only when MYSQL_TEST_URL is set (see test/shared/mysql-client.integration.test.ts).
 const url = process.env.MYSQL_TEST_URL;
@@ -55,17 +56,18 @@ d("hostile input through the HTTP routes", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
-    process.env.MAIL_PROVIDER = "console";
+    process.env.GOOGLE_CLIENT_ID = TEST_GOOGLE_CLIENT_ID;
+    installGoogleStub();
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     api = (await import("../../src/routes/index")).apiRouter;
     query = (await import("../../src/shared/db")).query;
-    (await import("../../src/shared/config")).config.mailProvider = "console";
+    (await import("../../src/shared/config")).config.googleClientId = TEST_GOOGLE_CLIENT_ID;
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
     const reg = async (n: string) => {
-      const r = await call("POST", "/auth/register", { email: `hostile-${n}-${stamp}@example.com`, password: "password123" });
-      expect(r.status).toBe(201);
+      const r = await call("POST", "/auth/google", { idToken: makeGoogleIdToken(`hostile-${n}-${stamp}@example.com`) });
+      expect(r.status).toBe(200);
       return (r.body as { token: string }).token;
     };
     tokenA = await reg("a");
@@ -139,38 +141,51 @@ d("hostile input through the HTTP routes", () => {
     expect(((await call("GET", `/assets/${other.id}`, undefined, tokenA)).body as { name: string }).name).toBe("Other");
   });
 
-  test("auth: hostile email and password never reach 5xx, never log anyone in, never add a user", async () => {
+  test("auth: hostile google tokens never reach 5xx, never log anyone in, never add a user", async () => {
     const before = await count("SELECT COUNT(*) AS c FROM users");
     for (const v of HOSTILE) {
+      // A raw hostile idToken, a hostile email inside a well-formed token, and the gone legacy endpoints.
       for (const [path, body] of [
+        ["/auth/google", { idToken: v }],
+        ["/auth/google", { idToken: makeGoogleIdToken(v) }],
+        ["/auth/google", { idToken: makeGoogleIdToken(`x-${stamp}@example.com`), device: v }],
         ["/auth/register", { email: v, password: "password123" }],
         ["/auth/login", { email: v, password: v }],
         ["/auth/code", { email: v }],
         ["/auth/code/verify", { email: v, code: v }],
-        ["/auth/register", { email: `x-${stamp}@example.com`, password: v, device: v }],
+        ["/auth/password", { new_password: v }],
       ] as [string, unknown][]) {
-        if (path === "/auth/register" && (body as { password: string }).password === v) continue; // done below
         const r = await call("POST", path, body);
         expect(r.status, `${path} ${JSON.stringify(v)}: ${JSON.stringify(r.body)}`).toBeLessThan(500);
-        expect([200, 400, 401, 429], `${path} ${JSON.stringify(v)}`).toContain(r.status);
-        expect(JSON.stringify(r.body)).not.toContain("token");
+        if (path === "/auth/google" && (body as { device?: unknown }).device === v) {
+          // A well-formed token with a hostile device name is a real sign-in (its user is deleted below).
+          expect(r.status).toBe(200);
+          const uid = (r.body as { user: { id: string } }).user.id;
+          await query("DELETE FROM auth_sessions WHERE user_id = ?", [uid]);
+          await query("DELETE FROM users WHERE id = ?", [uid]);
+          continue;
+        }
+        expect([400, 401, 404], `${path} ${JSON.stringify(v)}`).toContain(r.status);
+        expect((r.body as { token?: unknown }).token).toBeUndefined();
       }
     }
     expect(await count("SELECT COUNT(*) AS c FROM users")).toBe(before);
     // The classic: the first user is not reachable with an always-true condition.
-    const login = await call("POST", "/auth/login", { email: `hostile-a-${stamp}@example.com' OR '1'='1`, password: "x' OR '1'='1" });
+    const login = await call("POST", "/auth/google", { idToken: makeGoogleIdToken(`hostile-a-${stamp}@example.com' OR '1'='1`) });
     expect(login.status).toBeGreaterThanOrEqual(400);
     expect(login.status).toBeLessThan(500);
   });
 
-  test("auth: a password full of quotes and backslashes registers and signs in as typed", async () => {
+  test("auth: a google email full of quotes signs in and is stored as typed", async () => {
     for (let i = 0; i < HOSTILE.length; i++) {
-      const pw = "pw-" + HOSTILE[i] + "-12345678";
-      const email = `pw-${i}-${stamp}@example.com`;
-      const reg = await call("POST", "/auth/register", { email, password: pw, device: HOSTILE[i] });
-      expect(reg.status, `register ${JSON.stringify(pw)}: ${JSON.stringify(reg.body)}`).toBe(201);
-      expect((await call("POST", "/auth/login", { email, password: pw })).status).toBe(200);
-      expect((await call("POST", "/auth/login", { email, password: pw + "x" })).status).toBe(401);
+      const email = `q${i}'o''clock-${stamp}@example.com`;
+      const reg = await call("POST", "/auth/google", { idToken: makeGoogleIdToken(email), device: HOSTILE[i] });
+      expect(reg.status, `google ${JSON.stringify(email)}: ${JSON.stringify(reg.body)}`).toBe(200);
+      expect((reg.body as { user: { email: string } }).user.email).toBe(email);
+      const again = await call("POST", "/auth/google", { idToken: makeGoogleIdToken(email) });
+      expect(again.status).toBe(200);
+      expect((again.body as { user: { id: string } }).user.id).toBe((reg.body as { user: { id: string } }).user.id);
+      expect((await call("POST", "/auth/google", { idToken: makeGoogleIdToken(email, { aud: "bad" }) })).status).toBe(401);
     }
   });
 
@@ -257,7 +272,7 @@ d("hostile input through the HTTP routes", () => {
   test("malformed JSON bodies and wrong shapes are 400, not 500", async () => {
     const raws = ["", "{", "null", "[]", "\"str\"", "1", "{\"name\":", "{\"name\":\"a\"}}", "{'name':'x'}", "\0", "{\"a\":" + "[".repeat(5000) + "}"];
     for (const raw of raws) {
-      for (const p of ["/assets", "/goals", "/liabilities", "/reminders", "/vault", "/transactions", "/auth/login", "/auth/register"]) {
+      for (const p of ["/assets", "/goals", "/liabilities", "/reminders", "/vault", "/transactions", "/auth/google", "/auth/login"]) {
         const r = await call("POST", p, undefined, p.startsWith("/auth") ? undefined : tokenA, {}, {}, raw);
         expect(r.status, `${p} raw ${JSON.stringify(raw.slice(0, 20))}`).toBeLessThan(500);
       }

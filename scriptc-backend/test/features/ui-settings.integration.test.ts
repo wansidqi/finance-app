@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
+import { TEST_GOOGLE_CLIENT_ID, installGoogleStub, makeGoogleIdToken } from "./google-stub";
 
 const url = process.env.MYSQL_TEST_URL;
 const d = url ? describe : describe.skip;
@@ -15,6 +16,8 @@ d("per-user settings on the server (state + tz)", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
+    process.env.GOOGLE_CLIENT_ID = TEST_GOOGLE_CLIENT_ID;
+    installGoogleStub();
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     settings = await import("../../src/features/ui-settings/ui-settings.service");
@@ -23,6 +26,7 @@ d("per-user settings on the server (state + tz)", () => {
     assets = await import("../../src/features/assets/assets.service");
     api = (await import("../../src/routes/index")).apiRouter;
     query = (await import("../../src/shared/db")).query;
+    (await import("../../src/shared/config")).config.googleClientId = TEST_GOOGLE_CLIENT_ID;
   });
 
   test("state_key and tz round-trip through the singleton", async () => {
@@ -46,8 +50,8 @@ d("per-user settings on the server (state + tz)", () => {
   });
 
   test("X-Tz-Offset is captured per user in auth, invalid values ignored", async () => {
-    const reg = await api.handle("POST", "/auth/register", {}, JSON.stringify({ email: `tz-${Date.now()}@example.com`, password: "password123" }));
-    expect(reg.status).toBe(201);
+    const reg = await api.handle("POST", "/auth/google", {}, JSON.stringify({ idToken: makeGoogleIdToken(`tz-${Date.now()}@example.com`) }));
+    expect(reg.status).toBe(200);
     const token = (reg.body as any).token as string;
     const uid = (reg.body as any).user.id as string;
 

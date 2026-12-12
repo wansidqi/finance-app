@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
+import { TEST_GOOGLE_CLIENT_ID, installGoogleStub, makeGoogleIdToken, registerGoogleUser } from "./google-stub";
 
 // Runs only when MYSQL_TEST_URL is set (see test/shared/mysql-client.integration.test.ts).
 const url = process.env.MYSQL_TEST_URL;
@@ -12,7 +13,6 @@ d("account export and delete", () => {
   const stamp = Date.now();
   const emailA = `del-a-${stamp}@example.com`;
   const emailB = `del-b-${stamp}@example.com`;
-  const codes: string[] = [];
   let tokenA = "";
   let tokenB = "";
   let idA = "";
@@ -36,19 +36,15 @@ d("account export and delete", () => {
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
     process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-delete-test-" + Date.now());
-    process.env.MAIL_PROVIDER = "console";
+    process.env.GOOGLE_CLIENT_ID = TEST_GOOGLE_CLIENT_ID;
+    installGoogleStub();
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     api = (await import("../../src/routes/index")).apiRouter;
     query = (await import("../../src/shared/db")).query;
-    (await import("../../src/shared/config")).config.mailProvider = "console";
-    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
-      const m = /sign-in code for .*: (\d{6})$/.exec(String(args[0]));
-      if (m) codes.push(m[1]);
-    });
-    const reg = async (email: string) => (await ok("POST", "/auth/register", { email, password: "password123" }, undefined as any)) as { token: string; user: { id: string } };
-    const a = await reg(emailA);
-    const b = await reg(emailB);
+    (await import("../../src/shared/config")).config.googleClientId = TEST_GOOGLE_CLIENT_ID;
+    const a = await registerGoogleUser(call, emailA);
+    const b = await registerGoogleUser(call, emailB);
     tokenA = a.token;
     idA = a.user.id;
     tokenB = b.token;
@@ -84,10 +80,12 @@ d("account export and delete", () => {
     expect(out.counts.assets).toBe(1);
   });
 
-  test("delete needs the right password", async () => {
-    expect((await call("POST", "/auth/delete-account", {}, tokenA)).status).toBe(400);
-    expect((await call("POST", "/auth/delete-account", { password: "wrong-password" }, tokenA)).status).toBe(400);
-    expect((await call("POST", "/auth/delete-account", { password: "password123" })).status).toBe(401);
+  test("delete needs a google token matching the account", async () => {
+    // Missing/garbage token: 401. Another person's token (wrong sub and wrong email): 403. No session: 401.
+    expect((await call("POST", "/auth/delete-account", {}, tokenA)).status).toBe(401);
+    expect((await call("POST", "/auth/delete-account", { idToken: "garbage" }, tokenA)).status).toBe(401);
+    expect((await call("POST", "/auth/delete-account", { idToken: makeGoogleIdToken(`intruder-${stamp}@example.com`) }, tokenA)).status).toBe(403);
+    expect((await call("POST", "/auth/delete-account", { idToken: makeGoogleIdToken(emailA) })).status).toBe(401);
     expect((await call("GET", "/auth/me", undefined, tokenA)).status).toBe(200);
   });
 
@@ -97,7 +95,7 @@ d("account export and delete", () => {
     const before = await rowsOf("transactions", idA);
     expect(before).toBeGreaterThan(0);
 
-    const r = await call("POST", "/auth/delete-account", { password: "password123" }, tokenA);
+    const r = await call("POST", "/auth/delete-account", { idToken: makeGoogleIdToken(emailA) }, tokenA);
     expect(r.status).toBe(200);
     expect((r.body as any).deleted.assets).toBe(1);
     expect((r.body as any).deleted.receipt_attachments).toBe(1);
@@ -109,9 +107,9 @@ d("account export and delete", () => {
     expect(((await query("SELECT id FROM users WHERE id = ?", [idA])) as unknown[]).length).toBe(0);
     expect(((await query("SELECT id FROM auth_sessions WHERE user_id = ?", [idA])) as unknown[]).length).toBe(0);
 
-    // The key stops working, the password stops working, the email is free again.
+    // The key stops working, and the password endpoint is gone (404).
     expect((await call("GET", "/auth/me", undefined, tokenA)).status).toBe(401);
-    expect((await call("POST", "/auth/login", { email: emailA, password: "password123" })).status).toBe(401);
+    expect((await call("POST", "/auth/login", { email: emailA, password: "password123" })).status).toBe(404);
 
     // B is untouched.
     expect((await ok("GET", "/assets", undefined, tokenB)).length).toBe(1);
@@ -121,16 +119,15 @@ d("account export and delete", () => {
   });
 
   test("the same email can sign up again and starts empty", async () => {
-    const again = await ok("POST", "/auth/register", { email: emailA, password: "another-pass-1" }, undefined as any);
+    const again = await registerGoogleUser(call, emailA);
     expect(again.user.id).not.toBe(idA);
     expect((await ok("GET", "/assets", undefined, again.token)).length).toBe(0);
   });
 
-  test("an account opened with a fresh email code can delete without the password", async () => {
-    expect((await call("POST", "/auth/code", { email: emailB })).status).toBeLessThan(300);
-    const code = codes[codes.length - 1];
-    const v = await ok("POST", "/auth/code/verify", { email: emailB, code }, undefined as any);
-    const r = await call("POST", "/auth/delete-account", {}, v.token);
+  test("a fresh google session for the same identity can delete the account", async () => {
+    const fresh = await registerGoogleUser(call, emailB);
+    expect(fresh.user.id).toBe(idB);
+    const r = await call("POST", "/auth/delete-account", { idToken: makeGoogleIdToken(emailB) }, fresh.token);
     expect(r.status).toBe(200);
     expect(await rowsOf("assets", idB)).toBe(0);
     expect((await call("GET", "/auth/me", undefined, tokenB)).status).toBe(401);

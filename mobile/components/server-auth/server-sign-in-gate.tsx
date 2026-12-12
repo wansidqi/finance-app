@@ -15,7 +15,6 @@ import { SignInForm } from "./sign-in-form";
 export function ServerSignInGate() {
   const insets = useSafeAreaInsets();
   const [url, setUrl] = useState<string | null>(null);
-  const [resetHint, setResetHint] = useState(false);
 
   useEffect(() => {
     getServerUrl().then(setUrl).catch(() => {});
@@ -44,15 +43,8 @@ export function ServerSignInGate() {
         </Text>
 
         <Plate className="mt-6">
-          <SignInForm onSignedIn={(viaCode) => setResetHint(viaCode)} />
+          <SignInForm />
         </Plate>
-
-        {resetHint ? (
-          <Text className="mt-3 font-sans text-[13px] leading-5 text-ink-soft">
-            Signed in with a code. To set a new password, go to Backup &amp; restore, Data server account, within 15
-            minutes.
-          </Text>
-        ) : null}
       </KeyboardAwareScrollView>
     </View>
   );

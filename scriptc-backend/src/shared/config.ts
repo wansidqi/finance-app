@@ -47,7 +47,11 @@ export const config = {
   devResetSecret: process.env.DEV_RESET_SECRET ?? "",
   // Set to "0" to stop new accounts being created (existing ones can still sign in).
   authAllowRegistration: process.env.AUTH_ALLOW_REGISTRATION !== "0",
-  // Email sign-in codes: resend | brevo | console (see features/auth/auth.mailer.ts). Empty = off.
+  // Google sign-in: the OAuth web client ID that ID tokens must be issued for
+  // (the `aud` claim). Empty = Google sign-in is not configured (POST /api/auth/google 503s).
+  googleClientId: process.env.GOOGLE_CLIENT_ID ?? "",
+  // Email sign-in codes: resend | brevo | console. Legacy settings kept for the
+  // (frozen) auth tables; email-code sign-in itself is gone.
   mailProvider: process.env.MAIL_PROVIDER ?? "",
   mailFrom: process.env.MAIL_FROM ?? "",
   resendApiKey: process.env.RESEND_API_KEY ?? "",

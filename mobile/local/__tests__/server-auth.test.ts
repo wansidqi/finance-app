@@ -10,6 +10,19 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
 
+jest.mock("@react-native-google-signin/google-signin", () => ({
+  GoogleSignin: {
+    configure: jest.fn(),
+    hasPlayServices: jest.fn(async () => true),
+    signIn: jest.fn(),
+    signInSilently: jest.fn(),
+    signOut: jest.fn(async () => null),
+    hasPreviousSignIn: jest.fn(() => false),
+    getCurrentUser: jest.fn(() => null),
+  },
+  isSuccessResponse: (response: any) => response?.type === "success",
+}));
+
 // Sign-out pruning touches the device DB (via services/server-export.ts);
 // give it the same in-memory SQLite the other suites use.
 jest.mock("expo-sqlite", () => {
@@ -51,18 +64,54 @@ import { getDb } from "../db";
 import { cacheSeeded, getCachedSeeded } from "../seed-state-cache";
 import { serverGet, SIGNED_OUT_MESSAGE } from "../server-api";
 import { getServerSession, initServerSession, onServerSessionChange, setServerSession } from "../server-session";
-import { changePassword, deleteAccount, register, signIn, signInWithCode, signOut } from "../../services/server-auth";
+import { deleteAccount, signInWithGoogle, signOut } from "../../services/server-auth";
+import { GoogleSignin } from "@react-native-google-signin/google-signin";
+
+const mockGoogle = GoogleSignin as unknown as {
+  configure: jest.Mock;
+  hasPlayServices: jest.Mock;
+  signIn: jest.Mock;
+  signInSilently: jest.Mock;
+  signOut: jest.Mock;
+  hasPreviousSignIn: jest.Mock;
+  getCurrentUser: jest.Mock;
+};
 
 type Call = { url: string; method: string; headers: Record<string, string>; body: any };
 let calls: Call[];
 let replies: { status: number; body?: unknown }[];
 
+function googleSuccess(idToken: string) {
+  return {
+    type: "success",
+    data: {
+      idToken,
+      serverAuthCode: null,
+      scopes: ["https://www.googleapis.com/auth/drive.appdata"],
+      user: { id: "g_1", name: "Me", email: "me@example.com", photo: null, familyName: null, givenName: "Me" },
+    },
+  };
+}
+
 beforeEach(async () => {
   mockStore.clear();
   await initServerSession();
   process.env.EXPO_PUBLIC_DATA_API_URL = "http://srv.test";
+  process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID = "test-web-client-id";
   calls = [];
   replies = [];
+  mockGoogle.configure.mockClear();
+  mockGoogle.hasPlayServices.mockReset();
+  mockGoogle.hasPlayServices.mockResolvedValue(true);
+  mockGoogle.signIn.mockReset();
+  mockGoogle.signInSilently.mockReset();
+  mockGoogle.signInSilently.mockResolvedValue({ type: "noSavedCredentialFound", data: null });
+  mockGoogle.signOut.mockReset();
+  mockGoogle.signOut.mockResolvedValue(null);
+  mockGoogle.hasPreviousSignIn.mockReset();
+  mockGoogle.hasPreviousSignIn.mockReturnValue(false);
+  mockGoogle.getCurrentUser.mockReset();
+  mockGoogle.getCurrentUser.mockReturnValue(null);
   (global as any).fetch = jest.fn(async (url: string, init: any) => {
     calls.push({ url: url.replace("http://srv.test", ""), method: init.method, headers: init.headers, body: init.body ? JSON.parse(init.body) : undefined });
     const r = replies.shift() ?? { status: 204 };
@@ -72,10 +121,15 @@ beforeEach(async () => {
 
 const signedIn = { token: "key-1", user: { id: "u_1", email: "me@example.com" } };
 
-test("signing in keeps the key in secure storage and sends it from then on", async () => {
+test("Google sign-in posts the ID token, keeps the key in secure storage and sends it from then on", async () => {
+  mockGoogle.signIn.mockResolvedValue(googleSuccess("google-id-token-1"));
   replies.push({ status: 200, body: signedIn }, { status: 200, body: [] });
-  await signIn("me@example.com", "password123");
-  expect(calls[0]).toMatchObject({ url: "/api/auth/login", method: "POST", body: { email: "me@example.com", password: "password123" } });
+  await signInWithGoogle();
+  expect(mockGoogle.hasPlayServices).toHaveBeenCalled();
+  expect(mockGoogle.signIn).toHaveBeenCalledTimes(1);
+  expect(mockGoogle.signInSilently).not.toHaveBeenCalled();
+  expect(calls[0]).toMatchObject({ url: "/api/auth/google", method: "POST", body: { idToken: "google-id-token-1" } });
+  expect(calls[0].headers["x-user-id"]).toBeUndefined();
   expect(getServerSession()).toEqual({ token: "key-1", userId: "u_1", email: "me@example.com" });
   expect(JSON.parse(mockStore.get("data_server_session")!)).toMatchObject({ token: "key-1" });
   await serverGet("/api/assets");
@@ -87,20 +141,22 @@ test("signing in keeps the key in secure storage and sends it from then on", asy
   expect(getServerSession()?.token).toBe("key-1");
 });
 
-test("register and the email-code sign-in keep the session too", async () => {
-  replies.push({ status: 201, body: signedIn });
-  await register("me@example.com", "password123");
-  expect(getServerSession()?.userId).toBe("u_1");
+test("a previous Google sign-in is reused silently, without the interactive picker", async () => {
+  mockGoogle.hasPreviousSignIn.mockReturnValue(true);
+  mockGoogle.signInSilently.mockResolvedValue(googleSuccess("silent-id-token"));
   replies.push({ status: 200, body: { ...signedIn, token: "key-2" } });
-  await signInWithCode("me@example.com", "123456");
-  expect(calls[1]).toMatchObject({ url: "/api/auth/code/verify", body: { email: "me@example.com", code: "123456" } });
+  await signInWithGoogle();
+  expect(mockGoogle.signInSilently).toHaveBeenCalledTimes(1);
+  expect(mockGoogle.signIn).not.toHaveBeenCalled();
+  expect(calls[0]).toMatchObject({ url: "/api/auth/google", method: "POST", body: { idToken: "silent-id-token" } });
   expect(getServerSession()?.token).toBe("key-2");
 });
 
-test("a wrong password is an error and stores nothing", async () => {
-  replies.push({ status: 401, body: { error: "Wrong email or password" } });
-  await expect(signIn("me@example.com", "nope")).rejects.toMatchObject({ status: 401, message: "Wrong email or password" });
+test("a cancelled Google sign-in is a plain error and stores nothing", async () => {
+  mockGoogle.signIn.mockResolvedValue({ type: "cancelled", data: null });
+  await expect(signInWithGoogle()).rejects.toThrow("Google sign-in was cancelled.");
   expect(getServerSession()).toBeNull();
+  expect(calls).toHaveLength(0);
 });
 
 test("a 401 on a signed-in request drops the key and says so", async () => {
@@ -115,12 +171,13 @@ test("a 401 on a signed-in request drops the key and says so", async () => {
   off();
 });
 
-test("sign out tells the server, and still signs out here when the server cannot be reached", async () => {
+test("sign out tells the server, clears the native Google account, and still signs out here when the server cannot be reached", async () => {
   await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
   await signOut();
   expect(calls[0]).toMatchObject({ url: "/api/auth/logout", method: "POST" });
   expect(calls[0].headers.authorization).toBe("Bearer k");
   expect(getServerSession()).toBeNull();
+  expect(mockGoogle.signOut).toHaveBeenCalledTimes(1);
 
   await setServerSession({ token: "k2", userId: "u_1", email: "me@example.com" });
   (global as any).fetch = jest.fn(async () => {
@@ -128,28 +185,25 @@ test("sign out tells the server, and still signs out here when the server cannot
   });
   await signOut();
   expect(getServerSession()).toBeNull();
+  expect(mockGoogle.signOut).toHaveBeenCalledTimes(2);
 });
 
-test("change password sends the current one only when given", async () => {
+test("delete account sends a fresh Google ID token, and clears only after the server confirmed", async () => {
   await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
-  replies.push({ status: 200, body: { signed_out_others: 1 } }, { status: 200, body: { signed_out_others: 0 } });
-  await changePassword("old-password", "new-password");
-  expect(calls[0].body).toEqual({ current_password: "old-password", new_password: "new-password" });
-  await changePassword("", "new-password");
-  expect(calls[1].body).toEqual({ new_password: "new-password" });
-});
-
-test("delete account sends the password, and signs out here only after the server confirmed", async () => {
-  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
-  replies.push({ status: 400, body: { error: "Current password is wrong" } });
-  await expect(deleteAccount("nope")).rejects.toThrow("Current password is wrong");
-  expect(calls[0]).toMatchObject({ url: "/api/auth/delete-account", method: "POST", body: { password: "nope" } });
+  mockGoogle.signIn.mockResolvedValue(googleSuccess("fresh-id-token"));
+  replies.push({ status: 403, body: { error: "Google sign-in did not match this account" } });
+  await expect(deleteAccount()).rejects.toThrow("Google sign-in did not match this account");
+  expect(calls[0]).toMatchObject({ url: "/api/auth/delete-account", method: "POST", body: { idToken: "fresh-id-token" } });
+  expect(calls[0].headers.authorization).toBe("Bearer k");
   expect(getServerSession()).not.toBeNull();
+  expect(mockGoogle.signOut).not.toHaveBeenCalled();
 
-  replies.push({ status: 200, body: { deleted: {} } });
-  await deleteAccount("");
-  expect(calls[1].body).toEqual({});
+  replies.push({ status: 200, body: { deleted: true } });
+  await deleteAccount();
+  expect(mockGoogle.signIn).toHaveBeenCalledTimes(2);
+  expect(calls[1].body).toEqual({ idToken: "fresh-id-token" });
   expect(getServerSession()).toBeNull();
+  expect(mockGoogle.signOut).toHaveBeenCalledTimes(1);
 });
 
 async function seedSignOutFixtures(pendingUserId: string | null) {
