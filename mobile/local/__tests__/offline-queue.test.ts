@@ -63,7 +63,7 @@ import { recordRepeat, repeatMonthly, getRepeat } from "../recurring-service";
 import { addReceipt } from "../receipt-service";
 import { createReminder, deleteReminder, pauseReminder, updateReminder } from "../reminder-service";
 import { addVaultDocument, deleteVaultDocument, updateVaultDocument } from "../vault-service";
-import { discardOp, enqueueOp, flushSyncOutbox, listFailedOps, pendingOutboxCount, retryFailedOps } from "../sync-outbox";
+import { discardOp, enqueueOp, flushSyncOutbox, listFailedOps, listPendingOps, pendingOutboxCount, retryFailedOps } from "../sync-outbox";
 
 const posts: { url: string; body: any; method?: string }[] = [];
 let mode: "offline" | "online" | "reject" | "failAfterFirst" = "offline";
@@ -1189,5 +1189,51 @@ describe("offline write queue (phase B1)", () => {
     const allPosts = posts.filter((p) => p.url.includes("/api/transactions"));
     expect(allPosts).toHaveLength(2);
     expect(allPosts[1].body).toMatchObject({ amount: 31 });
+  });
+
+  test("listPendingOps returns only the current account's pending ops, oldest first", async () => {
+    await clearOutbox();
+    expect(await listPendingOps()).toEqual([]);
+
+    // Inserted out of eligibility order on purpose: a failed row and a
+    // non-pending row bracket the two rows this account should see (its own
+    // pending op, then a legacy NULL-stamped one), with another account's
+    // pending op filtered out.
+    const db = await getDb();
+    const insert = (uuid: string, kind: string, status: string, userId: string | null, createdAt: string) =>
+      db.runAsync(
+        "INSERT INTO sync_outbox (client_uuid, kind, payload, status, user_id, created_at) VALUES (?, ?, '{}', ?, ?, ?)",
+        uuid,
+        kind,
+        status,
+        userId,
+        createdAt,
+      );
+    await insert("pend-failed", "createTransaction", "failed", "u1", "2026-01-01T00:00:00.000Z");
+    await insert("pend-mine", "createTransaction", "pending", "u1", "2026-01-02T00:00:00.000Z");
+    await insert("pend-done", "createGoal", "done", "u1", "2026-01-03T00:00:00.000Z");
+    await insert("pend-legacy", "createGoal", "pending", null, "2026-01-04T00:00:00.000Z");
+    await insert("pend-other", "createAsset", "pending", "u2", "2026-01-05T00:00:00.000Z");
+
+    const ops = await listPendingOps();
+    expect(ops.map((o) => o.client_uuid)).toEqual(["pend-mine", "pend-legacy"]);
+    expect(ops.map((o) => o.kind)).toEqual(["createTransaction", "createGoal"]);
+    expect(ops[0].id).toBeLessThan(ops[1].id); // oldest first
+    expect(ops[0].created_at).toBe("2026-01-02T00:00:00.000Z");
+
+    await clearOutbox();
+    expect(await listPendingOps()).toEqual([]);
+  });
+
+  test("listPendingOps is empty when signed out", async () => {
+    await clearOutbox();
+    mode = "offline";
+    await createTransaction({ type: "expense", amount: 41, category: "food", description: "Pending signed-out", allocation_id: lineId });
+    expect(await listPendingOps()).toHaveLength(1);
+
+    await clearServerSession();
+    await expect(listPendingOps()).resolves.toEqual([]);
+
+    await clearOutbox();
   });
 });

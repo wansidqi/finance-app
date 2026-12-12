@@ -216,6 +216,29 @@ export async function listFailedOps(): Promise<FailedOp[]> {
   );
 }
 
+export interface PendingOp {
+  id: number;
+  kind: string;
+  client_uuid: string;
+  created_at: string;
+}
+
+/**
+ * Ops still waiting to sync (not yet acked, not dead-lettered), oldest first,
+ * for the waiting-to-sync section in Settings. Scoped like the flush: only
+ * the current account's ops plus legacy NULL-stamped rows. With no session
+ * there is no account to attribute rows to, so this returns [].
+ */
+export async function listPendingOps(): Promise<PendingOp[]> {
+  const session = getServerSession();
+  if (!session) return [];
+  const db = await getDb();
+  return db.getAllAsync<PendingOp>(
+    "SELECT id, kind, client_uuid, created_at FROM sync_outbox WHERE status = 'pending' AND (user_id IS NULL OR user_id = ?) ORDER BY id",
+    session.userId,
+  );
+}
+
 /** Moves every failed op back to pending (same client UUID, so server dedup still applies) and flushes. Returns how many ops were acked. */
 export async function retryFailedOps(): Promise<number> {
   const db = await getDb();

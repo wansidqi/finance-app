@@ -4,7 +4,7 @@ import { palette } from "@/constants/palette";
 import { getDb } from "@/local/db";
 import { cacheSeeded, getCachedSeeded } from "@/local/seed-state-cache";
 import { getLastImportAt } from "@/local/server-import-state";
-import { discardOp, FailedOp, listFailedOps, retryFailedOps } from "@/local/sync-outbox";
+import { discardOp, FailedOp, listFailedOps, listPendingOps, PendingOp, retryFailedOps } from "@/local/sync-outbox";
 import { ServerAccountCard, useServerSession } from "@/components/server-auth/server-account-card";
 import { saveServerOverwriteSnapshot } from "@/services/backup";
 import { refreshServerMirror } from "@/services/server-export";
@@ -12,7 +12,7 @@ import { downloadServerExport, getSeedState, ImportProgress, ImportReport, previ
 import { useEffect, useState } from "react";
 import { Alert, Text, View } from "react-native";
 
-const FAILED_KIND_LABELS: Record<string, string> = {
+const KIND_LABELS: Record<string, string> = {
   createTransaction: "Transaction",
   payLiability: "Payment",
   recordRepeat: "Repeat recording",
@@ -94,6 +94,7 @@ export function ServerImportCard() {
   const [error, setError] = useState<string | null>(null);
   const [lastAt, setLastAt] = useState<string | null>(null);
   const [failedOps, setFailedOps] = useState<FailedOp[]>([]);
+  const [pendingOps, setPendingOps] = useState<PendingOp[]>([]);
   const [failedBusy, setFailedBusy] = useState<"retry" | number | null>(null);
   const session = useServerSession();
 
@@ -117,6 +118,7 @@ export function ServerImportCard() {
 
   useEffect(() => {
     listFailedOps().then(setFailedOps).catch(() => {});
+    listPendingOps().then(setPendingOps).catch(() => {});
   }, [session]);
 
   useEffect(() => {
@@ -141,6 +143,11 @@ export function ServerImportCard() {
       setFailedOps(await listFailedOps());
     } catch {
       // The section just keeps showing what it had.
+    }
+    try {
+      setPendingOps(await listPendingOps());
+    } catch {
+      // Same: keep showing what it had.
     }
   };
 
@@ -245,6 +252,22 @@ export function ServerImportCard() {
       >
         <ServerAccountCard />
 
+        {pendingOps.length > 0 ? (
+          <View className="py-3.5" style={rule}>
+            <Text className={rowHead}>Waiting to sync</Text>
+            <Text className={sub}>
+              These changes are saved on this phone and will sync automatically when the server is reachable.
+            </Text>
+            {pendingOps.map((op) => (
+              <View key={op.id} className="mt-3">
+                <Text className="font-sans-semibold text-[14px] leading-5 text-ink">
+                  {KIND_LABELS[op.kind] ?? op.kind}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
         {failedOps.length > 0 ? (
           <View className="py-3.5" style={rule}>
             <Text className={rowHead}>Failed to sync</Text>
@@ -256,7 +279,7 @@ export function ServerImportCard() {
               <View key={op.id} className="mt-3">
                 <View className="flex-row items-center justify-between gap-3">
                   <Text className="flex-1 font-sans-semibold text-[14px] leading-5 text-ink">
-                    {FAILED_KIND_LABELS[op.kind] ?? op.kind}
+                    {KIND_LABELS[op.kind] ?? op.kind}
                   </Text>
                   <SilverButton
                     label={failedBusy === op.id ? "Discarding..." : "Discard"}
