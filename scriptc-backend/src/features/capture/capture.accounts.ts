@@ -1,4 +1,5 @@
 import type { Row } from "../../shared/crud";
+import { decryptText } from "../../shared/crypto-box";
 import { query } from "../../shared/db";
 import type { Q } from "../../shared/db";
 
@@ -27,28 +28,45 @@ export interface LinkableAccount {
 export async function getLinkableAccounts(userId: string, q: Q = query): Promise<LinkableAccount[]> {
   const rows = (await q(
     `SELECT a.id AS allocation_id, a.asset_id, s.name AS account_name, s.platform AS account_platform,
-            a.label, a.is_mine, a.is_default
+            a.label, a.is_mine, a.is_default, a.created_at AS sort_created_at
      FROM asset_allocations a JOIN assets s ON s.id = a.asset_id AND s.user_id = a.user_id
      WHERE a.user_id = ? AND s.status = 'ACTIVE' AND COALESCE(a.category, 'CASH') = 'CASH' AND a.use_live_gold_price = 0
-     ORDER BY s.name, a.asset_id, a.is_default DESC, a.created_at, a.id`,
+     ORDER BY a.asset_id, a.is_default DESC, a.created_at, a.id`,
     [userId],
   )) as Row[];
-  return rows.map((r) => {
+  const decorated = rows.map((r) => {
     const label = r.label === null ? "" : (r.label as string).trim();
-    const accountName = r.account_name as string;
+    // Account name/platform may be sealed at rest (assets.encryptedColumns).
+    const accountName = decryptText(r.account_name as string);
     const named = label !== "" && label.toLowerCase() !== accountName.toLowerCase();
     const isDefault = r.is_default === 1;
-    return {
+    const account: LinkableAccount = {
       allocation_id: r.allocation_id as number,
       asset_id: r.asset_id as number,
       account_name: accountName,
-      account_platform: r.account_platform === null ? null : (r.account_platform as string),
+      account_platform: r.account_platform === null ? null : decryptText(r.account_platform as string),
       label,
       is_mine: r.is_mine === 1,
       is_default: isDefault,
       display_name: isDefault ? accountName : accountName + " · " + (named ? label : "unnamed line"),
     };
+    return { account, created: r.sort_created_at === null || r.sort_created_at === undefined ? "" : String(r.sort_created_at) };
   });
+  // The old SQL ORDER BY s.name cannot run on sealed names; sort after decrypting
+  // (name case-insensitively, then asset, default line first, oldest first).
+  decorated.sort((x, y) => {
+    const a = x.account;
+    const b = y.account;
+    const an = a.account_name.toLowerCase();
+    const bn = b.account_name.toLowerCase();
+    if (an < bn) return -1;
+    if (an > bn) return 1;
+    if (a.asset_id !== b.asset_id) return a.asset_id - b.asset_id;
+    if (a.is_default !== b.is_default) return a.is_default ? -1 : 1;
+    if (x.created !== y.created) return x.created < y.created ? -1 : 1;
+    return a.allocation_id - b.allocation_id;
+  });
+  return decorated.map((d) => d.account);
 }
 
 /** The line a payment for this account goes to: its default line, else its first cash line. */

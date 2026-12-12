@@ -5,6 +5,7 @@ import type { TableDef } from "../../shared/crud";
 // ISO timestamps -> DATETIME(3) (converted at the API edge); BLOB -> base64 over the wire.
 export const goalsTable: TableDef = {
   name: "goals",
+  encryptedColumns: ["name"],
   columns: [
     { name: "id", kind: "int", required: false, nullable: false, writable: false },
     { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
@@ -24,7 +25,7 @@ export const goalsTable: TableDef = {
   ddl: `CREATE TABLE IF NOT EXISTS goals (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id VARCHAR(64) NOT NULL,
-  name VARCHAR(255) NOT NULL,
+  name TEXT NOT NULL,
   icon VARCHAR(255) NULL,
   target_amount DOUBLE NOT NULL,
   target_date VARCHAR(255) NULL,

@@ -5,6 +5,7 @@ import type { TableDef } from "../../shared/crud";
 // ISO timestamps -> DATETIME(3) (converted at the API edge); BLOB -> base64 over the wire.
 export const transactionsTable: TableDef = {
   name: "transactions",
+  encryptedColumns: ["description", "note"],
   columns: [
     { name: "id", kind: "int", required: false, nullable: false, writable: false },
     { name: "user_id", kind: "str", required: false, nullable: false, writable: false },

@@ -5,6 +5,7 @@ import type { TableDef } from "../../shared/crud";
 // ISO timestamps -> DATETIME(3) (converted at the API edge); BLOB -> base64 over the wire.
 export const assetsTable: TableDef = {
   name: "assets",
+  encryptedColumns: ["name", "platform", "note"],
   columns: [
     { name: "id", kind: "int", required: false, nullable: false, writable: false },
     { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
@@ -27,9 +28,9 @@ export const assetsTable: TableDef = {
   ddl: `CREATE TABLE IF NOT EXISTS assets (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id VARCHAR(64) NOT NULL,
-  platform VARCHAR(255) NULL,
+  platform TEXT NULL,
   category VARCHAR(255) NOT NULL,
-  name VARCHAR(255) NOT NULL,
+  name TEXT NOT NULL,
   quantity DOUBLE NULL,
   price DOUBLE NULL,
   unit VARCHAR(255) NULL,

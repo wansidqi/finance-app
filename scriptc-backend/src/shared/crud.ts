@@ -1,3 +1,4 @@
+import { decryptText, encryptText } from "./crypto-box";
 import { HttpError } from "./errors";
 import { query } from "./db";
 import type { Q } from "./db";
@@ -28,6 +29,8 @@ export interface TableDef {
   ddl: string;
   /** One row per user (UNIQUE user_id): read with GET, written with PUT. */
   singleton?: boolean;
+  /** Text columns encrypted at rest (shared/crypto-box.ts) when a store key is set. */
+  encryptedColumns?: string[];
 }
 
 export type Row = Record<string, unknown>;
@@ -100,10 +103,15 @@ function selectList(t: TableDef, withBlobs: boolean): string {
   return parts.join(", ");
 }
 
+function isEncryptedColumn(t: TableDef, name: string): boolean {
+  return t.encryptedColumns !== undefined && t.encryptedColumns.includes(name);
+}
+
 export function shape(t: TableDef, row: Row): Row {
   for (const c of t.columns) {
     const v = row[c.name];
     if (c.kind === "ts" && typeof v === "string") row[c.name] = dbToIso(v);
+    else if (isEncryptedColumn(t, c.name) && typeof v === "string") row[c.name] = decryptText(v);
   }
   return row;
 }
@@ -133,7 +141,9 @@ function collect(t: TableDef, data: Record<string, unknown>): { cols: Column[]; 
   for (const c of writableColumns(t)) {
     if (data[c.name] === undefined) continue;
     cols.push(c);
-    vals.push(coerce(c, data[c.name]));
+    const coerced = coerce(c, data[c.name]);
+    if (isEncryptedColumn(t, c.name) && typeof coerced.value === "string") coerced.value = encryptText(coerced.value);
+    vals.push(coerced);
   }
   return { cols, vals };
 }

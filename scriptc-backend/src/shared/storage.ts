@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { config } from "./config";
+import { decryptBytes, encryptBytes } from "./crypto-box";
 import { query } from "./db";
 import { HttpError } from "./errors";
 import type { Row } from "./crud";
@@ -28,15 +29,21 @@ export function putObject(key: string, bytes: Buffer): void {
   const slash = path.lastIndexOf("/");
   const dir = slash > 0 ? path.slice(0, slash) : rootDir();
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(path, bytes);
+  // Encrypted at rest when STORE_ENCRYPTION_KEY is set (see crypto-box.ts);
+  // the caller-facing size/quota accounting stays on the plaintext bytes.
+  writeFileSync(path, encryptBytes(bytes));
 }
 
 export function getObject(key: string): Buffer | null {
+  let raw: Buffer;
   try {
-    return readFileSync(pathFor(key));
+    raw = readFileSync(pathFor(key));
   } catch {
     return null;
   }
+  // ENC1-wrapped objects decrypt here (a key is required for those); legacy
+  // plaintext objects pass through unchanged.
+  return decryptBytes(raw);
 }
 
 export function deleteObject(key: string | null): void {

@@ -1,5 +1,6 @@
 import { shape } from "../../shared/crud";
 import type { Row } from "../../shared/crud";
+import { encryptText } from "../../shared/crypto-box";
 import type { Q } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
 import { readNumber, readString } from "../../shared/validate";
@@ -92,7 +93,9 @@ export async function patchLiability(q: Q, userId: string, id: number, data: Bod
   for (const k of keys) {
     sets.push("?? = ?");
     params.push(k);
-    params.push(patch[k]);
+    // This raw UPDATE bypasses crud, so the encrypted column is sealed here.
+    const v = patch[k];
+    params.push(k === "name" && typeof v === "string" ? encryptText(v) : v);
   }
   params.push(id);
   params.push(userId);

@@ -32,6 +32,9 @@ export const config = {
   fileStorageDir: process.env.FILE_STORAGE_DIR ?? "data/files",
   // Per-account cap on stored receipt+vault bytes; 0 = unlimited.
   userFileQuotaBytes: Number(process.env.USER_FILE_QUOTA_BYTES ?? 0),
+  // App-layer encryption-at-rest key (shared/crypto-box.ts): 64 hex chars or base64
+  // decoding to 32 bytes. Empty = encryption disabled (plaintext, legacy-compatible).
+  storeEncryptionKey: process.env.STORE_ENCRYPTION_KEY ?? "",
   // Fixed-window limits per client address (shared/rate-limit.ts). 0 turns one off.
   rateLimitPerMinute: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 300),
   authRateLimitPerMinute: Number(process.env.AUTH_RATE_LIMIT_PER_MINUTE ?? 30),

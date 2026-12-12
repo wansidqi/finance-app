@@ -5,6 +5,7 @@ import type { TableDef } from "../../shared/crud";
 // ISO timestamps -> DATETIME(3) (converted at the API edge); BLOB -> base64 over the wire.
 export const liabilitiesTable: TableDef = {
   name: "liabilities",
+  encryptedColumns: ["name"],
   columns: [
     { name: "id", kind: "int", required: false, nullable: false, writable: false },
     { name: "user_id", kind: "str", required: false, nullable: false, writable: false },
@@ -22,7 +23,7 @@ export const liabilitiesTable: TableDef = {
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id VARCHAR(64) NOT NULL,
   category VARCHAR(255) NOT NULL,
-  name VARCHAR(255) NULL,
+  name TEXT NULL,
   total_balance DOUBLE NULL,
   monthly_payment DOUBLE NOT NULL DEFAULT 0,
   status VARCHAR(255) NOT NULL DEFAULT 'ACTIVE',

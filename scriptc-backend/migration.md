@@ -106,9 +106,14 @@ that must not be re-litigated, plus what is still open.
       (different `origin_device_id`, same amount/account within 1h) with
       Keep/Delete in the transaction list — never hard-rejected. No field-level
       merge/tombstones (Phase C remains deferred).
-- [ ] Encryption-at-rest — `[HOLD]` by user decision (2026-12-11); when revisited:
-      volume encryption + encrypted off-server backups first, receipt/vault object
-      encryption second; column encryption not recommended (breaks server aggregates).
+- [x] Encryption-at-rest (partial, 2026-12-12): receipt/vault objects sealed
+      AES-256-GCM and free-text columns (transaction/asset/goal/liability
+      name/description/note/platform) encrypted app-layer via crud, keyed by
+      `STORE_ENCRYPTION_KEY` (HMAC-derived per-purpose subkeys; unset = plaintext).
+      Amounts/dates stay SQL-visible for aggregates. Not pursued: MySQL TDE
+      (Enterprise-only; MariaDB migration unnecessary now) and full E2E (breaks
+      server-side reports/zakat). Disk encryption (BitLocker) + encrypted scheduled
+      backups remain operator options when hosting moves off this PC.
 - [x] Reminder notifications across devices: decided 2026-12-12 — **every device
       signed into the account sends reminder notifications** (duplicates across
       devices accepted). The ownership-election implementation (device registry +

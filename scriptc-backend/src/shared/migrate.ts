@@ -20,6 +20,21 @@ export async function runMigrations(): Promise<void> {
   await ensureColumn("users", "google_sub", "google_sub VARCHAR(255) NULL");
   await ensureUniqueKey("users", "uq_users_google_sub", "google_sub");
   await ensureNullableColumn("users", "password_hash", "VARCHAR(255) NULL");
+  // Encrypted-at-rest text columns (shared/crypto-box.ts) expand past VARCHAR(255):
+  // widen the pre-existing columns of fresh and already-migrated databases alike.
+  await ensureTextColumn("assets", "name", "TEXT NOT NULL");
+  await ensureTextColumn("assets", "platform", "TEXT NULL");
+  await ensureTextColumn("goals", "name", "TEXT NOT NULL");
+  await ensureTextColumn("liabilities", "name", "TEXT NULL");
+}
+
+/** Widens a VARCHAR column to TEXT when an older CREATE TABLE left it narrow. */
+async function ensureTextColumn(table: string, column: string, ddl: string): Promise<void> {
+  const rows = (await query(
+    "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ? AND LOWER(data_type) != 'text' LIMIT 1",
+    [table, column],
+  )) as unknown[];
+  if (rows.length > 0) await query("ALTER TABLE `" + table + "` MODIFY COLUMN `" + column + "` " + ddl);
 }
 
 /** Adds a column to an existing table when an older CREATE TABLE left it out. */

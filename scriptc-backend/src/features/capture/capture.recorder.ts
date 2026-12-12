@@ -1,5 +1,6 @@
 import type { Row } from "../../shared/crud";
 import { isoToDb } from "../../shared/crud";
+import { decryptText } from "../../shared/crypto-box";
 import { query, transaction } from "../../shared/db";
 import { createWithin, getById, update } from "../transactions/transactions.service";
 import { getLinkableAccounts, suggestAccount } from "./capture.accounts";
@@ -33,19 +34,28 @@ async function nearbyCaptures(userId: string, parsed: ParsedCapture): Promise<Ro
      ORDER BY minutes`,
     [stamp, userId, parsed.amount, stamp, TRANSFER_WINDOW_MIN * 60],
   )) as Row[];
-  return rows.map((r) => ({ ...r, minutes: Number(r.minutes) }));
+  // description may be sealed at rest (transactions.encryptedColumns); unseal it
+  // here so the transfer naming below passes plaintext to the crud write path.
+  return rows.map((r) => ({ ...r, description: typeof r.description === "string" ? decryptText(r.description) : r.description, minutes: Number(r.minutes) }));
 }
 
 /** The category the user last gave this type with this description, so their own choices win over guesses. */
 async function categoryUsedBefore(userId: string, type: string, merchant: string | null): Promise<string | null> {
   if (merchant === null) return null;
+  // description may be sealed at rest, so the old LOWER(description) = ? filter
+  // cannot run in SQL: scan newest-first and compare after unsealing instead.
+  // (Capture recording is infrequent; the decrypt scan is the price of the seal.)
   const rows = (await query(
-    `SELECT category FROM transactions
-     WHERE user_id = ? AND type = ? AND category IS NOT NULL AND LOWER(description) = LOWER(?)
-     ORDER BY COALESCE(updated_at, created_at) DESC, id DESC LIMIT 1`,
-    [userId, type, merchant],
+    `SELECT category, description FROM transactions
+     WHERE user_id = ? AND type = ? AND category IS NOT NULL ORDER BY COALESCE(updated_at, created_at) DESC, id DESC`,
+    [userId, type],
   )) as Row[];
-  return rows.length > 0 ? (rows[0].category as string) : null;
+  const wanted = merchant.toLowerCase();
+  for (const r of rows) {
+    const description = typeof r.description === "string" ? decryptText(r.description) : null;
+    if (description !== null && description.toLowerCase() === wanted) return r.category as string;
+  }
+  return null;
 }
 
 /**
