@@ -103,11 +103,10 @@ that must not be re-litigated, plus what is still open.
 - [ ] Encryption-at-rest — `[HOLD]` by user decision (2026-12-11); when revisited:
       volume encryption + encrypted off-server backups first, receipt/vault object
       encryption second; column encryption not recommended (breaks server aggregates).
-- [x] Reminder notifications across devices: server-coordinated ownership election
-      (oldest device seen within 7 days sends; others suppress scheduling) via the
-      `user_devices` registry — done 2026-12-12. Per-device Auto/On/Off override in
-      reminder settings; sign-out unregisters for instant failover. Payment
-      reminders only (zakat notifications unchanged).
+- [x] Reminder notifications across devices: decided 2026-12-12 — **every device
+      signed into the account sends reminder notifications** (duplicates across
+      devices accepted). The ownership-election implementation (device registry +
+      scheduling gate, also 2026-12-12) was reverted same day at user request.
 
 ### Next buildable chunk
 - [x] Extend the mobile outbox to asset/allocation/liability/goal/repeat creates
