@@ -1,6 +1,6 @@
 import * as crud from "../../shared/crud";
 import type { Row } from "../../shared/crud";
-import { transaction } from "../../shared/db";
+import { query, transaction } from "../../shared/db";
 import type { Q } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
 import { readInt, readNumber, readString, round2 } from "../../shared/validate";
@@ -145,10 +145,24 @@ export function getById(userId: string, id: number): Promise<Row | null> {
   return crud.getById(transactionsTable, userId, id);
 }
 
+/**
+ * The device a create came from (the duplicate soft-flag below); like
+ * client_uuid it is trimmed and at most 64 chars. Absent or blank is null.
+ */
+export function readDeviceId(data: Body): string | null {
+  const read = readString(data, "device_id");
+  if (typeof read !== "string") return null;
+  const deviceId = read.trim();
+  if (deviceId === "") return null;
+  if (deviceId.length > 64) throw new HttpError(400, "device_id is too long (max 64)");
+  return deviceId;
+}
+
 /** Inserts inside a caller's transaction; liabilityId is set only by Pay now, recurringId only by recording a repeat. Returns the new id. */
 export async function createWithin(q: Q, userId: string, data: Body, liabilityId: number | null, recurringId: number | null, capture: Body | null = null): Promise<number> {
   const f = readFields(data, null);
   validate(f);
+  const deviceId = readDeviceId(data);
   const stored: Body = {
     type: f.type,
     amount: f.amount,
@@ -159,6 +173,7 @@ export async function createWithin(q: Q, userId: string, data: Body, liabilityId
     category: categoryFor(f),
     allocation_id: f.allocation_id,
     to_allocation_id: toLineFor(f),
+    origin_device_id: deviceId,
   };
   if (f.occurred_at !== undefined) stored.occurred_at = f.occurred_at;
   if (liabilityId !== null) stored.liability_id = liabilityId;
@@ -173,6 +188,28 @@ export async function createWithin(q: Q, userId: string, data: Body, liabilityId
   const none = { line: null, applied: null };
   await settleSide(q, userId, newId, "from", none, { line: f.allocation_id, delta: sideDelta("from", f.type, f.amount) });
   await settleSide(q, userId, newId, "to", none, { line: toLineFor(f), delta: sideDelta("to", f.type, f.amount) });
+  if (deviceId !== null) {
+    // Layer 2 soft-flag: a sibling from another device with the same amount and
+    // line recorded within the hour is likely the same payment entered twice
+    // (impatient re-entry on a second phone). Flag the new row only; the
+    // create itself is never rejected. `createWithin` is the one insert path
+    // every flow (direct create, Pay now, recording a repeat) passes through;
+    // the captured-twin paths adopt an existing row instead of inserting, so
+    // they are not flagged.
+    const siblings = (await q(
+      `SELECT t.id FROM transactions t JOIN transactions n ON n.id = ? AND n.user_id = t.user_id
+       WHERE t.user_id = ? AND t.id != n.id
+         AND ABS(t.amount - n.amount) < 0.005
+         AND t.allocation_id <=> n.allocation_id
+         AND t.origin_device_id IS NOT NULL AND t.origin_device_id != n.origin_device_id
+         AND ABS(TIMESTAMPDIFF(SECOND, t.created_at, n.created_at)) <= 3600
+       LIMIT 1`,
+      [newId, userId],
+    )) as Row[];
+    if (siblings.length > 0) {
+      await q("UPDATE transactions SET attention = 'possible_duplicate' WHERE id = ? AND user_id = ?", [newId, userId]);
+    }
+  }
   return newId;
 }
 
@@ -193,6 +230,7 @@ export async function create(userId: string, data: Body): Promise<Row | null> {
   const uuidRead = readString(data, "client_uuid");
   const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
   if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
+  readDeviceId(data); // validated here too, so a bad id is a 400 even on a deduped retry
   const captured = (source !== undefined && source !== null) || (app !== undefined && app !== null) || (hint !== undefined && hint !== null);
   const id = (await transaction(async (q) => {
     if (clientUuid !== null) {
@@ -226,6 +264,20 @@ export async function link(userId: string, id: number, data: Body): Promise<Row 
     if (recurringId !== undefined && recurringId !== null) await mustOwn(q, userId, "recurring_transactions", recurringId, "repeat");
     await linkTransaction(q, userId, id, { liability_id: liabilityId === undefined ? null : liabilityId, recurring_id: recurringId === undefined ? null : recurringId });
   });
+  return getById(userId, id);
+}
+
+/**
+ * The user kept this row as-is: clears a possible-duplicate soft-flag, and
+ * only that flag — other attention values (e.g. a captured payment still
+ * waiting for an account) are left for their own flows. Null when not owned.
+ */
+export async function acknowledge(userId: string, id: number): Promise<Row | null> {
+  const existing = await getById(userId, id);
+  if (existing === null) return null;
+  if (existing.attention === "possible_duplicate") {
+    await query("UPDATE transactions SET attention = NULL WHERE id = ? AND user_id = ? AND attention = 'possible_duplicate'", [id, userId]);
+  }
   return getById(userId, id);
 }
 

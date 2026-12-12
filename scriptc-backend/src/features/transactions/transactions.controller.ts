@@ -22,6 +22,12 @@ export async function link(ctx: Ctx): Promise<Result> {
   return json(await transactionsService.link(currentUserId(ctx), parseId(ctx), parseBody(ctx)));
 }
 
+export async function acknowledge(ctx: Ctx): Promise<Result> {
+  const row = await transactionsService.acknowledge(currentUserId(ctx), parseId(ctx));
+  if (row === null) throw new HttpError(404, "transaction not found");
+  return json(row);
+}
+
 export async function confirmByAlert(ctx: Ctx): Promise<Result> {
   return json(await transactionsService.confirmByAlert(currentUserId(ctx), parseId(ctx), parseBody(ctx)));
 }

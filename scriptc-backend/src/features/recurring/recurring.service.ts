@@ -7,7 +7,7 @@ import { readBool, readInt, readNumber, readString } from "../../shared/validate
 import type { Body } from "../../shared/validate";
 import { getLinkableAccounts } from "../capture/capture.accounts";
 import { findCapturedTwin, linkTransaction } from "../capture/capture.matching";
-import { createWithin as createTransactionWithin, getById as getTransaction, updateWithin as updateTransactionWithin } from "../transactions/transactions.service";
+import { createWithin as createTransactionWithin, getById as getTransaction, readDeviceId, updateWithin as updateTransactionWithin } from "../transactions/transactions.service";
 import { recurringTransactionsTable } from "./recurring.model";
 
 // Ported from mobile/local/recurring-service.ts. A repeat is a transaction that comes back
@@ -162,6 +162,7 @@ export async function record(userId: string, id: number, data: Body = {}): Promi
   const uuidRead = readString(data, "client_uuid");
   const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
   if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
+  const deviceId = readDeviceId(data); // duplicate soft-flag origin, stamped by createWithin on the recorded transaction
   const probe = await getById(userId, id);
   if (probe === null) return null;
   const txnId = (await transaction(async (q) => {
@@ -187,6 +188,7 @@ export async function record(userId: string, id: number, data: Body = {}): Promi
       category: r.type === "transfer" ? null : r.category,
       allocation_id: r.allocation_id,
       to_allocation_id: r.type === "transfer" ? r.to_allocation_id : null,
+      device_id: deviceId,
     };
     let newId: number;
     if (twin !== null) {

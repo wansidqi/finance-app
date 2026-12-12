@@ -6,7 +6,7 @@ import { readInt, readNumber, readString } from "../../shared/validate";
 import type { Body } from "../../shared/validate";
 import { advanceOverdueRecurringReminders, createWithin, isValidDate, removeWithin } from "../reminders/reminders.service";
 import { findCapturedTwin, linkTransaction } from "../capture/capture.matching";
-import { createWithin as createTransactionWithin, getById as getTransaction, updateWithin as updateTransactionWithin } from "../transactions/transactions.service";
+import { createWithin as createTransactionWithin, getById as getTransaction, readDeviceId, updateWithin as updateTransactionWithin } from "../transactions/transactions.service";
 import { liabilitiesTable, liabilityPaymentsTable } from "./liabilities.model";
 import { loadLiabilities, loadLiability, patchLiability } from "./liabilities.core";
 import { settleLiability } from "./liabilities.settlement";
@@ -122,6 +122,7 @@ export async function pay(userId: string, id: number, data: Body): Promise<Row |
   const uuidRead = readString(data, "client_uuid");
   const clientUuid = typeof uuidRead === "string" && uuidRead.trim() !== "" ? uuidRead : null;
   if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
+  const deviceId = readDeviceId(data); // duplicate soft-flag origin, stamped by createWithin
   // Stored as "commitment", "Commitment" or "COMMITMENT" depending on where it was created.
   const isDebt = String(liability.category).toLowerCase() !== "commitment";
   const name = liability.name as string;
@@ -141,7 +142,7 @@ export async function pay(userId: string, id: number, data: Body): Promise<Row |
       await updateTransactionWithin(q, userId, newId, { category, description, allocation_id: line !== null ? line : twin.allocation_id });
       await linkTransaction(q, userId, newId, { liability_id: id, recurring_id: null });
     } else {
-      newId = await createTransactionWithin(q, userId, { type: "expense", amount, occurred_at: paidAt, description, category, allocation_id: line }, id, null);
+      newId = await createTransactionWithin(q, userId, { type: "expense", amount, occurred_at: paidAt, description, category, allocation_id: line, device_id: deviceId }, id, null);
     }
     await settleLiability(q, userId, liability, amount, paidAt, newId, assetId, null);
     if (clientUuid !== null) {

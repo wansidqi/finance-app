@@ -12,6 +12,7 @@ export async function runMigrations(): Promise<void> {
   await ensureColumn("vault_documents", "storage_key", "storage_key VARCHAR(255) NULL");
   await ensureColumn("ui_settings", "state_key", "state_key VARCHAR(255) NULL");
   await ensureColumn("ui_settings", "tz_offset_minutes", "tz_offset_minutes INT NULL");
+  await ensureColumn("transactions", "origin_device_id", "origin_device_id VARCHAR(64) NULL");
   // POST /import/activate records a seeded account with no source device (NULL source_id).
   await ensureNullableColumn("data_seed_state", "source_id", "VARCHAR(64) NULL");
   // Google sign-in: link column + uniqueness for existing DBs (fresh DBs get both from the

@@ -113,6 +113,7 @@ d("data isolation between users", () => {
       "GET /transactions/:id": ["GET", `/transactions/${A.tx}`],
       "POST /transactions/:id/link": ["POST", `/transactions/${A.tx}/link`, { liability_id: A.liability }],
       "POST /transactions/:id/capture": ["POST", `/transactions/${A.tx}/capture`, { source: "notification", app: "x" }],
+      "POST /transactions/:id/acknowledge": ["POST", `/transactions/${A.tx}/acknowledge`, {}],
       "PATCH /transactions/:id": ["PATCH", `/transactions/${A.tx}`, { description: "hacked", amount: 1 }],
       "DELETE /transactions/:id": ["DELETE", `/transactions/${A.tx}`],
       "GET /recurring/:id": ["GET", `/recurring/${A.recurring}`],
