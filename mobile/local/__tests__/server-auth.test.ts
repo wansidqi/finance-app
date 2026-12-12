@@ -176,12 +176,6 @@ test("sign out tells the server, clears the native Google account, and still sig
   await signOut();
   expect(calls[0]).toMatchObject({ url: "/api/auth/logout", method: "POST" });
   expect(calls[0].headers.authorization).toBe("Bearer k");
-  // ...then, still on the Bearer session, this device unregisters itself
-  // from the reminder-notification owner election before the session clears.
-  expect(calls[1].url).toBe("/api/devices/unregister");
-  expect(calls[1].method).toBe("POST");
-  expect(typeof calls[1].body.deviceId).toBe("string");
-  expect(calls[1].headers.authorization).toBe("Bearer k");
   expect(getServerSession()).toBeNull();
   expect(mockGoogle.signOut).toHaveBeenCalledTimes(1);
 

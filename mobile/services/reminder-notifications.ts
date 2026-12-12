@@ -1,5 +1,4 @@
 import { ReminderInterface } from "@/interface/reminder";
-import { getOrCreateDeviceId } from "@/local/device-identity";
 import { getReminderNotificationSettings } from "@/local/reminder-notification-settings-service";
 import * as Notifications from "expo-notifications";
 import {
@@ -7,7 +6,6 @@ import {
   ensureAndroidChannel,
   ensureNotificationPermissions,
 } from "./notifications-core";
-import { getCachedOwnership, getNotifyOverride, shouldNotifyOnThisDevice } from "./device-registration";
 
 const NOTIFICATION_PREFIX = "payment-reminder-due-";
 const ANDROID_CHANNEL_ID = "payment-reminders";
@@ -63,27 +61,6 @@ function resolveTiming(
  * own prefix, so zakat's scheduled notifications are untouched.
  */
 export async function syncReminderNotifications(reminders: ReminderInterface[]) {
-  // Ownership gate, before anything else (even the permission prompt): only
-  // the elected owner device schedules payment reminders, so the user's
-  // other phones stay silent. A non-owner cancels its own prefix first —
-  // clearing anything it scheduled while it was still the owner — and
-  // returns without rescheduling. (Zakat reminders are out of scope.)
-  const [override, myDeviceId, cachedOwnership] = await Promise.all([
-    getNotifyOverride(),
-    getOrCreateDeviceId(),
-    getCachedOwnership(),
-  ]);
-  if (
-    !shouldNotifyOnThisDevice({
-      override,
-      myDeviceId,
-      cachedOwnerId: cachedOwnership?.ownerDeviceId ?? null,
-    })
-  ) {
-    await cancelNotificationsWithPrefix(NOTIFICATION_PREFIX);
-    return;
-  }
-
   const granted = await ensureNotificationPermissions();
   if (!granted) return;
 

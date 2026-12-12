@@ -3,7 +3,6 @@ import { clearServerSession, getServerSession, setServerSession } from "@/local/
 import { getCachedSeeded } from "@/local/seed-state-cache";
 import { pendingOutboxCount } from "@/local/sync-outbox";
 import { GoogleSignin, isSuccessResponse } from "@react-native-google-signin/google-signin";
-import { unregisterThisDevice } from "./device-registration";
 import { ensureGoogleConfigured } from "./google-drive-client";
 import { pruneLocalUserData } from "./server-export";
 
@@ -77,13 +76,6 @@ export async function signOut(): Promise<void> {
   const outgoing = getServerSession();
   const wasSeeded = outgoing ? (await getCachedSeeded().catch(() => null)) === true : false;
   if (outgoing) await serverPost("/api/auth/logout").catch(() => {});
-  // Unregister this device from the reminder-notification owner election
-  // (best-effort, already swallows errors) — deliberately after the logout
-  // post and before clearServerSession: it still needs the Bearer session
-  // to authenticate, and keeping logout first preserves the existing
-  // request order. It also runs before the prune below, but the prune is
-  // purely local, so their relative order does not matter.
-  if (outgoing) await unregisterThisDevice().catch(() => {});
   await clearServerSession();
   // Forget the native Google account too, so the next sign-in shows the picker
   // (and a different account can be chosen). Never fails the sign-out.
