@@ -32,12 +32,16 @@ export async function purgeLegacyDataSourceKey(): Promise<void> {
 }
 
 /**
- * Default data-server address for every build when nothing is typed in the app
+ * Development default data-server address when nothing is typed in the app
  * and nothing is baked in (`EXPO_PUBLIC_DATA_API_URL`): this PC over Tailscale
- * MagicDNS. The name is stable across DHCP changes and reboots, the phone only
- * needs the Tailscale app connected (any network, not just the home LAN), and
- * the plain-http traffic runs inside the encrypted WireGuard tunnel. Replace
- * with the staging https URL when that exists.
+ * MagicDNS. Production/preview builds bake `EXPO_PUBLIC_DATA_API_URL` per
+ * profile (eas.json, scripts/build-apk.ps1, the iOS unsigned workflow)
+ * pointing at the NAS (nas-nazri-arch.tail17f198.ts.net), and that baked value
+ * wins over this constant (getServerUrl()). Plain `expo start` bakes nothing,
+ * so it lands here. The name is stable across DHCP changes and reboots, the
+ * phone only needs the Tailscale app connected (any network, not just the
+ * home LAN), and the plain-http traffic runs inside the encrypted WireGuard
+ * tunnel. Replace with the staging https URL when that exists.
  */
 export const DEFAULT_SERVER_URL = "http://rog.tail17f198.ts.net:3000";
 

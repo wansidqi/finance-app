@@ -5,8 +5,11 @@
 //   (unset)       preview / production   com.lumvyr.zakattracker
 //   development   dev client             com.lumvyr.zakattracker.dev
 // Server mode (the data-source switch in Backup) is available in every build;
-// there is no separate server package — preview is the release build that
-// carries a baked data-server address (scripts/build-apk.ps1).
+// there is no separate server package — each profile bakes its own data-server
+// address via EXPO_PUBLIC_DATA_API_URL (eas.json for EAS builds,
+// scripts/build-apk.ps1 for local builds): development -> this PC (rog),
+// preview/production -> the NAS (nas-nazri-arch). Plain `expo start` bakes
+// nothing and uses the development default in local/data-source.ts.
 const VARIANT = process.env.APP_VARIANT;
 const IS_DEV = VARIANT === "development";
 const SUFFIX = IS_DEV ? ".dev" : "";

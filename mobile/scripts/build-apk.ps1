@@ -2,9 +2,12 @@
 #   powershell -File mobile/scripts/build-apk.ps1 -Env development|preview|production [-Release] [-AllArchs] [-SkipBuild] [-ServerUrl http://<ip>:3000]
 # -Env development builds a DEBUG (dev-client) APK that loads JS from Metro; pass -Release for a bundled release build.
 # preview/production are always release builds and share the production package; server mode is available
-# in both. -Env preview bakes in the data-server address: -ServerUrl, else EXPO_PUBLIC_DATA_API_URL, else
-# this PC's Tailscale MagicDNS name http://rog.tail17f198.ts.net:3000 (stable across DHCP/reboots; the phone
-# needs the Tailscale app connected). Pass -ServerUrl https://<staging> once staging exists. Every build is signed with the EAS keystore (credentials.json).
+# in both. -Env preview|production bakes in the PRODUCTION data-server address: -ServerUrl, else
+# EXPO_PUBLIC_DATA_API_URL, else the NAS's Tailscale MagicDNS name
+# http://nas-nazri-arch.tail17f198.ts.net:3000 (stable across DHCP/reboots; the phone needs the Tailscale
+# app connected). -Env development bakes the DEV address (this PC, http://rog.tail17f198.ts.net:3000) for
+# -Release bundled builds; debug builds load JS from Metro instead. Pass -ServerUrl https://<staging>
+# once staging exists. Every build is signed with the EAS keystore (credentials.json).
 # -SkipBuild only collects the APK already built for that build type.
 param(
   [Parameter(Mandatory = $true)][ValidateSet('development', 'preview', 'production')][string]$Env,
@@ -30,16 +33,16 @@ if (-not $SkipBuild) {
     $m = [regex]::Match((Get-Content $gradleFile -Raw), "applicationId\s+'([^']*)'")
     $needPrebuild = (-not $m.Success) -or ($m.Groups[1].Value -ne $wantId)
   }
-  # preview bakes in the data-server address, so it needs a fresh prebuild.
-  if ($Env -eq 'preview') { $needPrebuild = $true }
-  if ($Env -eq 'preview') {
+  # preview/production bake in the production data-server address, so they need a fresh prebuild.
+  if ($Env -eq 'preview' -or $Env -eq 'production') { $needPrebuild = $true }
+  if ($Env -eq 'preview' -or $Env -eq 'production') {
     if (-not $ServerUrl) { $ServerUrl = $env:EXPO_PUBLIC_DATA_API_URL }
     if (-not $ServerUrl) {
-      # This PC's Tailscale MagicDNS name: stable across DHCP changes and reboots, reachable from the
-      # phone on any network with the Tailscale app connected, http inside the WireGuard tunnel.
-      $ServerUrl = 'http://rog.tail17f198.ts.net:3000'
+      # Production data server on the NAS (Tailscale MagicDNS): stable across DHCP changes and reboots,
+      # reachable from the phone on any network with Tailscale connected, http inside the WireGuard tunnel.
+      $ServerUrl = 'http://nas-nazri-arch.tail17f198.ts.net:3000'
     }
-    if ($ServerUrl -match '//(localhost|127\.|0\.0\.0\.0)') { throw "-ServerUrl must be a reachable address (this PC's Tailscale name or staging https URL), not localhost: $ServerUrl" }
+    if ($ServerUrl -match '//(localhost|127\.|0\.0\.0\.0)') { throw "-ServerUrl must be a reachable address (the NAS Tailscale name or staging https URL), not localhost: $ServerUrl" }
     Write-Host "Data server address baked into this build: $ServerUrl (editable in the app's Backup screen)"
   }
 
@@ -50,9 +53,14 @@ if (-not $SkipBuild) {
   subst $drive $repo
   try {
     switch ($Env) {
-      'development' { $env:APP_VARIANT = 'development' }
+      'development' {
+        $env:APP_VARIANT = 'development'
+        # Dev address (this PC) for -Release bundled builds; debug dev-client builds load JS from
+        # Metro, whose own process env decides (plain `expo start` falls back to the same address).
+        $env:EXPO_PUBLIC_DATA_API_URL = if ($ServerUrl) { $ServerUrl } else { 'http://rog.tail17f198.ts.net:3000' }
+      }
       'preview' { Remove-Item Env:APP_VARIANT -ErrorAction SilentlyContinue; $env:EXPO_PUBLIC_DATA_API_URL = $ServerUrl }
-      default { Remove-Item Env:APP_VARIANT -ErrorAction SilentlyContinue }
+      default { Remove-Item Env:APP_VARIANT -ErrorAction SilentlyContinue; $env:EXPO_PUBLIC_DATA_API_URL = $ServerUrl }
     }
     if ($needPrebuild) {
       Write-Host "Regenerating android/ for $Env (package id $wantId)..."

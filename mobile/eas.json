@@ -10,19 +10,30 @@
         "buildType": "apk"
       },
       "env": {
-        "APP_VARIANT": "development"
+        "APP_VARIANT": "development",
+        "EXPO_PUBLIC_DATA_API_URL": "http://rog.tail17f198.ts.net:3000"
       }
     },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_DATA_API_URL": "http://nas-nazri-arch.tail17f198.ts.net:3000"
       }
     },
     "preview-testflight": {
       "extends": "production",
-      "distribution": "store"
+      "distribution": "store",
+      "env": {
+        "EXPO_PUBLIC_DATA_API_URL": "http://nas-nazri-arch.tail17f198.ts.net:3000"
+      }
     },
-    "production": {}
+    "production": {
+      "env": {
+        "EXPO_PUBLIC_DATA_API_URL": "http://nas-nazri-arch.tail17f198.ts.net:3000"
+      }
+    }
   }
 }

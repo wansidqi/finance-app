@@ -192,17 +192,28 @@ Only two package identities exist:
   a safety snapshot).
 - Every build allows plain `http://` (Android `usesCleartextTraffic` via `plugins/with-cleartext-traffic.js`; iOS
   `NSAllowsLocalNetworking`), because server mode may point at a plain-http LAN address in any build.
-- Default address for every build when nothing is baked in (`EXPO_PUBLIC_DATA_API_URL`): this PC's Tailscale MagicDNS name
-  `http://rog.tail17f198.ts.net:3000` (`DEFAULT_SERVER_URL` in `local/data-source.ts`). It is stable across DHCP
-  changes and reboots, works on any network (phone needs the Tailscale app connected), and the plain-http traffic
-  runs inside the encrypted WireGuard tunnel. Its Tailscale IPv4 (`100.108.210.22` at time of writing) also works
-  but the name is preferable — it follows the device even if the node is re-registered. Replace the default with
-  the staging https URL once that exists.
-- Local preview build (bakes in the data-server address): `powershell -File mobile/scripts/build-apk.ps1 -Env preview [-ServerUrl https://<staging>]`. The address is
-  `-ServerUrl`, else `EXPO_PUBLIC_DATA_API_URL`, else the Tailscale name above. The script refuses localhost/127.x/0.0.0.0.
-- The address comes from the build (`-ServerUrl`/`EXPO_PUBLIC_DATA_API_URL`) or `DEFAULT_SERVER_URL`; there is
-  no address field in the app to change it. `purgeLegacyDataSourceKey()` discards any address saved by an older build at
-  startup. Do not put `EXPO_PUBLIC_DATA_API_URL` or `APP_VARIANT` in `.env`.
+- Addresses are baked per profile via `EXPO_PUBLIC_DATA_API_URL` (public value — see the security note in the
+  `mobile/.env` header; it ships in the JS bundle either way):
+  - **development**: this PC's Tailscale MagicDNS name `http://rog.tail17f198.ts.net:3000`. Also the fallback
+    `DEFAULT_SERVER_URL` (`local/data-source.ts`) when nothing is baked in, so plain `bunx expo start` (Metro,
+    no baked env) talks to this PC. Its Tailscale IPv4 (`100.108.210.22` at time of writing) also works but
+    the name is preferable — it follows the device even if the node is re-registered.
+  - **preview / production**: the NAS's Tailscale MagicDNS name `http://nas-nazri-arch.tail17f198.ts.net:3000`
+    (preview shares the production profile/package, so it uses the production address).
+  Both names are stable across DHCP changes and reboots, work on any network (phone needs the Tailscale app
+  connected), and the plain-http traffic runs inside the encrypted WireGuard tunnel. Replace with the staging
+  https URL once that exists.
+- Three build paths bake the address and must be kept in sync: `eas.json` profile `env` (EAS builds),
+  `scripts/build-apk.ps1` (local builds), and `.github/workflows/ios-unsigned.yml` (direct xcodebuild bypasses
+  `eas.json`). Local build: `powershell -File mobile/scripts/build-apk.ps1 -Env preview|production [-ServerUrl https://<staging>]`.
+  For preview/production the address is `-ServerUrl`, else the `EXPO_PUBLIC_DATA_API_URL` shell env, else the NAS
+  name above; `-Env development -Release` bakes the rog address (debug dev-client builds load JS from Metro
+  instead, so Metro's own process env decides). To run Metro against production temporarily, set the shell env
+  inline (`$env:EXPO_PUBLIC_DATA_API_URL="http://nas-nazri-arch.tail17f198.ts.net:3000"; bunx expo start`) —
+  never via `.env`. The script refuses localhost/127.x/0.0.0.0 for preview/production.
+- The address comes from the build (`-ServerUrl`/`EXPO_PUBLIC_DATA_API_URL`) or, for development/`expo start`,
+  `DEFAULT_SERVER_URL`; there is no address field in the app to change it. `purgeLegacyDataSourceKey()` discards
+  any address saved by an older build at startup. Do not put `EXPO_PUBLIC_DATA_API_URL` or `APP_VARIANT` in `.env`.
 - The server must be reachable at the address: it binds all interfaces on `PORT` (default 3000), so the LAN IP,
   the Tailscale name/IP, and localhost all reach it from this PC. Windows Firewall must allow that port for LAN
   access. Via Tailscale the phone does not need the same Wi-Fi — only the Tailscale app connected (MagicDNS on

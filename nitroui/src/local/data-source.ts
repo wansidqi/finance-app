@@ -22,8 +22,8 @@ const HEALTH_TIMEOUT_MS = 5000;
 /**
  * One-time startup cleanup of the retired mode machinery: deletes the legacy
  * mode key, and also any server address saved by an older build (there is no
- * server-address UI anymore, so the baked-in address or DEFAULT_SERVER_URL
- * applies — the discard the old startup init used to do). Fire-and-forget;
+ * server-address UI anymore, so the baked-in address or the __DEV__-based
+ * dev/prod default below applies — the discard the old startup init used to do). Fire-and-forget;
  * never throws.
  */
 export async function purgeLegacyDataSourceKey(): Promise<void> {
@@ -32,14 +32,22 @@ export async function purgeLegacyDataSourceKey(): Promise<void> {
 }
 
 /**
- * Default data-server address for every build when nothing is typed in the app
- * and nothing is baked in (`EXPO_PUBLIC_DATA_API_URL`): this PC over Tailscale
- * MagicDNS. The name is stable across DHCP changes and reboots, the phone only
- * needs the Tailscale app connected (any network, not just the home LAN), and
- * the plain-http traffic runs inside the encrypted WireGuard tunnel. Replace
+ * Development/production data-server defaults when nothing is typed in the app
+ * and nothing is baked in (`EXPO_PUBLIC_DATA_API_URL`): development builds
+ * (`__DEV__`, i.e. `nitro-ui start`) use this PC over Tailscale MagicDNS;
+ * release bundles (`bun run android|ios --release`) use the NAS
+ * (PRODUCTION_SERVER_URL below). A baked `EXPO_PUBLIC_DATA_API_URL` (shell env
+ * at bundle time) wins over both (getServerUrl()) — e.g. point a dev session
+ * at production temporarily by exporting it before `nitro-ui start`. Both
+ * names are stable across DHCP changes and reboots, the phone only needs the
+ * Tailscale app connected (any network, not just the home LAN), and the
+ * plain-http traffic runs inside the encrypted WireGuard tunnel. Replace
  * with the staging https URL when that exists.
  */
 export const DEFAULT_SERVER_URL = "http://rog.tail17f198.ts.net:3000";
+
+/** Production data-server address (the NAS), used by release bundles when nothing is baked in. */
+export const PRODUCTION_SERVER_URL = "http://nas-nazri-arch.tail17f198.ts.net:3000";
 
 /**
  * The data-server wire version this build speaks (scriptc-backend/src/shared/version.ts).
@@ -97,12 +105,12 @@ export function normalizeServerUrl(input: string): string {
   return `${url.protocol}//${url.host}`;
 }
 
-/** The address typed in the app, else the one baked into the build (`EXPO_PUBLIC_DATA_API_URL`), else this PC's Tailscale name. */
+/** The address typed in the app, else the one baked into the build (`EXPO_PUBLIC_DATA_API_URL`), else the development (this PC) or production (NAS) default by `__DEV__`. */
 export async function getServerUrl(): Promise<string | null> {
   const saved = await SecureStore.getItemAsync(URL_KEY);
   if (saved) return saved;
   const baked = process.env.EXPO_PUBLIC_DATA_API_URL;
-  return baked ? baked.replace(/\/+$/, "") : DEFAULT_SERVER_URL;
+  return baked ? baked.replace(/\/+$/, "") : __DEV__ ? DEFAULT_SERVER_URL : PRODUCTION_SERVER_URL;
 }
 
 /** Saves a typed address (validated) and returns it; an empty string clears it back to the baked-in one. */
