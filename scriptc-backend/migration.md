@@ -1,122 +1,78 @@
-# Finance-notifier — server-first architecture & remaining work
+# Finance-notifier — architecture & remaining work
 
-Updated 2026-12-12. All migration phases are complete; earlier checklists are
-retired to git history (see commit `f92ae86` and earlier). This file keeps only
-the built architecture that must not be re-litigated, ops notes, and the two
-deferred blocks at the bottom.
+Updated 2026-12-12. Migration complete; full history in git (pre-prune at `aa9ee69`).
 
-## Architecture as built (do not re-decide casually)
+## Architecture (settled — do not re-decide casually)
 
-- **Server-first always.** `scriptc-backend` (MySQL `finance`, live on this PC) is
-  the source of truth; the phone's SQLite is an offline mirror (reads) plus the
-  outbox queue (writes). Single authoritative phone assumption. No mode flag or
-  toggle exists; signed-out is always sign-in-gated; fresh accounts auto-activate
-  (`POST /api/import/activate` latch flip) straight into Server mode.
-- **Seed rules.** Phone→server data move is a one-time overwrite (prune server,
-  copy phone; second replace = 409), now only reachable as the rescue path for
-  restored datasets (signed-in + unseeded + local data). Normal flows never
-  import. Server→phone is exact replace via automatic mirror pull. No merge.
-- **Account ownership on device.** Outbox rows and the mirror stamp carry the
-  owning `userId`. Signing in as a different account wipes the previous account's
-  local mirror data + its queued ops before any pull. Sign-out flushes first and
-  is *refused* while offline ops are pending; it prunes local data only when the
-  account was seeded, the queue (pending + failed) is empty, and the server
-  confirmed the logout.
-- **Offline.** Reads fall back to the SQLite mirror (refresh throttled 15 min,
-  flush-before-pull; pull blocked while ops pending). Queued writes sync on
-  reconnect via `sync_outbox` — all creates plus reminder/vault edits+deletes —
-  deduped server-side by `client_uuid` in `sync_dedup` where applicable, with
-  local→server id remapping for dependent ops (persisted across interrupted
-  flushes). Backup shows account management, a conditional "Waiting to sync"
-  list, conditional "Failed to sync" (Retry/Discard), and the rescue-only
-  move-data block. Manual copy/upload buttons were removed (pull is automatic).
-- **Conflict rule (decided 2026-12-12).** Operations replay in server-arrival
-  order, re-validated under lock at apply time; stale/conflicting ops dead-letter
-  visibly, never corrupt. Cross-device impatient re-entry is soft-flagged
-  `possible_duplicate` (different `origin_device_id`, same amount/account within
-  1h) with Keep/Delete — never hard-rejected. No field-level merge/tombstones.
-- **Capture is server-side.** Raw alerts POST to `/api/capture/events` (phone
-  parses nothing in production; the local parser remains dev-test-only). The
-  native queue is the offline queue: failed sends stay queued unacked, retries
-  dedupe by fingerprint; visibility is deferred until online, by design.
-  `GET /capture/log/after/0` = from the beginning.
-- **Settings server-first** via `ui_settings`: hide-amounts, theme, dock slots,
-  state, tz offset. Hijri conversion cache and secure-storage items stay
-  device-local; nisab state rates are server-stored (monthly refresh) with a
-  phone cache.
-- **Gold/Hijri/timestamps.** Live-gold valuation is phone-side: quantity stored
-  server-side, price fetched from BNM Kijang Emas at most once per local day
-  (stale-while-revalidate). Hijri display dates are recomputed on-device via the
-  JAKIM-backed formatter (server tabular strings as fallback); haul projection
-  (`addHijriYear`) remains tabular in both modes (±1–2 days inherent).
-  Reminder due fields are recomputed on the phone clock. Server ISO timestamps
-  vs SQLite formats are internal only (mappers parse both). Day boundaries use
-  the phone's `x-today`/`x-tz-offset`; reports bucket in local space.
-- **Notifications.** Every device signed into the account sends payment-reminder
-  notifications (duplicates across devices accepted, decided 2026-12-12). Zakat
-  notifications likewise local per device.
-- **Encryption at rest (partial, 2026-12-12).** Receipt/vault objects sealed
-  AES-256-GCM (`ENC1`) and free-text columns (transaction/asset/goal/liability
-  name/description/note/platform) encrypted app-layer via crud (`enc:v1:`),
-  keyed by `STORE_ENCRYPTION_KEY` with HMAC-derived per-purpose subkeys
-  (unset = plaintext). Amounts/dates stay SQL-visible for aggregates. Legacy
-  plaintext reads through; writes seal lazily. Key loss = sealed data loss —
-  escrow off-server. Not pursued: MySQL TDE (Enterprise-only) and full E2E
-  (breaks server-side reports/zakat).
-- **API versioning phase 1 (advisory).** `GET /health` advertises `api_version` +
-  `min_client_api_version` (`src/shared/version.ts`); the app sends `x-api-version`
-  everywhere and probes `/health` (update banner only). Nothing is rejected for a
-  missing/old header. Bump `API_VERSION` only on breaking wire changes; raise the
-  minimum only once a newer build exists; keep recovery routes reachable.
-- **Auth is Google-only (2026-12-12).** Server verifies Google ID tokens
-  (tokeninfo; audience = `GOOGLE_CLIENT_ID`, the "Finance Web" client in project
-  `cogent-tract-427403-q8`), links by verified email to pre-existing accounts
-  (data preserved), else creates. Password/OTP/change-password endpoints are
-  removed (404). Delete-account requires a fresh Google token matching the
-  account. Bearer sessions only; NO header-trust bypass anywhere — do not
-  reintroduce one. Live suites take a pre-minted session via
-  `LIVE_SESSION_TOKEN`/`LIVE_USER_ID`/`LIVE_USER_EMAIL` (`mobile/local/live-auth.ts`).
-  Dev resets are gated by `DEV_RESET_SECRET` + `x-dev-reset-secret` header
-  (server `.env` and mobile `EXPO_PUBLIC_DEV_RESET_SECRET`, same gitignored
-  value — never print or commit it).
-- **Files:** receipt/vault bytes in filesystem object storage behind
-  `src/shared/storage.ts` (`FILE_STORAGE_DIR`, default `data/files`;
-  `USER_FILE_QUOTA_BYTES`), sealed at rest when the store key is set. An
-  S3/MinIO swap later changes only that file. Wire format stays base64 JSON.
-- **Access:** Tailscale MagicDNS (`rog.tail17f198.ts.net:3000` baked default).
-  No Caddy/public HTTPS yet. Rate limiting + body limits on (429 + `Retry-After`).
-- **Drive backup retired/hidden** behind `showDriveBackup = false` — code
-  untouched underneath. Server backup = manual full export download from the
-  Backup screen (plaintext JSON file — handle like key material).
-- **Money:** floats both sides (SQLite REAL / MySQL DOUBLE), `round2` everywhere.
-  Schema changes must update the schema-drift test on both sides.
+- **Server-first always.** Server (MySQL `finance`, this PC, :3000 via Tailscale
+  `rog.tail17f198.ts.net:3000`) is source of truth; phone SQLite = mirror + outbox
+  queue only. No mode flag/toggle: signed-out is always sign-in-gated, fresh
+  accounts auto-activate (`POST /api/import/activate`), seeded cache on-device.
+- **Seed/import:** one-time replace push only (2nd = 409); normal flows never
+  import. Mirror pull is exact replace. Rescue path for restored datasets only
+  (Backup move block, signed-in + unseeded + local data).
+- **Account ownership:** outbox rows + mirror stamp carry `userId`. Different
+  account sign-in wipes previous local data/ops before pull. Sign-out flushes
+  first and is refused while offline ops are pending; prune only when seeded,
+  queue empty (pending+failed), and logout server-confirmed.
+- **Offline:** reads fall back to mirror (15-min TTL pull, flush-before-pull,
+  pull blocked while pending). Queued writes (all creates; reminder/vault
+  edits+deletes) sync on reconnect, deduped by `client_uuid` (`sync_dedup`),
+  with local→server id remapping. Backup shows Waiting-to-sync + Failed-to-sync.
+- **Conflicts:** ops replay in arrival order, re-validated under lock; stale ops
+  dead-letter visibly, never corrupt. Cross-device re-entry soft-flagged
+  `possible_duplicate` (different `origin_device_id`, same amount/account ≤1h),
+  Keep/Delete in list — never hard-rejected.
+- **Capture:** server-side only (`POST /api/capture/events`); native queue is the
+  offline queue (visibility deferred until online, fingerprint dedup).
+- **Auth:** Google-only. Server verifies ID tokens (tokeninfo, audience =
+  `GOOGLE_CLIENT_ID`, web client in project `cogent-tract-427403-q8`), links by
+  verified email to existing accounts, else creates. Password/OTP endpoints
+  removed. Delete-account needs a fresh Google token. Bearer sessions; **no
+  header-trust bypass** (`AUTH_DEV_USER_HEADER` must never return). Live suites
+  take `LIVE_SESSION_TOKEN`/`LIVE_USER_ID`/`LIVE_USER_EMAIL` env (see
+  `mobile/local/live-auth.ts`).
+- **Encryption at rest:** receipt/vault objects + selected text columns
+  (transaction/asset/goal/liability name/description/note/platform) sealed
+  AES-256-GCM app-layer (`enc:v1:` / `ENC1`, HMAC subkeys from
+  `STORE_ENCRYPTION_KEY`; unset = plaintext). Amounts/dates stay SQL-visible.
+  Key loss = sealed data loss — escrow off-server. No TDE/E2E (see git history).
+- **Settings/data notes:** ui_settings server-first (theme/dock/hide-amounts/
+  state/tz). Gold: server stores quantity, phone values at BNM price fetched
+  ≤1×/day (stale-while-revalidate). Hijri: display recomputed on-device
+  (JAKIM-backed), haul projection tabular ±1–2d inherent. Nisab state rates
+  server-stored (monthly), Hijri cache phone-only. Timestamps ISO on wire.
+  Money = floats + `round2` both sides; schema-drift test guards both schemas.
+- **API versioning phase 1:** `/health` advertises `api_version` +
+  `min_client_api_version`; app sends `x-api-version`, advisory banner only,
+  never rejects missing/old. Bump only on breaking wire changes.
+- **Files/access:** bytes in filesystem storage behind `src/shared/storage.ts`
+  (`FILE_STORAGE_DIR=data/files`, per-user dirs, `USER_FILE_QUOTA_BYTES`).
+  Drive backup hidden (`showDriveBackup=false`); server backup = manual export
+  download (plaintext JSON — handle like key material). No public HTTPS yet.
 
-## Ops notes
+## Ops
 
-- Live backend: scriptc build outputs `dist/server`; copy it over `dist/server.exe`
-  and start that with cwd `scriptc-backend` (reads `.env` from cwd), port 3000.
-  Stop leftover Gradle/Java daemons before rebuilds (prebuild `--clean` hits
-  EBUSY dex locks otherwise). Verify with `GET /health`.
-- Credentials live only in gitignored `.env` files (server `DATABASE_URL`,
-  `STORE_ENCRYPTION_KEY` escrowed separately off-server) — parse, never print.
-- Integration tests: `MYSQL_TEST_URL` → throwaway `finance_test` DB (migrations
-  create the schema). One MariaDB-only test needs a `seq_1_to_5000` table when
-  running the full suite on MySQL 8 (pre-existing expected failure locally).
-- Pre-dedupe safety snapshot (2026-12-11 incident, historical):
-  `C:\Users\WAS\AppData\Local\Temp\opencode\finance-pre-dedupe-20261211.sql`.
-- scriptc constraint: header objects in `writeHead` must use literal keys, no spreads.
+- Deploy server: `npm run build` in `scriptc-backend/` → copy `dist/server` over
+  `dist/server.exe` → start exe with cwd `scriptc-backend`, port 3000, verify
+  `GET /health`. Kill leftover Gradle daemons before APK rebuilds (EBUSY locks).
+- Secrets only in gitignored `.env` files (server DB URL + store key; mobile
+  `EXPO_PUBLIC_*` + dev-reset secret) — parse, never print/commit.
+- Tests: server suites need `MYSQL_TEST_URL` → throwaway `finance_test`
+  (one MariaDB-only `seq_1_to_5000` test fails on MySQL 8 — pre-existing).
+  scriptc: literal header keys in `writeHead` only; keep coverage at 100%.
 
-## Future ops — backups (do last, when hosting moves off this PC)
+## Remaining (only this)
 
+### Future ops — backups (do last, when hosting moves off this PC)
 - [ ] Full-disk encryption (BitLocker) on the host.
 - [ ] Scheduled encrypted backups: DB dump + `data/files` encrypted (`age`) to an
       off-server copy, backup private key escrowed off-host separately from the
       store key; restore drill.
 
-## Phase C — deferred (not necessary under the current single-phone model)
-
-Revisit only if a second phone edits daily, offline *edits* (not just creates) are
-required, or replace-mirror data loss is actually observed.
+### Phase C — deferred
+Revisit only if a second phone edits daily, offline *edits* are required, or
+replace-mirror data loss is actually observed.
 - [ ] Change tracking: `updated_at`/`deleted_at` tombstones + server cursor.
 - [ ] Device-created UUID ids (removes import remapping).
 - [ ] Server clock as sync order.
