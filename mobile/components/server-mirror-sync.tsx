@@ -1,3 +1,4 @@
+import { registerThisDevice } from "@/services/device-registration";
 import { ensureAccountActivated, refreshServerMirror } from "@/services/server-export";
 import { checkApiVersion } from "@/local/api-version";
 import { onServerSessionChange } from "@/local/server-session";
@@ -19,6 +20,12 @@ export function ServerMirrorSync() {
       // Advisory version probe (local/api-version.ts): fire-and-forget, never blocks the mirror.
       void checkApiVersion();
       if (!(await ensureAccountActivated().catch(() => false))) return;
+      // Register this device for the reminder-notification owner election
+      // (services/device-registration.ts): fire-and-forget alongside the
+      // mirror refresh — it never throws and must not block the refresh.
+      // This kick also runs on sign-in (onServerSessionChange below), so
+      // registration happens there too, not just on launch/foreground.
+      void registerThisDevice().catch(() => {});
       if (live) await refreshServerMirror().catch(() => {});
     };
     // Defer the cold-launch kick a few seconds so the mirror pull/outbox flush
