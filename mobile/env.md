@@ -116,15 +116,17 @@ installing and see.
 
 ## Google Cloud OAuth clients
 
-Project: whatever was created in Google Cloud Console for this app (no
-project ID recorded here — check console.cloud.google.com).
+Project: `cogent-tract-427403-q8` (project number 429470441903), confirmed
+2026-12-12 from the Android dev client's JSON. Note an unrelated project
+`financial-app-506506` also exists in the same browser profile — picking that
+one shows an empty Clients page; always switch to `cogent-tract-427403-q8`.
 
 | Type            | Package / audience             | Fingerprint                                                   | Status                                                                                                                                                                                       |
 | --------------- | ------------------------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Android         | `com.lumvyr.zakattracker`      | `51:84:6B:9B:9B:15:7A:CC:AF:4E:62:41:08:CF:C2:E3:CD:F4:65:1B` | Created 2026-08-27. Confirmed correct — this is `preview`/`production`'s real, permanent signing identity going forward.                                                                     |
 | Android         | `com.lumvyr.zakattracker.dev`  | `59:08:5C:AD:38:82:8B:AF:38:D0:30:F1:CA:AA:57:F7:34:A5:8B:87` | Created. Confirmed working — Google Sign-In no longer throws `DEVELOPER_ERROR` in the dev build. This is the **EAS cloud** build's SHA-1.                                                    |
 | Android         | `com.lumvyr.zakattracker.dev`  | `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25` | **Not created yet.** This is the **local build** (`expo run:android`) SHA-1, from `android/app/debug.keystore`. Causes `UnregisteredOnApiConsole` on locally-built dev installs until added. |
-| Android         | `com.lumvyr.zakattracker.dev`  | `51:84:6B:9B:9B:15:7A:CC:AF:4E:62:41:08:CF:C2:E3:CD:F4:65:1B` | Needed for the **local `build-apk.ps1 -Env development`** APK, which is signed with the same EAS keystore (`credentials.json`) as preview/production. Without it, Connect Google Drive fails with `DEVELOPER_ERROR`. Add via Google Auth Platform → Clients → Create client. |
+| Android         | `com.lumvyr.zakattracker.dev`  | `51:84:6B:9B:9B:15:7A:CC:AF:4E:62:41:08:CF:C2:E3:CD:F4:65:1B` | Created (confirmed 2026-12-12, client "Finance Tracker Dev"). Covers the **local `build-apk.ps1 -Env development`** APK, signed with the same EAS keystore (`credentials.json`) as preview/production. |
 | Web application | n/a (not signing-key-specific) | n/a                                                           | Created 2026-08-27. Client ID: `429470441903-jl8bfdj693pvt6aaj3lrmtcjukc19bd2.apps.googleusercontent.com`                                                                                    |
 
 ## `.env` (local, gitignored)
