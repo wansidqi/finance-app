@@ -1,4 +1,4 @@
-import { hintClass } from "@/components/silver/field-styles";
+import { fieldClass, hintClass, labelClass } from "@/components/silver/field-styles";
 import { SilverButton } from "@/components/silver/silver-button";
 import { haptic, PRESSED_OPACITY } from "@/constants/motion";
 import { palette } from "@/constants/palette";
@@ -6,7 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { getServerSession, onServerSessionChange, ServerSession } from "@/local/server-session";
 import { deleteAccount, signOut, signOutOtherDevices } from "@/services/server-auth";
 import { useEffect, useState } from "react";
-import { Alert, Text, TouchableOpacity, View } from "react-native";
+import { Alert, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { SignInForm } from "./sign-in-form";
 
 /** The phone's current server sign-in, kept in step with sign-in / sign-out anywhere in the app. */
@@ -60,10 +60,12 @@ export function ServerAccountCard() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [confirmEmail, setConfirmEmail] = useState("");
 
   useEffect(() => {
     if (!session) {
       setDeleting(false);
+      setConfirmEmail("");
     }
   }, [session]);
 
@@ -103,32 +105,21 @@ export function ServerAccountCard() {
     }
   };
 
-  const onDeleteAccount = () => {
-    Alert.alert(
-      "Delete this account?",
-      "This permanently deletes your account and everything stored under it on the data server: accounts, transactions, receipts, documents, goals and reminders. It cannot be undone. This phone's own data is not affected. You'll be asked to sign in with Google again to confirm.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete everything",
-          style: "destructive",
-          onPress: async () => {
-            setBusy(true);
-            setMessage(null);
-            try {
-              await deleteAccount();
-              haptic.success();
-              Alert.alert("Account deleted", "Your account and its server data are gone.");
-            } catch (err: any) {
-              setMessage({ ok: false, text: err?.message ?? "Could not delete the account." });
-              haptic.error();
-            } finally {
-              setBusy(false);
-            }
-          },
-        },
-      ],
-    );
+  // Reached only via the type-to-confirm panel below (the Delete button stays
+  // disabled until the typed email matches the signed-in account exactly).
+  const doDeleteAccount = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await deleteAccount();
+      haptic.success();
+      Alert.alert("Account deleted", "Your account and its server data are gone.");
+    } catch (err: any) {
+      setMessage({ ok: false, text: err?.message ?? "Could not delete the account." });
+      haptic.error();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const rule = { borderBottomWidth: 1, borderBottomColor: palette.hairlineSoft };
@@ -160,12 +151,36 @@ export function ServerAccountCard() {
           <Text className={hintClass}>
             Confirming asks you to sign in with Google again, freshly, before anything is deleted.
           </Text>
+          <View className="mt-3">
+            <Text className={labelClass}>Type your email to confirm</Text>
+            <TextInput
+              className={fieldClass}
+              value={confirmEmail}
+              onChangeText={setConfirmEmail}
+              placeholder={session.email}
+              placeholderTextColor={palette.inkFaint}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              editable={!busy}
+              accessibilityLabel="Type your email to confirm deletion"
+            />
+          </View>
           <View className="mt-3.5 flex-row flex-wrap items-center gap-3">
-            <SilverButton label="Delete account" variant="danger" onPress={onDeleteAccount} loading={busy} disabled={busy} />
+            <SilverButton
+              label="Delete account"
+              variant="danger"
+              onPress={doDeleteAccount}
+              loading={busy}
+              disabled={busy || confirmEmail.trim().toLowerCase() !== session.email.trim().toLowerCase()}
+            />
             <SilverButton
               label="Cancel"
               variant="text"
-              onPress={() => setDeleting(false)}
+              onPress={() => {
+                setConfirmEmail("");
+                setDeleting(false);
+              }}
               disabled={busy}
             />
           </View>
@@ -174,7 +189,15 @@ export function ServerAccountCard() {
         <View className="mt-2" style={busy ? { opacity: 0.45 } : undefined}>
           <AccountRow label="Sign out other devices" onPress={onSignOutOthers} disabled={busy} />
           <AccountRow label="Sign out" onPress={onSignOut} disabled={busy} />
-          <AccountRow label="Delete account" danger onPress={() => setDeleting(true)} disabled={busy} />
+          <AccountRow
+            label="Delete account"
+            danger
+            onPress={() => {
+              setConfirmEmail("");
+              setDeleting(true);
+            }}
+            disabled={busy}
+          />
         </View>
       )}
 
