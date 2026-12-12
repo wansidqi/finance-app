@@ -1,2 +1,0 @@
-SERVER_PORT=:3000
-DB_PATH=./sqlite/fiber.sqlite
