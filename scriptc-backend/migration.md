@@ -110,7 +110,11 @@ that must not be re-litigated, plus what is still open.
       (done 2026-12-11, with local→server id remap chains incl. goal sources and
       liability pay-from links). Offline queue now covers all creates plus
       reminder/vault edits and deletes. Phase 2b prerequisite cleared.
-- [ ] Server-mode speed on the real phone network (server timings measured fine).
+- [x] Server-mode speed measured from the phone (2026-12-12, Poco F7 over
+      Tailscale/LAN): HTTP requests 25–70ms total (connect ~10–16ms, TTFB
+      ~25–60ms, MagicDNS lookup 3–7ms); server processing measured 5–40ms
+      loopback previously. No optimization indicated at current scale — revisit
+      if transaction rows grow into the thousands (list endpoint is unpaginated).
 
 ### Accepted / by design (no fix planned)
 - [x] Hijri dates in server mode are recomputed on-device (JAKIM-backed formatter,
