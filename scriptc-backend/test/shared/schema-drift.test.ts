@@ -41,7 +41,6 @@ const SERVER_ONLY: Record<string, string> = {
   import_map: "device id -> server id map kept by the import",
   data_seed_state: "one-time phone->server replace flag per account",
   sync_dedup: "client uuid -> server row id for offline write retries",
-  user_devices: "per-user device registry for cross-device reminder notification ownership",
 };
 
 /** Same name, different purpose or shape on purpose: not compared column by column. */
