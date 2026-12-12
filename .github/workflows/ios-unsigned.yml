@@ -8,7 +8,7 @@ name: iOS unsigned release build
 # Then download the "zakat-tracker-ios-unsigned" artifact from the finished run.
 #
 # Repo variables used (Settings -> Secrets and variables -> Actions -> Variables):
-#   EXPO_PUBLIC_API_URL, EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
+#   EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
 # They are baked into the JS bundle at build time (the EXPO_PUBLIC_ prefix means
 # they ship in the app anyway), so plain variables are fine - no secrets needed.
 
@@ -23,7 +23,6 @@ jobs:
       run:
         working-directory: mobile
     env:
-      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID }}
       # Production data server, baked in directly (same URL as the eas.json
       # production profile) — this workflow bypasses eas.json, and a release

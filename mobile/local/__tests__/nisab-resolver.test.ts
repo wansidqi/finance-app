@@ -21,26 +21,39 @@ jest.mock("expo-sqlite", () => {
   };
 });
 
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+
 import { resolveNisab } from "../nisab-resolver";
 import { invalidateStateNisabCache } from "../nisab-state-sync-service";
 import { STATIC_NISAB_FALLBACK } from "../nisab-static-fallback";
 
 const originalFetch = global.fetch;
-const originalUrl = process.env.EXPO_PUBLIC_API_URL;
+const originalUrl = process.env.EXPO_PUBLIC_DATA_API_URL;
 
 beforeEach(() => {
+  mockStore.clear();
   invalidateStateNisabCache();
 });
 
 afterEach(() => {
   global.fetch = originalFetch;
-  if (originalUrl === undefined) delete process.env.EXPO_PUBLIC_API_URL;
-  else process.env.EXPO_PUBLIC_API_URL = originalUrl;
+  if (originalUrl === undefined) delete process.env.EXPO_PUBLIC_DATA_API_URL;
+  else process.env.EXPO_PUBLIC_DATA_API_URL = originalUrl;
   invalidateStateNisabCache();
 });
 
 function mockBackendStates(states: object[]) {
-  process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
+  process.env.EXPO_PUBLIC_DATA_API_URL = "https://api.example.com";
   global.fetch = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ states }),
@@ -64,15 +77,17 @@ async function seedLocation(state: string): Promise<void> {
 // — "unavailable" is reserved for the (no longer normally reachable) case
 // where even that local snapshot has nothing.
 test("falls back to PPZ's static figure when no location has ever been detected", async () => {
+  global.fetch = jest.fn().mockRejectedValue(new Error("network down")) as any;
   const result = await resolveNisab();
   const ppz = STATIC_NISAB_FALLBACK.find((r) => r.state === "wp_kl_putrajaya_labuan")!;
   expect(result.nisabRM).toBe(ppz.nisabRM);
   expect(result.source).toEqual({ kind: "ppz_fallback", sourceUrl: ppz.sourceUrl, asOf: ppz.asOf });
 });
 
-test("resolves the detected state's static fallback rate when the backend isn't configured", async () => {
+test("resolves the detected state's static fallback rate when the backend isn't reachable", async () => {
   await seedLocation("johor");
-  delete process.env.EXPO_PUBLIC_API_URL;
+  delete process.env.EXPO_PUBLIC_DATA_API_URL;
+  global.fetch = jest.fn().mockRejectedValue(new Error("network down")) as any;
 
   const result = await resolveNisab();
   const johor = STATIC_NISAB_FALLBACK.find((r) => r.state === "johor")!;

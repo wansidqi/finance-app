@@ -74,10 +74,9 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
   // resolveNisab() always falls through to this PPZ entry.
   const MOCK_NISAB_RM = 100000;
   const originalFetch = global.fetch;
-  const originalUrl = process.env.EXPO_PUBLIC_API_URL;
+  const originalUrl = process.env.EXPO_PUBLIC_DATA_API_URL;
 
   beforeAll(async () => {
-    process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
     process.env.EXPO_PUBLIC_DATA_API_URL = "http://server.test";
     await setServerSession({ token: "tok", userId: "u1", email: "me@example.com" });
     await cacheSeeded(true);
@@ -98,8 +97,8 @@ describe("local-first integration (real SQLite via node:sqlite)", () => {
 
   afterAll(() => {
     global.fetch = originalFetch;
-    if (originalUrl === undefined) delete process.env.EXPO_PUBLIC_API_URL;
-    else process.env.EXPO_PUBLIC_API_URL = originalUrl;
+    if (originalUrl === undefined) delete process.env.EXPO_PUBLIC_DATA_API_URL;
+    else process.env.EXPO_PUBLIC_DATA_API_URL = originalUrl;
   });
 
   test("create a CASH asset and see it reflected in getAllAssets", async () => {

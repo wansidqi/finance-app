@@ -9,7 +9,7 @@ export const useGetDetectedLocation = () => {
   });
 };
 
-/** Every jurisdiction backend currently has a nisab figure for — scraped or AI fallback, tagged via `isScraped`. Empty if no backend is configured/reachable, which is expected until EXPO_PUBLIC_API_URL is set. */
+/** Every jurisdiction with a nisab figure — server-provided (scraped or AI fallback, tagged via `isScraped`), with the local static snapshot filling any state the server doesn't cover. */
 export const useGetAllStateNisabRates = () => {
   return useQuery({
     queryKey: ["zakat-state-nisab-rates"],

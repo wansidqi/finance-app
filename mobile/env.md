@@ -145,7 +145,7 @@ them as the same native build and served the `.dev`-package artifact for
 both (this is why an early preview APK showed up as "Zakat Tracker (Dev)").
 
 A local `mobile/.env` (gitignored) does exist for `EXPO_PUBLIC_*` vars only
-(`EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`) — still no
+(`EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_DEV_RESET_SECRET`) — still no
 `APP_VARIANT`/`EXPO_PUBLIC_DATA_API_URL` in it. The data-source switch is shown
 in every build regardless (`dataSourceControlsVisible()` always returns true),
 so plain `bunx expo start` needs no variant env for it.

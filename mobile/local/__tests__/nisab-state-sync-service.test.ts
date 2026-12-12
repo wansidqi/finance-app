@@ -7,35 +7,49 @@
 // client's own behavior, including how it fills gaps with
 // nisab-static-fallback.ts's local snapshot.
 
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => {
+    mockStore.set(k, v);
+  },
+  deleteItemAsync: async (k: string) => {
+    mockStore.delete(k);
+  },
+}));
+jest.mock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
+
+import { DEFAULT_SERVER_URL } from "../data-source";
 import { getAllStateNisabRates, getStateNisab, invalidateStateNisabCache } from "../nisab-state-sync-service";
 import { STATIC_NISAB_FALLBACK } from "../nisab-static-fallback";
 
 const originalFetch = global.fetch;
-const originalUrl = process.env.EXPO_PUBLIC_API_URL;
+const originalUrl = process.env.EXPO_PUBLIC_DATA_API_URL;
 
 beforeEach(() => {
+  mockStore.clear();
   invalidateStateNisabCache();
 });
 
 afterEach(() => {
   global.fetch = originalFetch;
-  if (originalUrl === undefined) delete process.env.EXPO_PUBLIC_API_URL;
-  else process.env.EXPO_PUBLIC_API_URL = originalUrl;
+  if (originalUrl === undefined) delete process.env.EXPO_PUBLIC_DATA_API_URL;
+  else process.env.EXPO_PUBLIC_DATA_API_URL = originalUrl;
   invalidateStateNisabCache();
 });
 
 describe("getAllStateNisabRates", () => {
-  test("falls back entirely to the static snapshot when EXPO_PUBLIC_API_URL isn't configured", async () => {
-    delete process.env.EXPO_PUBLIC_API_URL;
-    global.fetch = jest.fn();
+  test("falls back entirely to the static snapshot when nothing is baked in and the default server is unreachable", async () => {
+    delete process.env.EXPO_PUBLIC_DATA_API_URL;
+    global.fetch = jest.fn().mockRejectedValue(new Error("network down")) as any;
 
     const rates = await getAllStateNisabRates();
     expect(rates).toEqual(STATIC_NISAB_FALLBACK);
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(global.fetch).toHaveBeenCalledWith(`${DEFAULT_SERVER_URL}/api/zakat/nisab-states`, expect.anything());
   });
 
   test("maps a successful backend response, preserving isScraped/zakatAgency/goldUrufWornGrams, and fills remaining states from the static fallback", async () => {
-    process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
+    process.env.EXPO_PUBLIC_DATA_API_URL = "https://api.example.com";
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -92,7 +106,7 @@ describe("getAllStateNisabRates", () => {
   });
 
   test("filters out entries with no state key or a non-finite nisabRM, still falling back to the static snapshot for the rest", async () => {
-    process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
+    process.env.EXPO_PUBLIC_DATA_API_URL = "https://api.example.com";
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -113,21 +127,21 @@ describe("getAllStateNisabRates", () => {
   });
 
   test("falls back entirely to the static snapshot when the backend responds with a non-2xx status", async () => {
-    process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
+    process.env.EXPO_PUBLIC_DATA_API_URL = "https://api.example.com";
     global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 500 }) as any;
 
     expect(await getAllStateNisabRates()).toEqual(STATIC_NISAB_FALLBACK);
   });
 
   test("falls back entirely to the static snapshot rather than throwing when fetch itself rejects", async () => {
-    process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
+    process.env.EXPO_PUBLIC_DATA_API_URL = "https://api.example.com";
     global.fetch = jest.fn().mockRejectedValue(new Error("network down")) as any;
 
     expect(await getAllStateNisabRates()).toEqual(STATIC_NISAB_FALLBACK);
   });
 
   test("caches the result — a second call within the TTL doesn't refetch", async () => {
-    process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
+    process.env.EXPO_PUBLIC_DATA_API_URL = "https://api.example.com";
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -141,7 +155,7 @@ describe("getAllStateNisabRates", () => {
   });
 
   test("invalidateStateNisabCache forces the next call to refetch", async () => {
-    process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
+    process.env.EXPO_PUBLIC_DATA_API_URL = "https://api.example.com";
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -158,7 +172,7 @@ describe("getAllStateNisabRates", () => {
 
 describe("getStateNisab", () => {
   test("finds the matching state from the full list", async () => {
-    process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
+    process.env.EXPO_PUBLIC_DATA_API_URL = "https://api.example.com";
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -174,7 +188,7 @@ describe("getStateNisab", () => {
   });
 
   test("falls back to the static snapshot when the backend's list doesn't cover the state", async () => {
-    process.env.EXPO_PUBLIC_API_URL = "https://api.example.com";
+    process.env.EXPO_PUBLIC_DATA_API_URL = "https://api.example.com";
     global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ states: [] }) }) as any;
 
     const rate = await getStateNisab("perlis");

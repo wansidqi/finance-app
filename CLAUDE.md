@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Monorepo, no root package.json/workspace tooling — each top-level app folder (`mobile`, `backend-v2`, `backend`) is independent with its own dependencies and commands.
 
 - **`mobile`** — the product. "Zakat Tracker" (branded name), a local-first Expo/React Native personal finance + zakat app for Malaysian users. This is where nearly all active work happens.
-- **`backend-v2`** — active Cloudflare Workers (Hono) service. Its only job today is resolving per-state zakat nisab (scrape + Gemini AI fallback, cached in KV, refreshed on a monthly cron). Deployed at the URL in `mobile/.env`'s `EXPO_PUBLIC_API_URL`.
+- **`scriptc-backend`** — active server (own MySQL client + HTTP router, compiled with scriptc). Source of truth for app data, and serves per-state zakat nisab (`GET /api/zakat/nisab-states`, scrape + Gemini AI fallback, cached in MySQL, refreshed on a schedule) at the same address the app uses for data (`EXPO_PUBLIC_DATA_API_URL` / `getServerUrl()`) — the endpoint formerly served by the now-dead `backend-v2` Cloudflare Workers service.
 - **`backend`** — legacy Go/Fiber backend from before the app went local-first. Superseded by on-device SQLite for assets/liabilities/zakat, and superseded by `backend-v2` for nisab resolution (see commit `6b922dd`). Not part of the active app's request path; avoid extending it — put new server-side logic in `backend-v2` instead unless told otherwise.
 
 ## `mobile` — commands
@@ -61,7 +61,7 @@ Path alias: `@/*` maps to `mobile/*` (see `tsconfig.json`).
 
 ### Nisab resolution (representative cross-cutting flow)
 
-`local/nisab-resolver.ts` → `local/nisab-state-sync-service.ts` (fetches all 14 states' rates from `backend-v2`'s `GET /api/zakat/nisab-states`, 5-min in-memory cache, empty list if `EXPO_PUBLIC_API_URL` is unset/unreachable) → falls back per-state to `local/nisab-static-fallback.ts`'s hand-collected snapshot (see `local/SCRAPING.md` for sourcing notes/status per state) → if still nothing, resolves to an explicit "unavailable" (`NisabSource.kind === "unavailable"`), never a synthesized number. Resolution prefers the user's GPS-detected state (`local/state-location-service.ts`), then PPZ-MAIWP as a generic fallback.
+`local/nisab-resolver.ts` → `local/nisab-state-sync-service.ts` (fetches all 14 states' rates from scriptc-backend's `GET /api/zakat/nisab-states` via `getServerUrl()`, 5-min in-memory cache, static snapshot filling any state the fetch doesn't return) → falls back per-state to `local/nisab-static-fallback.ts`'s hand-collected snapshot (see `local/SCRAPING.md` for sourcing notes/status per state) → if still nothing, resolves to an explicit "unavailable" (`NisabSource.kind === "unavailable"`), never a synthesized number. Resolution prefers the user's GPS-detected state (`local/state-location-service.ts`), then PPZ-MAIWP as a generic fallback.
 
 ### Backups
 

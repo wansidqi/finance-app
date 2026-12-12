@@ -1,4 +1,5 @@
 import { MalaysiaStateKey, StateNisabRate } from "@/interface/nisab-state";
+import { getServerUrl } from "./data-source";
 import { getDb } from "./db";
 import { STATIC_NISAB_FALLBACK } from "./nisab-static-fallback";
 
@@ -10,7 +11,9 @@ import { STATIC_NISAB_FALLBACK } from "./nisab-static-fallback";
  * shared across every app install. This file used to run that scrape
  * itself, independently, on every single device (8 external site fetches
  * per sync) — now it just reads one small JSON response instead.
- * `EXPO_PUBLIC_API_URL` is optional: unset, unreachable, or a bad response
+ * The base address comes from `getServerUrl()` (local/data-source.ts) —
+ * the same data-server address as everything else, since scriptc-backend
+ * serves this endpoint. An unreachable server or a bad response
  * simply resolves to an empty list — getAllStateNisabRates() then fills any
  * state that's still missing from `nisab-static-fallback.ts`'s hand-collected
  * snapshot, so the app has real per-state numbers even with no backend
@@ -52,10 +55,9 @@ async function fetchWithTimeout(url: string): Promise<Response> {
 }
 
 async function fetchAllStateNisabRates(): Promise<StateNisabRate[]> {
-  const baseUrl = process.env.EXPO_PUBLIC_API_URL;
-  if (!baseUrl) return [];
-
   try {
+    const baseUrl = await getServerUrl();
+    if (!baseUrl) return [];
     const resp = await fetchWithTimeout(`${baseUrl}/api/zakat/nisab-states`);
     if (!resp.ok) return [];
 
