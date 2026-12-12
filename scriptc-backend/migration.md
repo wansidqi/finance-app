@@ -113,13 +113,16 @@ that must not be re-litigated, plus what is still open.
 - [ ] Server-mode speed on the real phone network (server timings measured fine).
 
 ### Accepted / by design (no fix planned)
-- [ ] Hijri dates use the server's tabular estimate (can be a day off).
-- [ ] Day boundaries follow the phone's `x-today` / `x-tz-offset`.
+- [ ] Day boundaries follow the phone's `x-today` / `x-tz-offset` (audited 2026-12-12:
+      reports already bucket in local space; only server transaction ordering uses
+      UTC day, discarded client-side). Hijri dates are recomputed on-device in
+      server mode (JAKIM-backed formatter), so the tabular-estimate difference is gone.
 - [ ] Gold values and account totals recomputed in the app.
 - [ ] Reminder due fields computed on the phone's clock.
 - [ ] Server ISO timestamps vs SQLite timestamp format.
-- [ ] Hijri/nisab caches stay device-local; app backup/restore covers the device only
-      (server backups decided against for now).
+- [ ] Hijri/nisab caches stay device-local; Drive backup/restore covers the device
+      only (hidden UI). Server backup = manual full export download from the Backup
+      screen (added 2026-12-12; no scheduled server backups).
 - [ ] Import is one-way replace; no merge after seed. Server ids differ from device
       ids (import remapping) — external references must not assume id stability.
 
