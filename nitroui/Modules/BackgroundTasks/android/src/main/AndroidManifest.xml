@@ -1,0 +1,35 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+  <application>
+    <!--
+      WorkManager's default initializer (androidx.startup), which creates
+      the WorkManager instance HybridBackgroundTasks talks to. NOTE:
+      `nitro-ui prepare` does not merge module manifests into the app, so
+      this provider must ALSO be declared in
+      android/app/src/main/AndroidManifest.xml (inside <application>):
+
+        <provider
+          android:name="androidx.startup.InitializationProvider"
+          android:authorities="${applicationId}.androidx-startup"
+          android:exported="false"
+          tools:node="merge">
+          <meta-data
+            android:name="androidx.work.WorkManagerInitializer"
+            android:value="androidx.startup" />
+        </provider>
+
+      (work-runtime ships this itself as a library manifest entry; the
+      explicit declaration keeps the requirement visible and survives any
+      future manifest trimming.)
+    -->
+    <provider
+      android:name="androidx.startup.InitializationProvider"
+      android:authorities="${applicationId}.androidx-startup"
+      android:exported="false"
+      tools:node="merge">
+      <meta-data
+        android:name="androidx.work.WorkManagerInitializer"
+        android:value="androidx.startup" />
+    </provider>
+  </application>
+</manifest>

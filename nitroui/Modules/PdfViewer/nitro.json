@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "pdfviewer"
+  ],
+  "apple": {
+    "moduleName": "PdfViewer"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "pdfviewer"
+    ],
+    "cxxLibName": "PdfViewer"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

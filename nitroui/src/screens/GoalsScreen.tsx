@@ -1,0 +1,360 @@
+import { useEffect, useState } from 'react'
+import { List, ListDataSource, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { GoalSheet } from '../components/goals/goal-sheet'
+import { IconButton } from '../components/silver/icon-button'
+import { SilverIcon } from '../components/silver/silver-icon'
+import { palette } from '../constants/palette'
+import type { GoalWithProgress } from '../interface/goal'
+import { getGoals } from '../local/goal-service'
+import { round2 } from '../local/money'
+
+// Real Goals screen (read-only pilot): saved-now header + goal rows grouped
+// by folder, via getGoals() (active by priority, then completed).
+// Rendering follows TransactionsScreen/HomeScreen: `List` (native recycled
+// cells via ListDataSource) because goals are an unbounded collection and
+// each row carries a progress bar — ScrollView would keep every row in the
+// tree (docs/components/list.md vs scroll-view.md). The renderers below are
+// module-scope: they read the live `palette` object when a cell binds.
+// Grouping mirrors mobile/components/goals: active goals grouped by their
+// freeform folder (headers shown only when a named folder exists, "Unfiled"
+// otherwise), completed goals under their own section at the end.
+// The source icon is an Ionicons glyph name; SilverIcon currently maps only
+// a few glyphs and placeholders the rest (no icon font in the renderer).
+// The header "+" opens GoalSheet (create; its edit mode carries delete).
+// TODO(real port): complete/reopen/move actions
+// (completeGoal/reopenGoal/moveGoal), folder collapse,
+// hide-amounts privacy toggle, pull-to-refresh (List refreshControl),
+// remount/rebind on theme change, and custom fonts (system font for now).
+
+type GoalRowData = {
+  title: string
+  iconName: string
+  percentLabel: string
+  /** 0..100, drives the progress-bar fill width (percent string). */
+  progressPct: number
+  barColor: string
+  amountsLabel: string
+  metaLabel: string
+  shortfallLabel: string | null
+}
+
+type SectionRowData = {
+  title: string
+  countLabel: string
+}
+
+type Rows = { section: SectionRowData; goal: GoalRowData }
+
+const renderers: ListRenderers<Rows> = {
+  section: ({ item }) => {
+    const d = item.data
+    return (
+      <View layout={{ flexDirection: 'row', alignItems: 'baseline', paddingHorizontal: 2, paddingTop: 14, paddingBottom: 6 }}>
+        <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+          {d.title}
+        </Text>
+        <Text color={palette.inkFaint} fontSize={12} layout={{ marginLeft: 8 }} numberOfLines={1} iosRenderer="core-text">
+          {d.countLabel}
+        </Text>
+      </View>
+    )
+  },
+  goal: ({ item }) => {
+    const d = item.data
+    return (
+      <View
+        layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
+        style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
+      >
+        <View
+          layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}
+          style={{ background: palette.ground, cornerRadius: 12 }}
+        >
+          <SilverIcon name={d.iconName} size={20} color={palette.verdigrisLt} />
+        </View>
+        <View layout={{ flex: 1 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+              {d.title}
+            </Text>
+            <Text color={palette.inkBright} fontSize={14} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
+              {d.percentLabel}
+            </Text>
+          </View>
+          <View
+            layout={{ height: 8, marginTop: 8, overflow: 'hidden' }}
+            style={{ background: palette.ground, cornerRadius: 4 }}
+          >
+            {d.progressPct > 0 ? (
+              <View layout={{ width: `${d.progressPct}%`, height: 8 }} style={{ background: d.barColor, cornerRadius: 4 }} />
+            ) : null}
+          </View>
+          <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 6 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+            {d.amountsLabel}
+          </Text>
+          <Text color={palette.inkFaint} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+            {d.metaLabel}
+          </Text>
+          {d.shortfallLabel != null ? (
+            <Text color={palette.ember} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+              {d.shortfallLabel}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    )
+  },
+}
+
+function createDataSource() {
+  return new ListDataSource<Rows>({
+    isContentEqualByType: {
+      section: (before, after) =>
+        before.data.title === after.data.title && before.data.countLabel === after.data.countLabel,
+      goal: (before, after) =>
+        before.data.title === after.data.title &&
+        before.data.iconName === after.data.iconName &&
+        before.data.percentLabel === after.data.percentLabel &&
+        before.data.progressPct === after.data.progressPct &&
+        before.data.barColor === after.data.barColor &&
+        before.data.amountsLabel === after.data.amountsLabel &&
+        before.data.metaLabel === after.data.metaLabel &&
+        before.data.shortfallLabel === after.data.shortfallLabel,
+    },
+  })
+}
+
+const rmFormatter: Intl.NumberFormat | null = (() => {
+  try {
+    return new Intl.NumberFormat('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  } catch {
+    return null
+  }
+})()
+
+function groupSelected(value: number): string {
+  const [whole, fraction] = value.toFixed(2).split('.')
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return fraction != null ? `${grouped}.${fraction}` : grouped
+}
+
+function formatRM(value: number): string {
+  const rounded = round2(Math.abs(value))
+  const body = rmFormatter ? rmFormatter.format(rounded) : groupSelected(rounded)
+  return `RM ${body}`
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** Mobile shows the target as "Mon YYYY" (en-MY). */
+function formatTargetDate(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10)
+  return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`
+}
+
+const UNFILED = 'Unfiled'
+
+function folderOf(g: GoalWithProgress): string {
+  return g.folder?.trim() ? g.folder.trim() : UNFILED
+}
+
+function toRow(g: GoalWithProgress): GoalRowData {
+  const done = g.status === 'COMPLETED'
+  const percent = Math.round(Math.max(0, Math.min(1, g.progress)) * 100)
+  const metaParts: string[] = [done ? 'Completed' : g.reached ? 'Target reached' : 'Active']
+  if (g.target_date) metaParts.push(`by ${formatTargetDate(g.target_date)}`)
+  if (!done) {
+    metaParts.push(
+      g.sources.length > 0
+        ? `${g.sources.length} ${g.sources.length === 1 ? 'source' : 'sources'}`
+        : 'No source yet',
+    )
+  }
+  return {
+    // Fallback glyph mirrors mobile goal-icons GOAL_ICONS[0].
+    title: g.name,
+    iconName: g.icon?.trim() ? g.icon.trim() : 'wallet-outline',
+    percentLabel: done ? 'Done' : `${percent}%`,
+    progressPct: percent,
+    barColor: done || g.reached ? palette.gold : palette.verdigrisLt,
+    amountsLabel: `${formatRM(g.current)} / ${formatRM(g.target_amount)}`,
+    metaLabel: metaParts.join(' · '),
+    shortfallLabel: !done && round2(g.shortfall) > 0 ? `${formatRM(g.shortfall)} short of what you reserved` : null,
+  }
+}
+
+type ListItem =
+  | { type: 'section'; key: string; data: SectionRowData; height: number }
+  | { type: 'goal'; key: string; data: GoalRowData; height: number }
+
+const GOAL_ROW_HEIGHT = 108
+const GOAL_ROW_HEIGHT_WITH_SHORTFALL = 128
+const SECTION_ROW_HEIGHT = 44
+
+function countLabel(n: number): string {
+  return `${n} ${n === 1 ? 'goal' : 'goals'}`
+}
+
+function toListItems(goals: GoalWithProgress[]): ListItem[] {
+  const active = goals.filter((g) => g.status === 'ACTIVE')
+  const completed = goals.filter((g) => g.status === 'COMPLETED')
+  const showFolderHeaders = active.some((g) => folderOf(g) !== UNFILED)
+
+  // Groups in first-appearance order, service order preserved within each.
+  const groups = new Map<string, GoalWithProgress[]>()
+  for (const g of active) {
+    const folder = folderOf(g)
+    const group = groups.get(folder)
+    if (group) group.push(g)
+    else groups.set(folder, [g])
+  }
+
+  const items: ListItem[] = []
+  const pushGoal = (g: GoalWithProgress) => {
+    const data = toRow(g)
+    items.push({
+      type: 'goal',
+      key: String(g.id),
+      data,
+      height: data.shortfallLabel != null ? GOAL_ROW_HEIGHT_WITH_SHORTFALL : GOAL_ROW_HEIGHT,
+    })
+  }
+
+  for (const [folder, groupGoals] of groups) {
+    if (showFolderHeaders) {
+      items.push({
+        type: 'section',
+        key: `folder-${folder}`,
+        data: { title: folder, countLabel: countLabel(groupGoals.length) },
+        height: SECTION_ROW_HEIGHT,
+      })
+    }
+    groupGoals.forEach(pushGoal)
+  }
+
+  if (completed.length > 0) {
+    items.push({
+      type: 'section',
+      key: 'completed',
+      data: { title: 'Completed', countLabel: countLabel(completed.length) },
+      height: SECTION_ROW_HEIGHT,
+    })
+    completed.forEach(pushGoal)
+  }
+
+  return items
+}
+
+type LoadState =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; count: number; savedLabel: string; subLabel: string; shortfallLabel: string | null }
+
+export function GoalsScreen() {
+  const [dataSource] = useState(createDataSource)
+  const [state, setState] = useState<LoadState>({ status: 'loading' })
+  const [showGoalSheet, setShowGoalSheet] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        // getGoals(): every goal with computed progress (current = backed
+        // amount, progress 0..1), active by priority then completed.
+        const goals = await getGoals()
+        if (cancelled) return
+        const active = goals.filter((g) => g.status === 'ACTIVE')
+        const completedCount = goals.length - active.length
+        const saved = round2(active.reduce((sum, g) => sum + g.current, 0))
+        const target = round2(active.reduce((sum, g) => sum + g.target_amount, 0))
+        const shortfall = round2(active.reduce((sum, g) => sum + g.shortfall, 0))
+        dataSource.replaceData(toListItems(goals))
+        setState({
+          status: 'ready',
+          count: goals.length,
+          savedLabel: formatRM(saved),
+          subLabel:
+            active.length > 0
+              ? `of ${formatRM(target)} · ${active.length} active ${active.length === 1 ? 'goal' : 'goals'}${
+                  completedCount > 0 ? ` · ${completedCount} completed` : ''
+                }`
+              : `${completedCount} completed ${completedCount === 1 ? 'goal' : 'goals'}`,
+          shortfallLabel: shortfall > 0 ? `${formatRM(shortfall)} reserved isn't in your accounts anymore.` : null,
+        })
+      } catch (err) {
+        if (!cancelled) {
+          setState({
+            status: 'error',
+            message: err instanceof Error ? err.message : String(err),
+          })
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [dataSource, reloadKey])
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
+      <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Text color={palette.inkBright} fontSize={26} fontWeight="bold" layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
+            Goals
+          </Text>
+          <IconButton icon="add" label="Add goal" onPress={() => setShowGoalSheet(true)} />
+        </View>
+        {state.status === 'ready' ? (
+          <View layout={{ marginTop: 8 }}>
+            <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} iosRenderer="core-text">
+              {'Saved towards goals'}
+            </Text>
+            <Text color={palette.inkBright} fontSize={26} fontWeight="bold" layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+              {state.savedLabel}
+            </Text>
+            <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+              {state.subLabel}
+            </Text>
+            {state.shortfallLabel != null ? (
+              <Text color={palette.ember} fontSize={13} layout={{ marginTop: 6 }} numberOfLines={2}>
+                {state.shortfallLabel}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+
+      {state.status === 'loading' ? (
+        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
+          <Text color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">Loading goals…</Text>
+        </View>
+      ) : state.status === 'error' ? (
+        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
+          <Text color={palette.ember} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">Couldn’t load goals</Text>
+          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={4}>{state.message}</Text>
+        </View>
+      ) : state.count === 0 ? (
+        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
+          <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">No goals yet</Text>
+          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>Set a target, then reserve money for it from one or more of your accounts.</Text>
+        </View>
+      ) : (
+        <List
+          dataSource={dataSource}
+          renderers={renderers}
+          estimatedItemSize={GOAL_ROW_HEIGHT}
+          contentPadding={{ top: 8, right: 20, bottom: 24, left: 20 }}
+          layout={{ flex: 1 }}
+        />
+      )}
+
+      <GoalSheet
+        visible={showGoalSheet}
+        onClose={() => setShowGoalSheet(false)}
+        onSaved={() => setReloadKey((k) => k + 1)}
+      />
+    </View>
+  )
+}

@@ -34,6 +34,17 @@
 			</array>
 		</dict>
 	</dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.lumvyr.zakattracker.bg.zakat-reminder-background-sync</string>
+		<string>com.lumvyr.zakattracker.bg.payment-reminder-background-sync</string>
+		<string>com.lumvyr.zakattracker.bg.finance-backup-background-sync</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>processing</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

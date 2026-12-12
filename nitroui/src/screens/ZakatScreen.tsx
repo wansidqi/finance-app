@@ -1,0 +1,231 @@
+import { useEffect, useState } from 'react'
+import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
+import { categoryColor, palette } from '../constants/palette'
+import { MALAYSIA_STATE_LABELS, type NisabSource } from '../interface/nisab-state'
+import type { ZakatTrackerDto } from '../interface/zakat'
+import { round2 } from '../local/money'
+import { resolveNisab } from '../local/nisab-resolver'
+import { getAllCategories } from '../local/zakat-service'
+
+// Real Zakat screen (pilot): per-category due amounts + nisab banner.
+// Rendering uses ScrollView + ScrollViewContent (not List) because this is
+// a short page of fixed sections — at most four asset categories — which
+// is exactly the ScrollView case in docs/components/scroll-view.md; List
+// (recycled cells) is for long feeds such as Home's accounts.
+// No navigation here: the parent (App.tsx) wires routes.
+// TODO: payment actions — "Pay zakat now" (upsertTracker), editing haul
+// start (setHaulStart), location detection, and the full state-nisab list.
+// Read-only for now; custom fonts also TODO (system font for now).
+
+const CATEGORY_LABELS: Record<string, string> = {
+  CASH: 'Cash & Savings',
+  GOLD: 'Gold',
+  CRYPTO: 'Crypto',
+  STOCK: 'Stock',
+}
+
+const rmFormatter: Intl.NumberFormat | null = (() => {
+  try {
+    return new Intl.NumberFormat('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  } catch {
+    return null
+  }
+})()
+
+function groupSelected(value: number): string {
+  const [whole, fraction] = value.toFixed(2).split('.')
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return fraction != null ? `${grouped}.${fraction}` : grouped
+}
+
+function formatRM(value: number): string {
+  const rounded = round2(Math.abs(value))
+  const body = rmFormatter ? rmFormatter.format(rounded) : groupSelected(rounded)
+  return `${round2(value) < 0 ? '-' : ''}RM ${body}`
+}
+
+/** ISO date part (YYYY-MM-DD) shown directly, per pilot convention. */
+function isoDatePart(iso: string | null): string | null {
+  if (!iso) return null
+  const part = iso.slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(part) ? part : iso
+}
+
+function isDue(c: ZakatTrackerDto): boolean {
+  return c.haul_status === 'DUE' || c.haul_status === 'OVERDUE'
+}
+
+function statusLabel(c: ZakatTrackerDto): string {
+  if (c.haul_status === 'OVERDUE') return 'Overdue'
+  if (c.haul_status === 'DUE') return 'Due'
+  if (c.nisab_reached === null || c.nisab == null) return 'Nisab unavailable'
+  if (!c.nisab_reached) return 'Below nisab'
+  return c.haul_start_date ? 'Haul in progress' : 'Haul not started'
+}
+
+function nisabSourceLabel(source: NisabSource | null): string {
+  if (!source) return 'Nisab source unavailable'
+  switch (source.kind) {
+    case 'state':
+      return `Nisab (${MALAYSIA_STATE_LABELS[source.state] ?? source.state})`
+    case 'ai_fallback':
+      return `Nisab (${MALAYSIA_STATE_LABELS[source.state] ?? source.state}, estimated)`
+    case 'ppz_fallback':
+      return 'Nisab (PPZ-MAIWP fallback)'
+    case 'unavailable':
+      return 'Nisab unavailable'
+  }
+}
+
+type LoadState =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | {
+      status: 'ready'
+      categories: ZakatTrackerDto[]
+      totalDueLabel: string
+      totalZakatableLabel: string
+      anyNisabKnown: boolean
+      nisabBannerLabel: string
+    }
+
+export function ZakatScreen() {
+  const [state, setState] = useState<LoadState>({ status: 'loading' })
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        // getAllCategories() aggregates zakatable is_mine allocations per
+        // category (value, zakat_due at 2.5% when nisab is reached, haul
+        // status, next due date, per-category nisab + source). resolveNisab
+        // supplies the banner figure without a network round-trip.
+        const [categories, resolved] = await Promise.all([
+          getAllCategories(),
+          resolveNisab({ allowNetwork: false }),
+        ])
+        if (cancelled) return
+        // Due categories first (mirrors mobile), keeping service order otherwise.
+        const ordered = [...categories].sort((a, b) => Number(isDue(b)) - Number(isDue(a)))
+        // Header total counts only haul-complete categories (mobile
+        // totalZakatDue); the zakatable-at-nisab total is shown as context.
+        const totalDue = round2(ordered.filter(isDue).reduce((sum, c) => sum + c.zakat_due, 0))
+        const totalZakatable = round2(
+          ordered.filter((c) => c.nisab_reached === true).reduce((sum, c) => sum + c.zakat_due, 0),
+        )
+        const anyNisabKnown = ordered.some((c) => c.nisab != null && c.nisab > 0)
+        const bannerNisab = resolved.nisabRM ?? ordered[0]?.nisab ?? null
+        const bannerSource = resolved.source.kind !== 'unavailable' ? resolved.source : (ordered[0]?.nisab_source ?? resolved.source)
+        const nisabBannerLabel =
+          bannerNisab != null && bannerNisab > 0
+            ? `${nisabSourceLabel(bannerSource)}: ${formatRM(bannerNisab)}`
+            : nisabSourceLabel(bannerSource)
+        setState({
+          status: 'ready',
+          categories: ordered,
+          totalDueLabel: formatRM(totalDue),
+          totalZakatableLabel: formatRM(totalZakatable),
+          anyNisabKnown,
+          nisabBannerLabel,
+        })
+      } catch (err) {
+        if (!cancelled) {
+          setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
+      <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
+        <Text color={palette.inkBright} fontSize={26} fontWeight="bold" numberOfLines={1} iosRenderer="core-text">
+          Zakat
+        </Text>
+      </View>
+
+      {state.status === 'loading' ? (
+        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
+          <Text color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">Loading zakat…</Text>
+        </View>
+      ) : state.status === 'error' ? (
+        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
+          <Text color={palette.ember} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">Couldn’t load zakat</Text>
+          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={4}>{state.message}</Text>
+        </View>
+      ) : state.categories.length === 0 ? (
+        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
+          <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">No zakatable assets yet</Text>
+          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>Categories with zakatable holdings will appear here once you add accounts.</Text>
+        </View>
+      ) : (
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ padding: 20, paddingTop: 8 }}>
+            <View
+              layout={{ padding: 16, marginBottom: 16 }}
+              style={{ background: palette.plate, borderColor: palette.hairline, cornerRadius: 12 }}
+            >
+              <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} iosRenderer="core-text">
+                {'Total zakat due'}
+              </Text>
+              <Text color={palette.gold} fontSize={28} fontWeight="bold" layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
+                {state.totalDueLabel}
+              </Text>
+              <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 6 }} numberOfLines={2}>
+                {state.anyNisabKnown
+                  ? `Calculated at 2.5% of eligible assets · ${state.totalZakatableLabel} zakatable at nisab`
+                  : 'Nisab is unavailable right now.'}
+              </Text>
+              <Text color={palette.inkFaint} fontSize={12} layout={{ marginTop: 4 }} numberOfLines={2}>
+                {state.nisabBannerLabel}
+              </Text>
+            </View>
+
+            {state.categories.map((c) => {
+              const label = CATEGORY_LABELS[c.category] ?? c.category
+              const due = round2(c.zakat_due)
+              const dueDate = isoDatePart(c.next_due_date)
+              const subtitleParts = [statusLabel(c)]
+              if (dueDate) subtitleParts.push(`Next due ${dueDate}`)
+              const lastPaid = isoDatePart(c.last_paid_date)
+              if (lastPaid) subtitleParts.push(`Last paid ${lastPaid}`)
+              return (
+                <View
+                  key={c.category}
+                  layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
+                  style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
+                >
+                  <View layout={{ flex: 1 }}>
+                    <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                      {label}
+                    </Text>
+                    <Text color={categoryColor(c.category)} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                      {subtitleParts.join(' · ')}
+                    </Text>
+                  </View>
+                  <View layout={{ alignItems: 'flex-end', marginLeft: 12 }}>
+                    <Text
+                      color={isDue(c) && due > 0 ? palette.gold : palette.inkBright}
+                      fontSize={15}
+                      fontWeight="semibold"
+                      numberOfLines={1}
+                      iosRenderer="core-text"
+                    >
+                      {due > 0 ? formatRM(due) : '—'}
+                    </Text>
+                    <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+                      {`Held ${formatRM(c.value)}`}
+                    </Text>
+                  </View>
+                </View>
+              )
+            })}
+          </ScrollViewContent>
+        </ScrollView>
+      )}
+    </View>
+  )
+}

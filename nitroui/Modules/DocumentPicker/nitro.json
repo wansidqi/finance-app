@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "documentpicker"
+  ],
+  "apple": {
+    "moduleName": "DocumentPicker"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "documentpicker"
+    ],
+    "cxxLibName": "DocumentPicker"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

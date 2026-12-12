@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "backgroundtasks"
+  ],
+  "apple": {
+    "moduleName": "BackgroundTasks"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "backgroundtasks"
+    ],
+    "cxxLibName": "BackgroundTasks"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

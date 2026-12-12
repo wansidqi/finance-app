@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "transactioncapture"
+  ],
+  "apple": {
+    "moduleName": "TransactionCapture"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "transactioncapture"
+    ],
+    "cxxLibName": "TransactionCapture"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

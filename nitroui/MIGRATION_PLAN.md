@@ -1,7 +1,222 @@
 # NitroUI migration plan — Finance Notifier (Zakat Tracker)
 
-Status: **scaffold created, no app code ported yet.**
-Last updated: 2026-12-11.
+Status: **migration in progress — forms/sheets wired into screens, dock-driven tabs, AppLifecycle module; integration build green.**
+Last updated: 2026-12-13.
+
+Progress log (2026-12-13, forms + lifecycle round):
+
+- `Modules/AppLifecycle` implemented (ProcessLifecycleOwner on Android,
+  UIApplication notifications on iOS, static HybridObject with
+  `getState` + `addOnStateChangeListener`); `src/platform/app-state.ts`
+  wrapper. Consumers wired: backup-foreground-sync (backup on
+  background, drain on active), capture-sync + server-mirror-sync +
+  offline-banner foreground re-kicks, and react-query `focusManager` in
+  App.tsx. The `TODO(nitroui-lifecycle)` stubs are gone.
+- Forms wired into screens via SheetHost overlays: TransactionSheet
+  (type/category/amount/accounts/transfers/tax-relief/repeat toggle,
+  delete) + QuickAdd (transaction mode) on TransactionsScreen (add +
+  row-tap edit); AssetSheet, LiabilitySheet, GoalSheet (source
+  multi-select) with "+" entries on Home/Commitments/Goals and
+  detail-navigation row taps. Dates are validated YYYY-MM-DD text inputs
+  (native date picker still pending — known gap in all sheets).
+- Tab bar is dock-driven: Tab.Navigator remounts keyed by
+  `dockSlotsAtom` registering only pinned twins + More; MoreScreen rows
+  now navigate via `useDestinationNav().open(id)`. DockSettings screen
+  still pending (More row disabled).
+- Verified: typecheck clean; Android debug APK builds with 19 app
+  modules (one flaky Kotlin-daemon failure under `subst` cleared on
+  retry — known Windows/subst incremental-cache issue). 189 TS/TSX files.
+  Still no device test; iOS not built.
+
+Progress log (2026-12-12, startup/native round):
+
+- Startup wiring (`src/components/syncs/`, `src/components/server-auth/`):
+  ZakatReminderSync, PaymentReminderSync, StateNisabSync, PrivacySync,
+  TransactionCaptureSync, ServerMirrorSync, OfflineBanner (simplified),
+  ServerSignInGate + sign-in form (Google via platform wrapper) all ported
+  and mounted in App.tsx in mobile order; needsSignIn gate + session
+  subscriptions wired. **No AppState/lifecycle API exists in NitroUI** —
+  foreground-triggered behaviors (backup-on-background, capture re-kick,
+  react-query focus refetch) are documented TODO stubs
+  (`TODO(nitroui-lifecycle)`); mount/session/live triggers retained.
+- Sheets/modals foundation: `silver/sheet.tsx` + `sheet-host.tsx` ported as
+  in-screen overlays (drag-to-dismiss >110pt or >900pt/s, keyboard-inset
+  padding) rather than native modal presentation (API parity preserved;
+  `useSheetDrag` returns `{gesture, sheetRef}`). `components/modal/`:
+  ErrorModal, ConfirmDeleteModal, useErrorModal. Call-site wiring in
+  screens is a later step; modals must mount as full-screen siblings
+  AFTER SheetHost (overlay paint order).
+- `Modules/DocumentPicker` implemented (SAF OpenDocument on Android with
+  copy-to-cache, UIDocumentPicker on iOS with security-scoped copy;
+  `src/platform/document-picker.ts` expo-shaped wrapper). VaultScreen now
+  has a working Add-document flow (pick -> bytes -> addVaultDocument).
+  Native code unverified on device; iOS `NullType` construction is a
+  flagged first-build risk.
+- `Modules/PdfViewer` implemented as a real native VIEW (PDFKit PDFView
+  on iOS; RecyclerView + PdfRenderer pages on Android; `registerView`
+  host `PdfViewer`). VaultScreen shows PDF previews (bytes staged to a
+  cache file first). One Kotlin compile error fixed during integration
+  (adapter generic qualification). Android build passes; iOS unverified
+  (SwiftPM sibling-path risk noted by implementing agent).
+- Fonts: PlusJakartaSans 400/500/600/700 + Sora 600SemiBold copied to
+  `src/assets/fonts/`, exported from `src/theme/fonts.ts`; applied to
+  VaultScreen title as proof. App-wide Text retrofit is incremental.
+- Verified: typecheck clean; Android debug APK builds with 18 app
+  modules. 182 TS/TSX files, 3 custom modules + PdfViewer view.
+  Still no device test; iOS not built.
+
+Progress log (2026-12-12, screens round):
+
+- All pushed destinations now render real screens: Goals (folder-grouped
+  progress rows), Commitments (debts/commitments sections, tap ->
+  LiabilityDetail), Reminders (pause/resume wired + notification resync),
+  Reports (month stepper, income/expense slices, 6-month history),
+  Vault (folder-grouped metadata list + in-screen detail panel; preview/
+  picker pending custom modules), Tax (year stepper, relief vs caps,
+  LHDN sync state), Theme (apply+persist via jotai atoms +
+  ui-settings-service; custom editor pending), Backup (Drive connect,
+  backupNow, auto-backup toggle, read-only backup list; restore pending
+  confirm modal), AssetDetail (allocations + history + delete),
+  LiabilityDetail (details + delete). App.tsx wires theme load +
+  `palette` application and remounts the tree on theme change
+  (`key={themeKey}`), mirroring mobile `_layout`.
+- Known deliberate simplifications: Vault has no preview/add (document
+  picker + PDF/WebView modules not built yet); several create/edit sheets
+  are TODO; net worth on Home omits liabilities subtraction (mobile
+  subtracts debt — no service export yet); icons fall back to placeholders
+  for unmapped SilverIcon names; no custom fonts loaded yet.
+- Verified: `bun run typecheck` clean; Android debug APK builds.
+  163 TS/TSX files, 14 screens. Still not device-tested; iOS not built.
+
+Progress log (2026-12-12, second multi-agent round):
+
+- `Modules/BackgroundTasks` implemented (static HybridObject:
+  schedulePeriodic/cancelPeriodic/isScheduled/consumePending/hasPending).
+  Android: WorkManager periodic worker sets a SharedPreferences pending
+  flag; iOS: BGAppRefreshTask + UserDefaults flag, registration in
+  AppDelegate, identifiers/UIBackgroundModes in Info.plist. **Design
+  caveat:** NitroUI has no headless JS, so pending work drains on next
+  foreground launch via `drainPendingBackgroundTasks()` (wired in App.tsx
+  alongside the three `register*BackgroundTask()` calls). Services ported
+  with import-only changes; intervals 720/720/360 min preserved.
+  Android WorkManager initializer merged into the app manifest.
+  ⚠️ iOS risk to check on first Mac build: local Swift module and Apple's
+  framework are both named `BackgroundTasks` (`internal import` ambiguity).
+- Navigation wired: `src/hooks/use-destination-nav.ts` (same
+  `{home, open, back}` API as Expo, driven by a module-level
+  `navigationRef`; imperative variants for services), App.tsx is now
+  Root stack (Tabs = Home/Activity/More + pushed twins for all 11
+  destinations + AssetDetail/LiabilityDetail) — ZakatPushed renders the
+  real ZakatScreen, other pushed twins are placeholders. Nav stubs in
+  `services/asset.ts`/`liability.ts` removed (delete now pops). Deep
+  links (`zakattracker://`) NOT wired: NavigationContainer has no
+  `linking` prop (TODO in App.tsx).
+- Silver primitives ported (`src/components/silver/`, 22 files): plate,
+  screen-frame, switch-row (real Views + animated thumb), icon-button
+  (+ new `silver-icon.tsx` over nitro-ui-svg; unmapped names render a
+  placeholder circle), money-input (cents-first rebuilt on uncontrolled
+  TextInput callbacks, verified against mobile semantics), rolling-figure
+  simplified to a single Text, seal/spine simplified static, veins via
+  SvgXml, buttons/skeleton/fields. Skipped: dock, quick-add, sheet/host,
+  color-picker, measure (measured-geometry/gesture/overlay work).
+  Renderer has NO accessibility props — dropped everywhere (noted).
+- Screens: HomeScreen now real (net-worth header + accounts List from
+  `getAllAssets()`, smoke diagnostics preserved as footer); ZakatScreen
+  created (total due, nisab banner, per-category status/dates/amounts,
+  read-only). Both await device verification for data correctness.
+- Verified: `bun run typecheck` clean; Android debug APK builds with all
+  16 modules incl. BackgroundTasks + WorkManager. 153 TS/TSX files.
+  Still not device-tested; iOS not built.
+
+Progress log (2026-12-12, multi-agent round):
+
+- Packages added: `nitrowind`, `nitro-motion`, `nitro-ui-svg`,
+  `nitro-ui-image-picker`, `nitro-google-signin` (with a Bun `overrides` pin
+  aligning its `nitro-core` to the SDK's nightly.137). `@nucss/*` NOT
+  installed (install timed out; nitrowind is the chosen styling path).
+  Prepare resolves 15 app modules.
+- Services completed (`src/services/`, 26 files): backup (file-system calls
+  awaited; Drive download buffered in memory for now), google-drive-client,
+  server-auth over new `src/platform/google-signin.ts` wrapper
+  (RN-shaped API over nitro-google-signin), server-export/import, vault,
+  receipt, goal/liability/recurring/state-location/tax-relief/transaction/
+  zakat DTO services. `asset.ts`/`liability.ts` keep a no-op nav stub
+  (`TODO(nitroui-nav)`) until UI navigation is wired. Background-task
+  services remain unported (Phase 4 custom module).
+- State/constants/hooks ported: `src/state/*` (jotai atoms, parity-verified
+  against Expo callers), `constants/motion.ts` (nitro-ui-haptics +
+  nitro-motion cubicBezier easings, numeric values verified),
+  `constants/theme.ts` (Platform from nitro-ui-core), rewritten
+  `constants/theme-transition.ts` (nitro-motion MotionValue; the ThemeVeil
+  component still needs its UI-phase port to bind to `veilOpacity`),
+  `hooks/use-color-scheme.ts` (renderer hook), `use-format-rm`,
+  `use-theme-color`. `use-destination-nav` skipped (navigation phase).
+- UI pilot: `src/App.tsx` now wires jotai default store + NavigationContainer
+  + bottom tabs (Home = Phase-1 smoke, Activity = new
+  `src/screens/TransactionsScreen.tsx` using native `List` over
+  `getAllTransactions()`, More = inert destinations list). Pilot findings:
+  Text children must be strings; no pending-capture count query exists in
+  the data layer; List-bound rows read `palette` at bind time (theme change
+  needs rebind/remount).
+- Verified: `bun run typecheck` clean project-wide; Android debug APK
+  builds with all 15 modules. Still not device-tested; iOS not built.
+  125 TS/TSX files under `src/`.
+
+Progress log (2026-12-12, later):
+
+- Phase 3 (platform packages): `nitro-ui-notifications`, `nitro-ui-file-system`,
+  `nitro-ui-location`, `nitro-ui-share`, `nitro-ui-clipboard`,
+  `nitro-ui-haptics`, `nitro-ui-permissions`, `aes-js` (+ `@types/aes-js`)
+  installed; prepare resolves 12 app modules. Expo-shaped adapters in
+  `src/platform/`: `crypto.ts` (randomUUID/getRandomBytesAsync),
+  `constants.ts` (expoConfig subset), `location.ts` (Accuracy mapping),
+  `notifications.ts` (handler/permissions/channel/schedule incl. null and
+  channel-only triggers -> immediate display), `file-system.ts`
+  (File/Directory/Paths over nitro-ui-file-system; note: async, unlike
+  Expo's sync classes — ported call sites await).
+- Data layer ported: all of `src/interface/` (11), `src/local/` (44 +
+  `remote/` 15), `src/constants/` (palette/themes/color-utils/destinations —
+  `syncCssVariables` is a no-op until the Phase 5 styling decision; JS
+  palette via `applyPalette` is live), `src/components/transactions/period.ts`,
+  and notification/encryption/capture services in `src/services/` (8).
+  Import rewrites: expo-sqlite -> sqlite-adapter, expo-secure-store ->
+  secure-store, expo-crypto/constants/notifications/location/file-system ->
+  `src/platform/*`, react-native Platform -> nitro-ui-core, transaction
+  capture -> `@/transaction-capture`. `dev-seed.ts` manual BEGIN converted
+  to a transaction callback; `remote/offline.ts` stamp file made async.
+  Not yet ported: backup/Drive/vault/receipt services (file-system +
+  background tasks), server-auth/export/import, all UI components/screens.
+- Verified: `bun run typecheck` passes over the ported tree; Android debug
+  APK builds with all 12 modules (`bun run android --build-only` via the
+  `subst N:` short path; one flaky Kotlin-daemon incremental-cache failure
+  cleared on retry). Still **not device-tested**; iOS not built (needs a
+  Mac). `tsconfig.json` adds `@/* -> ./src/*`, DOM lib, and disables
+  `verbatimModuleSyntax` (Expo code relies on mixed type/value imports).
+
+Progress log (2026-12-12):
+
+- Phase 1 (storage): `nitro-sqlite@11.0.0-alpha.2` (exact), `nitro-keychain@0.1.0`,
+  `jotai`, `@tanstack/react-query` installed; `src/local/sqlite-adapter.ts`
+  (expo-sqlite facade: statement splitter, BLOB conversion, queue,
+  `withExclusiveTransactionAsync`), `src/local/db.ts` ported (schema +
+  migrations unchanged; the one manual BEGIN/COMMIT site now uses a
+  transaction callback), `src/local/secure-store.ts` +
+  `src/local/server-session.ts` ported. Starter Home screen carries a smoke
+  caller (db open + table list + session + capture queue length).
+- Phase 2 (transaction capture): local Nitro module `Modules/TransactionCapture`
+  implemented (Android listener/store/log/receiver reused; iOS queue +
+  `LogCardPaymentIntent.swift` in the app target; service/receiver merged into
+  `android/app/src/main/AndroidManifest.xml`). TS wrapper at
+  `src/transaction-capture/index.ts` with the Expo module's public shape.
+- Verified: `bun run nitro-ui prepare` and `bun run typecheck` pass; Android
+  debug APK builds (`bun run android --build-only`). **Not yet device-tested**
+  (no emulator/device attached during the build) and iOS is not built (needs a
+  Mac). Legacy secure-store migration (Phase 6) is TODO in `secure-store.ts`.
+- Windows build note: building from `D:\coding\finance-notifier\nitroui\`
+  fails in C++ with "Filename longer than 260 characters" (Bun's `.bun`
+  store paths). Workaround used: `subst N: D:\coding\finance-notifier\nitroui`,
+  build from `N:\`, then `subst N: /D`. CI runners should build from a short
+  path or on a non-Windows host.
 
 ## 1. Goal and non-goals
 

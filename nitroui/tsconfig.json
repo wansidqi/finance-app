@@ -1,4 +1,11 @@
 {
   "extends": "nitro-ui-cli/tsconfig.json",
+  "compilerOptions": {
+    "verbatimModuleSyntax": false,
+    "lib": ["ESNext", "DOM"],
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
   "include": ["src"]
 }

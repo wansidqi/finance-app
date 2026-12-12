@@ -1,59 +1,339 @@
-import { useMemo } from 'react'
+import { useEffect, useState, type ComponentType } from 'react'
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
+import { Provider, getDefaultStore, useAtom, useAtomValue } from 'jotai'
 import { Platform } from 'nitro-ui-core'
-import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
-import { Linking } from 'nitro-links'
-import { createBottomTabNavigator, NavigationContainer } from 'nitro-ui-navigation'
-import { Image, TapGestureRecognizer, Text, useColorScheme, View } from 'nitro-ui-renderer'
-import exploreIcon from './assets/icons/explore.svg'
+import { createBottomTabNavigator, createStackNavigator, NavigationContainer, type TabBarSymbol } from 'nitro-ui-navigation'
+import { Text, View } from 'nitro-ui-renderer'
 import homeIcon from './assets/icons/home.svg'
-import logo from './assets/logo.svg'
+import { palette } from './constants/palette'
+import { applyPalette, syncCssVariables } from './constants/themes'
+import { normalizeDockSlots } from './constants/destinations'
+import { navigationRef } from './hooks/use-destination-nav'
+import { dockSlotsAtom } from './state/dock.state'
+import { getThemeSettings } from './local/ui-settings-service'
+import { customThemeAtom, themeIdAtom } from './state/theme.state'
+import { purgeLegacyDataSourceKey, shouldShowSignInGate } from './local/data-source'
+import { initServerSession, onServerSessionChange } from './local/server-session'
+import { drainPendingBackgroundTasks } from './platform/background-tasks'
+import { addAppStateListener } from './platform/app-state'
+import { BackupForegroundSync } from './components/syncs/backup-foreground-sync'
+import { OfflineBanner } from './components/syncs/offline-banner'
+import { PrivacySync } from './components/syncs/privacy-sync'
+import { PaymentReminderSync } from './components/syncs/reminder-sync'
+import { ServerMirrorSync } from './components/syncs/server-mirror-sync'
+import { TransactionCaptureSync } from './components/syncs/capture-sync'
+import { ZakatReminderSync } from './components/syncs/zakat-reminder-sync'
+import { StateNisabSync } from './components/syncs/state-nisab-sync'
+import { ServerSignInGate } from './components/server-auth/server-sign-in-gate'
+import { registerBackupBackgroundTask } from './services/backup-background-task'
+import { registerReminderBackgroundTask } from './services/reminder-background-task'
+import { registerZakatBackgroundTask } from './services/zakat-background-task'
+import { AssetDetailScreen } from './screens/AssetDetailScreen'
+import { BackupScreen } from './screens/BackupScreen'
+import { CommitmentsScreen } from './screens/CommitmentsScreen'
+import { GoalsScreen } from './screens/GoalsScreen'
+import { HomeScreen } from './screens/HomeScreen'
+import { LiabilityDetailScreen } from './screens/LiabilityDetailScreen'
+import { MoreScreen } from './screens/MoreScreen'
+import { RemindersScreen } from './screens/RemindersScreen'
+import { ReportsScreen } from './screens/ReportsScreen'
+import { TaxScreen } from './screens/TaxScreen'
+import { ThemeScreen } from './screens/ThemeScreen'
+import { TransactionsScreen } from './screens/TransactionsScreen'
+import { VaultScreen } from './screens/VaultScreen'
+import { ZakatScreen } from './screens/ZakatScreen'
 
-const Tab = createBottomTabNavigator()
-// Android and iOS before 26 have no glass, so buttons get a plain background there.
-const buttonBackground = isLiquidGlassSupported ? undefined : 'rgba(120, 120, 128, 0.16)'
+// Typed route maps per nitro-ui-navigation docs: no-param routes are `undefined`.
+// Keep in sync with src/hooks/use-destination-nav.ts, which owns the
+// destination-id -> route-name mapping used by useDestinationNav()/services.
+//
+// Route map (NitroUI name -> DESTINATIONS entry / mobile equivalent):
+//   Tabs (root stack, no params except nested `screen`)
+//     |- Home        tab twin of destination "home"       (mobile tab "index",        href "/home")
+//     |- Activity    tab twin of destination "activity"   (mobile tab "transactions", href "/activity")
+//     |- Commitment  tab twin of destination "commitment" (mobile tab "liability",    href "/commitments")
+//     |- Reports     tab twin of destination "reports"    (mobile tab "tab-reports",  href "/reports")
+//     |- Goals       tab twin of destination "goals"      (mobile tab "tab-goals",    href "/goals")
+//     |- Zakat       tab twin of destination "zakat"      (mobile tab "zakat-tracker", href "/zakat")
+//     |- Reminders   tab twin of destination "reminders"  (mobile tab "tab-reminders", href "/reminders")
+//     |- Vault       tab twin of destination "vault"      (mobile tab "tab-vault",    href "/document-vault")
+//     |- Tax         tab twin of destination "tax"        (mobile tab "tab-tax",      href "/tax-relief")
+//     |- Theme       tab twin of destination "theme"      (mobile tab "tab-theme",    href "/theme")
+//     |- Backup      tab twin of destination "backup"     (mobile tab "tab-backup",   href "/backup")
+//     |- More        always-last tab, no DESTINATIONS entry
+//   The live Tab navigator only registers the twins of the pinned dock
+//   slots (in slot order) + More; see Tabs() below.
+//   HomePushed        destination "home"       (mobile pushed href "/home")
+//   ActivityPushed    destination "activity"   (mobile pushed href "/activity")
+//   CommitmentPushed  destination "commitment" (mobile pushed href "/commitments")
+//   ReportsPushed     destination "reports"    (mobile pushed href "/reports")
+//   GoalsPushed       destination "goals"      (mobile pushed href "/goals")
+//   ZakatPushed       destination "zakat"      (mobile pushed href "/zakat")
+//   RemindersPushed   destination "reminders"  (mobile pushed href "/reminders")
+//   VaultPushed       destination "vault"      (mobile pushed href "/document-vault")
+//   TaxPushed         destination "tax"        (mobile pushed href "/tax-relief")
+//   ThemePushed       destination "theme"      (mobile pushed href "/theme")
+//   BackupPushed      destination "backup"     (mobile pushed href "/backup")
+//   AssetDetail       { id: string }           (mobile app/asset/[id].tsx)
+//   LiabilityDetail   { id: string }           (mobile app/liability/[id].tsx)
+type TabRoutes = {
+  Home: undefined
+  Activity: undefined
+  Commitment: undefined
+  Reports: undefined
+  Goals: undefined
+  Zakat: undefined
+  Reminders: undefined
+  Vault: undefined
+  Tax: undefined
+  Theme: undefined
+  Backup: undefined
+  More: undefined
+}
 
-function HomeScreen() {
-  const colorScheme = useColorScheme()
+type RootStackRoutes = {
+  Tabs: { screen?: keyof TabRoutes; params?: Record<string, unknown> }
+  HomePushed: undefined
+  ActivityPushed: undefined
+  CommitmentPushed: undefined
+  ReportsPushed: undefined
+  GoalsPushed: undefined
+  ZakatPushed: undefined
+  RemindersPushed: undefined
+  VaultPushed: undefined
+  TaxPushed: undefined
+  ThemePushed: undefined
+  BackupPushed: undefined
+  AssetDetail: { id: string }
+  LiabilityDetail: { id: string }
+}
+
+const Tab = createBottomTabNavigator<TabRoutes>()
+const Stack = createStackNavigator<RootStackRoutes>()
+
+// Dock-driven tab twins: destination id -> tab route + screen component
+// (the same component as its pushed stack twin below) + iOS SF Symbol
+// (validated against the installed sf-symbols-typescript types via
+// TabBarSymbol). `title` is the destination's short label (mobile dock
+// parity). Keep route names in sync with TAB_ROUTE_BY_DESTINATION_ID in
+// src/hooks/use-destination-nav.ts.
+type TabTwin = {
+  route: Exclude<keyof TabRoutes, 'More'>
+  component: ComponentType<any>
+  sfSymbol: TabBarSymbol['sfSymbol']
+  title: string
+}
+
+const TAB_TWIN_BY_DESTINATION_ID: Record<string, TabTwin> = {
+  home: { route: 'Home', component: HomeScreen, sfSymbol: 'house', title: 'Home' },
+  activity: { route: 'Activity', component: TransactionsScreen, sfSymbol: 'arrow.left.arrow.right', title: 'Activity' },
+  commitment: { route: 'Commitment', component: CommitmentsScreen, sfSymbol: 'creditcard', title: 'Commitment' },
+  reports: { route: 'Reports', component: ReportsScreen, sfSymbol: 'chart.pie', title: 'Reports' },
+  goals: { route: 'Goals', component: GoalsScreen, sfSymbol: 'flag', title: 'Goals' },
+  zakat: { route: 'Zakat', component: ZakatScreen, sfSymbol: 'moon', title: 'Zakat' },
+  reminders: { route: 'Reminders', component: RemindersScreen, sfSymbol: 'bell', title: 'Reminders' },
+  vault: { route: 'Vault', component: VaultScreen, sfSymbol: 'lock', title: 'Vault' },
+  tax: { route: 'Tax', component: TaxScreen, sfSymbol: 'receipt', title: 'Tax' },
+  theme: { route: 'Theme', component: ThemeScreen, sfSymbol: 'paintpalette', title: 'Theme' },
+  backup: { route: 'Backup', component: BackupScreen, sfSymbol: 'gearshape', title: 'Backup' },
+}
+
+// TODO: Android tab icons. The starter SVGs only cover home (home.svg) and
+// a generic explore (explore.svg, formerly reused for Activity/More, which
+// read as the wrong glyph), so non-Home twins omit the Android icon rather
+// than show a wrong one; add dedicated assets + per-destination mapping.
+// QueryClientProvider is wired below (mobile parity) so the ported
+// services' hooks and the startup sync components can run; most screens
+// still call the ported local services directly. Jotai: Provider below is
+// bound to the default store (getDefaultStore()), no new store is created.
+function Tabs() {
+  const rawSlots = useAtomValue(dockSlotsAtom)
+  // normalizeDockSlots guarantees 3 distinct known ids (defaults otherwise),
+  // so empty/invalid slots can never produce an empty tab bar.
+  const slots = normalizeDockSlots(rawSlots)
+  const twins = slots
+    .map((id) => TAB_TWIN_BY_DESTINATION_ID[id])
+    .filter((twin): twin is TabTwin => twin !== undefined)
+  const pinned = twins.length > 0 ? twins : [TAB_TWIN_BY_DESTINATION_ID.home]
+  // nitro-ui-navigation has no custom tabBar and shows every registered
+  // Tab.Screen, so remount the navigator (key = slot list) registering
+  // ONLY the pinned twins, in dock order, + More last.
   return (
-    <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-      <Image image={logo} layout={{ width: 176, height: 80, marginBottom: 16 }} />
-      <Text fontSize={28} color={colorScheme === 'dark' ? 'white' : 'black'} numberOfLines={1} iosRenderer="core-text">NitroUI</Text>
-      <Text color={0x666666ff} layout={{ marginTop: 8 }} numberOfLines={1} iosRenderer="core-text">Edit src/App.tsx to get started.</Text>
-    </View>
+    <Tab.Navigator key={slots.join(',')} initialRouteName={pinned[0].route}>
+      {pinned.map((twin) => (
+        <Tab.Screen
+          key={twin.route}
+          name={twin.route}
+          component={twin.component}
+          options={{
+            title: twin.title,
+            tabBarIcon: Platform.select({
+              ios: { sfSymbol: twin.sfSymbol },
+              android: twin.route === 'Home' ? homeIcon : undefined,
+            }),
+          }}
+        />
+      ))}
+      <Tab.Screen name="More" component={MoreScreen} options={{ title: 'More', tabBarIcon: Platform.select({ ios: { sfSymbol: 'ellipsis.circle' }, android: undefined }) }} />
+    </Tab.Navigator>
   )
 }
 
-function ExploreScreen() {
-  const colorScheme = useColorScheme()
-  const openDocs = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      Linking.openURL('https://nitro-ui.com').catch(console.error)
-    }
-    return [gesture]
-  }, [])
-  return (
-    <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-      <Text color={0x666666ff} numberOfLines={1} iosRenderer="core-text">Add screens in src/App.tsx.</Text>
-      <LiquidGlassView
-        interactive
-        style={{ cornerRadius: 22, background: buttonBackground }}
-        layout={{ marginTop: 16, paddingVertical: 12, paddingHorizontal: 20 }}
-        gestureRecognizers={openDocs}
-      >
-        <Text color={colorScheme === 'dark' ? 'white' : 'black'} numberOfLines={1} iosRenderer="core-text">Read the docs</Text>
-      </LiquidGlassView>
-    </View>
-  )
-}
+// (All pushed destinations and both detail routes now render real screens;
+// ThemePushed -> ThemeScreen, BackupPushed -> BackupScreen, etc.)
 
+// TODO(deep-links): mobile resolves the `zakattracker://` scheme via
+// expo-router linking. nitro-ui-navigation's NavigationContainer has no
+// `linking` prop (see docs/navigation/components/navigation-container.md:
+// children/initialState/onReady/onStateChange/onUnhandledAction/theme/
+// navigationInChildEnabled/ref only), so deep links are NOT wired yet.
+// Wire incoming URLs (e.g. via nitro-links) to navigationRef actions here
+// once a linking mechanism is available; do not invent a native module.
 export function App() {
+  const [queryClient] = useState(() => new QueryClient())
+  const [themeLoaded, setThemeLoaded] = useState(false)
+  const [sourceLoaded, setSourceLoaded] = useState(false)
+  // Signed-out is always gated (mobile _layout parity).
+  const [needsSignIn, setNeedsSignIn] = useState(false)
+  const [themeId, setThemeIdAtom] = useAtom(themeIdAtom)
+  const [custom, setCustomAtom] = useAtom(customThemeAtom)
+  const themeKey = themeId === 'custom' ? `custom-${JSON.stringify(custom)}` : themeId
+  // Load saved theme before first paint of the navigator tree (mirrors
+  // mobile _layout): applyPalette mutates the live JS palette object.
+  useEffect(() => {
+    getThemeSettings()
+      .then((t) => {
+        setCustomAtom(t.custom)
+        setThemeIdAtom(t.themeId)
+      })
+      .catch((err) => console.warn('Failed to load theme', err))
+      .finally(() => setThemeLoaded(true))
+    // Once: subsequent changes flow through ThemeScreen (apply + persist +
+    // atom); remount via themeKey below recolors palette readers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  // Whether anyone is signed in must be known before the gate lifts
+  // (mirrors mobile _layout): purge the retired mode key, load the server
+  // session, then keep `needsSignIn` in step with sign-in/sign-out anywhere
+  // in the app. Signing in drops query results fetched for the previous
+  // account (resetQueries, as mobile does); mobile also navigates to the
+  // first dock tab synchronously here — skipped in NitroUI (the gate
+  // simply lifts over the current screen).
+  // Note: HomeScreen also calls initServerSession() (its own smoke read);
+  // the re-read is idempotent, so no duplication risk.
+  useEffect(() => {
+    let live = true
+    let signedIn = false
+    const refreshGate = () => {
+      if (live) setNeedsSignIn(shouldShowSignInGate(signedIn))
+    }
+    // Retired mode-flag cleanup: fire-and-forget, never blocks startup.
+    void purgeLegacyDataSourceKey()
+    initServerSession()
+      .then((s) => {
+        signedIn = s !== null
+      })
+      .catch((err) => console.warn('Failed to load server session', err))
+      .finally(() => {
+        refreshGate()
+        if (live) setSourceLoaded(true)
+      })
+    const offSession = onServerSessionChange((s) => {
+      const wasSignedIn = signedIn
+      signedIn = s !== null
+      refreshGate()
+      if (s !== null && !wasSignedIn) {
+        void queryClient.resetQueries().catch(() => {})
+      }
+    })
+    return () => {
+      live = false
+      offSession()
+    }
+  }, [queryClient])
+  // Mobile parity: react-query refetch-on-focus needs explicit
+  // foreground/background notification on native (it only auto-fires on
+  // web). The AppLifecycle module (Modules/AppLifecycle) supplies it.
+  useEffect(() => {
+    const subscription = addAppStateListener((state) => {
+      focusManager.setFocused(state === 'active')
+    })
+    return () => subscription.remove()
+  }, [])
+  useEffect(() => {
+    applyPalette(themeId, custom)
+    syncCssVariables()
+  }, [themeId, custom])
+  // Background work: native periodic workers only set pending flags (no
+  // headless JS in NitroUI); register the schedules, then drain any work
+  // that fired while the app was closed. Importing the three services
+  // above ran their defineTask side effects (executors registered).
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        await registerZakatBackgroundTask()
+        await registerReminderBackgroundTask()
+        await registerBackupBackgroundTask()
+      } catch (err) {
+        console.warn('Failed to register background tasks', err)
+      }
+      if (cancelled) return
+      try {
+        await drainPendingBackgroundTasks()
+      } catch (err) {
+        console.warn('Failed to drain pending background tasks', err)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  const startupReady = themeLoaded && sourceLoaded
   return (
-    <NavigationContainer>
-      <Tab.Navigator>
-        <Tab.Screen name="Home" component={HomeScreen} options={{ tabBarIcon: Platform.select({ ios: { sfSymbol: 'house' }, android: homeIcon }) }} />
-        <Tab.Screen name="Explore" component={ExploreScreen} options={{ tabBarIcon: Platform.select({ ios: { sfSymbol: 'safari' }, android: exploreIcon }) }} />
-      </Tab.Navigator>
-    </NavigationContainer>
+    <Provider store={getDefaultStore()}>
+      <QueryClientProvider client={queryClient}>
+      {/* `as any`: nitro-ui-navigation does not re-export the
+          NavigationContainerRef type, and @react-navigation/core is only a
+          transitive dep. The ref object itself is typed in
+          src/hooks/use-destination-nav.ts (navigationRef). */}
+      <View key={themeKey} layout={{ flex: 1 }} style={{ background: palette.ground }}>
+      {/* Startup syncs (mobile _layout order), mounted once theme + server
+          session are loaded; all render null except OfflineBanner. The
+          navigator renders immediately regardless (no splash port yet). */}
+      {startupReady ? (
+        <>
+          <ZakatReminderSync />
+          <StateNisabSync />
+          <PaymentReminderSync />
+          <BackupForegroundSync />
+          <PrivacySync />
+          <TransactionCaptureSync />
+          <ServerMirrorSync />
+          <OfflineBanner />
+        </>
+      ) : null}
+      <NavigationContainer ref={navigationRef as any}>
+        <Stack.Navigator initialRouteName="Tabs" screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="Tabs" component={Tabs} />
+          <Stack.Screen name="HomePushed" component={HomeScreen} />
+          <Stack.Screen name="ActivityPushed" component={TransactionsScreen} />
+          <Stack.Screen name="CommitmentPushed" component={CommitmentsScreen} />
+          <Stack.Screen name="ReportsPushed" component={ReportsScreen} />
+          <Stack.Screen name="GoalsPushed" component={GoalsScreen} />
+          <Stack.Screen name="ZakatPushed" component={ZakatScreen} />
+          <Stack.Screen name="RemindersPushed" component={RemindersScreen} />
+          <Stack.Screen name="VaultPushed" component={VaultScreen} />
+          <Stack.Screen name="TaxPushed" component={TaxScreen} />
+          <Stack.Screen name="ThemePushed" component={ThemeScreen} />
+          <Stack.Screen name="BackupPushed" component={BackupScreen} />
+          <Stack.Screen name="AssetDetail" component={AssetDetailScreen} />
+          <Stack.Screen name="LiabilityDetail" component={LiabilityDetailScreen} />
+        </Stack.Navigator>
+      </NavigationContainer>
+      {startupReady && needsSignIn ? <ServerSignInGate /> : null}
+      </View>
+      </QueryClientProvider>
+    </Provider>
   )
 }

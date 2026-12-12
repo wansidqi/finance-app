@@ -1,0 +1,4 @@
+// NitroUI applies this script to its runtime library, which compiles this module's Kotlin sources.
+dependencies {
+  implementation("androidx.work:work-runtime-ktx:2.10.0")
+}
