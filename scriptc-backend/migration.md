@@ -99,7 +99,13 @@ that must not be re-litigated, plus what is still open.
       5 mode-flag deletion + Backup button removal (rescue-only move-data remains).
       Phase 2a: fresh installs gated to sign-in/up, empty accounts auto-activate via
       POST /api/import/activate (idempotent latch flip, nullable source_id migration).
-- [ ] Sync rule beyond replace for two-way edits.
+- [x] Sync rule beyond replace for two-way edits — decided 2026-12-12: operations
+      replay (not snapshots) flushed in arrival order, re-validated under lock at
+      apply time; stale/conflicting ops dead-letter visibly, never corrupt.
+      Cross-device impatient re-entry is soft-flagged `possible_duplicate`
+      (different `origin_device_id`, same amount/account within 1h) with
+      Keep/Delete in the transaction list — never hard-rejected. No field-level
+      merge/tombstones (Phase C remains deferred).
 - [ ] Encryption-at-rest — `[HOLD]` by user decision (2026-12-11); when revisited:
       volume encryption + encrypted off-server backups first, receipt/vault object
       encryption second; column encryption not recommended (breaks server aggregates).
