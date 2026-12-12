@@ -4,7 +4,7 @@ import { duration, easeOut } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import Animated, {
   useAnimatedStyle,
@@ -65,16 +65,9 @@ export function ServerSignInGate() {
         bottomOffset={24}
       >
         <Animated.View style={fade}>
-          <Text
-            className="text-center font-sans-semibold text-[24px] leading-8 text-ink-bright"
-            accessibilityRole="header"
-          >
-            Data server
-          </Text>
-
           {/* The homepage feature card: rich teal gradient with its own gold
               veins, so the sign-in sits inside the vein field, not on a flat plate. */}
-          <View className="mt-6">
+          <View>
             <HeroCard>
               <SignInForm centered />
             </HeroCard>
