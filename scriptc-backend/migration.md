@@ -106,14 +106,12 @@ deferred blocks at the bottom.
   `C:\Users\WAS\AppData\Local\Temp\opencode\finance-pre-dedupe-20261211.sql`.
 - scriptc constraint: header objects in `writeHead` must use literal keys, no spreads.
 
-## Future ops — hosting & backups (do last, when hosting moves off this PC)
+## Future ops — backups (do last, when hosting moves off this PC)
 
 - [ ] Full-disk encryption (BitLocker) on the host.
-- [ ] Scheduled encrypted backups: DB dump + `data/files` → `age`/GPG → off-server
-      copy, key escrowed off-host; restore drill.
-- [ ] Optional: MariaDB migration for TDE (only if DB-file encryption is wanted
-      beyond app-layer sealing + disk encryption).
-- [ ] Public hosting: Caddy/HTTPS in front, MySQL bound to localhost only.
+- [ ] Scheduled encrypted backups: DB dump + `data/files` encrypted (`age`) to an
+      off-server copy, backup private key escrowed off-host separately from the
+      store key; restore drill.
 
 ## Phase C — deferred (not necessary under the current single-phone model)
 
