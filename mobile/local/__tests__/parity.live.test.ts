@@ -69,7 +69,13 @@ const AT = (day: number) => new Date(Date.UTC(2026, 11, day, 12)).toISOString();
 
 /** Differences we have decided to keep. Each is removed from both snapshots before comparing. */
 const KNOWN_DIFFERENCES = {
-  /** Hijri dates: the server uses a tabular estimate, the phone a calendar calculation (can be a day apart). */
+  /**
+   * Hijri dates: server mode now recomputes these on-device from the Gregorian fields
+   * (local/remote/zakat.ts), the same device formatter device mode uses, so they should
+   * normally match. The strip stays as a live-only safeguard: if one of the two scenario
+   * runs cannot reach JAKIM (falling back to the tabular estimate) while the other can,
+   * the strings can still differ by a day; the bounded-drift test below covers that.
+   */
   hijri: ["next_due_date_hijri", "last_paid_date_hijri"],
 };
 

@@ -1,4 +1,5 @@
 import { PlatformShare, UpdateZakatTrackerRequest, ZakatTrackerDto } from "@/interface/zakat";
+import { format as formatHijri } from "../hijri";
 import { getStoredLocation } from "../state-location-service";
 import { serverGet, serverPut } from "../server-api";
 
@@ -49,7 +50,40 @@ function toDto(e: any): ZakatTrackerDto {
 
 export async function getAllCategories(): Promise<ZakatTrackerDto[]> {
   const entries = await serverGet<any[]>("/api/zakat", { headers: await stateHeaders() });
-  return entries.map(toDto);
+  const dtos = entries.map(toDto);
+  // The server's Hijri strings are a tabular estimate and can be a day off the
+  // device's JAKIM-backed conversion, so recompute them here from the Gregorian
+  // fields (last_paid_date / next_due_date) exactly as device mode does
+  // (local/zakat-service.ts). The device formatter prefers its cache/live JAKIM
+  // lookup and falls back to the tabular estimate itself; if it errors or
+  // returns nothing (e.g. the cache DB is unavailable), keep the server's value.
+  return Promise.all(
+    dtos.map(async (dto) => {
+      if (dto.last_paid_date) {
+        const lastPaid = new Date(dto.last_paid_date);
+        if (!Number.isNaN(lastPaid.getTime())) {
+          try {
+            const hijri = await formatHijri(lastPaid);
+            if (hijri) dto.last_paid_date_hijri = hijri;
+          } catch {
+            // Keep the server's last_paid_date_hijri.
+          }
+        }
+      }
+      if (dto.next_due_date) {
+        const nextDue = new Date(dto.next_due_date);
+        if (!Number.isNaN(nextDue.getTime())) {
+          try {
+            const hijri = await formatHijri(nextDue);
+            if (hijri) dto.next_due_date_hijri = hijri;
+          } catch {
+            // Keep the server's next_due_date_hijri.
+          }
+        }
+      }
+      return dto;
+    }),
+  );
 }
 
 export async function setHaulStart(category: string, isoDate: string): Promise<void> {

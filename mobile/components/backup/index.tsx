@@ -12,10 +12,13 @@ import {
   useDisconnectGoogleDrive,
   useUpdateBackupSettings,
 } from "@/services/backup-hooks";
+import { downloadServerData } from "@/services/server-export";
 import { Ionicons } from "@expo/vector-icons";
+import { Directory, File, Paths } from "expo-file-system";
 import { useRouter } from "expo-router";
+import * as Sharing from "expo-sharing";
 import { useState } from "react";
-import { ScrollView, Switch, Text, TouchableOpacity, View } from "react-native";
+import { Alert, ScrollView, Switch, Text, TouchableOpacity, View } from "react-native";
 import Animated, {
   interpolateColor,
   useAnimatedStyle,
@@ -49,6 +52,8 @@ export function Backup() {
   const { error, isVisible, hideError, showError } = useErrorModal();
   const [restoreVisible, setRestoreVisible] = useState(false);
   const [recoveryVisible, setRecoveryVisible] = useState(false);
+  const [serverBackupBusy, setServerBackupBusy] = useState(false);
+  const [serverBackupPath, setServerBackupPath] = useState<string | null>(null);
 
   const isConnected = !!settings?.google_account_email;
 
@@ -84,6 +89,41 @@ export function Backup() {
     } catch (err: any) {
       haptic.error();
       showError({ message: err?.message ?? "Backup failed" });
+    }
+  };
+
+  // User-initiated only: download the account's full server export (all tables,
+  // receipt/vault files included as base64) to a JSON file on this phone, then
+  // offer it through the share sheet so it can be saved outside the app.
+  const handleDownloadServerBackup = async () => {
+    setServerBackupBusy(true);
+    try {
+      const tables = await downloadServerData();
+      const dir = new Directory(Paths.document, "server-backups");
+      if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const file = new File(dir, `server-backup-${stamp}.json`);
+      if (file.exists) file.delete();
+      file.write(JSON.stringify({ exported_at: new Date().toISOString(), tables }));
+      setServerBackupPath(file.uri);
+      haptic.success();
+      let shared = false;
+      try {
+        if (await Sharing.isAvailableAsync()) {
+          await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: "Download server backup" });
+          shared = true;
+        }
+      } catch {
+        shared = false;
+      }
+      if (!shared) {
+        Alert.alert("Server backup saved", `Saved to ${file.uri}`);
+      }
+    } catch (err: any) {
+      haptic.error();
+      showError({ message: err?.message ?? "Server backup download failed" });
+    } finally {
+      setServerBackupBusy(false);
     }
   };
 
@@ -267,6 +307,35 @@ export function Backup() {
         ) : null}
 
         <ServerImportCard />
+
+        {/* Server backup: a user-initiated copy of the server's data, saved as a file. */}
+        <Text className={`${head} mb-3 mt-7`}>Server backup</Text>
+        <View
+          style={{
+            borderTopWidth: 1,
+            borderBottomWidth: 1,
+            borderTopColor: palette.hairlineSoft,
+            borderBottomColor: palette.hairlineSoft,
+          }}
+        >
+          <View className="py-3.5">
+            <Text className={rowHead}>Download server backup</Text>
+            <Text className={sub}>
+              Save a full copy of your server data — every table, including receipt and document files — as a JSON
+              file on this phone.
+            </Text>
+            <View className="mt-3.5 flex-row flex-wrap items-center gap-3">
+              <SilverButton
+                label={serverBackupBusy ? "Downloading..." : "Download server backup"}
+                onPress={handleDownloadServerBackup}
+                disabled={serverBackupBusy}
+              />
+            </View>
+            {serverBackupPath ? (
+              <Text className="mt-3 font-sans text-[13px] leading-[18px] text-ink-faint">Saved to {serverBackupPath}</Text>
+            ) : null}
+          </View>
+        </View>
       </ScrollView>
 
       <RestoreModal visible={restoreVisible} onClose={() => setRestoreVisible(false)} />

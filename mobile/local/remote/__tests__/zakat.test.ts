@@ -1,3 +1,6 @@
+const mockFormatHijri = jest.fn(async (d: Date) => `device-${d.toISOString().slice(0, 10)}`);
+jest.mock("../../hijri", () => ({ format: (d: Date) => mockFormatHijri(d) }));
+
 const mockStore = new Map<string, string>();
 jest.mock("expo-secure-store", () => ({
   getItemAsync: async (k: string) => mockStore.get(k) ?? null,
@@ -26,6 +29,8 @@ function reply(status: number, body?: unknown) {
 }
 beforeEach(async () => {
   calls.length = 0;
+  mockFormatHijri.mockReset();
+  mockFormatHijri.mockImplementation(async (d: Date) => `device-${d.toISOString().slice(0, 10)}`);
   await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
 });
 
@@ -49,11 +54,11 @@ const entry = {
   nisab: 25000,
   nisab_source: { kind: "state", state: "johor", sourceUrl: "http://x", asOf: "2026-01" },
   nisab_reached: true,
-  last_paid_date: null,
-  last_paid_date_hijri: null,
+  last_paid_date: "2026-01-15T00:00:00.000Z",
+  last_paid_date_hijri: "server-last-paid",
   haul_start_date: "2026-01-01T00:00:00.000Z",
   next_due_date: "2026-12-20T00:00:00.000Z",
-  next_due_date_hijri: "1 Rejab 1448",
+  next_due_date_hijri: "server-next-due",
   zakat_due: 250,
   platform_breakdown: [{ platform: "Maybank", value: 10000.5, zakat_due: 250 }],
 };
@@ -63,8 +68,33 @@ test("getAllCategories sends the stored state and maps entries to the device DTO
   const out = await getAllCategories();
   expect(calls[0]).toMatchObject({ url: "http://server.test:3000/api/zakat", method: "GET" });
   expect(calls[0].headers["x-state"]).toBe("johor");
-  expect(out[0]).toEqual({ ...entry, user_id: null, value: 10000.5 });
+  // Hijri strings are recomputed on-device from the Gregorian fields, not the server's.
+  expect(out[0]).toEqual({
+    ...entry,
+    user_id: null,
+    value: 10000.5,
+    last_paid_date_hijri: "device-2026-01-15",
+    next_due_date_hijri: "device-2026-12-20",
+  });
+  expect(mockFormatHijri).toHaveBeenCalledWith(new Date("2026-01-15T00:00:00.000Z"));
+  expect(mockFormatHijri).toHaveBeenCalledWith(new Date("2026-12-20T00:00:00.000Z"));
   expect(out[1]).toMatchObject({ id: null, nisab: null, nisab_reached: null, nisab_source: { kind: "unavailable" } });
+});
+
+test("getAllCategories keeps the server's Hijri strings when the device formatter throws", async () => {
+  mockFormatHijri.mockRejectedValue(new Error("hijri cache unavailable"));
+  reply(200, [entry]);
+  const out = await getAllCategories();
+  expect(out[0].last_paid_date_hijri).toBe("server-last-paid");
+  expect(out[0].next_due_date_hijri).toBe("server-next-due");
+});
+
+test("getAllCategories keeps the server's Hijri strings when the device formatter returns nothing", async () => {
+  mockFormatHijri.mockResolvedValue(null as unknown as string);
+  reply(200, [entry]);
+  const out = await getAllCategories();
+  expect(out[0].last_paid_date_hijri).toBe("server-last-paid");
+  expect(out[0].next_due_date_hijri).toBe("server-next-due");
 });
 
 test("setHaulStart upper-cases the category and sends the date", async () => {
