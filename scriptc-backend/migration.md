@@ -122,16 +122,20 @@ that must not be re-litigated, plus what is still open.
 - [x] Day boundaries follow the phone's `x-today` / `x-tz-offset` (audited 2026-12-12:
       reports already bucket in local space; only server transaction ordering uses
       UTC day, discarded client-side).
-- [ ] Gold values and account totals recomputed in the app.
+- [ ] Gold values and account totals recomputed in the app (phone fetches BNM's
+      Kijang Emas price at most once per local day — stale-while-revalidate;
+      server stores quantity only for live-gold lines).
 - [x] Reminder due fields computed on the phone's clock (verified 2026-12-12:
       remote mapper recomputes due/overdue against the phone clock; notifications
       schedule locally).
 - [ ] Server ISO timestamps vs SQLite timestamp format.
-- [ ] Hijri/nisab caches stay device-local; Drive backup/restore covers the device
-      only (hidden UI). Server backup = manual full export download from the Backup
-      screen (added 2026-12-12; no scheduled server backups).
-- [ ] Import is one-way replace; no merge after seed. Server ids differ from device
-      ids (import remapping) — external references must not assume id stability.
+- [ ] Hijri conversion cache stays on the phone (per-phone JAKIM fetch + cache);
+      nisab state rates are server-stored (monthly refresh) with a phone cache.
+      Drive backup/restore covers the device only (hidden UI); server backup =
+      manual full export download from the Backup screen (added 2026-12-12;
+      no scheduled server backups). No merge/import item remains: server-first
+      flows never import (auto-activate for fresh accounts); the one-time replace
+      seed survives only as the rescue path for restored datasets.
 
 ### Phase C — deferred (not necessary under the current single-phone model)
 Revisit only if a second phone edits daily, offline *edits* (not just creates) are
