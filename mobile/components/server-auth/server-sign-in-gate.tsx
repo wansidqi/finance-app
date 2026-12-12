@@ -2,9 +2,8 @@ import { HeroCard } from "@/components/silver/hero-card";
 import { Veins } from "@/components/silver/veins";
 import { duration, easeOut } from "@/constants/motion";
 import { CONTENT_INSET, palette } from "@/constants/palette";
-import { getServerUrl } from "@/local/data-source";
 import { LinearGradient } from "expo-linear-gradient";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import Animated, {
@@ -27,14 +26,9 @@ const BAR_H = 10;
  */
 export function ServerSignInGate() {
   const insets = useSafeAreaInsets();
-  const [url, setUrl] = useState<string | null>(null);
   const reduced = useReducedMotion();
   const opacity = useSharedValue(reduced ? 1 : 0);
   const measure = useSharedValue(reduced ? 1 : 0);
-
-  useEffect(() => {
-    getServerUrl().then(setUrl).catch(() => {});
-  }, []);
 
   // One authored moment, borrowed from the splash/homepage vocabulary:
   // content fades in while the engraved bar measures out. Reduced motion
@@ -75,10 +69,6 @@ export function ServerSignInGate() {
         <Animated.View style={fade}>
           <Text className="font-sans-semibold text-[24px] leading-8 text-ink-bright" accessibilityRole="header">
             Data server
-          </Text>
-          <Text className="mt-2 font-sans text-[15px] leading-6 text-ink-soft">
-            Your data comes from the data server{url ? ` (${url.replace(/^https?:\/\//, "")})` : ""}. Sign in to see
-            it. This phone&apos;s own data is not affected.
           </Text>
 
           <View
