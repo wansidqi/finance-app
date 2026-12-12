@@ -6,8 +6,10 @@ import { Text, View } from "react-native";
 
 /**
  * Sign in to the data server with Google. Calls onSignedIn once a session is stored.
+ * `centered` for the full-screen gate (official wide button at its natural
+ * width, centered in the card); the Backup cell keeps the full-width row.
  */
-export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
+export function SignInForm({ onSignedIn, centered }: { onSignedIn?: () => void; centered?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -27,21 +29,27 @@ export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
   };
 
   return (
-    <View>
+    <View style={centered ? { alignItems: "center" } : undefined}>
       <Text className="font-sans-semibold text-[15px] leading-5 text-ink">Sign in</Text>
       <View className="mt-4">
-        {/* Google's own button (white, multicolor G, official wording) rather
-            than a themed substitute — brand guidelines and instant recognition. */}
+        {/* Google's own wide button (white, multicolor G, official wording)
+            rather than a themed substitute. Centered gate keeps its natural
+            312dp width; the Backup row stretches it full-width. */}
         <GoogleSigninButton
           size={GoogleSigninButton.Size.Wide}
           color={GoogleSigninButton.Color.Light}
           onPress={onGoogle}
           disabled={busy}
-          style={{ width: "100%", opacity: busy ? 0.6 : 1 }}
+          accessibilityLabel="Sign in with Google"
+          accessibilityState={{ disabled: busy }}
+          style={centered ? { opacity: busy ? 0.6 : 1 } : { width: "100%", opacity: busy ? 0.6 : 1 }}
         />
       </View>
       {error ? (
-        <Text className="mt-3 font-sans text-[14px] leading-5 text-ember" accessibilityRole="alert">
+        <Text
+          className={`mt-3 font-sans text-[14px] leading-5 text-ember${centered ? " text-center" : ""}`}
+          accessibilityRole="alert"
+        >
           {error}
         </Text>
       ) : null}

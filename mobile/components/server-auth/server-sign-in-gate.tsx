@@ -10,14 +10,10 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withDelay,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SignInForm } from "./sign-in-form";
-
-const BAR_W = 200;
-const BAR_H = 10;
 
 /**
  * Covers the app while no one is signed in: the app is server-first always,
@@ -28,19 +24,15 @@ export function ServerSignInGate() {
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const opacity = useSharedValue(reduced ? 1 : 0);
-  const measure = useSharedValue(reduced ? 1 : 0);
 
-  // One authored moment, borrowed from the splash/homepage vocabulary:
-  // content fades in while the engraved bar measures out. Reduced motion
-  // lands on the settled state immediately.
+  // One quiet moment, borrowed from the splash vocabulary: the block simply
+  // fades in. Reduced motion lands on the settled state immediately.
   useEffect(() => {
     if (reduced) return;
     opacity.value = withTiming(1, { duration: duration.slow, easing: easeOut });
-    measure.value = withDelay(120, withTiming(1, { duration: duration.focal, easing: easeOut }));
-  }, [reduced, opacity, measure]);
+  }, [reduced, opacity]);
 
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  const clip = useAnimatedStyle(() => ({ width: BAR_W * measure.value }));
 
   return (
     <View
@@ -57,42 +49,34 @@ export function ServerSignInGate() {
         style={{ position: "absolute", top: 0, left: 0, right: 0, height: 440 }}
       />
       <Veins strength={1.5} />
+      {/* One centered column (the splash's read, without its bar): heading
+          leads, the card below is the only action. Centering the block in
+          the vein field reads as deliberate where a top-clinging stack left
+          the lower screen empty. */}
       <KeyboardAwareScrollView
         contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: "center",
           paddingHorizontal: CONTENT_INSET,
-          paddingTop: insets.top + 32,
-          paddingBottom: insets.bottom + 40,
+          paddingTop: insets.top + 24,
+          paddingBottom: insets.bottom + 24,
         }}
         keyboardShouldPersistTaps="handled"
         bottomOffset={24}
       >
         <Animated.View style={fade}>
-          <Text className="font-sans-semibold text-[24px] leading-8 text-ink-bright" accessibilityRole="header">
+          <Text
+            className="text-center font-sans-semibold text-[24px] leading-8 text-ink-bright"
+            accessibilityRole="header"
+          >
             Data server
           </Text>
-
-          <View
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            style={{ width: BAR_W, height: BAR_H, marginTop: 20 }}
-          >
-            <Animated.View style={[{ height: BAR_H, overflow: "hidden" }, clip]}>
-              <LinearGradient
-                colors={[palette.barOkFrom, palette.verdigrisLt, palette.gold]}
-                locations={[0, 0.55, 1]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={{ width: BAR_W, height: BAR_H, borderRadius: BAR_H / 2 }}
-              />
-            </Animated.View>
-          </View>
 
           {/* The homepage feature card: rich teal gradient with its own gold
               veins, so the sign-in sits inside the vein field, not on a flat plate. */}
           <View className="mt-6">
             <HeroCard>
-              <SignInForm />
+              <SignInForm centered />
             </HeroCard>
           </View>
         </Animated.View>
