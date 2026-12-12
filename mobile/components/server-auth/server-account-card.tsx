@@ -74,9 +74,15 @@ export function ServerAccountCard() {
         text: "Sign out",
         style: "destructive",
         onPress: async () => {
-          await signOut();
-          setMessage(null);
-          haptic.success();
+          try {
+            await signOut();
+            setMessage(null);
+            haptic.success();
+          } catch (err: any) {
+            // Refused sign-out (offline with unsynced changes) keeps the session.
+            setMessage({ ok: false, text: err?.message ?? "Could not sign out." });
+            haptic.error();
+          }
         },
       },
     ]);

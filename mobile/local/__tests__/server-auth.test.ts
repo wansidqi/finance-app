@@ -229,13 +229,54 @@ test("sign out prunes local data when seeded and the outbox is empty", async () 
   expect(await getCachedSeeded()).toBe(false);
 });
 
-test("sign out keeps local data when ops are still pending", async () => {
+test("sign out is refused while offline ops are still pending (session and queue kept)", async () => {
   const db = await seedSignOutFixtures("u_1");
   await cacheSeeded(true);
   await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
-  await signOut();
+  // Offline: the pre-sign-out flush cannot reach the server, ops stay pending,
+  // and the guard refuses rather than stranding them behind an account switch.
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+  await expect(signOut()).rejects.toThrow(/synced yet/);
+  expect(getServerSession()).not.toBeNull();
   expect((await db.getAllAsync<any>("SELECT id FROM assets")).map((a) => a.id)).toEqual([1]);
-  expect((await db.getAllAsync<any>("SELECT client_uuid FROM sync_outbox")).map((r) => r.client_uuid)).toEqual(["uuid-pending"]);
+  const rows = await db.getAllAsync<any>("SELECT client_uuid, status FROM sync_outbox");
+  expect(rows).toEqual([{ client_uuid: "uuid-pending", status: "pending" }]);
+});
+
+test("sign out flushes pending ops first, then prunes when seeded and confirmed", async () => {
+  const db = await seedSignOutFixtures("u_1");
+  await cacheSeeded(true);
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
+  // Flush succeeds (created row), logout falls through to the default reply.
+  replies.push({
+    status: 200,
+    body: {
+      id: 99, type: "expense", amount: 1, occurred_at: "2026-01-01T00:00:00.000Z", description: "x",
+      note: null, tax_relief_category: null, assessment_year: null, category: null, allocation_id: null,
+      applied_delta: -1, to_allocation_id: null, to_applied_delta: null,
+      capture_source: null, capture_app: null, capture_hint: null, liability_id: null, recurring_id: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+    },
+  });
+  await signOut();
+  expect(getServerSession()).toBeNull();
+  expect(await db.getAllAsync("SELECT id FROM assets")).toEqual([]);
+  expect(await db.getAllAsync("SELECT id FROM sync_outbox")).toEqual([]);
+});
+
+test("offline sign out with an empty queue proceeds but does not prune", async () => {
+  const db = await seedSignOutFixtures(null);
+  await cacheSeeded(true);
+  await setServerSession({ token: "k", userId: "u_1", email: "me@example.com" });
+  (global as any).fetch = jest.fn(async () => {
+    throw new TypeError("network down");
+  });
+  await signOut();
+  expect(getServerSession()).toBeNull();
+  // Logout never confirmed -> mirror kept locked behind the gate, not wiped.
+  expect((await db.getAllAsync<any>("SELECT id FROM assets")).map((a) => a.id)).toEqual([1]);
 });
 
 test("sign out keeps local data when the account was never seeded", async () => {

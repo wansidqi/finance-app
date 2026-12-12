@@ -1,7 +1,8 @@
 import { serverPost } from "@/local/server-api";
 import { clearServerSession, getServerSession, setServerSession } from "@/local/server-session";
 import { getCachedSeeded } from "@/local/seed-state-cache";
-import { pendingOutboxCount } from "@/local/sync-outbox";
+import { isOfflineError } from "@/local/remote/offline";
+import { flushSyncOutbox, listFailedOps, pendingOutboxCount } from "@/local/sync-outbox";
 import { GoogleSignin, isSuccessResponse } from "@react-native-google-signin/google-signin";
 import { ensureGoogleConfigured } from "./google-drive-client";
 import { pruneLocalUserData } from "./server-export";
@@ -59,31 +60,59 @@ export async function signInWithGoogle(): Promise<void> {
 }
 
 /**
- * Ends the session on the server, then forgets it here. Forgets it here even when the server
- * cannot be reached, so signing out always works on the phone.
+ * Ends the session on the server, then forgets it here.
  *
- * Afterwards, a seeded install whose offline queue is empty also prunes this
- * phone's local copy of the account's data (pruneLocalUserData in
- * ./server-export) — nothing unsent is lost: with pending ops, or when the
- * account was never seeded (its data on this phone is the only copy), the
- * local data stays put. Pruning never fails the sign-out.
+ * Guard against losing queued offline work: pending outbox ops flush first;
+ * if they still haven't reached the server because it is unreachable, the
+ * sign-out is REFUSED (throws, session kept) — signing out now would strand
+ * those ops (an account switch wipes the previous account's queue). With an
+ * empty queue, signing out always works even offline.
+ *
+ * Afterwards, a seeded install whose queue is empty AND whose logout the
+ * server confirmed also prunes this phone's local copy of the account's data
+ * (pruneLocalUserData in ./server-export) — nothing unsent is lost: with
+ * pending/failed ops, when the account was never seeded (its data on this
+ * phone is the only copy), or when the server never confirmed the logout,
+ * the local data stays put behind the sign-in gate. Pruning never fails the
+ * sign-out itself.
  */
 export async function signOut(): Promise<void> {
   // Capture before anything can clear the session (the logout call itself
-  // drops it on a 401). The seeded cache is enough — sign-out must work
-  // offline, so no seed-state fetch here. No import cycle: ./server-export
-  // (and its sync-outbox/server-import chain) never imports this module.
+  // drops it on a 401). The seeded cache is enough — no seed-state fetch here.
+  // No import cycle: ./server-export (and its sync-outbox/server-import chain)
+  // never imports this module.
   const outgoing = getServerSession();
   const wasSeeded = outgoing ? (await getCachedSeeded().catch(() => null)) === true : false;
-  if (outgoing) await serverPost("/api/auth/logout").catch(() => {});
+  let pending = outgoing ? await pendingOutboxCount().catch(() => 0) : 0;
+  if (pending > 0) {
+    // Last chance to sync before deciding: online this empties the queue and
+    // sign-out proceeds; offline it changes nothing and the guard fires below.
+    await flushSyncOutbox().catch(() => {});
+    pending = await pendingOutboxCount().catch(() => pending);
+  }
+  let serverConfirmed = false;
+  if (outgoing) {
+    try {
+      await serverPost("/api/auth/logout");
+      serverConfirmed = true;
+    } catch (err) {
+      if (pending > 0 && isOfflineError(err)) {
+        throw new Error(
+          `${pending} change${pending === 1 ? " hasn't" : "s haven't"} synced yet. Reconnect to sync before signing out — switching accounts now would lose ${pending === 1 ? "it" : "them"}.`,
+        );
+      }
+      // Any other logout failure (e.g. a 401: the session is already dead
+      // server-side) still signs out locally, as before.
+    }
+  }
   await clearServerSession();
   // Forget the native Google account too, so the next sign-in shows the picker
   // (and a different account can be chosen). Never fails the sign-out.
   await GoogleSignin.signOut().catch(() => {});
-  if (outgoing && wasSeeded) {
+  if (outgoing && wasSeeded && serverConfirmed) {
     try {
-      // Total pending count (this account's stamped rows and legacy NULLs alike).
-      if ((await pendingOutboxCount().catch(() => 1)) === 0) await pruneLocalUserData(null);
+      const failed = (await listFailedOps().catch(() => [])).length;
+      if (pending === 0 && failed === 0) await pruneLocalUserData(null);
     } catch (err) {
       console.warn("Sign-out prune failed; local data kept.", err);
     }
