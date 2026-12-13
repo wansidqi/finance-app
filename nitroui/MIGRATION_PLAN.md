@@ -39,6 +39,18 @@ Progress log (2026-12-13, do-everything round — 12 parallel agents):
   has no true cancel (Done resolves current color). Signed-in
   walkthrough + Phase 6 upgrade test + iOS first build still pending
   (need account/signing/Mac respectively).
+- **Signed Nitro preview APK delivered:** package
+  `com.lumvyr.zakattracker.nitro` (side-by-side with Expo preview
+  `com.lumvyr.zakattracker`), signed with the Expo preview EAS keystore
+  (SHA-1 `51:84:6B:…:65:1B` verified via apksigner) through
+  `android/signing.properties` (gitignored; forward-slash storeFile).
+  Artifact: `releases/nitro/preview-nitro_v1.0.0.apk` (76 MB) —
+  launches standalone on emulator (cold start ~2.8–3.6s), gate renders,
+  no renderer errors. Google Sign-In needs a console client for the
+  `.nitro` package + that SHA-1 before it works in this build.
+  Windows release builds need the short-path copy (`D:\nui`) + subst
+  `X:` config rewrite + direct gradlew invocation; CI on Linux avoids
+  all of it.
 
 Progress log (2026-12-13, completion round):
 
@@ -87,6 +99,18 @@ Progress log (2026-12-13, completion round):
   Behind-gate screens still await a signed-in session to verify;
   iOS still not built (needs a Mac; BackgroundTasks rename applied,
   first-build verification pending there).
+- **Signed Nitro preview APK delivered:** package
+  `com.lumvyr.zakattracker.nitro` (side-by-side with Expo preview
+  `com.lumvyr.zakattracker`), signed with the Expo preview EAS keystore
+  (SHA-1 `51:84:6B:…:65:1B` verified via apksigner) through
+  `android/signing.properties` (gitignored; forward-slash storeFile).
+  Artifact: `releases/nitro/preview-nitro_v1.0.0.apk` (76 MB) —
+  launches standalone on emulator (cold start ~2.8–3.6s), gate renders,
+  no renderer errors. Google Sign-In needs a console client for the
+  `.nitro` package + that SHA-1 before it works in this build.
+  Windows release builds need the short-path copy (`D:\nui`) + subst
+  `X:` config rewrite + direct gradlew invocation (documented
+  workaround); CI on Linux avoids all of it.
 
 Progress log (2026-12-13, parallel-completion round):
 
