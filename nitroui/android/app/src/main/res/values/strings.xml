@@ -1,3 +1,6 @@
 <resources>
   <string name="app_name">Zakat Tracker (Nitro)</string>
+  <!-- nitro-google-signin fallback when configure() gets no webClientId
+       (= mobile EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID, "Finance Web" client). -->
+  <string name="default_web_client_id">429470441903-0hli59j0ihunjo0qieos2rf3v0ufdcss.apps.googleusercontent.com</string>
 </resources>
