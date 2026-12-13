@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.INTERNET" />
-  <application android:label="@string/app_name" android:theme="@style/NitroUITheme">
+  <!-- usesCleartextTraffic: data server is plain http over Tailscale VPN
+       (mobile parity: plugins/with-cleartext-traffic.js). -->
+  <application android:label="@string/app_name" android:theme="@style/NitroUITheme" android:usesCleartextTraffic="true">
     <activity android:name=".MainActivity" android:enableOnBackInvokedCallback="true" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
