@@ -1,7 +1,7 @@
 import { useMemo, useRef, type ReactNode } from "react";
 import { TapGestureRecognizer, Text, View, useSafeAreaInsets } from "nitro-ui-renderer";
 import { palette, CONTENT_INSET } from "../../constants/palette";
-import { fontDisplay } from "../../theme/fonts";
+import { fontSansSemiBold } from "../../theme/fonts";
 import { useScreenMode } from "./screen-mode";
 import { SilverIcon } from "./silver-icon";
 import { Spine } from "./spine";
@@ -25,7 +25,12 @@ type Props = {
   spine?: boolean;
   /** Tab screens leave room for the floating dock; pushed screens do not. */
   dock?: boolean;
-  /** Explicit bottom padding for the content area; overrides `dock` when set. */
+  /**
+   * Nitro-only additive override (no mobile equivalent): explicit bottom
+   * padding for the content area, replacing the mobile barReserve below.
+   * Mobile-parity callers leave it unset; nitro tab screens whose scroll
+   * content carries no list-level clearance pass DOCK_CLEARANCE here.
+   */
   bottomPadding?: number;
   children: ReactNode;
 };
@@ -35,22 +40,29 @@ type Props = {
  * lift at the top, a wordmark row, an optional verdict, and the engraved spine.
  * Children are laid out at CONTENT_INSET from the left, clear of the spine.
  *
- * Port adaptations (API unchanged):
+ * Port adaptations (API unchanged from mobile):
  * - Safe-area insets come from nitro-ui-renderer's useSafeAreaInsets.
  * - No useDestinationNav fallback: the back control only appears when the
  *   caller passes `onBack` (tab mode still suppresses it, as in mobile).
  *   Navigation wiring belongs to the screen/nav port.
- * - Dock clearance is simplified to a single bottom padding on the content
- *   area (`bottomPadding` if given, else DOCK_CLEARANCE when docked); the
- *   mobile tab/pushed barReserve interplay is dropped.
+ * - Otherwise verbatim from mobile, including the tab-mode barReserve:
+ *   screens built as pushed pages pad their lists for no bar, so in tab mode
+ *   with dock={false} the content area reserves DOCK_BAR_HEIGHT + bottom
+ *   inset; in every other mode the wrapper has no bottom padding and tab
+ *   screens pad their own lists with DOCK_CLEARANCE (as mobile screens do).
+ *   `bottomPadding`, when passed, replaces that reserve (see Props).
+ *   No mobile caller passes `spine` or `hero`; both props are kept for parity.
  */
 export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = false, dock: dockProp = true, bottomPadding, children }: Props) {
   const insets = useSafeAreaInsets();
   const headerTop = insets.top + 4;
   const mode = useScreenMode();
+  // A configurable destination follows how it is shown, not how it was written:
+  // as a tab it has no back control and sits above the bar; pushed, it gets a back control.
   const onBack = mode === "tab" ? undefined : onBackProp;
   const dock = mode === "tab" ? true : mode === "pushed" ? false : dockProp;
-  const contentBottomPadding = bottomPadding ?? (dock ? DOCK_CLEARANCE : 0);
+  // Screens built as pushed pages pad their lists for no bar; keep their ends clear of it.
+  const barReserve = bottomPadding ?? (mode === "tab" && !dockProp ? DOCK_BAR_HEIGHT + insets.bottom : 0);
 
   // Latest-callback ref so the memoized recognizer never goes stale.
   const onBackRef = useRef(onBack);
@@ -98,7 +110,7 @@ export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = fa
             ) : null}
             <Text
               numberOfLines={1}
-              font={fontDisplay}
+              font={fontSansSemiBold}
               fontSize={22}
               lineHeight={28}
               color={palette.inkBright}
@@ -116,7 +128,7 @@ export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = fa
         ) : null}
       </View>
       {spine && <Spine top={headerTop + 52} bottom={dock ? 104 + insets.bottom : 24} />}
-      <View layout={{ flex: 1, paddingBottom: contentBottomPadding }}>{children}</View>
+      <View layout={barReserve ? { flex: 1, paddingBottom: barReserve } : { flex: 1 }}>{children}</View>
     </View>
   );
 }

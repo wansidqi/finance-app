@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { atom, useSetAtom } from "jotai";
 import {
   AnimationCurve,
   GestureRecognizerState,
@@ -57,6 +58,15 @@ import { SheetDragContext, useWindowHeight } from "./sheet";
  * handler. Root screens hosting sheets either accept that or install the
  * handler conditionally from their own visible-overlay state.
  */
+/**
+ * Number of SheetHosts currently visible. The App shell hides the Dock
+ * while any sheet is open: sheets are in-screen overlays (absolute-fill of
+ * their screen), so without this the Dock — rendered at the app root above
+ * the navigator — paints over the sheet's footer. Mobile sheets are native
+ * modals above the tab bar; hiding the dock matches that layering.
+ */
+export const sheetOpenCountAtom = atom(0);
+
 export type BackInterceptor = () => void;
 
 const backInterceptors: BackInterceptor[] = [];
@@ -230,6 +240,12 @@ export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: 
   // Hardware Back closes the sheet (mobile Modal onRequestClose) when the
   // hosting screen forwards its onAndroidBackPress to the registry.
   useBackInterceptor(visible, onClose);
+  const setSheetOpenCount = useSetAtom(sheetOpenCountAtom);
+  useEffect(() => {
+    if (!visible) return undefined;
+    setSheetOpenCount((c) => c + 1);
+    return () => setSheetOpenCount((c) => Math.max(0, c - 1));
+  }, [visible, setSheetOpenCount]);
   const drag = useSheetDrag(visible, onClose);
   const keyboardInset = useKeyboardInset();
   const embeddedRef = useRef<ViewRef>(null);

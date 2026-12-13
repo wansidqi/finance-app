@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ScrollView, ScrollViewContent, TapGestureRecognizer, TextInput, View } from "nitro-ui-renderer";
 import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
-import { Dropdown } from "../silver/dropdown";
-import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
-import { MoneyInput } from "../silver/money-input";
+import { AmountField } from "../silver/amount-field";
+import { AppText } from "../silver/app-text";
+import { errorText, fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
 import { Sheet } from "../silver/sheet";
-import { SwitchRow } from "../silver/switch-row";
 import { SheetHost } from "../silver/sheet-host";
 import { SilverButton } from "../silver/silver-button";
+import { SilverIcon } from "../silver/silver-icon";
+import { SwitchRow } from "../silver/switch-row";
+import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
 import type { AssetCategory, AssetInterface } from "../../interface/asset";
 import {
@@ -21,14 +23,22 @@ import {
   updateAsset,
 } from "../../local/asset-service";
 
-// Port of mobile/components/asset/add-asset.tsx (create form), extended with
-// the edit mode the mobile app drives from the account detail / options sheet.
-// Port note: allocation-carried fields from mobile's create form are wired
-// through createAsset's first-allocation input (quantity/unit, cost basis,
-// is_zakatable, is_mine, use_live_gold_price). Mobile conflates the last two
-// switches (is_mine follows isZakatable); here they are independent switches.
-// Skipped vs mobile: the first-allocation label field. On edit, updateAsset
-// only carries account fields (name/platform/note), so the allocation fields
+// Pixel port of mobile/components/asset/add-asset.tsx (create form), extended
+// with the edit mode the mobile app drives from the account detail / options
+// sheet. Mobile geometry kept exactly: category tiles first (mb-5), name,
+// gold weight, amount, the single "Zakatable?" switch, then a collapsed
+// "More details" disclosure (label / quantity+unit / amount paid / note).
+// Nitro-retained divergences (no mobile counterpart in this merged sheet):
+// the Platform field (edit mode only, after the name — create sends null),
+// the Delete account button at the foot (mobile AccountOptionsSheet
+// placement), and inline validation errors under invalid fields.
+//
+// Port note: mobile conflates is_mine behind the one "Zakatable?" switch
+// (is_mine follows isZakatable); kept pixel-exact here — on edit the switch
+// seeds from is_zakatable && is_mine and writes both flags. Allocation-
+// carried fields are wired through createAsset's first-allocation input
+// (label/quantity/unit, cost basis, flags); on edit, updateAsset only
+// carries account fields (name/platform/note), so the allocation fields
 // are applied to the account's single allocation when there is exactly one
 // (or added as the first allocation when there is none, provided an amount
 // or live-gold quantity exists — the service rejects a zero-amount first
@@ -43,12 +53,61 @@ type Props = {
   onSaved?: () => void;
 };
 
-const CATEGORY_OPTIONS: { value: AssetCategory; label: string }[] = [
-  { value: "CASH", label: "Cash & Savings" },
-  { value: "GOLD", label: "Gold" },
-  { value: "CRYPTO", label: "Crypto" },
-  { value: "STOCK", label: "Stock" },
-];
+export const CATEGORIES = ["CASH", "GOLD", "CRYPTO", "STOCK"] as const;
+
+export const CATEGORY_LABEL: Record<(typeof CATEGORIES)[number], string> = {
+  CASH: "Cash",
+  GOLD: "Gold",
+  CRYPTO: "Crypto",
+  STOCK: "Stocks",
+};
+
+export const CATEGORY_ICON: Record<(typeof CATEGORIES)[number], string> = {
+  CASH: "cash",
+  GOLD: "diamond",
+  CRYPTO: "logo-bitcoin",
+  STOCK: "trending-up",
+};
+
+/**
+ * Four equal category choices in one row (mobile add-asset tiles, gap-2).
+ * Size props default to the add-asset geometry (min-h 56, icon 18, py-1.5,
+ * label mt-1); the allocation sheet passes its larger mobile geometry
+ * (min-h 64, icon 20, py-2, label mt-1.5).
+ */
+export function CategoryTiles({
+  value,
+  onChange,
+  minHeight = 56,
+  paddingVertical = 6,
+  iconSize = 18,
+  labelMarginTop = 4,
+}: {
+  value: AssetCategory;
+  onChange: (category: AssetCategory) => void;
+  minHeight?: number;
+  paddingVertical?: number;
+  iconSize?: number;
+  labelMarginTop?: number;
+}) {
+  return (
+    <View layout={{ flexDirection: "row", gap: 8 }}>
+      {CATEGORIES.map((item) => (
+        <CategoryTile
+          key={item}
+          selected={value === item}
+          icon={CATEGORY_ICON[item]}
+          label={CATEGORY_LABEL[item]}
+          minHeight={minHeight}
+          paddingVertical={paddingVertical}
+          iconSize={iconSize}
+          labelMarginTop={labelMarginTop}
+          onPress={() => onChange(item)}
+        />
+      ))}
+    </View>
+  );
+}
 
 const toAmountText = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
@@ -60,13 +119,14 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
   const [platform, setPlatform] = useState("");
   const [category, setCategory] = useState<AssetCategory>("CASH");
   const [amount, setAmount] = useState("");
+  const [label, setLabel] = useState("");
   const [note, setNote] = useState("");
   const [quantity, setQuantity] = useState("");
   const [unit, setUnit] = useState("");
   const [costBasis, setCostBasis] = useState("");
   const [isZakatable, setIsZakatable] = useState(true);
-  const [isMine, setIsMine] = useState(true);
   const [useLiveGoldPrice, setUseLiveGoldPrice] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const [seedKey, setSeedKey] = useState(0);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -81,13 +141,14 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
     setPlatform(asset?.platform ?? "");
     setCategory(asset?.categories?.[0] ?? "CASH");
     setAmount(asset && asset.price !== 0 ? toAmountText(asset.price) : "");
+    setLabel("");
     setNote(asset?.note ?? "");
     setQuantity("");
     setUnit("");
     setCostBasis("");
     setIsZakatable(true);
-    setIsMine(true);
     setUseLiveGoldPrice(false);
+    setShowDetails(false);
     setAttempted(false);
     setConfirmingDelete(false);
     setSeedKey((k) => k + 1);
@@ -95,7 +156,8 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
 
   // Allocation-carried fields live on the first allocation; seed from it on
   // edit (AssetInterface aggregates them away). Applying it bumps seedKey so
-  // the uncontrolled quantity/unit inputs remount with the fetched values.
+  // the uncontrolled label/quantity/unit inputs remount with the fetched
+  // values. The one Zakatable? switch seeds from both flags (mobile).
   useEffect(() => {
     if (!visible || !asset) return;
     let cancelled = false;
@@ -104,11 +166,11 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
         if (cancelled || allocations.length === 0) return;
         const a = allocations[0];
         setCategory(a.category);
+        setLabel(a.label ?? "");
         setQuantity(a.quantity != null ? String(a.quantity) : "");
         setUnit(a.unit ?? "");
         setCostBasis(a.cost_basis != null ? toAmountText(a.cost_basis) : "");
-        setIsZakatable(a.is_zakatable);
-        setIsMine(a.is_mine);
+        setIsZakatable(a.is_zakatable && a.is_mine);
         setUseLiveGoldPrice(a.use_live_gold_price);
         setSeedKey((k) => k + 1);
       })
@@ -132,10 +194,11 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
       ? "Enter a valid amount"
       : null;
   const quantityNum = quantity.trim() === "" ? null : Number(quantity);
+  const qtyPositive = quantityNum != null && Number.isFinite(quantityNum) && quantityNum > 0;
   const quantityError =
     quantityNum != null && (!Number.isFinite(quantityNum) || quantityNum < 0)
       ? "Enter a weight/quantity of 0 or more"
-      : useLiveGoldPrice && (quantityNum == null || quantityNum <= 0)
+      : useLiveGoldPrice && !qtyPositive
         ? "Enter a weight above 0 to use the live gold price"
         : null;
   const costNum = costBasis.trim() === "" ? null : Number(costBasis);
@@ -144,6 +207,16 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
   // Gold kinds carry quantity as weight (grams); other categories carry quantity + unit text.
   const isGold = category === "GOLD";
   const unitValue = useLiveGoldPrice ? "gram" : isGold ? null : unit.trim() || null;
+
+  const showNameError = attempted && nameError;
+  const showAmountError = amountError && (attempted || amount.trim() !== "");
+  const showQuantityError =
+    quantityError && (attempted || quantity.trim() !== "" || useLiveGoldPrice);
+  const showCostError = costError && (attempted || costBasis.trim() !== "");
+  // Mobile disables Create while the name is empty or live gold has no
+  // weight; here a tap on an empty name still reveals its error (nitro
+  // functional fix), while genuinely invalid numbers disable the button.
+  const footerDisabled = busy || !!amountError || !!quantityError || !!costError;
 
   const handleSave = async () => {
     setAttempted(true);
@@ -156,21 +229,22 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
           platform: platform.trim() || null,
           note: note.trim() || null,
         });
-        // Balance/category/quantity/cost/switches live on allocations: sync
-        // the single-allocation case, seed the first allocation when the
-        // account has none (needs an amount, or a live-gold quantity).
+        // Balance/category/label/quantity/cost/switch live on allocations:
+        // sync the single-allocation case, seed the first allocation when
+        // the account has none (needs an amount, or a live-gold quantity).
         const allocations = await getAllocations(asset.id);
         if (allocations.length === 0) {
           if ((amountNum != null && amountNum !== 0) || useLiveGoldPrice) {
             await addAllocation({
               asset_id: asset.id,
+              label: label.trim(),
               category,
               amount: useLiveGoldPrice ? undefined : amountNum!,
               quantity: quantityNum,
               unit: unitValue,
               cost_basis: costNum,
               is_zakatable: isZakatable,
-              is_mine: isMine,
+              is_mine: isZakatable,
               use_live_gold_price: useLiveGoldPrice,
             });
           }
@@ -183,6 +257,7 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
             amountNum != null && amountNum !== 0 && Math.abs(amountNum - a.amount) > 0.005;
           const desiredUnit = isGold && !useLiveGoldPrice ? a.unit : unitValue;
           const patch: {
+            label?: string;
             category?: AssetCategory;
             amount?: number;
             quantity?: number | null;
@@ -192,6 +267,7 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
             is_mine?: boolean;
             use_live_gold_price?: boolean;
           } = {};
+          if (label.trim() !== a.label) patch.label = label.trim();
           if (a.category !== category) patch.category = category;
           if (amountChanged || (a.use_live_gold_price && !useLiveGoldPrice)) {
             patch.amount = amountNum != null && amountNum !== 0 ? amountNum : a.amount;
@@ -200,7 +276,7 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
           if (desiredUnit !== a.unit) patch.unit = desiredUnit;
           if (costNum !== a.cost_basis) patch.cost_basis = costNum;
           if (a.is_zakatable !== isZakatable) patch.is_zakatable = isZakatable;
-          if (a.is_mine !== isMine) patch.is_mine = isMine;
+          if (a.is_mine !== isZakatable) patch.is_mine = isZakatable;
           if (a.use_live_gold_price !== useLiveGoldPrice) {
             patch.use_live_gold_price = useLiveGoldPrice;
             if (useLiveGoldPrice && patch.amount === undefined) patch.amount = a.amount;
@@ -213,6 +289,7 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
         await createAsset({
           name: name.trim(),
           platform: platform.trim() || null,
+          label: label.trim() || undefined,
           note: note.trim() || null,
           category,
           amount:
@@ -221,13 +298,15 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
           unit: unitValue ?? undefined,
           cost_basis: costNum ?? undefined,
           is_zakatable: isZakatable,
-          is_mine: isMine,
+          is_mine: isZakatable,
           use_live_gold_price: useLiveGoldPrice,
         });
       }
+      haptic.success();
       onSaved?.();
       onClose();
     } catch (err) {
+      haptic.error();
       showError({ message: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusy(false);
@@ -240,9 +319,11 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
     try {
       await deleteAsset(asset.id);
       setConfirmingDelete(false);
+      haptic.success();
       onSaved?.();
       onClose();
     } catch (err) {
+      haptic.error();
       setConfirmingDelete(false);
       showError({ message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -260,19 +341,25 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
           onClose={onClose}
           footer={
             <SilverButton
-              label={busy ? "Saving…" : isEditing ? "Save changes" : "Create account"}
+              label={busy ? "Saving" : isEditing ? "Save changes" : "Create account"}
               variant="primary"
               full
               loading={busy}
-              disabled={busy}
+              disabled={footerDisabled}
               onPress={handleSave}
             />
           }
         >
           <ScrollView layout={{ flex: 1 }}>
-            <ScrollViewContent layout={{ paddingBottom: 8 }}>
+            <ScrollViewContent layout={{ paddingBottom: 4 }}>
+              {/* Category: four equal choices in one row (mobile mb-5) */}
+              <View layout={{ marginBottom: 20 }}>
+                <AppText {...fieldLabelText()}>Category</AppText>
+                <CategoryTiles value={category} onChange={setCategory} />
+              </View>
+
               <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>Account name</Text>
+                <AppText {...fieldLabelText()}>Account name</AppText>
                 <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                   <TextInput
                     key={`name-${seedKey}`}
@@ -283,39 +370,29 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
                     onTextChanged={(change) => setName(change.text)}
                   />
                 </View>
-                {attempted && nameError ? (
-                  <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
-                    {nameError}
-                  </Text>
-                ) : null}
+                {showNameError ? <AppText {...errorText()}>{nameError}</AppText> : null}
               </View>
 
-              <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>Platform (optional)</Text>
-                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <TextInput
-                    key={`platform-${seedKey}`}
-                    defaultValue={platform}
-                    placeholder="e.g., Maybank, Luno, Moomoo"
-                    isUserInteractionEnabled={!busy}
-                    layout={{ flex: 1 }}
-                    onTextChanged={(change) => setPlatform(change.text)}
-                  />
+              {isEditing ? (
+                <View layout={{ marginBottom: 16 }}>
+                  <AppText {...fieldLabelText()}>Platform (optional)</AppText>
+                  <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
+                    <TextInput
+                      key={`platform-${seedKey}`}
+                      defaultValue={platform}
+                      placeholder="e.g., Maybank, Luno, Moomoo"
+                      isUserInteractionEnabled={!busy}
+                      layout={{ flex: 1 }}
+                      onTextChanged={(change) => setPlatform(change.text)}
+                    />
+                  </View>
+                  <AppText {...hintText()}>Where the account is held. Leave empty if the name says it.</AppText>
                 </View>
-                <Text {...hintText()}>Where the account is held. Leave empty if the name says it.</Text>
-              </View>
-
-              <Dropdown
-                label="Category"
-                value={category}
-                options={CATEGORY_OPTIONS}
-                onChange={(v) => setCategory(v)}
-                resetKey={seedKey}
-              />
+              ) : null}
 
               {isGold ? (
                 <View layout={{ marginBottom: 16 }}>
-                  <Text {...fieldLabelText()}>Weight (grams)</Text>
+                  <AppText {...fieldLabelText()}>Weight (grams)</AppText>
                   <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                     <TextInput
                       key={`quantity-${seedKey}`}
@@ -326,21 +403,17 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
                       onTextChanged={(change) => setQuantity(change.text)}
                     />
                   </View>
-                  {attempted && quantityError ? (
-                    <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
-                      {quantityError}
-                    </Text>
-                  ) : null}
+                  {showQuantityError ? <AppText {...errorText()}>{quantityError}</AppText> : null}
                   <View layout={{ marginTop: 12 }}>
                     <SwitchRow
                       title="Use live gold price"
                       description={
-                        quantityNum != null && quantityNum > 0
+                        qtyPositive
                           ? "Updates daily from Bank Negara Malaysia, so you never edit it yourself"
                           : "Enter the weight first"
                       }
                       value={useLiveGoldPrice}
-                      disabled={busy || !(quantityNum != null && quantityNum > 0)}
+                      disabled={busy || !qtyPositive}
                       onValueChange={setUseLiveGoldPrice}
                     />
                   </View>
@@ -348,98 +421,28 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
               ) : null}
 
               <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>{isEditing ? "Balance" : "Amount (optional)"}</Text>
-                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <Text color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
-                    RM
-                  </Text>
-                  <MoneyInput
-                    placeholder="0.00"
-                    value={amount}
-                    onChangeText={setAmount}
-                    editable={!busy}
-                    layout={{ flex: 1 }}
-                  />
-                </View>
-                {attempted && amountError ? (
-                  <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
-                    {amountError}
-                  </Text>
-                ) : useLiveGoldPrice ? (
-                  <Text {...hintText()}>Worked out from today's gold price × your weight.</Text>
-                ) : (
-                  <Text {...hintText()}>
-                    {isEditing
-                      ? "Updates this account's balance when it has a single holding line."
-                      : "Leave empty to add allocations later, like different tokens."}
-                  </Text>
-                )}
+                <AmountField
+                  label={isEditing ? "Balance" : "Amount (optional)"}
+                  value={amount}
+                  onChangeText={setAmount}
+                  editable={!busy}
+                  derivedNote={
+                    useLiveGoldPrice ? "Worked out from today's gold price × your weight" : undefined
+                  }
+                  hint={
+                    showAmountError || useLiveGoldPrice
+                      ? undefined
+                      : isEditing
+                        ? "Updates this account's balance when it has a single holding line."
+                        : "Leave empty to add allocations later, like different tokens."
+                  }
+                />
+                {showAmountError ? <AppText {...errorText()}>{amountError}</AppText> : null}
               </View>
 
-              {!isGold ? (
-                <View layout={{ marginBottom: 16 }}>
-                <View layout={{ flexDirection: "row" }}>
-                  <View layout={{ flex: 1, marginRight: 12 }}>
-                    <Text {...fieldLabelText()}>Quantity</Text>
-                    <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                      <TextInput
-                        key={`quantity-${seedKey}`}
-                        defaultValue={quantity}
-                        placeholder="e.g., 15"
-                        isUserInteractionEnabled={!busy}
-                        layout={{ flex: 1 }}
-                        onTextChanged={(change) => setQuantity(change.text)}
-                      />
-                    </View>
-                  </View>
-                  <View layout={{ flex: 1 }}>
-                    <Text {...fieldLabelText()}>Unit</Text>
-                    <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                      <TextInput
-                        key={`unit-${seedKey}`}
-                        defaultValue={unit}
-                        placeholder="e.g., shares"
-                        isUserInteractionEnabled={!busy}
-                        layout={{ flex: 1 }}
-                        onTextChanged={(change) => setUnit(change.text)}
-                      />
-                    </View>
-                  </View>
-                </View>
-                {attempted && quantityError ? (
-                  <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
-                    {quantityError}
-                  </Text>
-                ) : null}
-                </View>
-              ) : null}
-
-              <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>Amount paid (optional)</Text>
-                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <Text color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
-                    RM
-                  </Text>
-                  <MoneyInput
-                    placeholder="Total you paid"
-                    value={costBasis}
-                    onChangeText={setCostBasis}
-                    editable={!busy}
-                    layout={{ flex: 1 }}
-                  />
-                </View>
-                {attempted && costError ? (
-                  <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
-                    {costError}
-                  </Text>
-                ) : (
-                  <Text {...hintText()}>Used to work out your profit %.</Text>
-                )}
-              </View>
-
-              <View layout={{ marginBottom: 12 }}>
+              <View layout={{ marginBottom: 20 }}>
                 <SwitchRow
-                  title="Counts for zakat"
+                  title="Zakatable?"
                   description="Counts toward your assets, net worth and zakat. Turn off if it isn't yours."
                   value={isZakatable}
                   disabled={busy}
@@ -447,38 +450,110 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
                 />
               </View>
 
-              <View layout={{ marginBottom: 16 }}>
-                <SwitchRow
-                  title="Mine"
-                  description="Held for others when off — excluded from your net worth."
-                  value={isMine}
-                  disabled={busy}
-                  onValueChange={setIsMine}
-                />
-              </View>
+              {/* Everything else, one tap away (mobile More details) */}
+              <DetailsToggle
+                open={showDetails}
+                subtitle={isGold ? "Label, amount paid, note" : "Label, quantity, amount paid, note"}
+                onToggle={() => setShowDetails((prev) => !prev)}
+              />
 
-              <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>Note (optional)</Text>
-                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <TextInput
-                    key={`note-${seedKey}`}
-                    defaultValue={note}
-                    placeholder="e.g., Held for Ali, repay by Sept"
-                    isUserInteractionEnabled={!busy}
-                    layout={{ flex: 1 }}
-                    onTextChanged={(change) => setNote(change.text)}
-                  />
+              {showDetails ? (
+                <View layout={{ marginTop: 16, gap: 16 }}>
+                  <View>
+                    <AppText {...fieldLabelText()}>Label</AppText>
+                    <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
+                      <TextInput
+                        key={`label-${seedKey}`}
+                        defaultValue={label}
+                        placeholder="e.g., Bitcoin, Emergency fund"
+                        isUserInteractionEnabled={!busy}
+                        layout={{ flex: 1 }}
+                        onTextChanged={(change) => setLabel(change.text)}
+                      />
+                    </View>
+                    <AppText {...hintText()}>
+                      Names what you hold in this account. Leave empty to use the account name.
+                    </AppText>
+                  </View>
+
+                  {/* Gold has its own Weight field above, so Quantity/Unit
+                      would duplicate it. */}
+                  {!isGold ? (
+                    <View>
+                      <View layout={{ flexDirection: "row", gap: 12 }}>
+                        <View layout={{ flex: 1 }}>
+                          <AppText {...fieldLabelText()}>Quantity</AppText>
+                          <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
+                            <TextInput
+                              key={`quantity-${seedKey}`}
+                              defaultValue={quantity}
+                              placeholder="e.g., 15"
+                              isUserInteractionEnabled={!busy}
+                              layout={{ flex: 1 }}
+                              onTextChanged={(change) => setQuantity(change.text)}
+                            />
+                          </View>
+                        </View>
+                        <View layout={{ flex: 1 }}>
+                          <AppText {...fieldLabelText()}>Unit</AppText>
+                          <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
+                            <TextInput
+                              key={`unit-${seedKey}`}
+                              defaultValue={unit}
+                              placeholder="e.g., shares"
+                              isUserInteractionEnabled={!busy}
+                              layout={{ flex: 1 }}
+                              onTextChanged={(change) => setUnit(change.text)}
+                            />
+                          </View>
+                        </View>
+                      </View>
+                      {showQuantityError ? <AppText {...errorText()}>{quantityError}</AppText> : null}
+                    </View>
+                  ) : null}
+
+                  <View>
+                    <AmountField
+                      label="Amount paid"
+                      value={costBasis}
+                      onChangeText={setCostBasis}
+                      placeholder="Total you paid"
+                      editable={!busy}
+                      hint={showCostError ? undefined : "Used to work out your profit %."}
+                    />
+                    {showCostError ? <AppText {...errorText()}>{costError}</AppText> : null}
+                  </View>
+
+                  <View>
+                    <AppText {...fieldLabelText()}>Note</AppText>
+                    <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
+                      <TextInput
+                        key={`note-${seedKey}`}
+                        defaultValue={note}
+                        placeholder="e.g., Held for Ali, repay by Sept"
+                        isUserInteractionEnabled={!busy}
+                        layout={{ flex: 1 }}
+                        onTextChanged={(change) => setNote(change.text)}
+                      />
+                    </View>
+                  </View>
                 </View>
-              </View>
+              ) : null}
 
               {isEditing ? (
-                <SilverButton
-                  label="Delete account"
-                  variant="danger"
-                  full
-                  disabled={busy || deleting}
-                  onPress={() => setConfirmingDelete(true)}
-                />
+                <View layout={{ marginTop: 16, marginBottom: 8 }}>
+                  <View
+                    layout={{ height: 1, marginBottom: 16 }}
+                    style={{ background: palette.hairlineSoft }}
+                  />
+                  <SilverButton
+                    label="Delete account"
+                    variant="danger"
+                    full
+                    disabled={busy || deleting}
+                    onPress={() => setConfirmingDelete(true)}
+                  />
+                </View>
               ) : null}
             </ScrollViewContent>
           </ScrollView>
@@ -494,5 +569,118 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
         isLoading={deleting}
       />
     </>
+  );
+}
+
+/** One category tile: tap-recognizer View (renderer press pattern). */
+function CategoryTile({
+  selected,
+  icon,
+  label,
+  minHeight,
+  paddingVertical,
+  iconSize,
+  labelMarginTop,
+  onPress,
+}: {
+  selected: boolean;
+  icon: string;
+  label: string;
+  minHeight: number;
+  paddingVertical: number;
+  iconSize: number;
+  labelMarginTop: number;
+  onPress: () => void;
+}) {
+  const latest = useRef(onPress);
+  latest.current = onPress;
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {
+      haptic.select();
+      latest.current();
+    };
+    return recognizer;
+  }, []);
+  return (
+    <View
+      layout={{
+        flex: 1,
+        minHeight,
+        alignItems: "center",
+        justifyContent: "center",
+        borderWidth: 1,
+        paddingVertical,
+      }}
+      style={{
+        borderColor: selected ? palette.verdigrisLt : palette.verdigrisDeep,
+        background: selected ? palette.verdigrisDeep : "transparent",
+        cornerRadius: 16,
+      }}
+      gestureRecognizers={[tap]}
+    >
+      <SilverIcon
+        name={icon}
+        size={iconSize}
+        color={selected ? palette.verdigrisLt : palette.inkSoft}
+      />
+      <AppText
+        fontWeight={selected ? "semibold" : "medium"}
+        fontSize={12}
+        lineHeight={16}
+        color={selected ? palette.inkBright : palette.ink}
+        layout={{ marginTop: labelMarginTop }}
+      >
+        {label}
+      </AppText>
+    </View>
+  );
+}
+
+/** Mobile "More details" disclosure row (min-h 56, px-4 py-2, rounded-2xl). */
+function DetailsToggle({
+  open,
+  subtitle,
+  onToggle,
+}: {
+  open: boolean;
+  subtitle: string;
+  onToggle: () => void;
+}) {
+  const latest = useRef(onToggle);
+  latest.current = onToggle;
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => latest.current();
+    return recognizer;
+  }, []);
+  return (
+    <View
+      layout={{
+        minHeight: 56,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        borderWidth: 1,
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+      }}
+      style={{ borderColor: palette.verdigrisDeep, cornerRadius: 16 }}
+      gestureRecognizers={[tap]}
+    >
+      <View layout={{ flex: 1, paddingRight: 12 }}>
+        <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink}>
+          More details
+        </AppText>
+        <AppText fontSize={12} lineHeight={16} color={palette.inkSoft}>
+          {subtitle}
+        </AppText>
+      </View>
+      <SilverIcon
+        name={open ? "chevron-up" : "chevron-down"}
+        size={16}
+        color={palette.inkSoft}
+      />
+    </View>
   );
 }

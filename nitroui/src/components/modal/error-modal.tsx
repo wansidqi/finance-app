@@ -1,10 +1,9 @@
 import { useEffect, useRef } from "react";
-import { AnimationCurve, ScrollView, ScrollViewContent, Text, View, type ViewRef } from "nitro-ui-renderer";
+import { AnimationCurve, ScrollView, ScrollViewContent, View, type ViewRef } from "nitro-ui-renderer";
 import { Clipboard } from "nitro-ui-clipboard";
 import { duration, haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
-import { fontSansRegular, fontSansSemiBold } from "../../theme/fonts";
-import { Plate } from "../silver/plate";
+import { AppText } from "../silver/app-text";
 import { useBackInterceptor } from "../silver/sheet-host";
 import { SilverButton } from "../silver/silver-button";
 
@@ -15,14 +14,21 @@ interface ErrorModalProps {
 }
 
 /**
- * Centered error overlay (backdrop + Plate), following the in-screen overlay
- * precedent instead of RN Modal: renders nothing when not visible and must be
+ * Centered error overlay (backdrop + dialog plate), following the in-screen
+ * overlay precedent instead of RN Modal: renders nothing when not visible and must be
  * mounted in a full-screen container, after the content it covers.
  * Copy uses nitro-ui-clipboard's synchronous setString. The 10s auto-close
  * and error haptic match mobile. Hardware Back closes it via the
  * back-interceptor registry in `sheet-host` (mobile's Modal had no
  * `onRequestClose`, so this is a small parity-plus); the hosting screen must
  * forward `onAndroidBackPress` to `consumeBackInterceptor` for it to fire.
+ *
+ * Pixel port of mobile/components/modal/error-modal.tsx: scrim padding 24,
+ * plate radius 24 with the plateHi → ground gradient and a 1px hairline
+ * border, inner padding 24, header marginBottom 16 (title 20/28 semibold,
+ * subtitle marginTop 4 at 14/20 ink-soft), error body capped at 240 high
+ * with radius 16, groundHi fill, verdigris-deep border and padding 12
+ * (ember 12/16 text), actions marginTop 24 with a 12 gap.
  */
 export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
   const errorString = JSON.stringify(error, null, 2) ?? "";
@@ -76,15 +82,27 @@ export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
       style={{ background: palette.scrim }}
     >
       <View ref={cardRef} layout={{ width: "100%" }}>
-        <Plate padded={false} radius={24}>
+        <View
+          layout={{ borderWidth: 1, overflow: "hidden" }}
+          style={{
+            cornerRadius: 24,
+            background: {
+              type: "linear-gradient",
+              colors: [palette.plateHi, palette.ground],
+              start: { x: 0, y: 0 },
+              end: { x: 0, y: 1 },
+            },
+            borderColor: palette.hairline,
+          }}
+        >
           <View layout={{ padding: 24 }}>
             <View layout={{ marginBottom: 16 }}>
-              <Text font={fontSansSemiBold} fontSize={20} lineHeight={28} color={palette.inkBright}>
+              <AppText fontWeight="semibold" fontSize={20} lineHeight={28} color={palette.inkBright}>
                 {"Something went wrong"}
-              </Text>
-              <Text font={fontSansRegular} fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 4 }}>
+              </AppText>
+              <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 4 }}>
                 {"An unexpected error occurred"}
-              </Text>
+              </AppText>
             </View>
 
             <View
@@ -93,9 +111,9 @@ export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
             >
               <ScrollView layout={{ maxHeight: 240 }}>
                 <ScrollViewContent>
-                  <Text font={fontSansRegular} fontSize={12} lineHeight={16} color={palette.ember}>
+                  <AppText fontSize={12} lineHeight={16} color={palette.ember}>
                     {errorString}
-                  </Text>
+                  </AppText>
                 </ScrollViewContent>
               </ScrollView>
             </View>
@@ -105,7 +123,7 @@ export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
               <SilverButton label="Copy" variant="secondary" onPress={handleCopy} full />
             </View>
           </View>
-        </Plate>
+        </View>
       </View>
     </View>
   );

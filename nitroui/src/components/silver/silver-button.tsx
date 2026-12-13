@@ -9,7 +9,7 @@ import {
 } from "nitro-ui-renderer";
 import { haptic, PRESSED_OPACITY } from "../../constants/motion";
 import { palette } from "../../constants/palette";
-import { fontSansSemiBold } from "../../theme/fonts";
+import { fontSansBold } from "../../theme/fonts";
 import type { StyleProps } from "nitro-ui-renderer";
 
 type Variant =
@@ -37,8 +37,11 @@ type Props = {
 /**
  * Port note: Pressable becomes Tap + zero-duration LongPress recognizers
  * (pressed opacity via view.animate, restored on release/cancel). There is
- * no ActivityIndicator/spinner in nitro-ui-renderer, so `loading` renders
- * the label dimmed and blocks presses instead of showing a spinner.
+ * no ActivityIndicator/spinner in nitro-ui-renderer, so `loading` shows the
+ * label with a single trailing ellipsis and blocks presses instead of
+ * showing a spinner. Any trailing dots/ellipsis the caller already put on
+ * the label ("Backing up...", "Keeping…") are stripped first, so the
+ * loading label never ends in "..…" or "……".
  */
 export function SilverButton({ label, onPress, variant = "primary", disabled, loading, full, accessibilityLabel }: Props) {
   void accessibilityLabel;
@@ -98,8 +101,8 @@ export function SilverButton({ label, onPress, variant = "primary", disabled, lo
       style={{ ...box, cornerRadius: 16, opacity: inactive ? 0.4 : 1 }}
       gestureRecognizers={[tap, press]}
     >
-      <Text font={fontSansSemiBold} fontSize={15} lineHeight={20} color={loading && variant === "primary" ? palette.ground : labelColor} numberOfLines={1}>
-        {loading ? `${label}…` : label}
+      <Text font={fontSansBold} fontSize={15} lineHeight={20} color={loading && variant === "primary" ? palette.ground : labelColor} numberOfLines={1}>
+        {loading ? `${label.replace(/[\s.…]+$/, "")}…` : label}
       </Text>
     </View>
   );

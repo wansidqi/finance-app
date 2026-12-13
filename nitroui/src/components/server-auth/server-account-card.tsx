@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { TapGestureRecognizer, TextInput, View } from "nitro-ui-renderer";
+import { AppText } from "@/components/silver/app-text";
 import { SilverButton } from "@/components/silver/silver-button";
-import { fieldLabelText } from "@/components/silver/field-styles";
+import { SilverIcon } from "@/components/silver/silver-icon";
+import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "@/components/silver/field-styles";
 import { haptic } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import {
@@ -22,20 +24,56 @@ export function useServerSession(): ServerSession | null {
   return session;
 }
 
+/** One quiet action row in the account cell — opens a form (chevron) or acts at once. */
+function AccountRow({
+  label,
+  onPress,
+  disabled,
+  danger,
+  chevron,
+}: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  chevron?: boolean;
+}) {
+  const latest = useRef({ onPress, disabled });
+  latest.current = { onPress, disabled };
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {
+      if (!latest.current.disabled) latest.current.onPress();
+    };
+    return recognizer;
+  }, []);
+  return (
+    <View
+      layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
+      isUserInteractionEnabled={!disabled}
+      gestureRecognizers={[tap]}
+    >
+      <AppText color={danger ? palette.ember : palette.ink} fontSize={15} lineHeight={20}>
+        {label}
+      </AppText>
+      {chevron ? <SilverIcon name="chevron-forward" size={18} color={palette.inkSoft} /> : null}
+    </View>
+  );
+}
+
 /**
  * Data server account on the Backup screen: who is signed in, sign out, delete account.
  * Moving data to the server and copying it back both act on this account.
  * Rendered as a cell in the Data server group (hairline above/below), not its own plate.
  *
- * Port note: simplified for NitroUI — no `Alert.alert` (sign-out confirms
- * inline with a second row), no touchable rows/chevrons (SilverButton text
- * variant), and the type-to-confirm email field uses the renderer's
- * UNCONTROLLED TextInput (`onTextChanged` commits to state; no controlled
- * `value`, and no font/color/placeholder-color props exist on it). Copy and
- * flow otherwise mirror mobile's server-account-card.tsx.
- *
- * Not yet rendered anywhere in nitroui (BackupScreen wiring is outside this
- * port's ownership); exported for that follow-up.
+ * Pixel-exact port of mobile's server-account-card.tsx layout (44px action
+ * rows, type-to-confirm panel in the shared field box). Renderer-forced
+ * adaptations: mobile confirms sign-out and announces deletion with
+ * Alert.alert; there is no Alert API in the renderer and an overlay modal
+ * would anchor to the scroll content rather than the screen, so sign-out
+ * confirms inline (same copy) and a completed delete reports through the
+ * card's message line. The email field is the renderer's uncontrolled
+ * TextInput, remounted empty each time the delete panel opens.
  */
 export function ServerAccountCard() {
   const session = useServerSession();
@@ -44,6 +82,7 @@ export function ServerAccountCard() {
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmEmail, setConfirmEmail] = useState("");
+  const [confirmNonce, setConfirmNonce] = useState(0);
 
   useEffect(() => {
     if (!session) {
@@ -110,10 +149,10 @@ export function ServerAccountCard() {
   if (!session) {
     return (
       <View layout={{ paddingVertical: 14 }}>
-        <Text color={palette.inkSoft} fontSize={14} lineHeight={20}>
+        <AppText color={palette.inkSoft} fontSize={14} lineHeight={20}>
           An account keeps your server data private to you. Needed for Server mode and to move data to or from the
           server.
-        </Text>
+        </AppText>
         <View layout={{ marginTop: 12 }}>
           <SignInForm />
         </View>
@@ -123,32 +162,36 @@ export function ServerAccountCard() {
 
   return (
     <View layout={{ paddingVertical: 14 }}>
-      <Text color={palette.ink} fontSize={15} lineHeight={20} fontWeight="semibold">
+      <AppText color={palette.ink} fontWeight="semibold" fontSize={15} lineHeight={20}>
         Data server account
-      </Text>
-      <Text color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginTop: 4 }}>
+      </AppText>
+      <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginTop: 4 }}>
         Signed in as {session.email}
-      </Text>
+      </AppText>
 
       {deleting ? (
         <View layout={{ marginTop: 12 }}>
-          <Text color={palette.ember} fontSize={14} lineHeight={20} fontWeight="semibold">
+          <AppText color={palette.ember} fontWeight="semibold" fontSize={14} lineHeight={20}>
             Delete account and server data
-          </Text>
-          <Text color={palette.inkSoft} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
+          </AppText>
+          <AppText {...hintText()}>
             This removes your account and all of its data from the server for good. Copy anything you want to keep
             back to this phone first.
-          </Text>
-          <Text color={palette.inkSoft} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
+          </AppText>
+          <AppText {...hintText()}>
             Confirming asks you to sign in with Google again, freshly, before anything is deleted.
-          </Text>
+          </AppText>
           <View layout={{ marginTop: 12 }}>
-            <Text {...fieldLabelText()}>Type your email to confirm</Text>
-            <TextInput
-              placeholder={session.email}
-              isUserInteractionEnabled={!busy}
-              onTextChanged={(change) => setConfirmEmail(change.text)}
-            />
+            <AppText {...fieldLabelText()}>Type your email to confirm</AppText>
+            <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
+              <TextInput
+                key={`confirm-email-${confirmNonce}`}
+                placeholder={session.email}
+                isUserInteractionEnabled={!busy}
+                layout={{ flex: 1 }}
+                onTextChanged={(change) => setConfirmEmail(change.text)}
+              />
+            </View>
           </View>
           <View layout={{ marginTop: 14, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <SilverButton
@@ -171,10 +214,10 @@ export function ServerAccountCard() {
         </View>
       ) : confirmingSignOut ? (
         <View layout={{ marginTop: 12 }}>
-          <Text color={palette.inkSoft} fontSize={14} lineHeight={20}>
+          <AppText color={palette.inkSoft} fontSize={14} lineHeight={20}>
             Sign out of the data server? Your server data stays on the server. This phone&apos;s own data is not
             affected.
-          </Text>
+          </AppText>
           <View layout={{ marginTop: 10, flexDirection: "row", alignItems: "center", gap: 12 }}>
             <SilverButton label="Sign out" variant="danger" onPress={doSignOut} loading={busy} disabled={busy} />
             <SilverButton
@@ -187,23 +230,14 @@ export function ServerAccountCard() {
         </View>
       ) : (
         <View layout={{ marginTop: 8 }} style={{ opacity: busy ? 0.45 : 1 }}>
-          <SilverButton
-            label="Sign out other devices"
-            variant="text"
-            onPress={onSignOutOthers}
-            disabled={busy}
-          />
-          <SilverButton
-            label="Sign out"
-            variant="text"
-            onPress={() => setConfirmingSignOut(true)}
-            disabled={busy}
-          />
-          <SilverButton
+          <AccountRow label="Sign out other devices" onPress={onSignOutOthers} disabled={busy} />
+          <AccountRow label="Sign out" onPress={() => setConfirmingSignOut(true)} disabled={busy} />
+          <AccountRow
             label="Delete account"
-            variant="text"
+            danger
             onPress={() => {
               setConfirmEmail("");
+              setConfirmNonce((n) => n + 1);
               setDeleting(true);
             }}
             disabled={busy}
@@ -212,14 +246,14 @@ export function ServerAccountCard() {
       )}
 
       {message ? (
-        <Text
+        <AppText
           color={message.ok ? palette.ink : palette.ember}
           fontSize={14}
           lineHeight={20}
           layout={{ marginTop: 10 }}
         >
           {message.text}
-        </Text>
+        </AppText>
       ) : null}
     </View>
   );

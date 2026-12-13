@@ -1,99 +1,105 @@
-import { useEffect, useState } from 'react'
-import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
-import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
-import { LiabilitySheet } from '../components/liability/liability-sheet'
-import { PayNowSheet } from '../components/liability/pay-now-sheet'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ScrollView, ScrollViewContent, TapGestureRecognizer, View } from 'nitro-ui-renderer'
+import { AppText } from '../components/silver/app-text'
+import { EmptyState, ErrorState, LoadingRows } from '../components/silver/screen-state'
+import { EngravedBar } from '../components/silver/engraved-bar'
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText } from '../components/silver/field-styles'
+import { HeroCard } from '../components/silver/hero-card'
+import { IconButton } from '../components/silver/icon-button'
 import { MoneyInput } from '../components/silver/money-input'
 import { Plate } from '../components/silver/plate'
 import { ScreenFrame } from '../components/silver/screen-frame'
 import { SilverButton } from '../components/silver/silver-button'
-import { palette } from '../constants/palette'
+import { SilverIcon } from '../components/silver/silver-icon'
+import { VerdictFigure } from '../components/silver/verdict-figure'
+import { ConfirmDeleteModal } from '../components/modal/confirm-delete-modal'
+import { ErrorModal } from '../components/modal/error-modal'
+import { useErrorModal } from '../components/modal/useErrorModal'
+import { LiabilitySheet } from '../components/liability/liability-sheet'
+import { PayNowSheet } from '../components/liability/pay-now-sheet'
+import { CONTENT_INSET, palette } from '../constants/palette'
+import { formatFriendlyDate } from '../constants/format'
+import { useFormatRM } from '../hooks/use-format-rm'
 import { goBack } from '../hooks/use-destination-nav'
 import type { LiabilityInterface } from '../interface/liability'
-import { getAllAssets } from '../local/asset-service'
 import { deleteLiability, getLiabilityById, updateLiability } from '../local/liability-service'
 import { round2 } from '../local/money'
 
-// Real liability detail (mobile app/liability/[id].tsx): hero balance /
-// monthly commitment plus the liability fields below. Pay now opens
-// PayNowSheet, Edit opens LiabilitySheet (edit mode), and "Set total
-// balance" is an inline MoneyInput row saving via updateLiability.
-// Delete is included (deleteLiability export exists) as a simple
-// tap-to-confirm inline state, then pops back via goBack().
-// TODO(move money): mobile's move-money flow moves money between two
-// allocation lines of one asset account
-// (mobile/components/asset/move-money-sheet.tsx) — there is no
-// liability-to-liability transfer in mobile, and liability-service.ts
-// exports no transfer/move between liabilities, so none is ported here.
-
-const rmFormatter: Intl.NumberFormat | null = (() => {
-  try {
-    return new Intl.NumberFormat('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  } catch {
-    return null
-  }
-})()
-
-function groupSelected(value: number): string {
-  const [whole, fraction] = value.toFixed(2).split('.')
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return fraction != null ? `${grouped}.${fraction}` : grouped
-}
-
-function formatRM(value: number): string {
-  const rounded = round2(Math.abs(value))
-  const body = rmFormatter ? rmFormatter.format(rounded) : groupSelected(rounded)
-  return `${round2(value) < 0 ? '-' : ''}RM ${body}`
-}
+// Pixel-exact port of mobile app/liability/[id].tsx: HeroCard (total balance
+// or monthly commitment), then ONE plate — category + gold pencil / ember
+// trash header, name, repayment MeasureRow (debts), monthly-payment |
+// payment-commitment columns, reminder line, make-payment block. Trash opens
+// the shared ConfirmDeleteModal with mobile's copy.
+// Divergences (nitro additions kept, mobile has no equivalent):
+// - "Set total balance" inline block (debts only, as mobile's edit-only
+//   total-balance field); the pencil opens LiabilitySheet instead of
+//   mobile's in-plate edit mode, the pay button opens PayNowSheet instead
+//   of mobile's inline pay form.
+// - After a successful delete nitro pops back (mobile's router.back() is
+//   commented out); loading/error/not-found use the shared screen-state.
+// - The years sublabel replicates mobile's Math.round(months / 12) exactly.
+// - Reminder date uses shared formatFriendlyDate ("5 Jan 2026"); mobile's
+//   en-GB format at [id]:557 pads the day to two digits ("05 Jan 2026").
 
 const toAmountText = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
 
-/** ISO date part (YYYY-MM-DD) shown directly, per pilot convention. */
-function isoDatePart(value: string | Date | null | undefined): string | null {
-  if (value == null) return null
-  const part = String(value).slice(0, 10)
-  return /^\d{4}-\d{2}-\d{2}$/.test(part) ? part : String(value)
+function Rule() {
+  return <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />
 }
 
-function categoryLabel(category: string | null | undefined): string {
-  // Category casing is inconsistent between create and edit flows (mobile).
-  switch (String(category ?? '').toUpperCase()) {
-    case 'COMMITMENT':
-      return 'Commitment'
-    case 'DEBT':
-      return 'Debt'
-    default:
-      return category ? String(category) : '—'
-  }
-}
-
-function statusLabel(liability: LiabilityInterface): string {
-  const status = liability.status?.toUpperCase()
-  if (status === 'INACTIVE') return 'Inactive'
-  return 'Active'
+/** 44x44 icon pressable (mobile's pencil/trash header buttons). */
+function IconTap({ name, size, color, label, disabled, onPress }: { name: string; size: number; color: string; label: string; disabled?: boolean; onPress: () => void }) {
+  void label
+  const latest = useRef({ onPress, disabled })
+  latest.current = { onPress, disabled }
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => {
+      if (!latest.current.disabled) latest.current.onPress()
+    }
+    return recognizer
+  }, [])
+  return (
+    <View
+      layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: 4 }}
+      style={{ opacity: disabled ? 0.4 : 1 }}
+      gestureRecognizers={[tap]}
+    >
+      <SilverIcon name={name} size={size} color={color} />
+    </View>
+  )
 }
 
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
   | { status: 'not-found' }
-  | { status: 'ready'; liability: LiabilityInterface; payFromName: string | null }
+  | { status: 'ready'; liability: LiabilityInterface }
 
 export function LiabilityDetailScreen({ route }: { route: { params: { id: string } } }) {
+  const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
+  const { error, isVisible, hideError, showError } = useErrorModal()
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [showPaySheet, setShowPaySheet] = useState(false)
   const [showEditSheet, setShowEditSheet] = useState(false)
   const [showSetTotal, setShowSetTotal] = useState(false)
   const [setTotalText, setSetTotalText] = useState('')
   const [savingTotal, setSavingTotal] = useState(false)
   const [setTotalError, setSetTotalError] = useState<string | null>(null)
+  // Mobile's transient settled line ("Payment recorded in Activity" etc.).
+  const [settledMsg, setSettledMsg] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
   const reload = () => setReloadKey((k) => k + 1)
+  const settledOnce = (msg: string) => setSettledMsg(msg)
+
+  useEffect(() => {
+    if (!settledMsg) return
+    const t = setTimeout(() => setSettledMsg(null), 2500)
+    return () => clearTimeout(t)
+  }, [settledMsg])
 
   // Mobile parses with Number(id); empty/NaN/non-finite ids are not found.
   const rawId = route.params?.id ?? ''
@@ -114,19 +120,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
           setState({ status: 'not-found' })
           return
         }
-        // Best-effort: resolve the pay-from account name; a failure here
-        // must not sink the detail.
-        let payFromName: string | null = null
-        if (liability.pay_from_asset_id != null) {
-          try {
-            const assets = await getAllAssets()
-            payFromName = assets.find((a) => a.id === liability.pay_from_asset_id)?.name ?? null
-          } catch {
-            payFromName = null
-          }
-        }
-        if (cancelled) return
-        setState({ status: 'ready', liability, payFromName })
+        setState({ status: 'ready', liability })
       } catch (err) {
         if (!cancelled) {
           setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
@@ -138,20 +132,19 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
     }
   }, [liabilityId, idValid, reloadKey])
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (deleting || state.status !== 'ready') return
     setDeleting(true)
-    setDeleteError(null)
-    ;(async () => {
-      try {
-        await deleteLiability(state.liability.id)
-        goBack()
-      } catch (err) {
-        setDeleting(false)
-        setConfirmDelete(false)
-        setDeleteError(err instanceof Error ? err.message : String(err))
-      }
-    })()
+    try {
+      await deleteLiability(state.liability.id)
+      setConfirmDelete(false)
+      goBack()
+    } catch (err) {
+      setConfirmDelete(false)
+      showError({ message: err instanceof Error ? err.message : 'Delete failed' })
+    } finally {
+      setDeleting(false)
+    }
   }
 
   const openSetTotal = () => {
@@ -174,10 +167,10 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
     setSetTotalError(null)
     ;(async () => {
       try {
-        // liability-service.updateLiability(id, data) — only total_balance changes.
         await updateLiability(state.liability.id, { total_balance: round2(value) })
         setSavingTotal(false)
         setShowSetTotal(false)
+        settledOnce('Changes saved')
         reload()
       } catch (err) {
         setSavingTotal(false)
@@ -187,205 +180,252 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
   }
 
   return (
-    <ScreenFrame title="Liability details" onBack={goBack} dock={false}>
+    <ScreenFrame
+      title="Liability Details"
+      onBack={goBack}
+      dock={false}
+      right={
+        <IconButton
+          icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
+          label={hideAmounts ? 'Show amounts' : 'Hide amounts'}
+          onPress={() => setHideAmounts(!hideAmounts)}
+        />
+      }
+    >
+      <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       {state.status === 'loading' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">Loading liability…</Text>
-        </View>
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
+            <LoadingRows count={3} />
+          </ScrollViewContent>
+        </ScrollView>
       ) : state.status === 'error' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ember} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">Couldn’t load liability</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={4}>{state.message}</Text>
-        </View>
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
+            <ErrorState message={state.message} onRetry={reload} />
+          </ScrollViewContent>
+        </ScrollView>
       ) : state.status === 'not-found' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">Not found</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>This liability doesn’t exist or was deleted.</Text>
-        </View>
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
+            <EmptyState title="Liability not found" />
+          </ScrollViewContent>
+        </ScrollView>
       ) : (
         <ScrollView layout={{ flex: 1 }}>
-          <ScrollViewContent layout={{ padding: 20, paddingTop: 8, paddingBottom: 40 }}>
+          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
             {(() => {
               const l = state.liability
               const isCommitment = String(l.category ?? '').toUpperCase() === 'COMMITMENT'
-              const balance = l.total_balance
-              const payment = round2(l.monthly_payment ?? 0)
-              const heroLabel = isCommitment ? 'Monthly commitment' : 'Total balance'
-              const heroAmount = isCommitment
-                ? formatRM(payment)
-                : balance != null
-                  ? formatRM(balance)
-                  : '—'
-              // Mobile's repayment ratio, as text (no measured bar width here).
-              const pct =
-                !isCommitment && balance != null && round2(balance) > 0
-                  ? Math.round(Math.min(1, payment / round2(balance)) * 100)
-                  : null
-              const months = l.remaining_month
-              const detailLines: { key: string; label: string; value: string }[] = [
-                { key: 'name', label: 'Name', value: l.name },
-                { key: 'category', label: 'Category', value: categoryLabel(l.category) },
-                {
-                  key: 'balance',
-                  label: 'Total balance',
-                  value: balance != null ? formatRM(balance) : '—',
-                },
-                { key: 'payment', label: 'Monthly payment', value: formatRM(payment) },
-                { key: 'status', label: 'Status', value: statusLabel(l) },
-              ]
-              if (months != null) {
-                detailLines.push({
-                  key: 'months',
-                  label: 'Remaining',
-                  value: `${months} ${months === 1 ? 'month' : 'months'} left`,
-                })
-              }
-              if (l.pay_from_asset_id != null) {
-                detailLines.push({
-                  key: 'payfrom',
-                  label: 'Pay from',
-                  value: state.payFromName ?? `Account #${l.pay_from_asset_id}`,
-                })
-              }
-              const reminderDate = isoDatePart(l.reminder_due_date)
-              if (reminderDate) {
-                detailLines.push({ key: 'reminder', label: 'Next payment due', value: reminderDate })
-              }
-              if (l.reminder_status) {
-                detailLines.push({
-                  key: 'reminderstatus',
-                  label: 'Reminder',
-                  value: String(l.reminder_status),
-                })
-              }
-              const created = isoDatePart(l.created_at)
-              if (created) detailLines.push({ key: 'created', label: 'Created', value: created })
-              const updated = isoDatePart(l.updated_at)
-              if (updated) detailLines.push({ key: 'updated', label: 'Updated', value: updated })
+              const balance = l.total_balance ?? 0
+              const payment = l.monthly_payment ?? 0
+              const monthsLeft = l.remaining_month
+              // Mobile's repayment ratio: one monthly payment as a share of balance.
+              const ratio = balance > 0 ? Math.min(1, Math.max(0, payment / balance)) : 0
+              const pct = Math.round(ratio * 100)
 
               return (
                 <View>
-                  <Plate layout={{ marginBottom: 16 }}>
-                    <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                      {heroLabel}
-                    </Text>
-                    <Text color={palette.inkBright} font={fontDisplay} fontSize={28} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
-                      {heroAmount}
-                    </Text>
-                    <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 6 }} numberOfLines={2}>
-                      {[l.name, categoryLabel(l.category), statusLabel(l)].join(' · ')}
-                    </Text>
-                    {pct != null ? (
-                      <Text color={palette.inkFaint} fontSize={12} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
-                        {`${formatRM(payment)} a month · ${pct}% of balance`}
-                      </Text>
+                  <HeroCard>
+                    <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                      {isCommitment ? 'Monthly commitment' : 'Total balance'}
+                    </AppText>
+                    <View layout={{ marginTop: 4 }}>
+                      <VerdictFigure amount={formatRM(isCommitment ? payment : balance)} />
+                    </View>
+                    {isCommitment ? (
+                      <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
+                        {`${l.name}, a commitment of ${formatRM(payment)} a month`}
+                      </AppText>
+                    ) : monthsLeft != null ? (
+                      <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
+                        {`${l.name}, ${monthsLeft} ${monthsLeft === 1 ? 'month' : 'months'} left`}
+                      </AppText>
                     ) : null}
-                  </Plate>
+                  </HeroCard>
 
-                  <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginBottom: 8 }} numberOfLines={1} iosRenderer="core-text">
-                    Details
-                  </Text>
-                  <Plate layout={{ marginBottom: 16 }}>
-                    {detailLines.map((row, i) => (
-                      <View key={row.key}>
-                        {i > 0 ? (
-                          <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />
-                        ) : null}
-                        <View layout={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
-                          <Text color={palette.inkSoft} fontSize={13} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
-                            {row.label}
-                          </Text>
-                          <Text color={palette.inkBright} fontSize={14} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" layout={{ flex: 1 }} iosRenderer="core-text">
-                            {row.value}
-                          </Text>
+                  <View layout={{ paddingTop: 24 }}>
+                    {settledMsg ? (
+                      <AppText fontSize={14} lineHeight={20} color={palette.verdigrisLt} layout={{ marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+                        {settledMsg}
+                      </AppText>
+                    ) : null}
+                    <Plate>
+                      {/* Category + edit/delete */}
+                      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
+                          {isCommitment ? 'Commitment' : 'Debt'}
+                        </AppText>
+                        <View layout={{ flexDirection: 'row' }}>
+                          <IconTap name="pencil" size={20} color={palette.gold} label="Edit liability" onPress={() => setShowEditSheet(true)} />
+                          <IconTap name="trash-outline" size={20} color={palette.ember} label="Delete liability" onPress={() => setConfirmDelete(true)} />
                         </View>
                       </View>
-                    ))}
-                  </Plate>
+
+                      {/* Name */}
+                      <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ marginTop: 4, marginBottom: 16 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                        {l.name}
+                      </AppText>
+
+                      {/* Repayment progress (debts only) */}
+                      {!isCommitment ? (
+                        <View>
+                          <Rule />
+                          <View layout={{ paddingTop: 16, paddingBottom: 8 }}>
+                            <View layout={{ paddingVertical: 8 }}>
+                              <View layout={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
+                                <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                                  Monthly payment
+                                </AppText>
+                                <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                                  {formatRM(payment, { decimals: true })}
+                                </AppText>
+                              </View>
+                              <View layout={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 2, marginBottom: 8 }}>
+                                <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
+                                  {`${pct}% of balance`}
+                                </AppText>
+                                <AppText fontWeight="semibold" fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
+                                  {`${pct}%`}
+                                </AppText>
+                              </View>
+                              <View layout={{ height: 10, justifyContent: 'center' }}>
+                                <View layout={{ position: 'absolute', left: 0, right: 0, height: 10 }} style={{ background: palette.plateHi, cornerRadius: 5 }} />
+                                <EngravedBar widthPercent={ratio * 100} height={10} tone="plain" />
+                              </View>
+                            </View>
+                          </View>
+                        </View>
+                      ) : null}
+
+                      {/* Monthly payment | payment commitment */}
+                      <Rule />
+                      <View layout={{ flexDirection: 'row', paddingTop: 16, paddingBottom: 16 }}>
+                        <View layout={{ flex: 1 }}>
+                          <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
+                            Monthly payment
+                          </AppText>
+                          <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                            {formatRM(payment)}
+                          </AppText>
+                        </View>
+                        {!isCommitment && monthsLeft != null ? (
+                          <>
+                            <View layout={{ width: 1, marginVertical: 2 }} style={{ background: palette.hairlineSoft }} />
+                            <View layout={{ flex: 1, paddingLeft: 16 }}>
+                              <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
+                                Payment commitment
+                              </AppText>
+                              <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                                {`${monthsLeft} ${monthsLeft === 1 ? 'month left' : 'months left'}`}
+                              </AppText>
+                              <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+                                {`${Math.round(monthsLeft / 12)} yr${monthsLeft > 12 ? 's' : ''}`}
+                              </AppText>
+                            </View>
+                          </>
+                        ) : null}
+                      </View>
+
+                      {/* Payment reminder */}
+                      {l.reminder_due_date ? (
+                        <View>
+                          <Rule />
+                          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 16, paddingBottom: 16 }}>
+                            <SilverIcon name="notifications-outline" size={16} color={palette.gold} />
+                            <AppText fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                              {`Reminder due ${formatFriendlyDate(String(l.reminder_due_date))}${
+                                l.reminder_status === 'PAUSED' ? ' (paused)' : ''
+                              }`}
+                            </AppText>
+                          </View>
+                        </View>
+                      ) : null}
+
+                      {/* Set total balance (nitro addition, debts only) */}
+                      {!isCommitment ? (
+                        <View>
+                          <Rule />
+                          <View layout={{ paddingTop: 16 }}>
+                            {showSetTotal ? (
+                              <View>
+                                <AppText {...fieldLabelText()}>Total balance (RM)</AppText>
+                                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
+                                  <AppText color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
+                                    RM
+                                  </AppText>
+                                  <MoneyInput
+                                    placeholder="0.00"
+                                    value={setTotalText}
+                                    onChangeText={setSetTotalText}
+                                    editable={!savingTotal}
+                                    layout={{ flex: 1 }}
+                                  />
+                                </View>
+                                {setTotalError ? (
+                                  <AppText color={palette.ember} fontSize={13} lineHeight={18} layout={{ marginTop: 8 }} numberOfLines={4}>
+                                    {`Couldn’t set total balance: ${setTotalError}`}
+                                  </AppText>
+                                ) : null}
+                                <View layout={{ flexDirection: 'row', gap: 12, marginTop: 8 }}>
+                                  <View layout={{ flex: 1 }}>
+                                    <SilverButton label="Cancel" variant="secondary" full disabled={savingTotal} onPress={() => setShowSetTotal(false)} />
+                                  </View>
+                                  <View layout={{ flex: 1 }}>
+                                    <SilverButton label="Save" variant="primary" full loading={savingTotal} disabled={savingTotal} onPress={handleSetTotal} />
+                                  </View>
+                                </View>
+                              </View>
+                            ) : (
+                              <SilverButton label="Set total balance" variant="secondary" full onPress={openSetTotal} />
+                            )}
+                          </View>
+                        </View>
+                      ) : null}
+
+                      {/* Make payment */}
+                      <Rule />
+                      <View layout={{ paddingTop: 16 }}>
+                        <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+                          Make payment
+                        </AppText>
+                        <SilverButton label="Pay Now" variant="primary" full onPress={() => setShowPaySheet(true)} />
+                      </View>
+                    </Plate>
+                  </View>
                 </View>
               )
             })()}
-
-            <View layout={{ marginTop: 8, gap: 8 }}>
-              <SilverButton label="Pay now" variant="primary" full onPress={() => setShowPaySheet(true)} />
-              <SilverButton label="Edit liability" variant="secondary" full onPress={() => setShowEditSheet(true)} />
-              {showSetTotal ? (
-                <View>
-                  <Text {...fieldLabelText()}>Total balance</Text>
-                  <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                    <Text color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
-                      RM
-                    </Text>
-                    <MoneyInput
-                      placeholder="0.00"
-                      value={setTotalText}
-                      onChangeText={setSetTotalText}
-                      editable={!savingTotal}
-                      layout={{ flex: 1 }}
-                    />
-                  </View>
-                  {setTotalError ? (
-                    <Text color={palette.ember} fontSize={13} layout={{ marginTop: 8 }} numberOfLines={4}>
-                      {`Couldn’t set total balance: ${setTotalError}`}
-                    </Text>
-                  ) : null}
-                  <View layout={{ marginTop: 8, gap: 8 }}>
-                    <SilverButton
-                      label={savingTotal ? 'Saving…' : 'Save total balance'}
-                      variant="primary"
-                      full
-                      loading={savingTotal}
-                      disabled={savingTotal}
-                      onPress={handleSetTotal}
-                    />
-                    <SilverButton
-                      label="Cancel"
-                      variant="secondary"
-                      full
-                      disabled={savingTotal}
-                      onPress={() => setShowSetTotal(false)}
-                    />
-                  </View>
-                </View>
-              ) : (
-                <SilverButton label="Set total balance" variant="secondary" full onPress={openSetTotal} />
-              )}
-            </View>
-
-            {deleteError ? (
-              <Text color={palette.ember} fontSize={13} layout={{ marginTop: 8, marginBottom: 8 }} numberOfLines={4}>
-                {`Delete failed: ${deleteError}`}
-              </Text>
-            ) : null}
-            {confirmDelete ? (
-              <View layout={{ marginTop: 8, gap: 8 }}>
-                <Text color={palette.inkSoft} fontSize={13} numberOfLines={2}>
-                  Delete this liability? This cannot be undone.
-                </Text>
-                <SilverButton label="Delete liability" variant="danger" full loading={deleting} onPress={handleDelete} />
-                <SilverButton label="Cancel" variant="secondary" full disabled={deleting} onPress={() => setConfirmDelete(false)} />
-              </View>
-            ) : (
-              <View layout={{ marginTop: 8 }}>
-                <SilverButton label="Delete liability" variant="danger" full onPress={() => setConfirmDelete(true)} />
-              </View>
-            )}
           </ScrollViewContent>
         </ScrollView>
       )}
+      <ConfirmDeleteModal
+        visible={confirmDelete && state.status === 'ready'}
+        title="Delete Liability"
+        description="Are you sure you want to delete this liability? This action cannot be undone."
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={handleDelete}
+        isLoading={deleting}
+      />
       {state.status === 'ready' ? (
         <>
           <PayNowSheet
             visible={showPaySheet}
             liability={state.liability}
             onClose={() => setShowPaySheet(false)}
-            onSaved={reload}
+            onSaved={() => {
+              settledOnce('Payment recorded in Activity')
+              reload()
+            }}
           />
           <LiabilitySheet
             visible={showEditSheet}
             liability={state.liability}
             onClose={() => setShowEditSheet(false)}
-            onSaved={reload}
+            onSaved={() => {
+              settledOnce('Changes saved')
+              reload()
+            }}
           />
         </>
       ) : null}

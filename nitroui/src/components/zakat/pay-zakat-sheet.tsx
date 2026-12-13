@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
+import { useAtomValue } from "jotai";
+import { ScrollView, ScrollViewContent, TextInput, View } from "nitro-ui-renderer";
 import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
 import type { ZakatTrackerDto } from "../../interface/zakat";
 import { round2 } from "../../local/money";
 import { upsertTracker } from "../../local/zakat-service";
+import { hideAmountsAtom } from "../../state/privacy.state";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
+import { AppText } from "../silver/app-text";
 import { DateField } from "../silver/date-field";
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
 import { MoneyInput } from "../silver/money-input";
@@ -46,6 +49,7 @@ type Props = {
 };
 
 export function PayZakatSheet({ visible, category, categoryLabel, onClose, onPaid }: Props) {
+  const hideAmounts = useAtomValue(hideAmountsAtom);
   const { error, isVisible, hideError, showError } = useErrorModal();
   const [amount, setAmount] = useState("");
   const [paidDate, setPaidDate] = useState(todayIsoDate());
@@ -56,7 +60,10 @@ export function PayZakatSheet({ visible, category, categoryLabel, onClose, onPai
 
   useEffect(() => {
     if (!visible || !category) return;
-    setAmount(round2(category.zakat_due).toFixed(2));
+    // Hide-amounts: don't seed the stored due figure into the input (that
+    // would reveal it); the user types the amount instead. Amounts typed
+    // here stay editable/visible as entered.
+    setAmount(hideAmounts ? "" : round2(category.zakat_due).toFixed(2));
     setPaidDate(todayIsoDate());
     setNote("");
     setAttempted(false);
@@ -106,7 +113,7 @@ export function PayZakatSheet({ visible, category, categoryLabel, onClose, onPai
           onClose={onClose}
           footer={
             <SilverButton
-              label={busy ? "Recording…" : "Record payment"}
+              label={busy ? "Recording" : "Record payment"}
               variant="primary"
               full
               loading={busy}
@@ -118,11 +125,11 @@ export function PayZakatSheet({ visible, category, categoryLabel, onClose, onPai
           <ScrollView layout={{ flex: 1 }}>
             <ScrollViewContent layout={{ paddingBottom: 8 }}>
               <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>Amount paid</Text>
+                <AppText {...fieldLabelText()}>Amount paid</AppText>
                 <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <Text color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
+                  <AppText color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
                     RM
-                  </Text>
+                  </AppText>
                   <MoneyInput
                     placeholder="0.00"
                     value={amount}
@@ -132,11 +139,11 @@ export function PayZakatSheet({ visible, category, categoryLabel, onClose, onPai
                   />
                 </View>
                 {attempted && errors.amount ? (
-                  <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
+                  <AppText color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
                     {errors.amount}
-                  </Text>
+                  </AppText>
                 ) : (
-                  <Text {...hintText()}>Defaults to the amount due.</Text>
+                  <AppText {...hintText()}>{hideAmounts ? "Amounts are hidden — enter the amount paid." : "Defaults to the amount due."}</AppText>
                 )}
               </View>
 
@@ -150,14 +157,14 @@ export function PayZakatSheet({ visible, category, categoryLabel, onClose, onPai
                   disabled={busy}
                 />
                 {attempted && errors.paidDate ? (
-                  <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
+                  <AppText color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
                     {errors.paidDate}
-                  </Text>
+                  </AppText>
                 ) : null}
               </View>
 
               <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>Note (optional)</Text>
+                <AppText {...fieldLabelText()}>Note (optional)</AppText>
                 <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                   <TextInput
                     key={`note-${seedKey}`}
@@ -168,7 +175,7 @@ export function PayZakatSheet({ visible, category, categoryLabel, onClose, onPai
                     onTextChanged={(change) => setNote(change.text)}
                   />
                 </View>
-                <Text {...hintText()}>For your reference only — the tracker records the paid date.</Text>
+                <AppText {...hintText()}>For your reference only — the tracker records the paid date.</AppText>
               </View>
             </ScrollViewContent>
           </ScrollView>

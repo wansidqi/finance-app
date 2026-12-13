@@ -1,32 +1,64 @@
-import { useEffect, useState } from 'react'
-import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
-import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
-import { categoryColor, palette } from '../constants/palette'
-import { MALAYSIA_STATE_LABELS, MALAYSIA_STATES, type NisabSource, type StateNisabRate } from '../interface/nisab-state'
-import type { ZakatTrackerDto } from '../interface/zakat'
-import { round2 } from '../local/money'
-import { resolveNisab } from '../local/nisab-resolver'
-import { getAllStateNisabRates } from '../local/nisab-state-sync-service'
-import { getAllCategories, setHaulStart } from '../local/zakat-service'
-import { haptic } from '../constants/motion'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  GestureRecognizerState,
+  PanGestureRecognizer,
+  ScrollView,
+  ScrollViewContent,
+  TapGestureRecognizer,
+  View,
+  type StyleProps,
+  type ViewProps,
+} from 'nitro-ui-renderer'
+import { AppText } from '../components/silver/app-text'
+import { HeroCard } from '../components/silver/hero-card'
+import { IconButton } from '../components/silver/icon-button'
+import { Plate } from '../components/silver/plate'
+import { ScreenFrame } from '../components/silver/screen-frame'
+import { Seal } from '../components/silver/seal'
+import { SilverButton } from '../components/silver/silver-button'
+import { SilverIcon } from '../components/silver/silver-icon'
+import { VerdictFigure } from '../components/silver/verdict-figure'
+import { EmptyState, ErrorState, LoadingRows } from '../components/silver/screen-state'
+import { EditPaidDateModal } from '../components/zakat/edit-paid-date-modal'
+import { MeasureRow } from '../components/zakat/measure-row'
+import { NisabSourceBanner } from '../components/zakat/nisab-source-banner'
+import { PayZakatSheet, todayIsoDate } from '../components/zakat/pay-zakat-sheet'
+import { StateNisabListModal } from '../components/zakat/state-nisab-list-modal'
 import { ErrorModal } from '../components/modal/error-modal'
 import { useErrorModal } from '../components/modal/useErrorModal'
-import { Sheet } from '../components/silver/sheet'
-import { SheetHost } from '../components/silver/sheet-host'
-import { SilverButton } from '../components/silver/silver-button'
-import { PayZakatSheet, todayIsoDate } from '../components/zakat/pay-zakat-sheet'
+import { haptic } from '../constants/motion'
+import { CONTENT_INSET, palette } from '../constants/palette'
+import { formatFriendlyDate } from '../constants/format'
+import { useDestinationNav } from '../hooks/use-destination-nav'
+import { useFormatRM } from '../hooks/use-format-rm'
+import type { DetectedLocation, StateNisabRate } from '../interface/nisab-state'
+import type { ZakatTrackerDto } from '../interface/zakat'
+import { getAllStateNisabRates } from '../local/nisab-state-sync-service'
+import { detectAndStoreLocation, getStoredLocation } from '../local/state-location-service'
+import { getAllCategories, setHaulStart } from '../local/zakat-service'
 
-// Real Zakat screen (pilot): per-category due amounts + nisab banner.
-// Rendering uses ScrollView + ScrollViewContent (not List) because this is
-// a short page of fixed sections — at most four asset categories — which
-// is exactly the ScrollView case in docs/components/scroll-view.md; List
-// (recycled cells) is for long feeds such as Home's accounts.
-// No navigation here: the parent (App.tsx) wires routes.
-// The full per-state nisab list (mobile StateNisabListModal) renders as a
-// section at the foot of the page from getAllStateNisabRates() — backend
-// rates with the static snapshot filling any gaps; figures are public
-// reference rates, so they stay visible regardless of hide-amounts.
-// TODO: location detection; custom fonts also TODO (system font for now).
+// Pixel-exact port of mobile/components/zakat/index.tsx (+ nisab-source-
+// banner, state-nisab-list-modal, edit-paid-date-modal): ScreenFrame with
+// the eye toggle, HeroCard + VerdictFigure + due Seal, the nisab/haul
+// pager plate (expandable rows, platform breakdown), total-zakatable
+// plate, nisab-source banner, then the per-due-category pay buttons.
+// Bars are the shared zakat MeasureRow (mobile silver/measure).
+//
+// Deliberate divergences from mobile (see also the haul-nisab-section
+// component, which this screen does not use for the same reasons):
+// - Hero total gates on ALL categories having a known nisab, not mobile's
+//   ANY: mobile shows a computed total when only some nisab are known,
+//   which silently undercounts. Partial knowledge reads "RM—".
+// - A reached-but-not-due nisab bar uses tone "ok", not mobile's gold:
+//   gold-for-reached conflates "at nisab" with "due"; the Seal is the
+//   only due/overdue hallmark. Gold split only on due/overdue rows.
+// - Pager dots are tappable 44px targets (mobile dots are inert) and
+//   pages switch by tap/swipe instead of a paging horizontal ScrollView
+//   (the renderer has no horizontal pager); resting geometry is mobile's.
+// - "Pay zakat now" opens the confirm sheet instead of mobile's immediate
+//   mutate on tap.
+// - Errors get ErrorState with retry; mobile has no screen-level error
+//   state beyond inline text.
 
 const CATEGORY_LABELS: Record<string, string> = {
   CASH: 'Cash & Savings',
@@ -35,214 +67,208 @@ const CATEGORY_LABELS: Record<string, string> = {
   STOCK: 'Stock',
 }
 
-const rmFormatter: Intl.NumberFormat | null = (() => {
-  try {
-    return new Intl.NumberFormat('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  } catch {
-    return null
-  }
-})()
+const HAUL_DAYS = 354
 
-function groupSelected(value: number): string {
-  const [whole, fraction] = value.toFixed(2).split('.')
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return fraction != null ? `${grouped}.${fraction}` : grouped
+const PAGES = [
+  {
+    mode: 'nisab' as const,
+    title: 'Against nisab',
+    note: 'Teal is up to nisab; gold is the amount beyond it. The figure beside each bar is the distance from nisab.',
+  },
+  {
+    mode: 'haul' as const,
+    title: 'Haul progress',
+    note: "Each bar is the days elapsed in that category's haul year, once nisab is reached.",
+  },
+]
+
+const isDueCat = (c: ZakatTrackerDto) => c.haul_status === 'DUE' || c.haul_status === 'OVERDUE'
+
+const haulDays = (c: ZakatTrackerDto): number | null => {
+  if (!c.haul_start_date) return null
+  const ms = Date.now() - new Date(c.haul_start_date).getTime()
+  return Math.max(0, Math.floor(ms / 86400000))
 }
 
-function formatRM(value: number): string {
-  const rounded = round2(Math.abs(value))
-  const body = rmFormatter ? rmFormatter.format(rounded) : groupSelected(rounded)
-  return `${round2(value) < 0 ? '-' : ''}RM ${body}`
-}
+const formatDay = (iso: string | null): string | null => (iso ? formatFriendlyDate(iso) : null)
 
-/** ISO date part (YYYY-MM-DD) shown directly, per pilot convention. */
-function isoDatePart(iso: string | null): string | null {
-  if (!iso) return null
-  const part = iso.slice(0, 10)
-  return /^\d{4}-\d{2}-\d{2}$/.test(part) ? part : iso
-}
-
-function isDue(c: ZakatTrackerDto): boolean {
-  return c.haul_status === 'DUE' || c.haul_status === 'OVERDUE'
-}
-
-function statusLabel(c: ZakatTrackerDto): string {
-  if (c.haul_status === 'OVERDUE') return 'Overdue'
-  if (c.haul_status === 'DUE') return 'Due'
-  if (c.nisab_reached === null || c.nisab == null) return 'Nisab unavailable'
-  if (!c.nisab_reached) return 'Below nisab'
-  return c.haul_start_date ? 'Haul in progress' : 'Haul not started'
-}
-
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-/** "13 Dec 2026" from an ISO timestamp, falling back to the raw date part. */
-function formatAsOf(asOf: string): string {
-  const d = new Date(asOf)
-  if (Number.isNaN(d.getTime())) return asOf.slice(0, 10)
-  return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`
-}
-
-/** Mobile StateNisabListModal rows, as a section of this screen's ScrollView. */
-function nisabListSection(rates: StateNisabRate[]) {
-  const rateByState = new Map(rates.map((r) => [r.state, r]))
+/** Mobile Pressable row: a View carrying a tap recognizer (HomeScreen TapBox pattern). */
+function TapBox({
+  onPress,
+  layout,
+  style,
+  disabled,
+  children,
+}: {
+  onPress: () => void
+  layout?: ViewProps['layout']
+  style?: StyleProps
+  disabled?: boolean
+  children?: ReactNode
+}) {
+  const latest = useRef({ onPress, disabled })
+  latest.current = { onPress, disabled }
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => {
+      if (latest.current.disabled) return
+      haptic.select()
+      latest.current.onPress()
+    }
+    return recognizer
+  }, [])
   return (
-    <View layout={{ marginTop: 16 }}>
-      <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
-        Nisab by state
-      </Text>
-      <Text color={palette.inkSoft} fontSize={12} layout={{ marginBottom: 12 }} numberOfLines={3}>
-        Live rates scraped from each state&apos;s zakat authority, with a Gemini-estimated fallback where scraping isn&apos;t available
-      </Text>
-      {MALAYSIA_STATES.map((stateKey) => {
-        const rate = rateByState.get(stateKey)
-        return (
-          <View
-            key={stateKey}
-            layout={{ padding: 12, marginBottom: 8 }}
-            style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
-          >
-            <View layout={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-              <View layout={{ flex: 1 }}>
-                <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                  {MALAYSIA_STATE_LABELS[stateKey]}
-                </Text>
-                {rate?.zakatAgency ? (
-                  <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                    {rate.zakatAgency}
-                  </Text>
-                ) : null}
-              </View>
-              {rate ? (
-                <View layout={{ alignItems: 'flex-end', marginLeft: 12 }}>
-                  <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
-                    {`RM${rate.nisabRM.toLocaleString('en-US')}`}
-                  </Text>
-                  <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
-                    {rate.isScraped ? `Checked ${formatAsOf(rate.asOf)}` : `AI estimate · ${formatAsOf(rate.asOf)}`}
-                  </Text>
-                </View>
-              ) : (
-                <Text color={palette.inkSoft} fontSize={14} layout={{ marginLeft: 12 }} numberOfLines={1} iosRenderer="core-text">
-                  Unavailable
-                </Text>
-              )}
-            </View>
-            {rate?.goldUrufWornGrams != null ? (
-              <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 8 }} numberOfLines={1} iosRenderer="core-text">
-                {`Worn-jewelry (uruf) exemption: ${rate.goldUrufWornGrams}g`}
-              </Text>
-            ) : null}
-            {!rate ? (
-              <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 8 }} numberOfLines={2}>
-                Not available yet — falling back to PPZ-MAIWP&apos;s rate
-              </Text>
-            ) : !rate.isScraped ? (
-              <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 8 }} numberOfLines={3}>
-                No live scrape for this state — figure is Google Gemini&apos;s web-search-grounded estimate, refreshed monthly
-              </Text>
-            ) : null}
-          </View>
-        )
-      })}
+    <View isUserInteractionEnabled={!disabled} layout={layout} style={style} gestureRecognizers={[tap]}>
+      {children}
     </View>
   )
 }
 
-function nisabSourceLabel(source: NisabSource | null): string {
-  if (!source) return 'Nisab source unavailable'
-  switch (source.kind) {
-    case 'state':
-      return `Nisab (${MALAYSIA_STATE_LABELS[source.state] ?? source.state})`
-    case 'ai_fallback':
-      return `Nisab (${MALAYSIA_STATE_LABELS[source.state] ?? source.state}, estimated)`
-    case 'ppz_fallback':
-      return 'Nisab (PPZ-MAIWP fallback)'
-    case 'unavailable':
-      return 'Nisab unavailable'
-  }
+/** Horizontal swipe pager (HomeScreen PanBox pattern): left swipe = next page. */
+function PanBox({
+  onNext,
+  onPrev,
+  layout,
+  children,
+}: {
+  onNext: () => void
+  onPrev: () => void
+  layout?: ViewProps['layout']
+  children?: ReactNode
+}) {
+  const latest = useRef({ onNext, onPrev })
+  latest.current = { onNext, onPrev }
+  const pan = useMemo(() => {
+    const recognizer = new PanGestureRecognizer()
+    recognizer.gestureRecognizerShouldBegin = (r, view) => {
+      const { x, y } = r.translation(view)
+      return Math.abs(x) > Math.abs(y) && Math.abs(x) > 8
+    }
+    recognizer.onPan = (r, view) => {
+      if (r.state !== GestureRecognizerState.Ended) return
+      const { x } = r.translation(view)
+      if (x < -40) latest.current.onNext()
+      else if (x > 40) latest.current.onPrev()
+    }
+    return recognizer
+  }, [])
+  return (
+    <View layout={layout} gestureRecognizers={[pan]}>
+      {children}
+    </View>
+  )
+}
+
+function DetailRow({
+  label,
+  value,
+  strong,
+  onEdit,
+}: {
+  label: string
+  value: string
+  strong?: boolean
+  onEdit?: () => void
+}) {
+  return (
+    <View layout={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, paddingVertical: 6 }}>
+      <AppText color={palette.inkSoft} fontSize={14} lineHeight={20}>
+        {label}
+      </AppText>
+      <View layout={{ flex: 1, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'flex-end', gap: 8 }}>
+        <AppText color={palette.ink} fontWeight={strong ? 'bold' : 'semibold'} fontSize={14} lineHeight={20} textAlign="end" layout={{ flex: 1 }}>
+          {value}
+        </AppText>
+        {onEdit ? (
+          <TapBox
+            onPress={onEdit}
+            layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginTop: -12, marginBottom: -12, marginRight: -12 }}
+          >
+            <SilverIcon name="pencil" size={16} color={palette.gold} />
+          </TapBox>
+        ) : null}
+      </View>
+    </View>
+  )
 }
 
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | {
-      status: 'ready'
-      categories: ZakatTrackerDto[]
-      totalDueLabel: string
-      totalZakatableLabel: string
-      anyNisabKnown: boolean
-      nisabBannerLabel: string
-      nisabRates: StateNisabRate[]
-    }
+  | { status: 'ready'; categories: ZakatTrackerDto[]; detectedLocation: DetectedLocation | null; nisabRates: StateNisabRate[] }
 
 export function ZakatScreen() {
+  const nav = useDestinationNav()
+  const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [reloadKey, setReloadKey] = useState(0)
+  const [page, setPage] = useState(0)
+  const [expandedCategory, setExpandedCategory] = useState<string | null>(null)
+  const [editingHaul, setEditingHaul] = useState<ZakatTrackerDto | null>(null)
+  const [haulSaving, setHaulSaving] = useState(false)
   const [payingCategory, setPayingCategory] = useState<ZakatTrackerDto | null>(null)
-  const [haulConfirmCategory, setHaulConfirmCategory] = useState<ZakatTrackerDto | null>(null)
-  const [haulBusy, setHaulBusy] = useState(false)
+  const [paidNote, setPaidNote] = useState<string | null>(null)
+  const [showStateList, setShowStateList] = useState(false)
+  const [detecting, setDetecting] = useState(false)
   const { error: errorModalError, isVisible: errorModalVisible, hideError, showError } = useErrorModal()
+  const stateRef = useRef(state)
+  stateRef.current = state
 
   const reload = () => setReloadKey((k) => k + 1)
 
-  const handleStartHaul = async () => {
-    if (!haulConfirmCategory) return
-    setHaulBusy(true)
+  const handleDetect = async () => {
+    if (detecting) return
+    setDetecting(true)
     try {
-      // setHaulStart(category, isoDate) — service uppercases the category.
-      await setHaulStart(haulConfirmCategory.category, todayIsoDate())
+      const location = await detectAndStoreLocation()
+      if (stateRef.current.status === 'ready') {
+        setState({ ...stateRef.current, detectedLocation: location })
+      }
+      reload()
+    } catch {
+      // detectAndStoreLocation records its own failure in the stored
+      // location; the banner re-renders from it after reload.
+      reload()
+    } finally {
+      setDetecting(false)
+    }
+  }
+
+  const handleSaveHaulStart = async (isoDate: string) => {
+    if (!editingHaul || haulSaving) return
+    setHaulSaving(true)
+    try {
+      await setHaulStart(editingHaul.category, isoDate)
       haptic.success()
-      setHaulConfirmCategory(null)
+      setEditingHaul(null)
       reload()
     } catch (err) {
-      setHaulConfirmCategory(null)
+      haptic.error()
       showError({ message: err instanceof Error ? err.message : String(err) })
     } finally {
-      setHaulBusy(false)
+      setHaulSaving(false)
     }
+  }
+
+  const handlePaid = () => {
+    if (payingCategory) {
+      const label = CATEGORY_LABELS[payingCategory.category] ?? payingCategory.category
+      setPaidNote(`${label} zakat marked as paid on ${formatFriendlyDate(todayIsoDate())}.`)
+    }
+    reload()
   }
 
   useEffect(() => {
     let cancelled = false
     ;(async () => {
       try {
-        // getAllCategories() aggregates zakatable is_mine allocations per
-        // category (value, zakat_due at 2.5% when nisab is reached, haul
-        // status, next due date, per-category nisab + source). resolveNisab
-        // supplies the banner figure without a network round-trip.
-        const [categories, resolved, nisabRates] = await Promise.all([
+        const [categories, detectedLocation, nisabRates] = await Promise.all([
           getAllCategories(),
-          resolveNisab({ allowNetwork: false }),
-          // All-states list for the section below; a failure there must not
-          // blank the categories, so it degrades to an empty list.
+          getStoredLocation().catch((): DetectedLocation | null => null),
           getAllStateNisabRates().catch((): StateNisabRate[] => []),
         ])
         if (cancelled) return
-        // Due categories first (mirrors mobile), keeping service order otherwise.
-        const ordered = [...categories].sort((a, b) => Number(isDue(b)) - Number(isDue(a)))
-        // Header total counts only haul-complete categories (mobile
-        // totalZakatDue); the zakatable-at-nisab total is shown as context.
-        const totalDue = round2(ordered.filter(isDue).reduce((sum, c) => sum + c.zakat_due, 0))
-        const totalZakatable = round2(
-          ordered.filter((c) => c.nisab_reached === true).reduce((sum, c) => sum + c.zakat_due, 0),
-        )
-        const anyNisabKnown = ordered.some((c) => c.nisab != null && c.nisab > 0)
-        const bannerNisab = resolved.nisabRM ?? ordered[0]?.nisab ?? null
-        const bannerSource = resolved.source.kind !== 'unavailable' ? resolved.source : (ordered[0]?.nisab_source ?? resolved.source)
-        const nisabBannerLabel =
-          bannerNisab != null && bannerNisab > 0
-            ? `${nisabSourceLabel(bannerSource)}: ${formatRM(bannerNisab)}`
-            : nisabSourceLabel(bannerSource)
-        setState({
-          status: 'ready',
-          categories: ordered,
-          totalDueLabel: formatRM(totalDue),
-          totalZakatableLabel: formatRM(totalZakatable),
-          anyNisabKnown,
-          nisabBannerLabel,
-          nisabRates,
-        })
+        setState({ status: 'ready', categories, detectedLocation, nisabRates })
       } catch (err) {
         if (!cancelled) {
           setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
@@ -252,168 +278,287 @@ export function ZakatScreen() {
     return () => {
       cancelled = true
     }
-    // Re-runs after a payment/haul save; the previous ready state stays on
-    // screen until the fresh fetch lands (no loading flash).
   }, [reloadKey])
 
-  return (
-    <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
-      <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
-          Zakat
-        </Text>
-      </View>
+  const ready = state.status === 'ready' ? state : null
+  const categories = ready?.categories ?? []
+  const ordered = useMemo(
+    () => [...categories].sort((a, b) => Number(isDueCat(b)) - Number(isDueCat(a))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ready?.categories],
+  )
+  const dueCats = categories.filter(isDueCat)
+  const totalDue = dueCats.reduce((sum, c) => sum + c.zakat_due, 0)
+  const totalZakatable = categories.reduce((sum, c) => (c.nisab_reached ? sum + c.zakat_due : sum), 0)
+  // Correct gating (mobile defect: ANY known nisab shows a computed
+  // total): the hero figure only computes when every category's nisab
+  // is known; otherwise it reads "RM—".
+  const allNisabKnown = categories.length > 0 && categories.every((c) => c.nisab != null && c.nisab > 0)
+  const sealDate = formatDay(
+    dueCats
+      .map((c) => c.next_due_date)
+      .filter((d): d is string => !!d)
+      .sort()[0] ?? null,
+  )
+  const sealLabel = dueCats.some((c) => c.haul_status === 'OVERDUE') ? 'Overdue' : `Due${sealDate ? ` ${sealDate}` : ''}`
+  const nisabMax = Math.max(...categories.map((c) => Math.max(c.value, c.nisab ?? 0)), 1) * 1.15
 
-      {state.status === 'loading' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">Loading zakat…</Text>
-        </View>
-      ) : state.status === 'error' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ember} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">Couldn’t load zakat</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={4}>{state.message}</Text>
-        </View>
-      ) : state.categories.length === 0 ? (
-        <ScrollView layout={{ flex: 1 }}>
-          <ScrollViewContent layout={{ padding: 20, paddingTop: 8 }}>
-            <View
-              layout={{ padding: 16, marginBottom: 8 }}
-              style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
-            >
-              <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">No zakatable assets yet</Text>
-              <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>Categories with zakatable holdings will appear here once you add accounts.</Text>
-            </View>
-            {nisabListSection(state.nisabRates)}
-          </ScrollViewContent>
-        </ScrollView>
-      ) : (
-        <ScrollView layout={{ flex: 1 }}>
-          <ScrollViewContent layout={{ padding: 20, paddingTop: 8 }}>
-            <View
-              layout={{ padding: 16, marginBottom: 16 }}
-              style={{ background: palette.plate, borderColor: palette.hairline, cornerRadius: 12 }}
-            >
-              <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} iosRenderer="core-text">
-                {'Total zakat due'}
-              </Text>
-              <Text color={palette.gold} font={fontDisplay} fontSize={28} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
-                {state.totalDueLabel}
-              </Text>
-              <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 6 }} numberOfLines={2}>
-                {state.anyNisabKnown
-                  ? `Calculated at 2.5% of eligible assets · ${state.totalZakatableLabel} zakatable at nisab`
-                  : 'Nisab is unavailable right now.'}
-              </Text>
-              <Text color={palette.inkFaint} fontSize={12} layout={{ marginTop: 4 }} numberOfLines={2}>
-                {state.nisabBannerLabel}
-              </Text>
-            </View>
+  const nisabStatusOf = (c: ZakatTrackerDto) => {
+    if (c.nisab == null || c.nisab <= 0 || c.nisab_reached === null) return 'Nisab unavailable'
+    return c.nisab_reached ? 'Nisab reached' : 'Nisab not reached'
+  }
+  const nisabDistanceOf = (c: ZakatTrackerDto) => {
+    if (c.nisab == null || c.nisab <= 0) return null
+    // Sign-less while hidden (mobile prefixes the mask: "+RM****").
+    if (hideAmounts) return formatRM(0, { decimals: true })
+    const diff = c.value - c.nisab
+    return `${diff >= 0 ? '+' : '-'}${formatRM(Math.abs(diff), { decimals: true })}`
+  }
+  const haulStatusOf = (c: ZakatTrackerDto) => {
+    if (isDueCat(c)) return c.haul_status === 'OVERDUE' ? 'Overdue' : 'Haul complete'
+    return c.haul_start_date ? 'In progress' : 'Not started'
+  }
+  const distanceOf = (c: ZakatTrackerDto, days: number | null) => {
+    if (isDueCat(c)) {
+      const d = formatDay(c.next_due_date)
+      return d ? `Due ${d}` : null
+    }
+    return days != null ? `Day ${Math.min(days, HAUL_DAYS)} of ${HAUL_DAYS}` : null
+  }
+  const formatNisab = (nisab: number | null) => (nisab != null ? formatRM(nisab, { alwaysShow: true }) : '—')
 
-            {state.categories.map((c) => {
-              const label = CATEGORY_LABELS[c.category] ?? c.category
-              const due = round2(c.zakat_due)
-              const dueDate = isoDatePart(c.next_due_date)
-              const subtitleParts = [statusLabel(c)]
-              if (dueDate) subtitleParts.push(`Next due ${dueDate}`)
-              const lastPaid = isoDatePart(c.last_paid_date)
-              if (lastPaid) subtitleParts.push(`Last paid ${lastPaid}`)
-              // Start-haul only makes sense before a haul exists: once
-              // haul_start_date is set (PENDING, in progress), resetting it
-              // to today would restart the year, so gate on it being unset.
-              const canStartHaul = c.haul_status === 'PENDING' && !c.haul_start_date
-              return (
-                <View
-                  key={c.category}
-                  layout={{ padding: 12, marginBottom: 8 }}
-                  style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
-                >
-                  <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <View layout={{ flex: 1 }}>
-                      <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                        {label}
-                      </Text>
-                      <Text color={categoryColor(c.category)} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                        {subtitleParts.join(' · ')}
-                      </Text>
+  const renderRow = (c: ZakatTrackerDto, i: number) => {
+    const expanded = expandedCategory === c.category
+    const label = CATEGORY_LABELS[c.category] ?? c.category
+    const breakdown = c.platform_breakdown ?? []
+    const platformMax = Math.max(...breakdown.map((p) => p.value), 1)
+    const days = haulDays(c)
+    const mode = PAGES[page].mode
+    return (
+      <View key={c.category}>
+        <TapBox onPress={() => setExpandedCategory(expanded ? null : c.category)}>
+          {mode === 'nisab' ? (
+            <MeasureRow
+              label={label}
+              status={nisabStatusOf(c)}
+              value={c.value}
+              amount={formatRM(c.value, { decimals: true })}
+              distance={nisabDistanceOf(c)}
+              tone={c.nisab_reached ? (isDueCat(c) ? 'gold' : 'ok') : 'plain'}
+              index={i}
+              max={nisabMax}
+              nisab={c.nisab != null && c.nisab > 0 ? c.nisab : null}
+            />
+          ) : (
+            <MeasureRow
+              label={label}
+              status={c.nisab_reached === null ? 'Nisab unavailable' : c.nisab_reached ? haulStatusOf(c) : 'Nisab not reached'}
+              value={c.nisab_reached ? (isDueCat(c) ? HAUL_DAYS : (days ?? 0)) : 0}
+              amount={formatRM(c.value, { decimals: true })}
+              distance={c.nisab_reached ? distanceOf(c, days) : null}
+              tone="ok"
+              index={i}
+              max={HAUL_DAYS}
+            />
+          )}
+        </TapBox>
+        {expanded ? (
+          <View
+            layout={{ marginBottom: 12, marginTop: 4, paddingHorizontal: 14, paddingVertical: 12 }}
+            style={{ background: 'rgba(6,26,30,0.5)', cornerRadius: 16 }}
+          >
+            <DetailRow label="Zakat payable" value={formatRM(c.zakat_due)} strong />
+            <DetailRow label="Nisab" value={formatNisab(c.nisab)} />
+            <DetailRow label="Nisab reached" value={c.nisab_reached === null ? 'Unknown' : c.nisab_reached ? 'Yes' : 'No'} />
+            <DetailRow
+              label="Haul start"
+              value={c.haul_start_date ? (formatDay(c.haul_start_date) ?? '—') : 'Not started'}
+              onEdit={c.nisab_reached ? () => setEditingHaul(c) : undefined}
+            />
+            <DetailRow label="Due date" value={c.next_due_date ? (formatDay(c.next_due_date) ?? '—') : 'Awaiting nisab'} />
+            <DetailRow label="Due date (Hijri)" value={c.next_due_date_hijri ?? '—'} />
+            {breakdown.length > 0 ? (
+              <View layout={{ marginTop: 8, paddingTop: 8 }}>
+                <View layout={{ height: 1, width: '100%', marginBottom: 8 }} style={{ background: palette.hairlineSoft }} />
+                <AppText color={palette.inkSoft} fontWeight="medium" fontSize={12} lineHeight={16} layout={{ marginBottom: 4 }}>
+                  By platform
+                </AppText>
+                {breakdown.map((p) => (
+                  <View key={p.platform} layout={{ paddingVertical: 6 }}>
+                    <View layout={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
+                      <AppText color={palette.inkSoft} fontSize={12} lineHeight={16} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text" layout={{ flex: 1 }}>
+                        {p.platform}
+                      </AppText>
+                      <AppText color={palette.ink} fontWeight="medium" fontSize={12} lineHeight={16} numberOfLines={1} iosRenderer="core-text">
+                        {formatRM(p.value)}
+                      </AppText>
                     </View>
-                    <View layout={{ alignItems: 'flex-end', marginLeft: 12 }}>
-                      <Text
-                        color={isDue(c) && due > 0 ? palette.gold : palette.inkBright}
-                        fontSize={15}
-                        fontWeight="semibold"
-                        numberOfLines={1}
-                        iosRenderer="core-text"
-                      >
-                        {due > 0 ? formatRM(due) : '—'}
-                      </Text>
-                      <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
-                        {`Held ${formatRM(c.value)}`}
-                      </Text>
+                    <View layout={{ marginTop: 4, height: 4, width: '100%' }} style={{ background: palette.hairlineSoft, cornerRadius: 2 }}>
+                      <View
+                        layout={{ height: 4, width: `${Math.round(Math.max(2, Math.min(100, (p.value / platformMax) * 100)) * 100) / 100}%` }}
+                        style={{ background: palette.verdigris, cornerRadius: 2 }}
+                      />
                     </View>
                   </View>
-                  {due > 0 || canStartHaul ? (
-                    <View layout={{ marginTop: 10, gap: 8 }}>
-                      {due > 0 ? (
-                        <SilverButton label="Pay zakat" variant="primary" full onPress={() => setPayingCategory(c)} />
-                      ) : null}
-                      {canStartHaul ? (
-                        <SilverButton label="Start haul" variant="secondary" full onPress={() => setHaulConfirmCategory(c)} />
-                      ) : null}
-                    </View>
-                  ) : null}
-                </View>
-              )
-            })}
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+        {i < ordered.length - 1 ? <View layout={{ height: 1, width: '100%' }} style={{ background: palette.hairlineSoft }} /> : null}
+      </View>
+    )
+  }
 
-            {nisabListSection(state.nisabRates)}
+  return (
+    <>
+      <ScreenFrame
+        title="Zakat Tracker"
+        onBack={nav.back}
+        dock={false}
+        right={
+          <IconButton
+            icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
+            label={hideAmounts ? 'Show amounts' : 'Hide amounts'}
+            onPress={() => setHideAmounts(!hideAmounts)}
+          />
+        }
+      >
+        <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
+          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
+            {state.status === 'loading' ? (
+              <LoadingRows count={4} />
+            ) : state.status === 'error' ? (
+              <ErrorState message={`Couldn't load your zakat categories. ${state.message}`} onRetry={reload} />
+            ) : categories.length === 0 ? (
+              <EmptyState
+                title="No zakatable assets yet"
+                body="Categories with zakatable holdings will appear here once you add accounts."
+                actionLabel="Nisab by state"
+                onAction={() => setShowStateList(true)}
+              />
+            ) : (
+              <>
+                <HeroCard>
+                  <AppText color={palette.ink} fontWeight="medium" fontSize={14} lineHeight={20}>
+                    Total zakat due
+                  </AppText>
+                  <View layout={{ marginTop: 4 }}>
+                    <VerdictFigure amount={allNisabKnown ? formatRM(totalDue, { decimals: true }) : 'RM—'} />
+                  </View>
+                  <View layout={{ marginTop: 12, gap: 12 }}>
+                    {dueCats.length > 0 ? <Seal label={sealLabel} /> : null}
+                    <AppText color={palette.ink} fontSize={14} lineHeight={20}>
+                      {allNisabKnown ? 'Calculated at 2.5% of eligible assets' : 'Nisab is unavailable for your state right now.'}
+                    </AppText>
+                  </View>
+                </HeroCard>
+
+                {paidNote ? (
+                  <AppText color={palette.verdigrisLt} fontSize={14} lineHeight={20} layout={{ marginTop: 16 }}>
+                    {paidNote}
+                  </AppText>
+                ) : null}
+
+                <AppText color={palette.inkBright} fontWeight="semibold" fontSize={17} lineHeight={24} layout={{ marginBottom: 12, marginTop: 28 }}>
+                  Nisab and haul
+                </AppText>
+                <Plate>
+                  <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <AppText color={palette.inkBright} fontWeight="semibold" fontSize={15} lineHeight={20} numberOfLines={1} iosRenderer="core-text">
+                      {PAGES[page].title}
+                    </AppText>
+                    <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+                      {PAGES.map((pg, k) => (
+                        <TapBox key={pg.title} onPress={() => setPage(k)} layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                          <View
+                            layout={{ height: 6, width: k === page ? 18 : 6 }}
+                            style={{ background: k === page ? palette.gold : palette.hairline, cornerRadius: 3 }}
+                          />
+                        </TapBox>
+                      ))}
+                    </View>
+                  </View>
+                  <PanBox onNext={() => setPage((p) => Math.min(p + 1, PAGES.length - 1))} onPrev={() => setPage((p) => Math.max(p - 1, 0))}>
+                    {ordered.map((c, i) => renderRow(c, i))}
+                  </PanBox>
+                  <AppText color={palette.inkFaint} fontSize={12} lineHeight={16} layout={{ marginTop: 8 }}>
+                    {PAGES[page].note}
+                  </AppText>
+                </Plate>
+
+                <Plate layout={{ marginTop: 12 }}>
+                  <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                    <View layout={{ flex: 1 }}>
+                      <AppText color={palette.inkBright} fontWeight="semibold" fontSize={16} lineHeight={24}>
+                        Total zakatable
+                      </AppText>
+                      <AppText color={palette.inkSoft} fontSize={12} lineHeight={16} layout={{ marginTop: 2 }}>
+                        Categories at nisab, even before their haul year is complete
+                      </AppText>
+                    </View>
+                    <AppText color={palette.inkBright} fontWeight="semibold" fontSize={16} lineHeight={24} numberOfLines={1} iosRenderer="core-text">
+                      {formatRM(totalZakatable, { decimals: true })}
+                    </AppText>
+                  </View>
+                </Plate>
+
+                <View layout={{ marginTop: 16 }}>
+                  <NisabSourceBanner
+                    source={categories[0]?.nisab_source}
+                    detectedLocation={ready?.detectedLocation ?? null}
+                    onDetect={handleDetect}
+                    isDetecting={detecting}
+                    onShowStateList={() => setShowStateList(true)}
+                  />
+                </View>
+
+                {dueCats.length > 0 ? (
+                  <View layout={{ marginTop: 16, gap: 12 }}>
+                    {dueCats.map((c, i) => (
+                      <SilverButton
+                        key={`pay-${c.category}`}
+                        label={dueCats.length > 1 ? `Pay ${CATEGORY_LABELS[c.category] ?? c.category} zakat now` : 'Pay zakat now'}
+                        variant={i === 0 ? 'primary' : 'secondary'}
+                        full
+                        onPress={() => setPayingCategory(c)}
+                      />
+                    ))}
+                  </View>
+                ) : null}
+              </>
+            )}
           </ScrollViewContent>
         </ScrollView>
-      )}
+      </ScreenFrame>
 
       <PayZakatSheet
         visible={payingCategory != null}
         category={payingCategory}
         categoryLabel={payingCategory ? (CATEGORY_LABELS[payingCategory.category] ?? payingCategory.category) : ''}
         onClose={() => setPayingCategory(null)}
-        onPaid={reload}
+        onPaid={handlePaid}
       />
 
-      <SheetHost visible={haulConfirmCategory != null} onClose={() => setHaulConfirmCategory(null)}>
-        <Sheet
-          title="Start haul?"
-          subtitle={
-            haulConfirmCategory
-              ? `Start the haul year for ${CATEGORY_LABELS[haulConfirmCategory.category] ?? haulConfirmCategory.category} today (${todayIsoDate()})? Zakat will be due one hijri year from this date.`
-              : undefined
-          }
-          onClose={() => setHaulConfirmCategory(null)}
-          footer={
-            <View layout={{ gap: 12 }}>
-              <SilverButton
-                label={haulBusy ? 'Starting…' : 'Start haul'}
-                variant="primary"
-                full
-                loading={haulBusy}
-                disabled={haulBusy}
-                onPress={handleStartHaul}
-              />
-              <SilverButton
-                label="Cancel"
-                variant="secondary"
-                full
-                disabled={haulBusy}
-                onPress={() => setHaulConfirmCategory(null)}
-              />
-            </View>
-          }
-        >
-          <Text color={palette.inkSoft} fontSize={14} lineHeight={20} numberOfLines={4}>
-            The haul counts one full hijri year from when you first held nisab. You can correct the paid date later by recording a payment.
-          </Text>
-        </Sheet>
-      </SheetHost>
+      <StateNisabListModal
+        visible={showStateList}
+        onClose={() => setShowStateList(false)}
+        rates={ready?.nisabRates}
+        isLoading={state.status === 'loading'}
+      />
+
+      <EditPaidDateModal
+        visible={editingHaul != null}
+        category={editingHaul ? (CATEGORY_LABELS[editingHaul.category] ?? editingHaul.category) : ''}
+        initialDate={editingHaul?.haul_start_date ?? null}
+        titleSuffix="haul start"
+        subtitle="When did you first hold nisab? The haul year and due date are counted from this date. Paying zakat starts a new haul from the payment date."
+        onCancel={() => setEditingHaul(null)}
+        onConfirm={handleSaveHaulStart}
+        isLoading={haulSaving}
+      />
 
       <ErrorModal visible={errorModalVisible} error={errorModalError} onClose={hideError} />
-    </View>
+    </>
   )
 }

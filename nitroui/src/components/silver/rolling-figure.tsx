@@ -1,9 +1,32 @@
-import { Text, View } from "nitro-ui-renderer";
+import { useEffect } from "react";
+import { Text, View, type FontAsset } from "nitro-ui-renderer";
+import { MotionView, useMotionValue, useTransform } from "nitro-motion/react";
+import { duration, easeOut } from "../../constants/motion";
+import { fontDisplay, fontSansBold, fontSansMedium, fontSansRegular, fontSansSemiBold } from "../../theme/fonts";
+
+/**
+ * Face for a mobile font-family name: the renderer takes a bundled FontAsset,
+ * not a family string, so the shipped names map to their bundled faces.
+ * Mobile's only caller (VerdictFigure) passes fonts.display
+ * ("Sora_600SemiBold"), which maps to fontDisplay; unknown names fall back to
+ * it rather than silently rendering in the system font.
+ */
+const faceForFamily: Record<string, FontAsset> = {
+  Sora_600SemiBold: fontDisplay,
+  PlusJakartaSans_400Regular: fontSansRegular,
+  PlusJakartaSans_500Medium: fontSansMedium,
+  PlusJakartaSans_600SemiBold: fontSansSemiBold,
+  PlusJakartaSans_700Bold: fontSansBold,
+};
+
+const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const STAGGER_MS = 35;
+const MAX_STAGGER_STEPS = 8;
 
 type Props = {
-  /** Already-formatted text, e.g. "RM12,345.67". */
+  /** Already-formatted text, e.g. "RM12,345.67". Digits roll; everything else is static. */
   text: string;
-  /** Ignored in the port: the renderer Text has no custom-font prop without a bundled font asset (system semibold is used). */
+  /** Mobile font-family name (e.g. fonts.display); mapped to a bundled face above and applied via `font`. */
   fontFamily: string;
   fontSize: number;
   lineHeight: number;
@@ -11,25 +34,82 @@ type Props = {
 };
 
 /**
- * SIMPLIFIED port — no rolling digits.
+ * Odometer-style figure, port of mobile/components/rolling-figure.tsx: each
+ * digit is a column of 0-9 sliding to its value on the UI thread via
+ * nitro-motion MotionValues (no React re-renders). Rolls from 0 on mount
+ * (staggered by rank from the right, capped at 8 steps) and from the
+ * previous value when the text changes; unchanged digits stay put. Masked
+ * values ("RM****") have no digits and render as plain static text.
  *
- * The Expo original measured its container/content with onLayout, rendered a
- * 0–9 column per digit and slid each column with Reanimated (staggered,
- * reduced-motion aware, auto-shrinking long figures). None of that maps to
- * the foundational renderer primitives, so this port renders a single
- * one-line Text of the formatted value, updated whenever `text` changes.
- * The props API is unchanged, so callers (VerdictFigure) adopt it as-is;
- * a rolling odometer can be reintroduced later with view.animate if needed.
- * accessibilityLabel/Role from mobile are dropped (no renderer a11y props);
- * the value is plain visible text.
+ * Renderer divergences from mobile: no onLayout measuring, so mobile's
+ * auto-shrink for over-wide figures is omitted (long figures may overflow
+ * their container instead of shrinking); no tabular-nums fontVariant, so
+ * each column is sized by an invisible widest-digit ("8") copy rather
+ * than the target digit; no reduced-motion hook in the renderer, so the
+ * roll always runs; a11y props dropped (no renderer equivalents).
  */
 export function RollingFigure({ text, fontFamily, fontSize, lineHeight, color }: Props) {
-  void fontFamily;
+  const face = faceForFamily[fontFamily] ?? fontDisplay;
+  const chars = Array.from(text);
   return (
-    <View layout={{ height: lineHeight, justifyContent: "center" }}>
-      <Text fontSize={fontSize} lineHeight={lineHeight} fontWeight="semibold" color={color} numberOfLines={1} ellipsizeMode="clip" iosRenderer="core-text">
-        {text}
-      </Text>
+    <View layout={{ height: lineHeight, flexDirection: "row", alignItems: "flex-start" }}>
+      {chars.map((c, i) => {
+        const key = `${chars.length - i}`;
+        if (!/\d/.test(c)) {
+          return (
+            <Text key={key} font={face} fontSize={fontSize} lineHeight={lineHeight} color={color} numberOfLines={1} iosRenderer="core-text">
+              {c}
+            </Text>
+          );
+        }
+        const rank = Math.min(chars.length - 1 - i, MAX_STAGGER_STEPS);
+        return <Digit key={key} value={Number(c)} rank={rank} font={face} fontSize={fontSize} lineHeight={lineHeight} color={color} />;
+      })}
+    </View>
+  );
+}
+
+function Digit({
+  value,
+  rank,
+  font,
+  fontSize,
+  lineHeight,
+  color,
+}: {
+  value: number;
+  rank: number;
+  font: FontAsset;
+  fontSize: number;
+  lineHeight: number;
+  color: string;
+}) {
+  const position = useMotionValue(0);
+
+  useEffect(() => {
+    const controls = position.animateTo(value, {
+      durationMs: duration.focal,
+      easing: easeOut,
+      delayMs: rank * STAGGER_MS,
+    });
+    return () => controls.stop();
+  }, [value, rank, position]);
+
+  const yMV = useTransform(position, (v) => -v * lineHeight);
+
+  // Fixed column width (no tabular-nums in renderer; an invisible sizing
+  // glyph does not reserve width here): 0.68em comfortably exceeds Sora's
+  // widest digit advance so glyphs never clip, digits centred in-column.
+  const colW = fontSize * 0.68;
+  return (
+    <View layout={{ height: lineHeight, width: colW, overflow: "hidden", alignItems: "center" }}>
+      <MotionView isUserInteractionEnabled={false} layout={{ position: "absolute", top: 0, left: 0, width: colW, alignItems: "center" }} motionStyle={{ y: yMV }}>
+        {DIGITS.map((d) => (
+          <Text key={d} font={font} fontSize={fontSize} lineHeight={lineHeight} color={color} numberOfLines={1} iosRenderer="core-text" layout={{ height: lineHeight }}>
+            {String(d)}
+          </Text>
+        ))}
+      </MotionView>
     </View>
   );
 }

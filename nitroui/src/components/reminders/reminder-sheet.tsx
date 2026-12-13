@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
-import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
+import { ScrollView, ScrollViewContent, TextInput, View } from "nitro-ui-renderer";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
+import { AppText } from "../silver/app-text";
 import { DateField } from "../silver/date-field";
 import { Dropdown, type DropdownOption } from "../silver/dropdown";
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
@@ -19,30 +19,22 @@ import {
   DEFAULT_REMINDER_OFFSETS_DAYS,
   sanitizeOffsets,
 } from "../../local/reminder-notification-settings-service";
-import { createReminder, deleteReminder, getAllReminders, updateReminder } from "../../local/reminder-service";
+import { createReminder, getAllReminders, updateReminder } from "../../local/reminder-service";
 import { syncReminderNotifications } from "../../services/reminder-notifications";
+import { DaysBeforeDueField, withDueDayIncluded } from "./days-before-due-picker";
 
-// Port of mobile/components/reminders/add-reminder-modal.tsx.
-// Fields vs mobile: name, description (note), recurrence, custom interval
-// days, due date, and notification timing (global vs custom offsets + time)
-// — the same fields, in the same order. Differences, per the Nitro port
-// conventions already used by goal-sheet/liability-sheet:
-// - Recurrence and timing mode were chip rows in mobile; here they are the
-//   shared Dropdown (the brief for this sheet asked for Dropdowns).
-// - The due date uses the shared DateField (native picker, YYYY-MM-DD),
-//   like transaction/liability/vault sheets; on save it converts to the
-//   same UTC-midnight ISO mobile's calendarDateToIso produces.
-//   Mobile has no separate day-of-month field — the day-of-month is simply
-//   part of the due date — so none is added.
-// - Days-before-due was a chip picker modal in mobile; here it is a
-//   comma-separated offsets text field (same values, same "due day always
-//   included" rule). The time picker is two numeric hour/minute fields.
-// - There is no amount field: ReminderInterface has no amount/category.
-// Save goes through reminder-service's createReminder/updateReminder — the
-// same remote-first-with-local-fallback functions mobile's
-// useCreateReminder/useUpdateReminder hooks wrap (nitro sheets call the
-// service directly, like goal-sheet/liability-sheet). After a mutation the
-// scheduled notifications are rebuilt best-effort from the full list.
+// Pixel-exact port of mobile/components/reminders/add-reminder-modal.tsx:
+// a fill sheet (66% window — the mobile scroll cap) whose content scrolls
+// with the Save / Cancel buttons stacked inside the scroll, as mobile ships.
+// (fill+flex:1 is the nitro pattern that actually bounds the ScrollView;
+// a non-fill maxHeight-only ScrollView collapses to zero height in-sheet.)
+// Mobile's DateField is kept (mobile's due-date field is a DateField, not a
+// text input), and the days-before-due picker is the shared
+// DaysBeforeDueField, also as in mobile.
+// Nitro adaptations kept: recurrence / timing mode are Dropdowns instead of
+// mobile's chip rows, and the time is two numeric hour/minute fields instead
+// of mobile's native TimeField picker. Delete lives on the screen's row
+// footer (mobile has no delete button in this sheet).
 
 type Props = {
   visible: boolean;
@@ -97,19 +89,6 @@ function isoToCalendarDay(iso: string): string {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
 
-/** Mobile's withDueDayIncluded: offset 0 (the due day itself) is always present. */
-function withDueDayIncluded(offsets: number[]): number[] {
-  return offsets.includes(0) ? offsets : [...offsets, 0];
-}
-
-function parseOffsetsText(text: string): number[] {
-  const parsed = text
-    .split(/[\s,]+/)
-    .map((part) => Number.parseInt(part, 10))
-    .filter((n) => Number.isFinite(n) && n >= 0);
-  return sanitizeOffsets(withDueDayIncluded(parsed));
-}
-
 export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
   const isEditing = !!reminder;
   const { error, isVisible, hideError, showError } = useErrorModal();
@@ -121,15 +100,13 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
   const [dueDate, setDueDate] = useState("");
 
   const [timingMode, setTimingMode] = useState<ReminderTimingMode>("global");
-  const [offsetsText, setOffsetsText] = useState(DEFAULT_REMINDER_OFFSETS_DAYS.join(", "));
+  const [offsets, setOffsets] = useState<number[]>(DEFAULT_REMINDER_OFFSETS_DAYS);
   const [hourText, setHourText] = useState(String(DEFAULT_REMINDER_HOUR));
   const [minuteText, setMinuteText] = useState(String(DEFAULT_REMINDER_MINUTE));
 
   const [seedKey, setSeedKey] = useState(0);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -139,13 +116,10 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
     setIntervalDays(reminder?.recurrence_interval_days?.toString() ?? "30");
     setDueDate(reminder ? isoToCalendarDay(reminder.next_due_date) : todayIsoDate());
     setTimingMode(reminder?.notification_mode ?? "global");
-    setOffsetsText(
-      withDueDayIncluded(reminder?.notification_offsets_days ?? DEFAULT_REMINDER_OFFSETS_DAYS).join(", "),
-    );
+    setOffsets(withDueDayIncluded(reminder?.notification_offsets_days ?? DEFAULT_REMINDER_OFFSETS_DAYS));
     setHourText(String(reminder?.notification_hour ?? DEFAULT_REMINDER_HOUR));
     setMinuteText(String(reminder?.notification_minute ?? DEFAULT_REMINDER_MINUTE));
     setAttempted(false);
-    setConfirmingDelete(false);
     setSeedKey((k) => k + 1);
   }, [visible, reminder]);
 
@@ -183,7 +157,7 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
       notification_mode: timingMode,
       // Daily reminders fire every day, so "days before due" doesn't apply.
       notification_offsets_days:
-        timingMode === "custom" && recurrence !== "daily" ? parseOffsetsText(offsetsText) : null,
+        timingMode === "custom" && recurrence !== "daily" ? sanitizeOffsets(withDueDayIncluded(offsets)) : null,
       notification_hour: timingMode === "custom" ? clampHour(Number.isFinite(hourNum) ? hourNum : DEFAULT_REMINDER_HOUR) : null,
       notification_minute:
         timingMode === "custom" ? clampMinute(Number.isFinite(minuteNum) ? minuteNum : DEFAULT_REMINDER_MINUTE) : null,
@@ -205,23 +179,6 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
     }
   };
 
-  const handleDelete = async () => {
-    if (!reminder) return;
-    setDeleting(true);
-    try {
-      await deleteReminder(reminder.id);
-      await syncNotificationsBestEffort();
-      setConfirmingDelete(false);
-      onSaved?.();
-      onClose();
-    } catch (err) {
-      setConfirmingDelete(false);
-      showError({ message: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setDeleting(false);
-    }
-  };
-
   return (
     <>
       <SheetHost visible={visible} onClose={onClose}>
@@ -230,21 +187,11 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
           title={isEditing ? "Edit reminder" : "Add reminder"}
           subtitle="Anything you want to be reminded about"
           onClose={onClose}
-          footer={
-            <SilverButton
-              label={busy ? "Saving…" : isEditing ? "Save changes" : "Add reminder"}
-              variant="primary"
-              full
-              loading={busy}
-              disabled={busy}
-              onPress={handleSave}
-            />
-          }
         >
-          <ScrollView layout={{ flex: 1 }}>
-            <ScrollViewContent layout={{ paddingBottom: 8 }}>
+          <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+            <ScrollViewContent layout={{ paddingBottom: 4 }}>
               <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>Name</Text>
+                <AppText {...fieldLabelText()}>Name</AppText>
                 <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                   <TextInput
                     key={`name-${seedKey}`}
@@ -256,14 +203,14 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
                   />
                 </View>
                 {attempted && errors.name ? (
-                  <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
+                  <AppText color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
                     {errors.name}
-                  </Text>
+                  </AppText>
                 ) : null}
               </View>
 
               <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>Description (optional)</Text>
+                <AppText {...fieldLabelText()}>Description (optional)</AppText>
                 <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                   <TextInput
                     key={`note-${seedKey}`}
@@ -286,7 +233,7 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
 
               {recurrence === "custom" ? (
                 <View layout={{ marginBottom: 16 }}>
-                  <Text {...fieldLabelText()}>Repeat every (days)</Text>
+                  <AppText {...fieldLabelText()}>Repeat every (days)</AppText>
                   <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                     <TextInput
                       key={`interval-${seedKey}`}
@@ -297,7 +244,7 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
                       onTextChanged={(change) => setIntervalDays(change.text)}
                     />
                   </View>
-                  <Text {...hintText()}>Days between repeats. Blank or invalid saves as 30, as in mobile.</Text>
+                  <AppText {...hintText()}>Days between repeats. Blank or invalid saves as 30, as in mobile.</AppText>
                 </View>
               ) : null}
 
@@ -311,9 +258,9 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
                   disabled={busy}
                 />
                 {attempted && errors.dueDate ? (
-                  <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
+                  <AppText color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
                     {errors.dueDate}
-                  </Text>
+                  </AppText>
                 ) : null}
               </View>
 
@@ -326,27 +273,24 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
               />
 
               {timingMode === "custom" ? (
-                <View layout={{ marginBottom: 16 }}>
+                <View layout={{ marginBottom: 24 }}>
                   {recurrence !== "daily" ? (
                     <View layout={{ marginBottom: 16 }}>
-                      <Text {...fieldLabelText()}>Notify these days before due</Text>
-                      <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                        <TextInput
-                          key={`offsets-${seedKey}`}
-                          defaultValue={offsetsText}
-                          placeholder="7, 3, 1, 0"
-                          isUserInteractionEnabled={!busy}
-                          layout={{ flex: 1 }}
-                          onTextChanged={(change) => setOffsetsText(change.text)}
-                        />
+                      <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 8 }}>
+                        Notify this many days before due
+                      </AppText>
+                      <View layout={{ marginBottom: 12 }}>
+                        <DaysBeforeDueField value={offsets} onChange={setOffsets} disabled={busy} />
                       </View>
-                      <Text {...hintText()}>Comma-separated days before the due date. 0 (the due day) is always included.</Text>
                     </View>
                   ) : null}
 
+                  <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 8 }}>
+                    Time
+                  </AppText>
                   <View layout={{ flexDirection: "row" }}>
                     <View layout={{ flex: 1, marginRight: 8 }}>
-                      <Text {...fieldLabelText()}>Hour (0–23)</Text>
+                      <AppText {...fieldLabelText()}>Hour (0–23)</AppText>
                       <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                         <TextInput
                           key={`hour-${seedKey}`}
@@ -359,7 +303,7 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
                       </View>
                     </View>
                     <View layout={{ flex: 1, marginLeft: 8 }}>
-                      <Text {...fieldLabelText()}>Minute (0–59)</Text>
+                      <AppText {...fieldLabelText()}>Minute (0–59)</AppText>
                       <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                         <TextInput
                           key={`minute-${seedKey}`}
@@ -373,30 +317,26 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
                     </View>
                   </View>
                 </View>
-              ) : null}
+              ) : (
+                <View layout={{ marginBottom: 24 }} />
+              )}
 
-              {isEditing ? (
+              <View layout={{ gap: 12 }}>
                 <SilverButton
-                  label="Delete reminder"
-                  variant="danger"
+                  label={busy ? "Saving…" : isEditing ? "Save changes" : "Add reminder"}
+                  variant="primary"
                   full
-                  disabled={busy || deleting}
-                  onPress={() => setConfirmingDelete(true)}
+                  loading={busy}
+                  disabled={busy}
+                  onPress={handleSave}
                 />
-              ) : null}
+                <SilverButton label="Cancel" variant="secondary" full disabled={busy} onPress={onClose} />
+              </View>
             </ScrollViewContent>
           </ScrollView>
         </Sheet>
       </SheetHost>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
-      <ConfirmDeleteModal
-        visible={confirmingDelete}
-        title="Delete this reminder?"
-        description="This can't be undone. Any scheduled notifications for it will be cancelled."
-        onCancel={() => setConfirmingDelete(false)}
-        onConfirm={handleDelete}
-        isLoading={deleting}
-      />
     </>
   );
 }

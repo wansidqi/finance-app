@@ -1,98 +1,194 @@
 import { useEffect, useRef, useState } from 'react'
-import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
-import { fontDisplay } from '../theme/fonts'
-import { GoalSheet } from '../components/goals/goal-sheet'
+import { List, ListDataSource, ScrollView, ScrollViewContent, TapGestureRecognizer, View, type ListRenderers } from 'nitro-ui-renderer'
+import { AppText } from '../components/silver/app-text'
+import { ErrorState, LoadingRows } from '../components/silver/screen-state'
+import { EngravedBar } from '../components/silver/engraved-bar'
+import { HeroCard } from '../components/silver/hero-card'
 import { IconButton } from '../components/silver/icon-button'
+import { PageAddButton } from '../components/silver/page-add'
+import { Plate } from '../components/silver/plate'
+import { ScreenFrame } from '../components/silver/screen-frame'
 import { SilverButton } from '../components/silver/silver-button'
 import { SilverIcon } from '../components/silver/silver-icon'
-import { palette } from '../constants/palette'
+import { VerdictFigure } from '../components/silver/verdict-figure'
+import { GoalSheet, goalGlyph } from '../components/goals/goal-sheet'
+import { CONTENT_INSET, palette } from '../constants/palette'
+import { useFormatRM } from '../hooks/use-format-rm'
+import { goBack } from '../hooks/use-destination-nav'
 import type { GoalWithProgress } from '../interface/goal'
 import { completeGoal, getGoals, moveGoal, moveGoalToFolder, reopenGoal } from '../local/goal-service'
-import { round2 } from '../local/money'
 
-// Real Goals screen (read-only pilot): saved-now header + goal rows grouped
-// by folder, via getGoals() (active by priority, then completed).
-// Rendering follows TransactionsScreen/HomeScreen: `List` (native recycled
-// cells via ListDataSource) because goals are an unbounded collection and
-// each row carries a progress bar — ScrollView would keep every row in the
-// tree (docs/components/list.md vs scroll-view.md). The renderers below are
-// module-scope: they read the live `palette` object when a cell binds.
-// Grouping mirrors mobile/components/goals: active goals grouped by their
-// freeform folder (headers shown only when a named folder exists, "Unfiled"
-// otherwise), completed goals under their own section at the end.
-// The source icon is an Ionicons glyph name; SilverIcon currently maps only
-// a few glyphs and placeholders the rest (no icon font in the renderer).
-// The header "+" opens GoalSheet (create; its edit mode carries delete).
-// Each row carries a Complete/Reopen pill (completeGoal/reopenGoal, then a
-// list reload); the tap handler is a module variable the component
-// re-points each render — the TransactionsScreen pattern.
-// Priority ↑/↓ (moveGoal) sits beside the pill. Priority is GLOBAL over
-// all active goals (mobile goal-sheet semantics: the server swaps with
-// the neighbouring active goal whatever folder it is in), so the arrows
-// disable only at the ends of the whole active list, not of the folder
-// group. The small folder label under the pill opens a picker listing
-// every folder in use plus "No folder" (moveGoalToFolder); named folder
-// headers collapse/expand locally (mobile: only named folders collapse —
-// Unfiled/Completed stay open). Pull-to-refresh uses List refreshControl.
-// TODO(real port): hide-amounts privacy toggle, and remount/rebind on
-// theme change.
+// Pixel-exact port of mobile/components/goals/index.tsx ("My savings"):
+// HeroCard, "Your goals" header + description, one plate per folder
+// (16px semibold header, count, gold chevron; Unfiled plate after the named
+// folders), completed goals under their own heading. Goal rows: 40px ground
+// icon tile, name/percent, 8px ground track with EngravedBar fill, one
+// amounts line, ember shortfall line.
+// Divergences (round-3 nitro additions kept, mobile carries them in its
+// goal sheet instead): per-row Complete/Reopen pill, priority up/down
+// arrows, and the folder-picker label in a trailing column; row tap opens
+// the edit sheet as in mobile. Plates are List-cell segments (gradient on
+// the first segment, solid plate after), as on CommitmentsScreen.
 
-type GoalRowData = {
+type PlatePos = 'first' | 'middle' | 'last' | 'single'
+
+type HeroData = { savedLabel: string; subLabel: string; shortfallLabel: string | null }
+type HeaderData = { toggleLabel: string | null }
+type FolderHeaderData = {
+  folder: string
+  countLabel: string | null
+  collapsible: boolean
+  isCollapsed: boolean
+  platePos: PlatePos
+}
+type GoalData = {
   id: number
   isCompleted: boolean
   actionLabel: string
   title: string
   iconName: string
+  iconColor: string
   percentLabel: string
-  /** 0..100, drives the progress-bar fill width (percent string). */
-  progressPct: number
-  barColor: string
+  barPercent: number
+  barTone: 'ok' | 'gold'
   amountsLabel: string
-  metaLabel: string
   shortfallLabel: string | null
   canMoveUp: boolean
   canMoveDown: boolean
-  /** Current folder (or "Unfiled"); tapping it opens the folder picker. */
   folderLabel: string
+  platePos: PlatePos
+  hasBorderBottom: boolean
+}
+type EmptyPlateData = { text: string }
+
+type Rows = {
+  hero: HeroData
+  header: HeaderData
+  folderHeader: FolderHeaderData
+  goal: GoalData
+  completedHeader: Record<string, never>
+  emptyPlate: EmptyPlateData
 }
 
-type SectionRowData = {
-  title: string
-  countLabel: string
-  /** Named folders only (mobile semantics); Unfiled/Completed never collapse. */
-  collapsible: boolean
-  isCollapsed: boolean
-}
-
-type Rows = { section: SectionRowData; goal: GoalRowData }
-
-/** Re-pointed by GoalsScreen each render; row pills call it per cell bind. */
 let onGoalAction: ((id: number, isCompleted: boolean) => void) | null = null
-/** Re-pointed by GoalsScreen each render; ↑/↓ controls call it per cell bind. */
 let onGoalMove: ((id: number, direction: -1 | 1) => void) | null = null
-/** Re-pointed by GoalsScreen each render; folder headers call it per cell bind. */
 let onSectionToggle: ((folder: string) => void) | null = null
-/** Re-pointed by GoalsScreen each render; per-row folder labels call it per cell bind. */
 let onGoalFolder: ((id: number) => void) | null = null
+let onGoalTap: ((id: number) => void) | null = null
+let onToggleAllFolders: (() => void) | null = null
+let onAddGoal: (() => void) | null = null
+
+function segmentStyle(pos: PlatePos) {
+  const gradient = {
+    type: 'linear-gradient' as const,
+    colors: [palette.plateHi, palette.plate],
+    start: { x: 0, y: 0 },
+    end: { x: 0, y: 1 },
+  }
+  const style: {
+    background: string | typeof gradient
+    cornerRadius?: number
+    maskedCorners?: ('topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight')[]
+  } = { background: palette.plate }
+  if (pos === 'first' || pos === 'single') {
+    style.background = gradient
+  }
+  if (pos === 'first') {
+    style.cornerRadius = 20
+    style.maskedCorners = ['topLeft', 'topRight']
+  } else if (pos === 'last') {
+    style.cornerRadius = 20
+    style.maskedCorners = ['bottomLeft', 'bottomRight']
+  } else if (pos === 'single') {
+    style.cornerRadius = 20
+  }
+  return style
+}
+
+function PlateEdges({ pos }: { pos: PlatePos }) {
+  return (
+    <>
+      <View isUserInteractionEnabled={false} layout={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 1 }} style={{ background: palette.hairlineSoft }} />
+      <View isUserInteractionEnabled={false} layout={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: 1 }} style={{ background: palette.hairlineSoft }} />
+      {pos === 'first' || pos === 'single' ? (
+        <>
+          <View isUserInteractionEnabled={false} layout={{ position: 'absolute', left: 0, right: 0, top: 0, height: 1 }} style={{ background: palette.hairlineSoft }} />
+          <View isUserInteractionEnabled={false} layout={{ position: 'absolute', left: 0, right: 0, top: 1, height: 1 }} style={{ background: palette.highlight }} />
+        </>
+      ) : null}
+      {pos === 'last' || pos === 'single' ? (
+        <View isUserInteractionEnabled={false} layout={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 1 }} style={{ background: palette.hairlineSoft }} />
+      ) : null}
+    </>
+  )
+}
 
 const renderers: ListRenderers<Rows> = {
-  section: ({ item }) => {
+  hero: ({ item }) => {
     const d = item.data
-    // Fresh recognizer per cell bind; only named-folder headers toggle.
-    const sectionTap = new TapGestureRecognizer()
-    sectionTap.onTap = () => onSectionToggle?.(d.title)
+    return (
+      <HeroCard>
+        <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+          Saved towards goals
+        </AppText>
+        <View layout={{ marginTop: 4 }}>
+          <VerdictFigure amount={d.savedLabel} />
+        </View>
+        <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
+          {d.subLabel}
+        </AppText>
+        {d.shortfallLabel != null ? (
+          <AppText fontSize={13} lineHeight={18} color={palette.ember} layout={{ marginTop: 8 }} numberOfLines={2}>
+            {d.shortfallLabel}
+          </AppText>
+        ) : null}
+      </HeroCard>
+    )
+  },
+  header: ({ item }) => {
+    const d = item.data
+    const toggleTap = new TapGestureRecognizer()
+    toggleTap.onTap = () => onToggleAllFolders?.()
+    return (
+      <View layout={{ paddingTop: 28 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <AppText fontWeight="semibold" fontSize={17} lineHeight={24} color={palette.inkBright} numberOfLines={1} iosRenderer="core-text">
+            Your goals
+          </AppText>
+          {d.toggleLabel != null ? (
+            <View layout={{ minHeight: 44, justifyContent: 'center' }} gestureRecognizers={[toggleTap]}>
+              <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.verdigrisLt} numberOfLines={1} iosRenderer="core-text">
+                {d.toggleLabel}
+              </AppText>
+            </View>
+          ) : null}
+        </View>
+        <AppText fontSize={13} lineHeight={18} color={palette.inkSoft} layout={{ marginTop: 4, marginBottom: 12 }} numberOfLines={3}>
+          Progress follows your real account balances. Listed by priority: when an account runs short, goals lower in
+          this list lose their backing first.
+        </AppText>
+      </View>
+    )
+  },
+  folderHeader: ({ item }) => {
+    const d = item.data
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => onSectionToggle?.(d.folder)
     return (
       <View
-        layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2, paddingTop: 14, paddingBottom: 6 }}
-        gestureRecognizers={d.collapsible ? [sectionTap] : undefined}
+        layout={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18 }}
+        style={segmentStyle(d.platePos)}
+        gestureRecognizers={d.collapsible ? [tap] : undefined}
       >
-        <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-          {d.title}
-        </Text>
-        <Text color={palette.inkFaint} fontSize={12} layout={{ marginLeft: 8 }} numberOfLines={1} iosRenderer="core-text">
-          {d.countLabel}
-        </Text>
-        <View layout={{ flex: 1 }} />
+        <PlateEdges pos={d.platePos} />
+        <AppText fontWeight="semibold" fontSize={16} lineHeight={24} color={palette.inkBright} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+          {d.folder}
+        </AppText>
+        {d.countLabel != null ? (
+          <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
+            {d.countLabel}
+          </AppText>
+        ) : null}
         {d.collapsible ? (
           <SilverIcon name={d.isCollapsed ? 'chevron-forward' : 'chevron-down'} size={16} color={palette.gold} />
         ) : null}
@@ -101,7 +197,9 @@ const renderers: ListRenderers<Rows> = {
   },
   goal: ({ item }) => {
     const d = item.data
-    // Fresh recognizer per cell bind: recycled cells rebind with a new id.
+    // Fresh recognizers per cell bind: recycled cells rebind with a new id.
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => onGoalTap?.(d.id)
     const actionTap = new TapGestureRecognizer()
     actionTap.onTap = () => onGoalAction?.(d.id, d.isCompleted)
     const upTap = new TapGestureRecognizer()
@@ -111,81 +209,92 @@ const renderers: ListRenderers<Rows> = {
     const folderTap = new TapGestureRecognizer()
     folderTap.onTap = () => onGoalFolder?.(d.id)
     return (
-      <View
-        layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
-        style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
-      >
-        <View
-          layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}
-          style={{ background: palette.ground, cornerRadius: 12 }}
-        >
-          <SilverIcon name={d.iconName} size={20} color={palette.verdigrisLt} />
-        </View>
-        <View layout={{ flex: 1 }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-              {d.title}
-            </Text>
-            <Text color={palette.inkBright} fontSize={14} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
-              {d.percentLabel}
-            </Text>
-          </View>
+      <View layout={{ paddingHorizontal: 18, paddingVertical: 14 }} style={segmentStyle(d.platePos)}>
+        <PlateEdges pos={d.platePos} />
+        {d.hasBorderBottom ? (
+          <View isUserInteractionEnabled={false} layout={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 1 }} style={{ background: palette.hairlineSoft }} />
+        ) : null}
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <View
-            layout={{ height: 8, marginTop: 8, overflow: 'hidden' }}
-            style={{ background: palette.ground, cornerRadius: 4 }}
+            layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: palette.ground, cornerRadius: 12 }}
+            gestureRecognizers={[tap]}
           >
-            {d.progressPct > 0 ? (
-              <View layout={{ width: `${d.progressPct}%`, height: 8 }} style={{ background: d.barColor, cornerRadius: 4 }} />
+            <SilverIcon name={d.iconName} size={20} color={d.iconColor} />
+          </View>
+          <View layout={{ flex: 1 }} gestureRecognizers={[tap]}>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                {d.title}
+              </AppText>
+              <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                {d.percentLabel}
+              </AppText>
+            </View>
+            <View layout={{ height: 8, marginTop: 8, overflow: 'hidden' }} style={{ background: palette.ground, cornerRadius: 4 }}>
+              <EngravedBar widthPercent={d.barPercent} height={8} tone={d.barTone} />
+            </View>
+            <AppText fontSize={13} lineHeight={18} color={palette.inkSoft} layout={{ marginTop: 6 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+              {d.amountsLabel}
+            </AppText>
+            {d.shortfallLabel != null ? (
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                <SilverIcon name="alert-circle-outline" size={14} color={palette.ember} />
+                <AppText fontSize={13} lineHeight={18} color={palette.ember} layout={{ flex: 1 }}>
+                  {d.shortfallLabel}
+                </AppText>
+              </View>
             ) : null}
           </View>
-          <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 6 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-            {d.amountsLabel}
-          </Text>
-          <Text color={palette.inkFaint} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-            {d.metaLabel}
-          </Text>
-          {d.shortfallLabel != null ? (
-            <Text color={palette.ember} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-              {d.shortfallLabel}
-            </Text>
+          {/* Round-3 nitro row actions (mobile: inside the goal sheet). */}
+          {!d.isCompleted ? (
+            <View layout={{ alignItems: 'center', justifyContent: 'center' }}>
+              <View layout={{ width: 32, height: 28, alignItems: 'center', justifyContent: 'center' }} gestureRecognizers={d.canMoveUp ? [upTap] : undefined}>
+                <SilverIcon name="arrow-up" size={16} color={d.canMoveUp ? palette.verdigrisLt : palette.inkFaint} />
+              </View>
+              <View layout={{ width: 32, height: 28, alignItems: 'center', justifyContent: 'center' }} gestureRecognizers={d.canMoveDown ? [downTap] : undefined}>
+                <SilverIcon name="arrow-down" size={16} color={d.canMoveDown ? palette.verdigrisLt : palette.inkFaint} />
+              </View>
+            </View>
           ) : null}
-        </View>
-        {!d.isCompleted ? (
-          <View layout={{ alignItems: 'center', justifyContent: 'center', marginLeft: 10 }}>
+          <View layout={{ alignItems: 'center' }}>
             <View
-              layout={{ width: 32, height: 28, alignItems: 'center', justifyContent: 'center' }}
-              gestureRecognizers={d.canMoveUp ? [upTap] : undefined}
+              layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, borderWidth: 1 }}
+              style={{ borderColor: palette.verdigrisDeep, cornerRadius: 999 }}
+              gestureRecognizers={[actionTap]}
             >
-              <SilverIcon name="arrow-up" size={16} color={d.canMoveUp ? palette.verdigrisLt : palette.inkFaint} />
+              <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.verdigrisLt} numberOfLines={1} iosRenderer="core-text">
+                {d.actionLabel}
+              </AppText>
             </View>
-            <View
-              layout={{ width: 32, height: 28, alignItems: 'center', justifyContent: 'center' }}
-              gestureRecognizers={d.canMoveDown ? [downTap] : undefined}
-            >
-              <SilverIcon name="arrow-down" size={16} color={d.canMoveDown ? palette.verdigrisLt : palette.inkFaint} />
+            <View layout={{ minHeight: 28, justifyContent: 'center', paddingHorizontal: 6, marginTop: 2 }} gestureRecognizers={[folderTap]}>
+              <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                {d.folderLabel}
+              </AppText>
             </View>
-          </View>
-        ) : null}
-        <View layout={{ marginLeft: 10, alignItems: 'center' }}>
-          <View
-            layout={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderWidth: 1 }}
-            style={{ borderColor: palette.verdigrisDeep, cornerRadius: 18 }}
-            gestureRecognizers={[actionTap]}
-          >
-            <Text color={palette.verdigrisLt} fontSize={12} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
-              {d.actionLabel}
-            </Text>
-          </View>
-          <View
-            layout={{ minHeight: 28, justifyContent: 'center', paddingHorizontal: 6, marginTop: 2 }}
-            gestureRecognizers={[folderTap]}
-          >
-            <Text color={palette.inkFaint} fontSize={11} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-              {d.folderLabel}
-            </Text>
           </View>
         </View>
       </View>
+    )
+  },
+  completedHeader: () => (
+    <View layout={{ paddingTop: 28, paddingBottom: 12 }}>
+      <AppText fontWeight="semibold" fontSize={17} lineHeight={24} color={palette.inkBright} numberOfLines={1} iosRenderer="core-text">
+        Completed
+      </AppText>
+    </View>
+  ),
+  emptyPlate: ({ item }) => {
+    const d = item.data
+    return (
+      <Plate>
+        <View layout={{ alignItems: 'flex-start', gap: 16 }}>
+          <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={2}>
+            {d.text}
+          </AppText>
+          <SilverButton label="Add a goal" variant="secondary" onPress={() => onAddGoal?.()} />
+        </View>
+      </Plate>
     )
   },
 }
@@ -193,51 +302,41 @@ const renderers: ListRenderers<Rows> = {
 function createDataSource() {
   return new ListDataSource<Rows>({
     isContentEqualByType: {
-      section: (before, after) =>
-        before.data.title === after.data.title &&
+      hero: (before, after) =>
+        before.data.savedLabel === after.data.savedLabel &&
+        before.data.subLabel === after.data.subLabel &&
+        before.data.shortfallLabel === after.data.shortfallLabel,
+      header: (before, after) => before.data.toggleLabel === after.data.toggleLabel,
+      folderHeader: (before, after) =>
+        before.data.folder === after.data.folder &&
         before.data.countLabel === after.data.countLabel &&
         before.data.collapsible === after.data.collapsible &&
-        before.data.isCollapsed === after.data.isCollapsed,
+        before.data.isCollapsed === after.data.isCollapsed &&
+        before.data.platePos === after.data.platePos,
       goal: (before, after) =>
         before.data.id === after.data.id &&
         before.data.isCompleted === after.data.isCompleted &&
         before.data.actionLabel === after.data.actionLabel &&
         before.data.title === after.data.title &&
         before.data.iconName === after.data.iconName &&
+        before.data.iconColor === after.data.iconColor &&
         before.data.percentLabel === after.data.percentLabel &&
-        before.data.progressPct === after.data.progressPct &&
-        before.data.barColor === after.data.barColor &&
+        before.data.barPercent === after.data.barPercent &&
+        before.data.barTone === after.data.barTone &&
         before.data.amountsLabel === after.data.amountsLabel &&
-        before.data.metaLabel === after.data.metaLabel &&
         before.data.shortfallLabel === after.data.shortfallLabel &&
         before.data.canMoveUp === after.data.canMoveUp &&
         before.data.canMoveDown === after.data.canMoveDown &&
-        before.data.folderLabel === after.data.folderLabel,
+        before.data.folderLabel === after.data.folderLabel &&
+        before.data.platePos === after.data.platePos &&
+        before.data.hasBorderBottom === after.data.hasBorderBottom,
+      completedHeader: () => true,
+      emptyPlate: (before, after) => before.data.text === after.data.text,
     },
   })
 }
 
-const rmFormatter: Intl.NumberFormat | null = (() => {
-  try {
-    return new Intl.NumberFormat('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  } catch {
-    return null
-  }
-})()
-
-function groupSelected(value: number): string {
-  const [whole, fraction] = value.toFixed(2).split('.')
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return fraction != null ? `${grouped}.${fraction}` : grouped
-}
-
-function formatRM(value: number): string {
-  const rounded = round2(Math.abs(value))
-  const body = rmFormatter ? rmFormatter.format(rounded) : groupSelected(rounded)
-  return `RM ${body}`
-}
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
 
 /** Mobile shows the target as "Mon YYYY" (en-MY). */
 function formatTargetDate(iso: string): string {
@@ -248,108 +347,191 @@ function formatTargetDate(iso: string): string {
 
 const UNFILED = 'Unfiled'
 
-function folderOf(g: GoalWithProgress): string {
-  return g.folder?.trim() ? g.folder.trim() : UNFILED
-}
+type FormatRM = (value: number, options?: { decimals?: boolean; alwaysShow?: boolean }) => string
 
-function toRow(g: GoalWithProgress, canMoveUp = false, canMoveDown = false): GoalRowData {
+function toGoalData(
+  g: GoalWithProgress,
+  formatRM: FormatRM,
+  platePos: PlatePos,
+  hasBorderBottom: boolean,
+  canMoveUp: boolean,
+  canMoveDown: boolean,
+): GoalData {
   const done = g.status === 'COMPLETED'
-  const percent = Math.round(Math.max(0, Math.min(1, g.progress)) * 100)
-  const metaParts: string[] = [done ? 'Completed' : g.reached ? 'Target reached' : 'Active']
-  if (g.target_date) metaParts.push(`by ${formatTargetDate(g.target_date)}`)
-  if (!done) {
-    metaParts.push(
-      g.sources.length > 0
-        ? `${g.sources.length} ${g.sources.length === 1 ? 'source' : 'sources'}`
-        : 'No source yet',
-    )
-  }
+  const clamped = Math.max(0, Math.min(1, g.progress))
+  const percent = Math.round(clamped * 100)
+  const sourceCount = g.sources.length
+  const dateLabel = g.target_date ? formatTargetDate(String(g.target_date)) : null
+  const amountsLabel =
+    `${formatRM(g.current)} / ${formatRM(g.target_amount)}` +
+    (!done && sourceCount > 0 ? ` · ${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}` : '') +
+    (!done && sourceCount === 0 ? ' · No source yet' : '') +
+    (dateLabel ? ` · by ${dateLabel}` : '')
+
   return {
     id: g.id,
     isCompleted: done,
     actionLabel: done ? 'Reopen' : 'Complete',
-    // Fallback glyph mirrors mobile goal-icons GOAL_ICONS[0].
     title: g.name,
-    iconName: g.icon?.trim() ? g.icon.trim() : 'wallet-outline',
+    iconName: goalGlyph(g.icon),
+    iconColor: done ? palette.gold : palette.verdigrisLt,
     percentLabel: done ? 'Done' : `${percent}%`,
-    progressPct: percent,
-    barColor: done || g.reached ? palette.gold : palette.verdigrisLt,
-    amountsLabel: `${formatRM(g.current)} / ${formatRM(g.target_amount)}`,
-    metaLabel: metaParts.join(' · '),
-    shortfallLabel: !done && round2(g.shortfall) > 0 ? `${formatRM(g.shortfall)} short of what you reserved` : null,
+    // Mobile's ProgressBar floors a started fill at 8px (~2.5% of a track).
+    barPercent: clamped > 0 ? Math.max(clamped * 100, 2.5) : 0,
+    barTone: g.reached || done ? 'gold' : 'ok',
+    amountsLabel,
+    shortfallLabel: g.shortfall > 0 ? `${formatRM(g.shortfall, { decimals: true })} short of what you reserved` : null,
     canMoveUp,
     canMoveDown,
-    folderLabel: folderOf(g),
+    folderLabel: g.folder?.trim() ? g.folder.trim() : UNFILED,
+    platePos,
+    hasBorderBottom,
   }
 }
 
 type ListItem =
-  | { type: 'section'; key: string; data: SectionRowData; height: number }
-  | { type: 'goal'; key: string; data: GoalRowData; height: number }
+  | { type: 'hero'; key: string; data: HeroData; height: number }
+  | { type: 'header'; key: string; data: HeaderData; height: number }
+  | { type: 'folderHeader'; key: string; data: FolderHeaderData; height: number }
+  | { type: 'goal'; key: string; data: GoalData; height: number }
+  | { type: 'completedHeader'; key: string; data: Record<string, never>; height: number }
+  | { type: 'emptyPlate'; key: string; data: EmptyPlateData; height: number }
 
-const GOAL_ROW_HEIGHT = 108
-const GOAL_ROW_HEIGHT_WITH_SHORTFALL = 128
-const SECTION_ROW_HEIGHT = 44
+const HERO_BASE_H = 44 + 20 + 4 + 60 + 4 + 20
+const HEADER_H_WITH_TOGGLE = 28 + 44 + 4 + 54 + 12
+const HEADER_H_NO_TOGGLE = 28 + 24 + 4 + 54 + 12
+const FOLDER_HEADER_H = 52
+const COMPLETED_HEADER_H = 28 + 24 + 12
+const EMPTY_PLATE_H = 32 + 40 + 16 + 48
+
+function goalRowHeight(d: GoalData): number {
+  const textColH = 60 + (d.shortfallLabel != null ? 22 : 0)
+  const additionsH = Math.max(d.isCompleted ? 0 : 56, 44 + 2 + 28)
+  return 28 + Math.max(textColH, additionsH)
+}
 
 function countLabel(n: number): string {
   return `${n} ${n === 1 ? 'goal' : 'goals'}`
 }
 
-function toListItems(goals: GoalWithProgress[], collapsedFolders: ReadonlySet<string> = new Set()): ListItem[] {
+/** Mobile groupByFolder: named groups sorted by name, unfiled kept apart. */
+function groupByFolder(goals: GoalWithProgress[]): { groups: { folder: string; goals: GoalWithProgress[] }[]; ungrouped: GoalWithProgress[] } {
+  const map = new Map<string, GoalWithProgress[]>()
+  const ungrouped: GoalWithProgress[] = []
+  for (const goal of goals) {
+    const folder = goal.folder?.trim()
+    if (!folder) {
+      ungrouped.push(goal)
+      continue
+    }
+    const group = map.get(folder)
+    if (group) group.push(goal)
+    else map.set(folder, [goal])
+  }
+  const groups = Array.from(map.entries())
+    .map(([folder, groupGoals]) => ({ folder, goals: groupGoals }))
+    .sort((a, b) => a.folder.localeCompare(b.folder))
+  return { groups, ungrouped }
+}
+
+function toListItems(
+  goals: GoalWithProgress[],
+  formatRM: FormatRM,
+  collapsedFolders: ReadonlySet<string>,
+): ListItem[] {
   const active = goals.filter((g) => g.status === 'ACTIVE')
   const completed = goals.filter((g) => g.status === 'COMPLETED')
-  const showFolderHeaders = active.some((g) => folderOf(g) !== UNFILED)
+  const { groups, ungrouped } = groupByFolder(active)
+  const saved = active.reduce((s, g) => s + g.current, 0)
+  const target = active.reduce((s, g) => s + g.target_amount, 0)
+  const shortfall = active.reduce((s, g) => s + g.shortfall, 0)
 
-  // Groups in first-appearance order, service order preserved within each.
-  const groups = new Map<string, GoalWithProgress[]>()
-  for (const g of active) {
-    const folder = folderOf(g)
-    const group = groups.get(folder)
-    if (group) group.push(g)
-    else groups.set(folder, [g])
-  }
+  const items: ListItem[] = [
+    {
+      type: 'hero',
+      key: 'hero',
+      data: {
+        savedLabel: formatRM(saved),
+        subLabel:
+          active.length === 0
+            ? 'No active goals yet.'
+            : `of ${formatRM(target)} · ${active.length} active ${active.length === 1 ? 'goal' : 'goals'}`,
+        shortfallLabel: shortfall > 0 ? `${formatRM(shortfall, { decimals: true })} you reserved isn't in your accounts anymore.` : null,
+      },
+      height: HERO_BASE_H + (shortfall > 0 ? 8 + 36 : 0),
+    },
+    {
+      type: 'header',
+      key: 'header',
+      data: {
+        toggleLabel: groups.length > 0 ? (groups.every((g) => collapsedFolders.has(g.folder)) ? 'Expand all' : 'Collapse all') : null,
+      },
+      height: groups.length > 0 ? HEADER_H_WITH_TOGGLE : HEADER_H_NO_TOGGLE,
+    },
+  ]
 
-  const items: ListItem[] = []
-  const pushGoal = (g: GoalWithProgress, canMoveUp = false, canMoveDown = false) => {
-    const data = toRow(g, canMoveUp, canMoveDown)
-    items.push({
-      type: 'goal',
-      key: String(g.id),
-      data,
-      height: data.shortfallLabel != null ? GOAL_ROW_HEIGHT_WITH_SHORTFALL : GOAL_ROW_HEIGHT,
-    })
-  }
-
-  for (const [folder, groupGoals] of groups) {
-    // Mobile: only named folders collapse; "Unfiled" is a plain header.
-    const collapsible = folder !== UNFILED
-    const isCollapsed = collapsible && collapsedFolders.has(folder)
-    if (showFolderHeaders) {
-      items.push({
-        type: 'section',
-        key: `folder-${folder}`,
-        data: { title: folder, countLabel: countLabel(groupGoals.length), collapsible, isCollapsed },
-        height: SECTION_ROW_HEIGHT,
-      })
+  const activeIndexOf = (g: GoalWithProgress) => active.indexOf(g)
+  const pushPlate = (
+    header: FolderHeaderData | null,
+    rows: GoalWithProgress[],
+  ) => {
+    const posFor = (index: number, total: number): PlatePos =>
+      total === 1 ? 'single' : index === 0 ? 'first' : index === total - 1 ? 'last' : 'middle'
+    const total = header && header.isCollapsed ? 1 : (header ? 1 : 0) + rows.length
+    let segment = 0
+    if (header) {
+      items.push({ type: 'folderHeader', key: `folder-${header.folder}-${header.collapsible ? 'named' : 'unfiled'}`, data: { ...header, platePos: posFor(segment, total) }, height: FOLDER_HEADER_H })
+      segment++
+      if (header.isCollapsed) return
     }
-    if (isCollapsed) continue
-    // Move edges are the ends of the GLOBAL active list (service order),
-    // not of this folder group: moveGoal swaps priority with the
-    // neighbouring active goal even when it sits in another folder.
-    groupGoals.forEach((g) => {
-      const globalIndex = active.indexOf(g)
-      pushGoal(g, globalIndex > 0, globalIndex >= 0 && globalIndex < active.length - 1)
+    rows.forEach((g, i) => {
+      const gi = activeIndexOf(g)
+      const data = toGoalData(
+        g,
+        formatRM,
+        posFor(segment, total),
+        i < rows.length - 1,
+        !g.status.includes('COMPLETED') && gi > 0,
+        gi >= 0 && gi < active.length - 1,
+      )
+      items.push({ type: 'goal', key: String(g.id), data, height: goalRowHeight(data) })
+      segment++
     })
+  }
+
+  if (active.length === 0) {
+    items.push({
+      type: 'emptyPlate',
+      key: 'empty-active',
+      data: { text: 'Set a target, then reserve money for it from one or more of your accounts.' },
+      height: EMPTY_PLATE_H,
+    })
+  } else {
+    for (const group of groups) {
+      const isCollapsed = collapsedFolders.has(group.folder)
+      pushPlate(
+        { folder: group.folder, countLabel: countLabel(group.goals.length), collapsible: true, isCollapsed, platePos: 'single' },
+        group.goals,
+      )
+    }
+    if (ungrouped.length > 0) {
+      pushPlate(
+        groups.length > 0
+          ? { folder: UNFILED, countLabel: null, collapsible: false, isCollapsed: false, platePos: 'single' }
+          : null,
+        ungrouped,
+      )
+    }
   }
 
   if (completed.length > 0) {
-    items.push({
-      type: 'section',
-      key: 'completed',
-      data: { title: 'Completed', countLabel: countLabel(completed.length), collapsible: false, isCollapsed: false },
-      height: SECTION_ROW_HEIGHT,
+    items.push({ type: 'completedHeader', key: 'completed-header', data: {}, height: COMPLETED_HEADER_H })
+    const total = completed.length
+    completed.forEach((g, i) => {
+      const platePos: PlatePos = total === 1 ? 'single' : i === 0 ? 'first' : i === total - 1 ? 'last' : 'middle'
+      const data = toGoalData(g, formatRM, platePos, i < total - 1, false, false)
+      items.push({ type: 'goal', key: String(g.id), data, height: goalRowHeight(data) })
     })
-    completed.forEach((g) => pushGoal(g))
   }
 
   return items
@@ -358,27 +540,41 @@ function toListItems(goals: GoalWithProgress[], collapsedFolders: ReadonlySet<st
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; count: number; savedLabel: string; subLabel: string; shortfallLabel: string | null }
+  | { status: 'ready'; count: number }
 
 export function GoalsScreen() {
+  const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
   const [dataSource] = useState(createDataSource)
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [showGoalSheet, setShowGoalSheet] = useState(false)
+  const [editingGoal, setEditingGoal] = useState<GoalWithProgress | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [actionError, setActionError] = useState<string | null>(null)
   const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(new Set())
   const [refreshing, setRefreshing] = useState(false)
-  // Folder picker (opened from a row's folder label): goal + its current
-  // folder, plus every folder in use (null first = "No folder").
   const [pickerGoalId, setPickerGoalId] = useState<number | null>(null)
   const [pickerGoalName, setPickerGoalName] = useState('')
   const [pickerFolders, setPickerFolders] = useState<(string | null)[]>([])
   const [pickerCurrentFolder, setPickerCurrentFolder] = useState<string | null>(null)
   const [pickerBusy, setPickerBusy] = useState(false)
+  const [goals, setGoals] = useState<GoalWithProgress[] | null>(null)
   const goalsRef = useRef<GoalWithProgress[]>([])
   const actingRef = useRef(false)
 
-  // Row pills (module-scope renderers) call back through this module variable.
+  const openAdd = () => {
+    setEditingGoal(null)
+    setShowGoalSheet(true)
+  }
+
+  onAddGoal = openAdd
+
+  onGoalTap = (id) => {
+    const goal = goalsRef.current.find((g) => g.id === id)
+    if (!goal) return
+    setEditingGoal(goal)
+    setShowGoalSheet(true)
+  }
+
   onGoalAction = (id, isCompleted) => {
     if (actingRef.current) return
     actingRef.current = true
@@ -396,7 +592,6 @@ export function GoalsScreen() {
     })()
   }
 
-  // ↑/↓ pills (module-scope renderers) call back through this module variable.
   onGoalMove = (id, direction) => {
     if (actingRef.current) return
     actingRef.current = true
@@ -413,8 +608,6 @@ export function GoalsScreen() {
     })()
   }
 
-  // Per-row folder labels (module-scope renderers) open the folder picker
-  // for that goal, listing every folder in use plus "No folder".
   onGoalFolder = (id) => {
     const goal = goalsRef.current.find((g) => g.id === id)
     if (!goal) return
@@ -451,7 +644,6 @@ export function GoalsScreen() {
     })()
   }
 
-  // Folder headers (module-scope renderers) toggle local collapse state.
   onSectionToggle = (folder) => {
     setCollapsedFolders((prev) => {
       const next = new Set(prev)
@@ -461,33 +653,21 @@ export function GoalsScreen() {
     })
   }
 
+  onToggleAllFolders = () => {
+    const { groups } = groupByFolder(goalsRef.current.filter((g) => g.status === 'ACTIVE'))
+    if (groups.length === 0) return
+    const allCollapsed = groups.every((g) => collapsedFolders.has(g.folder))
+    setCollapsedFolders(allCollapsed ? new Set() : new Set(groups.map((g) => g.folder)))
+  }
+
   useEffect(() => {
     let cancelled = false
     ;(async () => {
       try {
-        // getGoals(): every goal with computed progress (current = backed
-        // amount, progress 0..1), active by priority then completed.
-        const goals = await getGoals()
+        const fetched = await getGoals()
         if (cancelled) return
-        goalsRef.current = goals
-        const active = goals.filter((g) => g.status === 'ACTIVE')
-        const completedCount = goals.length - active.length
-        const saved = round2(active.reduce((sum, g) => sum + g.current, 0))
-        const target = round2(active.reduce((sum, g) => sum + g.target_amount, 0))
-        const shortfall = round2(active.reduce((sum, g) => sum + g.shortfall, 0))
-        dataSource.replaceData(toListItems(goals, collapsedFolders))
-        setState({
-          status: 'ready',
-          count: goals.length,
-          savedLabel: formatRM(saved),
-          subLabel:
-            active.length > 0
-              ? `of ${formatRM(target)} · ${active.length} active ${active.length === 1 ? 'goal' : 'goals'}${
-                  completedCount > 0 ? ` · ${completedCount} completed` : ''
-                }`
-              : `${completedCount} completed ${completedCount === 1 ? 'goal' : 'goals'}`,
-          shortfallLabel: shortfall > 0 ? `${formatRM(shortfall)} reserved isn't in your accounts anymore.` : null,
-        })
+        goalsRef.current = fetched
+        setGoals(fetched)
         setRefreshing(false)
       } catch (err) {
         if (!cancelled) {
@@ -502,48 +682,40 @@ export function GoalsScreen() {
     return () => {
       cancelled = true
     }
-  }, [dataSource, reloadKey, collapsedFolders])
+  }, [reloadKey])
+
+  useEffect(() => {
+    if (!goals) return
+    dataSource.replaceData(toListItems(goals, formatRM, collapsedFolders))
+    setState({ status: 'ready', count: goals.length })
+    // formatRM reads hideAmounts from the hook; a flip rebuilds the labels.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataSource, goals, collapsedFolders, hideAmounts])
+
+  const reload = () => setReloadKey((k) => k + 1)
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
-      <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
-            Goals
-          </Text>
-          <IconButton icon="add" label="Add goal" onPress={() => setShowGoalSheet(true)} />
-        </View>
-        {state.status === 'ready' ? (
-          <View layout={{ marginTop: 8 }}>
-            <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} iosRenderer="core-text">
-              {'Saved towards goals'}
-            </Text>
-            <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
-              {state.savedLabel}
-            </Text>
-            <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-              {state.subLabel}
-            </Text>
-            {state.shortfallLabel != null ? (
-              <Text color={palette.ember} fontSize={13} layout={{ marginTop: 6 }} numberOfLines={2}>
-                {state.shortfallLabel}
-              </Text>
-            ) : null}
-            {actionError != null ? (
-              <Text color={palette.ember} fontSize={13} layout={{ marginTop: 6 }} numberOfLines={2}>
-                {actionError}
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
-      </View>
-
+    <ScreenFrame
+      title="My savings"
+      onBack={goBack}
+      dock={false}
+      right={
+        <>
+          <IconButton
+            icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
+            label={hideAmounts ? 'Show amounts' : 'Hide amounts'}
+            onPress={() => setHideAmounts(!hideAmounts)}
+          />
+          <PageAddButton label="Add goal" onPress={openAdd} />
+        </>
+      }
+    >
       {pickerGoalId != null ? (
-        <View layout={{ paddingHorizontal: 20, paddingBottom: 8 }}>
-          <View layout={{ padding: 12 }} style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}>
-            <Text color={palette.inkBright} fontSize={14} fontWeight="semibold" layout={{ marginBottom: 8 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+        <View layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8 }}>
+          <Plate>
+            <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkBright} layout={{ marginBottom: 8 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
               {`Move ${pickerGoalName} to folder`}
-            </Text>
+            </AppText>
             {pickerFolders.map((folder) => (
               <View key={folder ?? '__none__'} layout={{ marginBottom: 6 }}>
                 <SilverButton
@@ -556,30 +728,36 @@ export function GoalsScreen() {
               </View>
             ))}
             <SilverButton label="Cancel" variant="text" disabled={pickerBusy} onPress={() => setPickerGoalId(null)} />
-          </View>
+          </Plate>
+        </View>
+      ) : null}
+
+      {actionError != null ? (
+        <View layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8 }}>
+          <AppText fontSize={13} lineHeight={18} color={palette.ember} numberOfLines={2}>
+            {actionError}
+          </AppText>
         </View>
       ) : null}
 
       {state.status === 'loading' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">Loading goals…</Text>
-        </View>
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
+            <LoadingRows count={3} />
+          </ScrollViewContent>
+        </ScrollView>
       ) : state.status === 'error' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ember} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">Couldn’t load goals</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={4}>{state.message}</Text>
-        </View>
-      ) : state.count === 0 ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">No goals yet</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>Set a target, then reserve money for it from one or more of your accounts.</Text>
-        </View>
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
+            <ErrorState message={state.message} onRetry={reload} />
+          </ScrollViewContent>
+        </ScrollView>
       ) : (
         <List
           dataSource={dataSource}
           renderers={renderers}
-          estimatedItemSize={GOAL_ROW_HEIGHT}
-          contentPadding={{ top: 8, right: 20, bottom: 24, left: 20 }}
+          estimatedItemSize={110}
+          contentPadding={{ top: 8, right: CONTENT_INSET, bottom: 40, left: CONTENT_INSET }}
           refreshControl={{
             onRefresh: () => {
               setRefreshing(true)
@@ -593,9 +771,10 @@ export function GoalsScreen() {
 
       <GoalSheet
         visible={showGoalSheet}
+        goal={editingGoal}
         onClose={() => setShowGoalSheet(false)}
-        onSaved={() => setReloadKey((k) => k + 1)}
+        onSaved={reload}
       />
-    </View>
+    </ScreenFrame>
   )
 }

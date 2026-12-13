@@ -1,9 +1,8 @@
 import { useEffect, useRef } from "react";
-import { AnimationCurve, Text, View, type ViewRef } from "nitro-ui-renderer";
+import { AnimationCurve, View, type ViewRef } from "nitro-ui-renderer";
 import { duration, haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
-import { fontSansRegular, fontSansSemiBold } from "../../theme/fonts";
-import { Plate } from "../silver/plate";
+import { AppText } from "../silver/app-text";
 import { useBackInterceptor } from "../silver/sheet-host";
 import { SilverButton } from "../silver/silver-button";
 
@@ -21,7 +20,7 @@ interface ConfirmDeleteModalProps {
 }
 
 /**
- * Centered confirm overlay (backdrop + Plate), following the in-screen
+ * Centered confirm overlay (backdrop + dialog plate), following the in-screen
  * overlay precedent instead of RN Modal: renders nothing when not visible and
  * must be mounted in a full-screen container, after the content it covers.
  * The scrim is not tappable (matching mobile). Android system Back cancels
@@ -29,6 +28,12 @@ interface ConfirmDeleteModalProps {
  * `onRequestClose={onCancel}`, unconditional even while loading), but only
  * once the hosting screen forwards `onAndroidBackPress` to
  * `consumeBackInterceptor`.
+ *
+ * Pixel port of mobile/components/modal/confirm-delete-modal.tsx: scrim
+ * padding 24, plate radius 24 with the plateHi → ground gradient and a 1px
+ * hairline border, inner padding 24, title 20/28 semibold with marginBottom
+ * 8, description 14/20 ink-soft, actions marginTop 24 with a 12 gap
+ * (danger confirm over secondary cancel, both full width).
  */
 export function ConfirmDeleteModal({
   visible,
@@ -80,14 +85,26 @@ export function ConfirmDeleteModal({
       style={{ background: palette.scrim }}
     >
       <View ref={cardRef} layout={{ width: "100%" }}>
-        <Plate padded={false} radius={24}>
+        <View
+          layout={{ borderWidth: 1, overflow: "hidden" }}
+          style={{
+            cornerRadius: 24,
+            background: {
+              type: "linear-gradient",
+              colors: [palette.plateHi, palette.ground],
+              start: { x: 0, y: 0 },
+              end: { x: 0, y: 1 },
+            },
+            borderColor: palette.hairline,
+          }}
+        >
           <View layout={{ padding: 24 }}>
-            <Text font={fontSansSemiBold} fontSize={20} lineHeight={28} color={palette.inkBright} layout={{ marginBottom: 8 }}>
+            <AppText fontWeight="semibold" fontSize={20} lineHeight={28} color={palette.inkBright} layout={{ marginBottom: 8 }}>
               {title}
-            </Text>
-            <Text font={fontSansRegular} fontSize={14} lineHeight={20} color={palette.inkSoft}>
+            </AppText>
+            <AppText fontSize={14} lineHeight={20} color={palette.inkSoft}>
               {description}
-            </Text>
+            </AppText>
 
             <View layout={{ marginTop: 24, gap: 12 }}>
               <SilverButton
@@ -100,7 +117,7 @@ export function ConfirmDeleteModal({
               <SilverButton label={cancelLabel} variant="secondary" onPress={onCancel} disabled={isLoading} full />
             </View>
           </View>
-        </Plate>
+        </View>
       </View>
     </View>
   );

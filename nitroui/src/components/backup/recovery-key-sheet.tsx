@@ -1,17 +1,28 @@
-import { useEffect, useRef, useState } from "react";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ScrollView, ScrollViewContent, TapGestureRecognizer, TextInput, View } from "nitro-ui-renderer";
 import { Clipboard } from "nitro-ui-clipboard";
 import { palette } from "../../constants/palette";
 import { haptic } from "../../constants/motion";
-import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
+import {
+  getEncryptionRecoveryKey,
+  importEncryptionRecoveryKey,
+} from "../../services/backup-encryption";
+import { AppText } from "../silver/app-text";
+import { errorText, fieldBoxLayout, fieldBoxStyle, fieldLabelText } from "../silver/field-styles";
 import { Sheet } from "../silver/sheet";
 import { SheetHost } from "../silver/sheet-host";
 import { SilverButton } from "../silver/silver-button";
-import {
-  getEncryptionRecoveryKey,
-  getOrCreateEncryptionKey,
-  importEncryptionRecoveryKey,
-} from "../../services/backup-encryption";
+
+// Port of mobile/components/backup/recovery-key-modal.tsx: non-fill Sheet,
+// ScrollView capped at 62% of the window height, view-key section and
+// import section stacked in one scroll (hairline divider between), key in
+// a monospace-intent field box with a text Copy action. Prop signature is
+// preserved from the previous nitro cut (`initialMode` from BackupScreen's
+// View/Import entry points); mobile shows both sections at once, so the
+// mode no longer switches anything and is accepted-and-ignored. Mobile's
+// view section never creates a key (shows "No encryption key yet — enable
+// encryption first."), so neither does this port. Import errors render
+// inline (mobile parity); the local 64-hex check mirrors the service's.
 
 export type RecoveryKeySheetMode = "view" | "import";
 
@@ -24,26 +35,13 @@ type Props = {
 
 const RECOVERY_KEY_PATTERN = /^[0-9a-f]{64}$/;
 
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 function errMessage(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
 }
 
-/**
- * View / import this device's backup encryption (recovery) key — parity with
- * mobile's RecoveryKeyModal. The key is only fetched/copied after the user
- * explicitly opens this sheet (guarded behind the "View recovery key" /
- * "Import recovery key" taps on BackupScreen); nothing secret is rendered
- * by default. Port notes: RN Modal/KeyboardAvoidingView become SheetHost;
- * expo-clipboard becomes nitro-ui-clipboard's synchronous setString; the
- * renderer's Text has no `selectable` prop used elsewhere, so the key is
- * plain wrapping text with an explicit Copy button.
- */
 export function RecoveryKeySheet({ visible, initialMode, onClose, onImported }: Props) {
-  const [mode, setMode] = useState<RecoveryKeySheetMode>(initialMode);
+  void initialMode;
+
   const [currentKey, setCurrentKey] = useState<string | null>(null);
   const [keyLoading, setKeyLoading] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
@@ -59,25 +57,17 @@ export function RecoveryKeySheet({ visible, initialMode, onClose, onImported }: 
     if (copyTimer.current) clearTimeout(copyTimer.current);
   }, []);
 
-  // Seed the section from the tap that opened the sheet, each time it opens.
   useEffect(() => {
-    if (visible) {
-      setMode(initialMode);
-      setImportError(null);
-      setImportSuccess(false);
-      setCopied(false);
-    }
-  }, [visible, initialMode]);
-
-  useEffect(() => {
-    if (!visible || mode !== "view") return;
+    if (!visible) return;
+    setImportError(null);
+    setImportSuccess(false);
+    setCopied(false);
     let cancelled = false;
     setKeyLoading(true);
     setKeyError(null);
     void (async () => {
       try {
-        const existing = await getEncryptionRecoveryKey();
-        const key = existing ?? bytesToHex(await getOrCreateEncryptionKey());
+        const key = await getEncryptionRecoveryKey();
         if (!cancelled) setCurrentKey(key);
       } catch (err) {
         if (!cancelled) setKeyError(errMessage(err, "Couldn't load the recovery key"));
@@ -88,20 +78,27 @@ export function RecoveryKeySheet({ visible, initialMode, onClose, onImported }: 
     return () => {
       cancelled = true;
     };
-  }, [visible, mode]);
+  }, [visible]);
 
-  const handleCopy = () => {
-    if (!currentKey) return;
-    try {
-      Clipboard.setString(currentKey);
-      haptic.select();
-      setCopied(true);
-      if (copyTimer.current) clearTimeout(copyTimer.current);
-      copyTimer.current = setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      setKeyError(errMessage(err, "Couldn't copy the recovery key"));
-    }
-  };
+  const copyLatest = useRef({ currentKey });
+  copyLatest.current = { currentKey };
+  const copyTap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {
+      const key = copyLatest.current.currentKey;
+      if (!key) return;
+      try {
+        Clipboard.setString(key);
+        haptic.select();
+        setCopied(true);
+        if (copyTimer.current) clearTimeout(copyTimer.current);
+        copyTimer.current = setTimeout(() => setCopied(false), 2000);
+      } catch (err) {
+        setKeyError(errMessage(err, "Couldn't copy the recovery key"));
+      }
+    };
+    return recognizer;
+  }, []);
 
   const handleImport = async () => {
     const normalized = importValue.trim().toLowerCase();
@@ -129,96 +126,70 @@ export function RecoveryKeySheet({ visible, initialMode, onClose, onImported }: 
     }
   };
 
+  const canImport = !!importValue.trim() && !importBusy;
+
   return (
     <SheetHost visible={visible} onClose={onClose}>
-      <Sheet title="Recovery key" onClose={onClose}>
-        <ScrollView layout={{ maxHeight: 480 }}>
+      <Sheet fill title="Recovery key" onClose={onClose}>
+        <ScrollView showsVerticalScrollIndicator={false} layout={{ flex: 1 }}>
           <ScrollViewContent>
-            <Text color={palette.ember} fontSize={17} lineHeight={24} fontWeight="semibold" layout={{ marginBottom: 4 }} numberOfLines={1}>
+            <AppText color={palette.ember} fontWeight="bold" fontSize={17} lineHeight={24} layout={{ marginBottom: 4 }} numberOfLines={2}>
               Save this key somewhere safe.
-            </Text>
-            <Text color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginBottom: 16 }} numberOfLines={4}>
+            </AppText>
+            <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginBottom: 16 }} numberOfLines={4}>
               It encrypts your backups on this device and is never uploaded anywhere. Without it, an encrypted
               backup can&apos;t be restored on a new device or after reinstalling.
-            </Text>
+            </AppText>
 
-            <View layout={{ flexDirection: "row", gap: 12, marginBottom: 16 }}>
-              <View layout={{ flex: 1 }}>
-                <SilverButton
-                  label="View key"
-                  variant={mode === "view" ? "primary" : "secondary"}
-                  onPress={() => setMode("view")}
-                  full
-                />
-              </View>
-              <View layout={{ flex: 1 }}>
-                <SilverButton
-                  label="Import key"
-                  variant={mode === "import" ? "primary" : "secondary"}
-                  onPress={() => setMode("import")}
-                  full
-                />
-              </View>
+            <AppText {...fieldLabelText()}>This device&apos;s key</AppText>
+            <View layout={{ ...fieldBoxLayout(), paddingVertical: 12 }} style={fieldBoxStyle()}>
+              <AppText color={palette.ink} fontSize={13} lineHeight={20} numberOfLines={6}>
+                {keyLoading ? "Loading…" : (currentKey ?? "No encryption key yet — enable encryption first.")}
+              </AppText>
             </View>
+            {keyError ? <AppText {...errorText()} numberOfLines={2}>{keyError}</AppText> : null}
+            {currentKey && !keyError ? (
+              <View
+                layout={{ alignSelf: "flex-start", minHeight: 44, justifyContent: "center", marginBottom: 8 }}
+                gestureRecognizers={[copyTap]}
+              >
+                <AppText color={palette.verdigrisLt} fontWeight="semibold" fontSize={14} lineHeight={20} numberOfLines={1}>
+                  {copied ? "Copied" : "Copy to clipboard"}
+                </AppText>
+              </View>
+            ) : null}
 
-            {mode === "view" ? (
-              <View>
-                <Text {...fieldLabelText()}>This device&apos;s key</Text>
-                <View layout={{ ...fieldBoxLayout(), paddingVertical: 12 }} style={fieldBoxStyle()}>
-                  <Text color={palette.ink} fontSize={13} lineHeight={20} numberOfLines={6}>
-                    {keyLoading ? "Loading…" : (keyError ?? currentKey ?? "No encryption key yet — enable encryption first.")}
-                  </Text>
-                </View>
-                {currentKey && !keyError ? (
-                  <View layout={{ marginTop: 8, marginBottom: 4 }}>
-                    <SilverButton
-                      label={copied ? "Copied" : "Copy to clipboard"}
-                      variant="text"
-                      onPress={handleCopy}
-                    />
-                  </View>
-                ) : null}
-                <Text {...hintText()}>
-                  Anyone with this key can decrypt your backups. Store it somewhere safe, separate from this phone.
-                </Text>
-              </View>
-            ) : (
-              <View>
-                <Text {...fieldLabelText()}>Restore a key (new device / reinstall)</Text>
-                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <TextInput
-                    key={`import-${importSession}`}
-                    placeholder="64-character recovery key"
-                    layout={{ flex: 1 }}
-                    isUserInteractionEnabled={!importBusy}
-                    onTextChanged={(change) => setImportValue(change.text)}
-                  />
-                </View>
-                {importError ? (
-                  <Text color={palette.ember} fontSize={14} lineHeight={20} layout={{ marginTop: 8 }} numberOfLines={3}>
-                    {importError}
-                  </Text>
-                ) : null}
-                {importSuccess ? (
-                  <Text color={palette.verdigrisLt} fontSize={14} lineHeight={20} layout={{ marginTop: 8 }} numberOfLines={1}>
-                    Recovery key imported.
-                  </Text>
-                ) : null}
-                <View layout={{ marginTop: 16 }}>
-                  <SilverButton
-                    label={importBusy ? "Importing…" : "Import key"}
-                    onPress={() => void handleImport()}
-                    disabled={importBusy || !importValue.trim()}
-                    loading={importBusy}
-                    full
-                  />
-                </View>
-                <Text {...hintText()}>
-                  Importing replaces this device&apos;s key, so backups made with the old key on this device will no
-                  longer decrypt here.
-                </Text>
-              </View>
-            )}
+            <View layout={{ marginVertical: 20, height: 1, width: "100%" }} style={{ background: palette.hairlineSoft }} />
+
+            <AppText {...fieldLabelText()}>Restore a key (new device / reinstall)</AppText>
+            <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
+              <TextInput
+                key={`import-${importSession}`}
+                placeholder="64-character recovery key"
+                layout={{ flex: 1 }}
+                isUserInteractionEnabled={!importBusy}
+                onTextChanged={(change) => setImportValue(change.text)}
+              />
+            </View>
+            {importError ? (
+              <AppText {...errorText()} numberOfLines={3}>
+                {importError}
+              </AppText>
+            ) : null}
+            {importSuccess ? (
+              <AppText color={palette.verdigrisLt} fontSize={14} lineHeight={20} layout={{ marginTop: 8 }} numberOfLines={2}>
+                Recovery key imported.
+              </AppText>
+            ) : null}
+            <View layout={{ marginTop: 16 }}>
+              <SilverButton
+                label={importBusy ? "Importing" : "Import key"}
+                onPress={() => void handleImport()}
+                disabled={!canImport}
+                loading={importBusy}
+                full
+              />
+            </View>
           </ScrollViewContent>
         </ScrollView>
       </Sheet>

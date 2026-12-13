@@ -2,34 +2,54 @@ import { View } from "nitro-ui-renderer";
 import { palette } from "../../constants/palette";
 
 type Props = {
-  /** Final width in px. Animate by clipping this in a growing wrapper. */
-  width: number;
+  /** Final width in px. Animate by clipping this in a growing wrapper. Ignored when widthPercent is set. */
+  width?: number;
+  /**
+   * Percentage (0–100, clamped) of the available width: the outer View takes
+   * the full width and the fill inside it takes this share, with the same
+   * gradient + top-highlight layers as the px bar. For rows that cannot
+   * measure their width in px (mobile's MeasureRows measure natively).
+   */
+  widthPercent?: number;
   height?: number;
   /** ok = aqua; plain = not reached (muted teal); gold = threshold reached/exceeded. */
   tone?: "ok" | "plain" | "gold";
 };
 
 /** A smooth pill progress bar: a teal gradient with a soft top highlight. */
-export function EngravedBar({ width, height = 10, tone = "plain" }: Props) {
+export function EngravedBar({ width, widthPercent, height = 10, tone = "plain" }: Props) {
   const colors =
     tone === "gold"
       ? [palette.goldDeep, palette.gold]
       : tone === "ok"
         ? [palette.barOkFrom, palette.verdigrisLt]
         : [palette.barPlainFrom, palette.barPlainTo];
+  const gradient = { type: "linear-gradient" as const, colors, start: { x: 0, y: 0 }, end: { x: 1, y: 0 } };
+  const highlight = (
+    <View
+      isUserInteractionEnabled={false}
+      layout={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}
+      style={{ background: palette.highlight }}
+    />
+  );
+
+  if (widthPercent != null) {
+    const percent = Number.isFinite(widthPercent) ? Math.max(0, Math.min(100, widthPercent)) : 0;
+    return (
+      <View layout={{ width: "100%", height, overflow: "hidden" }} style={{ cornerRadius: height / 2 }}>
+        <View layout={{ width: `${percent}%`, height: "100%" }} style={{ background: gradient }}>
+          {highlight}
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View
-      layout={{ width, height, overflow: "hidden" }}
-      style={{
-        cornerRadius: height / 2,
-        background: { type: "linear-gradient", colors, start: { x: 0, y: 0 }, end: { x: 1, y: 0 } },
-      }}
+      layout={{ width: width ?? 0, height, overflow: "hidden" }}
+      style={{ cornerRadius: height / 2, background: gradient }}
     >
-      <View
-        isUserInteractionEnabled={false}
-        layout={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}
-        style={{ background: palette.highlight }}
-      />
+      {highlight}
     </View>
   );
 }

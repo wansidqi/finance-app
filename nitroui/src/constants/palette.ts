@@ -1,6 +1,7 @@
 // JS-side mirror of the tokens in global.css, for places that need raw values
 // (icons, gradients, SVG, animated styles, StatusBar). Keep the two in sync.
 // World: Kintsugi Teal (marbled teal with gold veins).
+import { mix } from "./color-utils";
 const TEAL = {
   ground: "#061a1e",
   groundHi: "#0b2d33",
@@ -23,6 +24,14 @@ const TEAL = {
   stock: "#d08650",
   /** Switch off-track and other control fills that must hold 3:1 on ground and plates. */
   trackOff: "#4f7f86",
+  /**
+   * Donut-chart track ring: inkFaint (#8fb0ae) at 35% over plate (#0c2a30),
+   * blended = #3a595c (0.35*inkFaint + 0.65*plate per channel). Contrast is
+   * deliberately decorative-only: 1.99:1 against plate, 2.35:1 against ground
+   * (computed WCAG ratio) — a muted background ring behind the value arcs,
+   * never a text/controlFG colour.
+   */
+  donutTrack: "#3a595c",
   /** Engraved bar ramps (>= 3:1 against ground). */
   barPlainFrom: "#3f7f86",
   barPlainTo: "#6fb0b4",
@@ -45,11 +54,18 @@ export const palette: Palette = { ...TEAL };
 /** Default (Kintsugi Teal) values, the base every theme overrides. */
 export const DEFAULT_PALETTE: Readonly<Palette> = TEAL;
 
-/** Data color for an asset category; falls back to inkSoft for unknown ones. */
+/**
+ * Data color for an asset category; falls back to inkSoft for unknown ones.
+ *
+ * CASH is lightened 6% toward white here (not via the `cash` token, which
+ * applyPalette resets from the theme's verdigris): #2a9aa0 on plate #0c2a30
+ * computes to 4.48:1 (WCAG), below the 4.6:1 floor; mix(cash, #ffffff, 0.06)
+ * = #37a0a6 computes to 4.85:1 on plate.
+ */
 export function categoryColor(category: string): string {
   switch (category) {
     case "CASH":
-      return palette.cash;
+      return mix(palette.cash, "#ffffff", 0.06);
     case "GOLD":
       return palette.goldAsset;
     case "CRYPTO":

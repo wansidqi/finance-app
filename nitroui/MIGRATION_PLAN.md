@@ -3,6 +3,55 @@
 Status: **migration in progress — all feature items landed; verified on emulator (debug + release) and on-device debug signed-in walkthrough (2026-12-13); identity decided: Nitro ships as independent `…zakattracker.nitro` (in-place upgrade over Expo cancelled by user decision); remaining: Phase 6 device verification on `.nitro` (migration-17 fixture test, release build/install), iOS first build.**
 Last updated: 2026-12-13.
 
+Progress log (2026-12-13, pixel-exact mobile alignment landed):
+
+- 11-agent swarm ported every screen + sub-screen/sheet to mirror mobile's
+  shipped layouts exactly (S2 shared primitives: ScreenFrame/HeroCard/
+  VerdictFigure/EngravedBar%/Dropdown-disabled/field-styles/screen-state/
+  format.ts/palette tokens; X1 Home carousel + AssetDetail, X2
+  Transactions, X3 Zakat/Reports/Tax, X4 Commitments/Goals/Reminders,
+  X5 Vault/More/Theme/Backup/Dock/App custom-dock shell; Y1 asset sheets,
+  Y2 transaction sheets, Y3 zakat subcomponents, Y4 vault/backup
+  components, Y5 goal/liability sheets + modals). Tokens/fonts were
+  already identical to mobile; gaps closed were layouts/components.
+- Integration: whole-project typecheck clean; dev bundle serves HTTP 200
+  (5.6MB). Deduped unused parallel implementations (deleted Y3 haul
+  section/start-haul/skeleton + Y4 server-import/server-backup/
+  restore-backup sheets — X3/X5 inline versions are authoritative).
+  The stopped preserve-look polish WIP remains in `stash@{0}` (superseded
+  by this port; drop after user verification).
+- Deliberate divergences from mobile (mobile defects not replicated):
+  hide-amounts sign-less masking, error-retry states, tappable pager dots,
+  gold only for due/overdue (mobile golds reached rows), nisab totals
+  gated on all-known, Tax sheets with close controls. Everything else
+  mirrors mobile shipped geometry/copy, including its gold usages.
+- Pending verification: on-device tap-through of every screen vs Expo
+  (dev server serves new JS live; force-close/reopen fetches it),
+  migration-17 fixture test (needs adb), real capture-alert test,
+  deep-link test. Native rebuild still needed for Location/Camera
+  perms + shim/R8 verification (release build blocked on D:\nui hoist).
+
+Progress log (2026-12-13, polish target corrected — pixel-exact mobile design):
+
+- User clarified: NitroUI must match mobile's design **exactly**
+  (pixel-exact layouts — hero carousel, custom dock, ScreenFrame verdict
+  slots, identical sheets/rows), superseding the earlier "preserve Nitro
+  look" polish brief. Foundations already match: `constants/palette.ts`
+  is byte-identical mobile↔nitro (Kintsugi tokens, Sora/PlusJakarta);
+  gaps are in components/layouts (mobile ScreenFrame/HeroCard/dock usage
+  vs Nitro hand-rolled headers/native tab bar).
+- The stopped Nitro polish WIP (5 agents, half-edited screens + missing
+  shared modules) was **stashed** (`stash@{0}` "nitro polish WIP stopped")
+  — tree is clean at `fd683f3`. Stash is recoverable; its transferable
+  fixes (hide-amounts leaks, double-ellipsis, touch targets) are being
+  re-applied inside the pixel-exact port where mobile itself is correct,
+  and marked as deliberate divergences where mobile has the defect.
+- Mobile audits M-B/M-C/M-D (Transactions/Zakat/Reports/Tax/Commitments/
+  Goals/Reminders/Vault/More/dock) serve as the reference spec; M-A
+  (Home) was cancelled — Home port agent reads mobile source directly.
+  Note: `DESIGN.md` describes a previous Bodoni/Manrope world; shipped
+  code (Kintsugi/Sora) is the truth for "exact".
+
 Progress log (2026-12-13, identity decision — `.nitro` permanent):
 
 - **User decided: Nitro ships as its own independent package

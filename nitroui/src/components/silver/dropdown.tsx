@@ -19,6 +19,8 @@ type Props<T extends string | null> = {
   compact?: boolean;
   /** Changing this closes the list (e.g. when the parent modal reopens). */
   resetKey?: unknown;
+  /** Dimmed to 45% opacity and inert: the field cannot open or change value. */
+  disabled?: boolean;
 };
 
 /**
@@ -28,9 +30,10 @@ type Props<T extends string | null> = {
  * opacity; selection haptic kept). accessibilityRole/Label/State from mobile
  * have no renderer props and are dropped. Per-option border-t hairlines: the
  * renderer has no per-edge border widths, so rows after the first draw a 1px
- * divider View instead.
+ * divider View instead. `disabled` (no mobile equivalent) dims the field to
+ * 45% opacity, ends its interaction and suppresses the tap/open state.
  */
-export function Dropdown<T extends string | null>({ label, value, options, onChange, placeholder, compact, resetKey }: Props<T>) {
+export function Dropdown<T extends string | null>({ label, value, options, onChange, placeholder, compact, resetKey, disabled }: Props<T>) {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -38,10 +41,14 @@ export function Dropdown<T extends string | null>({ label, value, options, onCha
   }, [resetKey]);
 
   const current = options.find((o) => o.value === value);
+  const isOpen = open && !disabled;
 
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
   const fieldTap = useMemo(() => {
     const recognizer = new TapGestureRecognizer();
     recognizer.onTap = () => {
+      if (disabledRef.current) return;
       haptic.select();
       setOpen((o) => !o);
     };
@@ -51,7 +58,12 @@ export function Dropdown<T extends string | null>({ label, value, options, onCha
   return (
     <View layout={compact ? undefined : { marginBottom: 16 }}>
       {!compact && <Text {...fieldLabelText()}>{label}</Text>}
-      <View layout={{ ...fieldBoxLayout(), justifyContent: "space-between" }} style={fieldBoxStyle()} gestureRecognizers={[fieldTap]}>
+      <View
+        isUserInteractionEnabled={!disabled}
+        layout={{ ...fieldBoxLayout(), justifyContent: "space-between" }}
+        style={{ ...fieldBoxStyle(), opacity: disabled ? 0.45 : 1 }}
+        gestureRecognizers={[fieldTap]}
+      >
         {compact && (
           <Text font={fontSansRegular} fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginRight: 8 }}>
             {label}
@@ -67,9 +79,9 @@ export function Dropdown<T extends string | null>({ label, value, options, onCha
         >
           {current?.label ?? placeholder ?? ""}
         </Text>
-        <SilverIcon name={open ? "chevron-up" : "chevron-down"} size={18} color={palette.inkFaint} />
+        <SilverIcon name={isOpen ? "chevron-up" : "chevron-down"} size={18} color={palette.inkFaint} />
       </View>
-      {open && (
+      {isOpen && (
         <View layout={{ marginTop: 8, borderWidth: 1, overflow: "hidden" }} style={{ borderColor: palette.verdigrisDeep, background: palette.groundHi, cornerRadius: 16 }}>
           {options.map((o, i) => (
             <OptionRow

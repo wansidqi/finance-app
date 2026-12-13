@@ -1,205 +1,320 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, ScrollViewContent, TapGestureRecognizer, Text, View } from "nitro-ui-renderer";
-import { useAtomValue, useSetAtom } from "jotai";
+import { useMemo, useRef, useState } from "react";
+import { ScrollView, ScrollViewContent, TapGestureRecognizer, View } from "nitro-ui-renderer";
+import { useAtom } from "jotai";
+import { AppText } from "../components/silver/app-text";
 import { Plate } from "../components/silver/plate";
 import { ScreenFrame } from "../components/silver/screen-frame";
-import { SilverButton } from "../components/silver/silver-button";
 import { SilverIcon } from "../components/silver/silver-icon";
 import {
-  DOCK_SLOT_COUNT,
   DEFAULT_DOCK_SLOTS,
   DESTINATIONS,
-  normalizeDockSlots,
-  type Destination,
+  getDestination,
 } from "../constants/destinations";
 import { haptic } from "../constants/motion";
 import { CONTENT_INSET, palette } from "../constants/palette";
 import { goBack } from "../hooks/use-destination-nav";
-import { getDockSlots, setDockSlots as persistDockSlots } from "../local/ui-settings-service";
+import { setDockSlots as persistDockSlots } from "../local/ui-settings-service";
 import { dockSlotsAtom } from "../state/dock.state";
 
-// Customize tab bar: pick which DOCK_SLOT_COUNT destinations are pinned, in
-// tap order (first tapped = first slot). Selection is staged locally and only
-// applied (atom + ui-settings persistence) when Save is pressed with exactly
-// DOCK_SLOT_COUNT destinations chosen.
-//
-// Divergence from mobile/app/dock-settings.tsx: mobile replaces a chosen slot
-// in place, reorders with arrows, and saves every change immediately (the bar
-// always holds exactly 3). Here taps toggle membership and Save commits, so
-// the selection can transiently hold fewer than 3 (Save stays disabled).
+// Pixel-exact port of mobile/app/dock-settings.tsx: live preview bar,
+// "In the tab bar" rows with radio + move arrows, "Available" rows that
+// replace the selected slot, and immediate save on every change (atom +
+// persistence, no staging/Save button). Mobile's shipped preview defects
+// are replicated as-is: the preview "+" is a flat 40px circle (not the
+// dock's raised 56px button) and the fixed last cell reads "More...".
+// Selected slot treatment is mobile's radio-button-on in verdigrisLt
+// (there is no gold treatment in mobile's file); the focused preview/dock
+// glyph swap (outline -> filled) is also as shipped.
 
-type RowProps = {
-  destination: Destination;
-  /** 0-based slot index when pinned, -1 when not selected. */
-  slotIndex: number;
-  /** Full bar and this destination is not in it: taps are ignored. */
+const SLOT_POSITION = ["Far left", "Left of +", "Right of +"];
+
+function ArrowButton({
+  icon,
+  label,
+  disabled,
+  onPress,
+}: {
+  icon: string;
+  label: string;
   disabled: boolean;
-  divider: boolean;
-  onToggle: (id: string) => void;
-};
-
-function DestinationRow({ destination, slotIndex, disabled, divider, onToggle }: RowProps) {
-  const selected = slotIndex >= 0;
-  const latest = useRef({ id: destination.id, disabled, onToggle });
-  latest.current = { id: destination.id, disabled, onToggle };
+  onPress: () => void;
+}) {
+  void label;
+  const latest = useRef({ onPress, disabled });
+  latest.current = { onPress, disabled };
   const tap = useMemo(() => {
     const recognizer = new TapGestureRecognizer();
     recognizer.onTap = () => {
-      if (!latest.current.disabled) latest.current.onToggle(latest.current.id);
+      if (!latest.current.disabled) latest.current.onPress();
     };
     return recognizer;
   }, []);
-
   return (
-    <>
-      {divider ? <View layout={{ height: 1, marginHorizontal: 2 }} style={{ background: palette.hairlineSoft }} /> : null}
-      <View
-        isUserInteractionEnabled={!disabled}
-        layout={{
-          minHeight: 56,
-          flexDirection: "row",
-          alignItems: "center",
-          paddingVertical: 10,
-          gap: 12,
-          borderWidth: selected ? 1 : 0,
-          paddingHorizontal: selected ? 8 : 0,
-        }}
-        style={{ borderColor: palette.gold, cornerRadius: 14, opacity: disabled ? 0.45 : 1 }}
-        gestureRecognizers={[tap]}
-      >
-        <View
-          layout={{ width: 40, height: 40, borderWidth: 1, alignItems: "center", justifyContent: "center" }}
-          style={{
-            borderColor: selected ? palette.gold : palette.hairlineSoft,
-            background: palette.groundHi,
-            cornerRadius: 12,
-          }}
-        >
-          <SilverIcon name={selected ? destination.iconFocused : destination.icon} size={20} color={selected ? palette.gold : palette.verdigrisLt} />
-        </View>
-        <View layout={{ flex: 1 }}>
-          <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-            {destination.label}
-          </Text>
-          <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-            {destination.hint}
-          </Text>
-        </View>
-        {selected ? (
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <View
-              layout={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}
-              style={{ background: palette.gold, cornerRadius: 12 }}
-            >
-              <Text color={palette.ground} fontSize={12} fontWeight="bold" numberOfLines={1} iosRenderer="core-text">
-                {String(slotIndex + 1)}
-              </Text>
-            </View>
-            <SilverIcon name="checkmark" size={20} color={palette.verdigrisLt} />
-          </View>
-        ) : (
-          <View layout={{ width: 24, height: 24, borderWidth: 1 }} style={{ borderColor: palette.hairlineSoft, cornerRadius: 12 }} />
-        )}
-      </View>
-    </>
+    <View
+      isUserInteractionEnabled={!disabled}
+      layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+      style={{ opacity: disabled ? 0.25 : 1 }}
+      gestureRecognizers={[tap]}
+    >
+      <SilverIcon name={icon} size={20} color={palette.ink} />
+    </View>
   );
 }
 
 export function DockSettingsScreen() {
-  const slots = useAtomValue(dockSlotsAtom);
-  const setDockSlotsAtom = useSetAtom(dockSlotsAtom);
-  const [selected, setSelected] = useState<string[]>(() => normalizeDockSlots(slots));
-  const [saving, setSaving] = useState(false);
-  // Guards the mount-time refresh below from clobbering an in-flight edit.
-  const dirtyRef = useRef(false);
+  const [slots, setSlotsAtom] = useAtom(dockSlotsAtom);
+  const [selected, setSelected] = useState(0);
+  const available = DESTINATIONS.filter((d) => !slots.includes(d.id));
+  const isDefault = slots.every((id, i) => id === DEFAULT_DOCK_SLOTS[i]);
 
-  // Best-effort refresh: the app root already hydrates dockSlotsAtom, but
-  // re-read the persisted slots in case they changed since startup.
-  useEffect(() => {
-    let alive = true;
-    getDockSlots()
-      .then((fresh) => {
-        if (alive && !dirtyRef.current) setSelected(normalizeDockSlots(fresh));
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const full = selected.length >= DOCK_SLOT_COUNT;
-
-  const toggle = (id: string) => {
-    if (saving) return;
-    dirtyRef.current = true;
+  const save = (next: string[]) => {
     haptic.select();
-    setSelected((prev) => {
-      if (prev.includes(id)) return prev.filter((s) => s !== id);
-      if (prev.length >= DOCK_SLOT_COUNT) return prev;
-      return [...prev, id];
-    });
+    setSlotsAtom(next);
+    persistDockSlots(next).catch((err) => console.warn("Failed to save tab bar layout", err));
   };
 
-  const reset = () => {
-    if (saving) return;
-    dirtyRef.current = true;
-    haptic.select();
-    setSelected([...DEFAULT_DOCK_SLOTS]);
+  const move = (from: number, to: number) => {
+    const next = [...slots];
+    [next[from], next[to]] = [next[to], next[from]];
+    save(next);
+    setSelected(to);
   };
 
-  const save = async () => {
-    if (saving || selected.length !== DOCK_SLOT_COUNT) return;
-    setSaving(true);
-    try {
-      const next = normalizeDockSlots(selected);
-      await persistDockSlots(next);
-      setDockSlotsAtom(next);
-      haptic.success();
-      goBack();
-    } catch (err) {
-      console.warn("Failed to save tab bar layout", err);
-    } finally {
-      setSaving(false);
-    }
+  const replace = (id: string) => {
+    const next = [...slots];
+    next[selected] = id;
+    save(next);
   };
-
-  const isDefault = selected.length === DEFAULT_DOCK_SLOTS.length && selected.every((id, i) => id === DEFAULT_DOCK_SLOTS[i]);
-  const remaining = DOCK_SLOT_COUNT - selected.length;
 
   return (
-    <ScreenFrame title="Customize tab bar" onBack={goBack} dock={false}>
+    <ScreenFrame title="Customize tab bar" onBack={() => goBack()} dock={false}>
       <ScrollView layout={{ flex: 1 }}>
         <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-          <Text color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginBottom: 12 }} numberOfLines={3}>
-            Pick the three shortcuts around the + button, in order. More always stays at the end and holds everything else.
-          </Text>
-          <Text color={remaining > 0 ? palette.inkSoft : palette.gold} fontSize={13} fontWeight="semibold" layout={{ marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
-            {remaining > 0 ? `${selected.length} of ${DOCK_SLOT_COUNT} selected — pick ${remaining} more` : `${DOCK_SLOT_COUNT} selected — in bar order`}
-          </Text>
+          <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginBottom: 12 }} numberOfLines={2}>
+            Pick the three shortcuts around the + button. More always stays at the end and holds everything else.
+          </AppText>
 
-          <Plate padded={false} layout={{ paddingHorizontal: 16, paddingVertical: 4 }}>
-            {DESTINATIONS.map((d, i) => (
-              <DestinationRow
-                key={d.id}
-                destination={d}
-                slotIndex={selected.indexOf(d.id)}
-                disabled={full && !selected.includes(d.id)}
-                divider={i > 0}
-                onToggle={toggle}
-              />
+          {/* Live preview; tapping a slot selects it for replacing. */}
+          <View
+            layout={{ height: 64, flexDirection: "row", alignItems: "center", marginBottom: 24, borderWidth: 1 }}
+            style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 16 }}
+          >
+            {slots.map((id, i) => {
+              const d = getDestination(id);
+              if (!d) return null;
+              const active = i === selected;
+              const cell = (
+                <PreviewCell
+                  key={id}
+                  label={d.short}
+                  icon={active ? d.iconFocused : d.icon}
+                  active={active}
+                  onPress={() => setSelected(i)}
+                />
+              );
+              if (i !== 1) return cell;
+              return [
+                cell,
+                <View key="add" layout={{ width: 56, alignItems: "center" }}>
+                  <View
+                    layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
+                    style={{ background: palette.verdigris, cornerRadius: 20 }}
+                  >
+                    <SilverIcon name="add" size={22} color={palette.inkBright} />
+                  </View>
+                </View>,
+              ];
+            })}
+            <View layout={{ flex: 1, alignItems: "center", gap: 3 }} style={{ opacity: 0.6 }}>
+              <SilverIcon name="grid-outline" size={20} color={palette.inkSoft} />
+              <AppText fontSize={11} lineHeight={14} color={palette.inkSoft} numberOfLines={1}>
+                More...
+              </AppText>
+            </View>
+          </View>
+
+          <AppText color={palette.inkBright} fontWeight="semibold" fontSize={17} lineHeight={24} layout={{ marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+            In the tab bar
+          </AppText>
+          <Plate>
+            {slots.map((id, i) => {
+              const d = getDestination(id);
+              if (!d) return null;
+              const active = i === selected;
+              return (
+                <View key={id}>
+                  <View layout={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8 }}>
+                    <SlotRowBody
+                      destinationLabel={d.label}
+                      selected={active}
+                      onPress={() => setSelected(i)}
+                      flex
+                    >
+                      <SilverIcon name={d.icon} size={20} color={palette.verdigrisLt} />
+                      <View layout={{ flex: 1 }}>
+                        <AppText color={palette.inkBright} fontWeight="semibold" fontSize={15} lineHeight={20} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                          {d.label}
+                        </AppText>
+                        <AppText color={palette.inkSoft} fontSize={12} lineHeight={16} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                          {SLOT_POSITION[i]}
+                        </AppText>
+                      </View>
+                    </SlotRowBody>
+                    <ArrowButton icon="chevron-up" label={`Move ${d.label} left`} disabled={i === 0} onPress={() => move(i, i - 1)} />
+                    <ArrowButton
+                      icon="chevron-down"
+                      label={`Move ${d.label} right`}
+                      disabled={i === slots.length - 1}
+                      onPress={() => move(i, i + 1)}
+                    />
+                  </View>
+                  {i === slots.length - 1 ? null : <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />}
+                </View>
+              );
+            })}
+          </Plate>
+
+          <AppText color={palette.inkBright} fontWeight="semibold" fontSize={17} lineHeight={24} layout={{ marginTop: 28, marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
+            Available
+          </AppText>
+          <AppText color={palette.inkSoft} fontSize={13} lineHeight={20} layout={{ marginBottom: 12 }} numberOfLines={2}>
+            Tap one to put it in place of {getDestination(slots[selected])?.label ?? "the selected slot"}.
+          </AppText>
+          <Plate>
+            {available.map((d, i) => (
+              <AvailableRow key={d.id} label={d.label} hint={d.hint} icon={d.icon} divider={i < available.length - 1} onPress={() => replace(d.id)} />
             ))}
           </Plate>
 
-          <View layout={{ marginTop: 20 }}>
-            <SilverButton label="Save tab bar" full disabled={selected.length !== DOCK_SLOT_COUNT} loading={saving} onPress={save} />
-          </View>
           {!isDefault ? (
-            <View layout={{ marginTop: 8, alignItems: "center" }}>
-              <SilverButton label="Reset to default" variant="text" onPress={reset} />
-            </View>
+            <ResetRow
+              onPress={() => {
+                save([...DEFAULT_DOCK_SLOTS]);
+                setSelected(0);
+              }}
+            />
           ) : null}
         </ScrollViewContent>
       </ScrollView>
     </ScreenFrame>
+  );
+}
+
+function PreviewCell({
+  label,
+  icon,
+  active,
+  onPress,
+}: {
+  label: string;
+  icon: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  const latest = useRef(onPress);
+  latest.current = onPress;
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => latest.current();
+    return recognizer;
+  }, []);
+  const color = active ? palette.verdigrisLt : palette.inkSoft;
+  return (
+    <View layout={{ flex: 1, height: 64, alignItems: "center", justifyContent: "center", gap: 3 }} gestureRecognizers={[tap]}>
+      <SilverIcon name={icon} size={20} color={color} />
+      <AppText fontWeight={active ? "semibold" : "regular"} fontSize={11} lineHeight={14} color={color} numberOfLines={1}>
+        {label}
+      </AppText>
+    </View>
+  );
+}
+
+/** The radio + content tap area of an "In the tab bar" row (mobile's inner TouchableOpacity). */
+function SlotRowBody({
+  destinationLabel,
+  selected,
+  onPress,
+  flex,
+  children,
+}: {
+  destinationLabel: string;
+  selected: boolean;
+  onPress: () => void;
+  flex?: boolean;
+  children: React.ReactNode;
+}) {
+  void destinationLabel;
+  const latest = useRef(onPress);
+  latest.current = onPress;
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => latest.current();
+    return recognizer;
+  }, []);
+  return (
+    <View layout={{ flex: flex ? 1 : undefined, flexDirection: "row", alignItems: "center", gap: 12 }} gestureRecognizers={[tap]}>
+      <SilverIcon
+        name={selected ? "radio-button-on" : "radio-button-off"}
+        size={22}
+        color={selected ? palette.verdigrisLt : palette.inkSoft}
+      />
+      {children}
+    </View>
+  );
+}
+
+function AvailableRow({
+  label,
+  hint,
+  icon,
+  divider,
+  onPress,
+}: {
+  label: string;
+  hint: string;
+  icon: string;
+  divider: boolean;
+  onPress: () => void;
+}) {
+  const latest = useRef(onPress);
+  latest.current = onPress;
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => latest.current();
+    return recognizer;
+  }, []);
+  return (
+    <View>
+      <View layout={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12 }} gestureRecognizers={[tap]}>
+        <SilverIcon name={icon} size={20} color={palette.verdigrisLt} />
+        <View layout={{ flex: 1 }}>
+          <AppText color={palette.inkBright} fontWeight="semibold" fontSize={15} lineHeight={20} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+            {label}
+          </AppText>
+          <AppText color={palette.inkSoft} fontSize={12} lineHeight={16} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+            {hint}
+          </AppText>
+        </View>
+        <SilverIcon name="swap-vertical" size={18} color={palette.inkSoft} />
+      </View>
+      {divider ? <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} /> : null}
+    </View>
+  );
+}
+
+function ResetRow({ onPress }: { onPress: () => void }) {
+  const latest = useRef(onPress);
+  latest.current = onPress;
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => latest.current();
+    return recognizer;
+  }, []);
+  return (
+    <View layout={{ marginTop: 24, minHeight: 44, alignItems: "center", justifyContent: "center" }} gestureRecognizers={[tap]}>
+      <AppText color={palette.verdigrisLt} fontWeight="semibold" fontSize={15} numberOfLines={1} iosRenderer="core-text">
+        Reset to default
+      </AppText>
+    </View>
   );
 }

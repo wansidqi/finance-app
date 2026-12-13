@@ -1,19 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useAtom } from 'jotai'
-import { List, ListDataSource, ScrollView, ScrollViewContent, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
-import { fontDisplay } from '../theme/fonts'
-import { QuickAddButton, QuickAddSheet } from '../components/silver/quick-add'
+import { List, ListDataSource, ScrollView, ScrollViewContent, TapGestureRecognizer, View, type ListRenderers } from 'nitro-ui-renderer'
+import { AppText } from '../components/silver/app-text'
+import { HeroCard } from '../components/silver/hero-card'
+import { VerdictFigure } from '../components/silver/verdict-figure'
+import { Plate } from '../components/silver/plate'
+import { ScreenFrame } from '../components/silver/screen-frame'
+import { IconButton } from '../components/silver/icon-button'
+import { PageAddButton } from '../components/silver/page-add'
+import { SilverButton } from '../components/silver/silver-button'
+import { SilverIcon } from '../components/silver/silver-icon'
+import { Sheet } from '../components/silver/sheet'
+import { SheetHost } from '../components/silver/sheet-host'
+import { SkeletonLine } from '../components/silver/skeleton'
+import { EmptyState, ErrorState, LoadingRows } from '../components/silver/screen-state'
+import { QuickAddSheet } from '../components/silver/quick-add'
 import { TransactionSheet } from '../components/transactions/transaction-sheet'
 import { ConfirmDeleteModal } from '../components/modal/confirm-delete-modal'
 import { ErrorModal } from '../components/modal/error-modal'
 import { useErrorModal } from '../components/modal/useErrorModal'
-import { IconButton } from '../components/silver/icon-button'
-import { SilverButton } from '../components/silver/silver-button'
-import { Sheet } from '../components/silver/sheet'
-import { SheetHost } from '../components/silver/sheet-host'
-import { chipLayout, chipStyle, chipText } from '../components/silver/field-styles'
 import { haptic } from '../constants/motion'
-import { palette } from '../constants/palette'
+import { CONTENT_INSET, palette } from '../constants/palette'
 import {
   inPeriod,
   monthHeading,
@@ -26,288 +32,1029 @@ import {
   type Period,
   type PeriodKind,
 } from '../components/transactions/period'
-import type { TransactionCategory, TransactionInterface, TransactionType } from '../interface/transaction'
-import { round2 } from '../local/money'
+import {
+  categoryLabel,
+  INCOME_CATEGORY_ICONS,
+  SPENDING_CATEGORY_ICONS,
+  TRANSACTION_TYPE_LABELS,
+} from '../components/transactions/category'
+import { INFLOW_TRANSACTION_TYPES, type TransactionInterface } from '../interface/transaction'
 import { acknowledgeTransaction, deleteTransaction, getAllTransactions } from '../local/transaction-service'
-import { hideAmountsAtom } from '../state/privacy.state'
+import { getLinkableAccounts } from '../local/capture-account-service'
+import {
+  FREQUENCY_WORDS,
+  formatDue,
+  getDueRepeats,
+  getRepeats,
+  missedCount,
+  recordRepeat,
+  skipRepeat,
+  stopRepeat,
+  type Repeat,
+} from '../local/recurring-service'
+import { useFormatRM } from '../hooks/use-format-rm'
+import {
+  captureHealth,
+  captureMode,
+  listenerLog,
+  markListenerGapSeen,
+  openAppSettings,
+  openNotificationAccessSettings,
+  reconnectListener,
+  type CaptureHealth,
+  type ListenerLog,
+} from '../transaction-capture'
+import { addAppStateListener } from '../platform/app-state'
 
-// Pilot note: rendering uses nitro-ui-renderer's `List` (native recycled
-// cells via ListDataSource) rather than ScrollView+ScrollViewContent,
-// because a transaction feed is exactly the long, many-row case List is
-// built for (docs/components/list.md) — ScrollView keeps every child in
-// the tree, which is for short pages/forms. The renderer below is
-// module-scope: it reads the live `palette` object when a cell binds.
-// Implemented mobile-parity items:
-// - Hide-amounts: header eye toggles `hideAmountsAtom` (persisted via
-//   PrivacySync); rows + header totals then render MASKED_AMOUNT,
-//   mirroring HomeScreen's formatSignedRM mask (no sign while masked).
-//   Row labels are re-derived from the raw transactions whenever the
-//   toggle flips, so masking never needs a refetch.
-// - Pull-to-refresh: List's native `refreshControl` (ListProps) re-runs
-//   the load with `refreshing` shown until it settles.
-// - Period picker: Week/Month/Year/All chips + stepper, mirroring
-//   mobile's PeriodBar and ReportsScreen's PeriodChip pattern; default
-//   is the current month, as in mobile.
-// - Paging: "Show more" appends the next PAGE_SIZE rows. The service
-//   (getAllTransactions) has no limit/offset, but mobile also loads all
-//   rows and slices client-side (inView.slice(0, shown)), so this
-//   mirrors it 1:1 without a service change.
-// - Capture review sheet: transactions flagged `attention`
-//   (needs_account / possible_duplicate) are the review queue in the
-//   current server-capture design. The sheet lists them with
-//   Keep (acknowledgeTransaction) / Link account (edit sheet, which
-//   clears needs_account on save) / Delete (confirm) actions, all of
-//   which already exist. Raw native-queue events (peekQueue) are NOT
-//   listed: they are auto-ingested server-side by
-//   services/transaction-capture.ingestCapturedEvents, and acking one
-//   without ingesting would lose the payment.
-// TODO(real port): remount/rebind on theme change (applyPalette) so rows
-// pick up new colours without waiting for a data refresh. Swipe-to-
-// delete is NOT implemented: nitro-ui-renderer List has no swipe-actions
-// API (ListProps) and mobile has no swipe-delete either — delete lives
-// in the edit sheet's confirm modal there, as here.
-// (Add/edit now works: header "+" = QuickAddSheet, row tap = edit sheet.)
-// TODO: load custom fonts (system font for now).
-// Add/edit wiring: the header "+" opens QuickAddSheet (add), a row tap
-// opens TransactionSheet in edit mode for that transaction; onSaved
-// reloads the list. Row renderers are module-scope (List recycled cells),
-// so the tap handler is a module variable the component re-points at its
-// latest lookup each render — the CommitmentsScreen pattern.
+// Pixel-exact port of mobile/components/transactions/index.tsx (+ flow-summary.tsx,
+// repeats.tsx, period.ts, skeleton-loader.tsx), restructured for nitro-ui-renderer:
+//
+// - ScreenFrame (title + right controls, no hero) as mobile uses it; the DevTools
+//   header slot has no nitro port and is dropped.
+// - PeriodBar pinned above the scrolling List (mobile pins it above its ScrollView),
+//   with the same Week/Month/Year/All pill + stepper bounds. Mobile's period tabs are
+//   min-h-40; kept at minHeight 44 here (touch-target floor) — deliberate divergence.
+// - The List (native recycled cells) replaces mobile's ScrollView so pull-to-refresh
+//   and large "All" lists keep working; cell types mirror mobile's flat body:
+//   FlowSummary hero, DueRepeats, ListSwitch, then per-day/per-month Plate groups
+//   (one List cell per group, rendering the real Plate). Sticky group headings have
+//   no List equivalent, so headings scroll with the list (their opaque STICKY_BG
+//   fill is kept). Entrance/layout animations (FadeIn/LinearTransition) are dropped:
+//   the renderer has no reanimated equivalent in these cells.
+// - Repeating tab: DueRepeats section + RepeatList (bare) as mobile. RepeatSheet (the
+//   repeat editor mobile mounts) has no nitro port, so rows carry Stop only — no Edit.
+// - Capture entry aligns to mobile: no attention banner. The header flash button
+//   (with alert dot on capture issue) opens the setup sheet; the "Auto" marker sits
+//   in the row subtitle; possible duplicates carry mobile's chip, whose tap opens the
+//   review sheet (Keep/Delete — mobile's Alert actions); needs-account captures are
+//   reached by tapping the row into the edit sheet, exactly as mobile presents them.
+// - Amounts: colors exactly as mobile (income verdigrisLt, everything else ink —
+//   expense is ink, NOT ember; masked amounts inkSoft). When amounts are hidden the
+//   mask is sign-less ("RM****") — a kept nitro behaviour; mobile keeps the sign.
+//   Tabular-nums fontVariant has no renderer equivalent and is dropped.
+// - Kept nitro behaviours exceeding mobile: pull-to-refresh, "Show more" paging,
+//   ErrorState retry on initial load failure. All money labels are precomputed in
+//   the component through useFormatRM (hook semantics) and passed to the module-scope
+//   cell renderers as strings, so masking never needs a refetch.
 
 /** Rows rendered before "Show more" (mobile PAGE_SIZE). */
 const PAGE_SIZE = 60
-
-type RowData = {
-  id: number
-  title: string
-  subtitle: string
-  amountLabel: string
-  amountColor: string
-  dateLabel: string
-  badge: string | null
-}
-
-type Rows = { transaction: RowData }
-
-let onTransactionTap: ((id: number) => void) | null = null
-
-const renderers: ListRenderers<Rows> = {
-  transaction: ({ item }) => {
-    const d = item.data
-    // Fresh recognizer per cell bind: recycled cells rebind with a new id.
-    const tap = new TapGestureRecognizer()
-    tap.onTap = () => onTransactionTap?.(d.id)
-    return (
-      <View
-        layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
-        style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
-        gestureRecognizers={[tap]}
-      >
-        <View layout={{ flex: 1 }}>
-          <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-            {d.title}
-          </Text>
-          <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-            {d.subtitle}
-          </Text>
-          {d.badge != null ? (
-            <Text color={palette.gold} fontSize={11} fontWeight="medium" layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
-              {d.badge}
-            </Text>
-          ) : null}
-        </View>
-        <View layout={{ alignItems: 'flex-end', marginLeft: 12 }}>
-          <Text color={d.amountColor} fontSize={15} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
-            {d.amountLabel}
-          </Text>
-          <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
-            {d.dateLabel}
-          </Text>
-        </View>
-      </View>
-    )
-  },
-}
-
-function createDataSource() {
-  return new ListDataSource<Rows>({
-    isContentEqualByType: {
-      transaction: (before, after) =>
-        before.data.id === after.data.id &&
-        before.data.title === after.data.title &&
-        before.data.subtitle === after.data.subtitle &&
-        before.data.amountLabel === after.data.amountLabel &&
-        before.data.amountColor === after.data.amountColor &&
-        before.data.dateLabel === after.data.dateLabel &&
-        before.data.badge === after.data.badge,
-    },
-  })
-}
-
-// Category labels mirror mobile/components/transactions/category.ts
-// (behaviour reference only; the RN file itself is not ported).
-const SPENDING_LABELS: Partial<Record<TransactionCategory, string>> = {
-  food: 'Food & drinks',
-  groceries: 'Groceries',
-  transport: 'Transport',
-  bills: 'Bills & utilities',
-  shopping: 'Shopping',
-  health: 'Health',
-  education: 'Education',
-  family: 'Family & kids',
-  entertainment: 'Entertainment',
-  travel: 'Travel',
-  giving: 'Sadaqah & gifts',
-  debt: 'Loans & debt',
-  zakat: 'Zakat',
-  investment: 'Investing',
-  other: 'Others',
-}
-
-const INCOME_LABELS: Partial<Record<TransactionCategory, string>> = {
-  salary: 'Salary',
-  business: 'Business & side income',
-  dividend: 'Dividends',
-  interest: 'Interest & hibah',
-  gift: 'Gifts received',
-  refund: 'Refunds & cashback',
-  investment: 'Investment sold',
-  other: 'Others',
-}
-
-const TYPE_LABELS: Record<TransactionType, string> = {
-  income: 'Income',
-  expense: 'Expense',
-  transfer: 'Transfer',
-}
-
-function categoryLabel(type: TransactionType, category: TransactionCategory | null): string {
-  if (category == null) return type === 'transfer' ? 'Transfer' : 'Uncategorised'
-  const labels = type === 'income' ? INCOME_LABELS : SPENDING_LABELS
-  return labels[category] ?? 'Others'
-}
-
-/** Same mask as hooks/use-format-rm's MASK (and HomeScreen), shown while amounts are hidden. */
+/** Opaque stand-in for the screen's top gradient (mobile STICKY_BG). */
+const STICKY_BG = '#072024'
 const MASKED_AMOUNT = 'RM****'
 
-/** RM formatting (mirrors mobile useFormatRM, including the hide-amounts mask). */
-function formatRM(value: number, hideAmounts = false): string {
-  if (hideAmounts) return MASKED_AMOUNT
-  const rounded = round2(value)
-  const hasSen = Math.round(Math.abs(rounded) * 100) % 100 !== 0
-  const body = Math.abs(rounded).toLocaleString('en-US', {
-    minimumFractionDigits: hasSen ? 2 : 0,
-    maximumFractionDigits: hasSen ? 2 : 0,
-  })
-  return `RM${body}`
+/** + for money in, - for money out, 0 for a transfer between the user's own lines. */
+function signedAmount(t: TransactionInterface): number {
+  if (t.type === 'transfer') return 0
+  return INFLOW_TRANSACTION_TYPES.includes(t.type) ? t.amount : -t.amount
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
-}
-
-function attentionLabel(t: TransactionInterface): string | null {
-  if (t.attention === 'needs_account') return '⚠ Needs account'
-  if (t.attention === 'possible_duplicate') return '⚠ Possible duplicate'
-  return t.attention ? `⚠ ${t.attention}` : null
-}
-
-function toRow(t: TransactionInterface, hideAmounts = false): RowData {
-  const description = t.description?.trim() ?? ''
-  const title = description.length > 0 ? description : categoryLabel(t.type, t.category)
-  const subtitleParts = [categoryLabel(t.type, t.category), TYPE_LABELS[t.type]]
-  if (t.capture_app) subtitleParts.push(t.capture_app)
-
-  let amountLabel: string
-  let amountColor: string
-  if (hideAmounts) {
-    // Masked like HomeScreen's formatSignedRM: no sign, just the mask.
-    amountLabel = MASKED_AMOUNT
-    amountColor = palette.inkSoft
-  } else if (t.type === 'transfer') {
-    amountLabel = `⇄ ${formatRM(t.amount)}`
-    amountColor = palette.inkSoft
-  } else if (t.type === 'income') {
-    amountLabel = `+${formatRM(t.amount)}`
-    amountColor = palette.verdigrisLt
-  } else {
-    amountLabel = `−${formatRM(t.amount)}`
-    amountColor = palette.ember
+function flowOf(list: TransactionInterface[]) {
+  let totalIn = 0
+  let totalOut = 0
+  for (const t of list) {
+    const s = signedAmount(t)
+    if (s > 0) totalIn += s
+    else totalOut -= s
   }
-
-  return {
-    id: t.id,
-    title,
-    subtitle: subtitleParts.join(' · '),
-    amountLabel,
-    amountColor,
-    dateLabel: formatDate(t.occurred_at),
-    badge: attentionLabel(t),
-  }
+  return { totalIn, totalOut }
 }
 
-/** "this month", "last week", "in March 2025" (mobile emptyPhrase). */
+/** "this month", "last week", "in March 2025", "in 2024". */
 function emptyPhrase(p: Period): string {
   const near = periodNearName(p, new Date())
   if (near) return near.toLowerCase()
   return p.kind === 'week' ? `in the week of ${periodLabel(p)}` : `in ${periodLabel(p)}`
 }
 
-/** One segmented-pill option: TapGestureRecognizer on the chip box (the
- *  ReportsScreen PeriodChip / transaction-sheet Chip pattern). */
-function PeriodChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  const latest = useRef(onPress)
-  latest.current = onPress
-  const tap = useMemo(() => {
-    const recognizer = new TapGestureRecognizer()
-    recognizer.onTap = () => {
-      haptic.select()
-      latest.current()
-    }
-    return recognizer
-  }, [])
+function rowIcon(type: TransactionInterface['type'], category: TransactionInterface['category']) {
+  if (type === 'transfer') return 'swap-horizontal-outline' as const
+  if (type === 'income') {
+    return (category && INCOME_CATEGORY_ICONS[category as keyof typeof INCOME_CATEGORY_ICONS]) || 'arrow-down-outline'
+  }
+  return (category && SPENDING_CATEGORY_ICONS[category as keyof typeof SPENDING_CATEGORY_ICONS]) || 'arrow-up-outline'
+}
+
+/** "Salary", and below it what it is and where it goes: "Income · Maybank Savings" (mobile useDescribe). */
+function describeRepeat(r: Repeat, names: Map<number, string>) {
+  const name = (id: number | null) => (id != null ? (names.get(id) ?? 'No account') : 'No account')
+  const kind = r.category ? categoryLabel(r.type, r.category) : TRANSACTION_TYPE_LABELS[r.type]
+  const where = r.type === 'transfer' ? `${name(r.allocation_id)} → ${name(r.to_allocation_id)}` : name(r.allocation_id)
+  return {
+    title: r.description || TRANSACTION_TYPE_LABELS[r.type],
+    detail: r.type === 'transfer' ? where : `${kind} · ${where}`,
+    sign: r.type === 'transfer' ? '' : INFLOW_TRANSACTION_TYPES.includes(r.type) ? '+' : '−',
+  }
+}
+
+// ---------------------------------------------------------------------------
+// List cell payloads (all labels precomputed in the component via useFormatRM)
+// ---------------------------------------------------------------------------
+
+type HeroData = { netAmount: string; netFlow: number; totalIn: number; totalOut: number; inLabel: string; outLabel: string }
+
+type DueRowData = {
+  id: number
+  title: string
+  detailLine: string
+  amountLabel: string
+  busy: boolean
+  skipLabel: string
+  skipAllLabel: string | null
+}
+type DueData = { rows: DueRowData[] }
+
+type ListKind = 'all' | 'repeating'
+type SwitchData = { selected: ListKind; allCount: number; repeatingCount: number }
+
+type HeadingData = { label: string; netLabel: string | null; strong: boolean; first: boolean }
+
+type TxnRowData = {
+  id: number
+  title: string
+  subtitle: string | null
+  note: string | null
+  icon: string
+  iconColor: string
+  amountLabel: string
+  amountColor: string
+  duplicate: boolean
+}
+type GroupData = { rows: TxnRowData[] }
+
+type RepeatRowData = { id: number; titleLine: string; subtitleLine: string; asking: boolean }
+type RepeatPlateData = { rows: RepeatRowData[]; emptyText: string | null }
+
+type EmptyPlateData = { text: string }
+type MoreData = { label: string }
+
+type Cells = {
+  hero: HeroData
+  due: DueData
+  switchTab: SwitchData
+  heading: HeadingData
+  group: GroupData
+  repeatPlate: RepeatPlateData
+  emptyPlate: EmptyPlateData
+  more: MoreData
+}
+
+type CellEntry =
+  | { type: 'hero'; key: string; data: HeroData }
+  | { type: 'due'; key: string; data: DueData }
+  | { type: 'switchTab'; key: string; data: SwitchData }
+  | { type: 'heading'; key: string; data: HeadingData; height: number }
+  | { type: 'group'; key: string; data: GroupData }
+  | { type: 'repeatPlate'; key: string; data: RepeatPlateData }
+  | { type: 'emptyPlate'; key: string; data: EmptyPlateData }
+  | { type: 'more'; key: string; data: MoreData }
+
+// Latest callbacks for the module-scope renderers (the CommitmentsScreen pattern):
+// re-pointed by TransactionsScreen each render, since recycled cells rebind by id.
+let onTxnTap: ((id: number) => void) | null = null
+let onDuplicateTap: ((id: number) => void) | null = null
+let onSwitchTap: ((kind: ListKind) => void) | null = null
+let onDueTap: ((action: 'record' | 'skip' | 'skipAll', id: number) => void) | null = null
+let onStopTap: ((id: number) => void) | null = null
+let onShowMoreTap: (() => void) | null = null
+let onAddTap: (() => void) | null = null
+
+function tapFor(fn: () => void) {
+  const tap = new TapGestureRecognizer()
+  tap.onTap = fn
+  return tap
+}
+
+/** What the period came to: the net figure, how in and out split, and both totals (mobile FlowSummary). */
+function FlowSummary({ data }: { data: HeroData }) {
+  const total = data.totalIn + data.totalOut
+  const empty = total === 0
+  // Each side keeps a sliver so a tiny amount is still visible against a large one.
+  const inShare = empty ? 0.5 : Math.min(0.97, Math.max(0.03, data.totalIn / total))
+
   return (
-    <View layout={chipLayout()} style={chipStyle(selected)} gestureRecognizers={[tap]}>
-      <Text {...chipText(selected)}>{label}</Text>
+    <HeroCard>
+      <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink}>
+        Net flow
+      </AppText>
+      <View layout={{ marginTop: 4 }}>
+        <VerdictFigure amount={data.netAmount} />
+      </View>
+
+      <View
+        layout={{ marginTop: 20, flexDirection: 'row', height: 6, gap: 2, overflow: 'hidden' }}
+        style={{ cornerRadius: 3, opacity: empty ? 0.4 : 1 }}
+      >
+        <View layout={{ flex: inShare }} style={{ background: palette.verdigrisLt }} />
+        <View layout={{ flex: 1 - inShare }} style={{ background: palette.trackOff }} />
+      </View>
+
+      <View layout={{ marginTop: 16, flexDirection: 'row' }}>
+        <FlowTotal label="Came in" amount={data.inLabel} swatch={palette.verdigrisLt} />
+        <View layout={{ marginHorizontal: 16, width: 1 }} style={{ background: palette.hairlineSoft }} />
+        <FlowTotal label="Went out" amount={data.outLabel} swatch={palette.trackOff} />
+      </View>
+    </HeroCard>
+  )
+}
+
+function FlowTotal({ label, amount, swatch }: { label: string; amount: string; swatch: string }) {
+  return (
+    <View layout={{ flex: 1 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View layout={{ width: 8, height: 8 }} style={{ background: swatch, cornerRadius: 4 }} />
+        <AppText fontWeight="regular" fontSize={13} lineHeight={18} color={palette.inkSoft}>
+          {label}
+        </AppText>
+      </View>
+      <AppText fontWeight="semibold" fontSize={18} lineHeight={24} color={palette.inkBright} layout={{ marginTop: 4 }} numberOfLines={1}>
+        {amount}
+      </AppText>
     </View>
   )
 }
 
+const renderers: ListRenderers<Cells> = {
+  hero: ({ item }) => (
+    <View layout={{ marginTop: 8 }}>
+      <FlowSummary data={item.data} />
+    </View>
+  ),
+
+  due: ({ item }) => (
+    <View layout={{ marginTop: 28 }}>
+      <View layout={{ marginBottom: 8, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
+        <AppText fontWeight="semibold" fontSize={17} lineHeight={24} color={palette.inkBright}>
+          Due
+        </AppText>
+        <AppText fontWeight="regular" fontSize={13} lineHeight={20} color={palette.inkSoft}>
+          Repeats waiting for you
+        </AppText>
+      </View>
+      <Plate>
+        {item.data.rows.map((r, i) => (
+          <View key={r.id}>
+            {i > 0 ? <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} /> : null}
+            <View layout={{ paddingVertical: 10 }}>
+              <View layout={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+                <View layout={{ flex: 1, paddingRight: 16 }}>
+                  <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
+                    {r.title}
+                  </AppText>
+                  <AppText fontWeight="regular" fontSize={13} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={1}>
+                    {r.detailLine}
+                  </AppText>
+                </View>
+                <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
+                  {r.amountLabel}
+                </AppText>
+              </View>
+              {r.busy ? (
+                // No ActivityIndicator in the renderer; mobile's spinner becomes an ellipsis.
+                <View layout={{ marginTop: 8, minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}>
+                  <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
+                    …
+                  </AppText>
+                </View>
+              ) : (
+                <View layout={{ marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View
+                    layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}
+                    style={{ background: palette.verdigris, cornerRadius: 999 }}
+                    gestureRecognizers={[tapFor(() => onDueTap?.('record', r.id))]}
+                  >
+                    <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkBright}>
+                      Record
+                    </AppText>
+                  </View>
+                  <View
+                    layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
+                    gestureRecognizers={[tapFor(() => onDueTap?.('skip', r.id))]}
+                  >
+                    <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
+                      {r.skipLabel}
+                    </AppText>
+                  </View>
+                  {r.skipAllLabel != null ? (
+                    <View
+                      layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
+                      gestureRecognizers={[tapFor(() => onDueTap?.('skipAll', r.id))]}
+                    >
+                      <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
+                        {r.skipAllLabel}
+                      </AppText>
+                    </View>
+                  ) : null}
+                </View>
+              )}
+            </View>
+          </View>
+        ))}
+      </Plate>
+    </View>
+  ),
+
+  switchTab: ({ item }) => {
+    const d = item.data
+    const tabs: { key: ListKind; label: string; count: number }[] = [
+      { key: 'all', label: 'Transactions', count: d.allCount },
+      { key: 'repeating', label: 'Repeating', count: d.repeatingCount },
+    ]
+    return (
+      <View layout={{ marginTop: 28, marginBottom: 8 }}>
+        <View layout={{ flexDirection: 'row', gap: 28 }}>
+          {tabs.map(({ key, label, count }) => {
+            const selected = key === d.selected
+            return (
+              <View
+                key={key}
+                layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                gestureRecognizers={[tapFor(() => onSwitchTap?.(key))]}
+              >
+                <AppText
+                  fontWeight={selected ? 'semibold' : 'regular'}
+                  fontSize={15}
+                  lineHeight={20}
+                  color={selected ? palette.inkBright : palette.inkSoft}
+                  numberOfLines={1}
+                >
+                  {label}
+                </AppText>
+                <View
+                  layout={{ minWidth: 22, paddingHorizontal: 6, alignItems: 'center' }}
+                  style={{ background: selected ? palette.verdigrisDeep : palette.plate, cornerRadius: 999 }}
+                >
+                  <AppText fontWeight={selected ? 'semibold' : 'regular'} fontSize={12} lineHeight={20} color={selected ? palette.inkBright : palette.inkSoft}>
+                    {String(count)}
+                  </AppText>
+                </View>
+                {selected ? <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2 }} style={{ background: palette.verdigrisLt }} /> : null}
+              </View>
+            )
+          })}
+        </View>
+        <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 1 }} style={{ background: palette.hairlineSoft }} />
+      </View>
+    )
+  },
+
+  heading: ({ item }) => {
+    const d = item.data
+    return (
+      <View
+        layout={{
+          flexDirection: 'row',
+          alignItems: 'baseline',
+          justifyContent: 'space-between',
+          paddingHorizontal: 4,
+          paddingBottom: 10,
+          paddingTop: d.first ? 4 : 24,
+        }}
+        style={{ background: STICKY_BG }}
+      >
+        <AppText fontWeight="semibold" fontSize={d.strong ? 15 : 13} lineHeight={20} color={d.strong ? palette.inkBright : palette.inkSoft} numberOfLines={1}>
+          {d.label}
+        </AppText>
+        {d.netLabel != null ? (
+          <AppText fontWeight="medium" fontSize={13} lineHeight={20} color={palette.inkSoft} numberOfLines={1}>
+            {d.netLabel}
+          </AppText>
+        ) : null}
+      </View>
+    )
+  },
+
+  group: ({ item }) => (
+    // One plate per day/month: the list reads as short groups, not one long slab.
+    <Plate padded={false} radius={16}>
+      {item.data.rows.map((r, i) => (
+        <View key={r.id}>
+          {i > 0 ? <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} /> : null}
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 14, minHeight: 68 }}>
+            <View
+              layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: palette.plateHi, cornerRadius: 18 }}
+              gestureRecognizers={[tapFor(() => onTxnTap?.(r.id))]}
+            >
+              <SilverIcon name={r.icon} size={17} color={r.iconColor} />
+            </View>
+            <View layout={{ flex: 1 }}>
+              {/* Row tap sits on the texts+amount row; the duplicate chip below it is a
+                  sibling tap target, so the two never double-fire (Commitments pattern). */}
+              <View
+                layout={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}
+                gestureRecognizers={[tapFor(() => onTxnTap?.(r.id))]}
+              >
+                <View layout={{ flex: 1, gap: 2 }}>
+                  <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
+                    {r.title}
+                  </AppText>
+                  {r.subtitle != null ? (
+                    <AppText fontWeight="regular" fontSize={13} lineHeight={18} color={palette.inkSoft} numberOfLines={1}>
+                      {r.subtitle}
+                    </AppText>
+                  ) : null}
+                  {r.note != null ? (
+                    <AppText fontWeight="regular" fontSize={12} lineHeight={16} color={palette.inkFaint} numberOfLines={1}>
+                      {r.note}
+                    </AppText>
+                  ) : null}
+                </View>
+                <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={r.amountColor} numberOfLines={1}>
+                  {r.amountLabel}
+                </AppText>
+              </View>
+              {r.duplicate ? (
+                <View
+                  layout={{ marginTop: 4, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 2, borderWidth: 1 }}
+                  style={{ background: palette.plateHi, borderColor: palette.hairlineSoft, cornerRadius: 999 }}
+                  gestureRecognizers={[tapFor(() => onDuplicateTap?.(r.id))]}
+                >
+                  <SilverIcon name="copy-outline" size={11} color={palette.gold} />
+                  <AppText fontWeight="semibold" fontSize={11} lineHeight={16} color={palette.inkSoft}>
+                    Possible duplicate
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
+          </View>
+        </View>
+      ))}
+    </Plate>
+  ),
+
+  repeatPlate: ({ item }) => (
+    <Plate>
+      {item.data.emptyText != null ? (
+        <AppText fontWeight="regular" fontSize={14} lineHeight={20} color={palette.inkSoft}>
+          {item.data.emptyText}
+        </AppText>
+      ) : (
+        item.data.rows.map((r, i) => (
+          <View key={r.id}>
+            {i > 0 ? <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} /> : null}
+            <View layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
+              <View layout={{ flex: 1, paddingRight: 12 }}>
+                <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
+                  {r.titleLine}
+                </AppText>
+                <AppText fontWeight="regular" fontSize={13} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={2}>
+                  {r.subtitleLine}
+                </AppText>
+              </View>
+              {/* No Edit: mobile's RepeatSheet has no nitro port yet (see header note). */}
+              <View
+                layout={{ minHeight: 44, justifyContent: 'center', paddingLeft: 12 }}
+                gestureRecognizers={[tapFor(() => onStopTap?.(r.id))]}
+              >
+                <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={r.asking ? palette.ember : palette.inkSoft}>
+                  {r.asking ? 'Tap to stop' : 'Stop'}
+                </AppText>
+              </View>
+            </View>
+          </View>
+        ))
+      )}
+    </Plate>
+  ),
+
+  emptyPlate: ({ item }) => (
+    <Plate>
+      <AppText fontWeight="regular" fontSize={14} lineHeight={20} color={palette.inkSoft}>
+        {item.data.text}
+      </AppText>
+      <View layout={{ marginTop: 12 }}>
+        <SilverButton label="Add a transaction" variant="secondary" onPress={() => onAddTap?.()} />
+      </View>
+    </Plate>
+  ),
+
+  more: ({ item }) => (
+    <View layout={{ marginTop: 20 }}>
+      <SilverButton label={item.data.label} variant="secondary" full onPress={() => onShowMoreTap?.()} />
+    </View>
+  ),
+}
+
+function createDataSource() {
+  const byJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  return new ListDataSource<Cells>({
+    isContentEqualByType: {
+      hero: (a, b) => byJson(a.data, b.data),
+      due: (a, b) => byJson(a.data, b.data),
+      switchTab: (a, b) => byJson(a.data, b.data),
+      heading: (a, b) => byJson(a.data, b.data),
+      group: (a, b) => byJson(a.data, b.data),
+      repeatPlate: (a, b) => byJson(a.data, b.data),
+      emptyPlate: (a, b) => byJson(a.data, b.data),
+      more: (a, b) => byJson(a.data, b.data),
+    },
+  })
+}
+
+// ---------------------------------------------------------------------------
+// PeriodBar (mobile: pinned above the list) + its loading skeleton
+// ---------------------------------------------------------------------------
+
+function PeriodTab({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const latest = useRef(onPress)
+  latest.current = onPress
+  const tap = useMemo(() => tapFor(() => latest.current()), [])
+  return (
+    <View
+      layout={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+      style={{ background: selected ? palette.verdigrisDeep : 'transparent', cornerRadius: 999 }}
+      gestureRecognizers={[tap]}
+    >
+      <AppText fontWeight={selected ? 'semibold' : 'regular'} fontSize={14} lineHeight={20} color={selected ? palette.inkBright : palette.inkSoft} numberOfLines={1}>
+        {label}
+      </AppText>
+    </View>
+  )
+}
+
+function StepButton({
+  icon,
+  hidden,
+  enabled,
+  onPress,
+}: {
+  icon: 'chevron-back' | 'chevron-forward'
+  hidden: boolean
+  enabled: boolean
+  onPress: () => void
+}) {
+  const latest = useRef({ onPress, enabled })
+  latest.current = { onPress, enabled }
+  const tap = useMemo(
+    () =>
+      tapFor(() => {
+        if (!latest.current.enabled) return
+        latest.current.onPress()
+      }),
+    [],
+  )
+  // Hidden keeps its 44px so the label stays centred on the same axis in every period.
+  if (hidden) return <View layout={{ width: 44, height: 44 }} />
+  return (
+    <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }} style={{ opacity: enabled ? 1 : 0.3 }} gestureRecognizers={[tap]}>
+      <SilverIcon name={icon} size={20} color={palette.verdigrisLt} />
+    </View>
+  )
+}
+
+/**
+ * The time the screen covers: Week, Month, Year or All, then the period itself
+ * with steps back and forward. In All the label stays so nothing below jumps.
+ */
+function PeriodBar({
+  period,
+  onKind,
+  onStep,
+  canBack,
+  canForward,
+  since,
+}: {
+  period: Period
+  onKind: (k: PeriodKind) => void
+  onStep: (delta: number) => void
+  canBack: boolean
+  canForward: boolean
+  since: Date | null
+}) {
+  const isAll = period.kind === 'all'
+  const near = periodNearName(period, new Date())
+  const title = isAll ? 'All time' : periodLabel(period)
+  const sub = isAll ? (since ? `Since ${monthHeading(since)}` : null) : near
+
+  return (
+    <View>
+      <View layout={{ flexDirection: 'row', padding: 4, borderWidth: 1 }} style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 999 }}>
+        {PERIOD_KINDS.map(({ key, label }) => (
+          <PeriodTab key={key} label={label} selected={key === period.kind} onPress={() => onKind(key)} />
+        ))}
+      </View>
+
+      <View layout={{ marginTop: 12, flexDirection: 'row', alignItems: 'center' }}>
+        <StepButton icon="chevron-back" hidden={isAll} enabled={canBack} onPress={() => onStep(-1)} />
+        <View layout={{ flex: 1, alignItems: 'center' }}>
+          <AppText fontWeight="semibold" fontSize={17} lineHeight={24} color={palette.inkBright} numberOfLines={1}>
+            {title}
+          </AppText>
+          {sub ? (
+            <AppText fontWeight="regular" fontSize={13} lineHeight={18} color={palette.inkSoft} numberOfLines={1}>
+              {sub}
+            </AppText>
+          ) : null}
+        </View>
+        <StepButton icon="chevron-forward" hidden={isAll} enabled={canForward} onPress={() => onStep(1)} />
+      </View>
+    </View>
+  )
+}
+
+/** Stands in for the pinned PeriodBar while loading (mobile TransactionsPeriodSkeleton). */
+function PeriodSkeleton() {
+  return (
+    <View>
+      <View layout={{ flexDirection: 'row', padding: 4, borderWidth: 1 }} style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 999 }}>
+        {PERIOD_KINDS.map(({ key }, i) => (
+          <View
+            key={key}
+            layout={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: i === 1 ? palette.verdigrisDeep : 'transparent', cornerRadius: 999 }}
+          >
+            <SkeletonLine width={36} lineHeight={20} barHeight={13} />
+          </View>
+        ))}
+      </View>
+      <View layout={{ marginTop: 12, flexDirection: 'row', alignItems: 'center' }}>
+        <View layout={{ width: 44, height: 44 }} />
+        <View layout={{ flex: 1, alignItems: 'center' }}>
+          <SkeletonLine width={132} lineHeight={24} barHeight={16} />
+          <SkeletonLine width={84} lineHeight={18} barHeight={11} />
+        </View>
+        <View layout={{ width: 44, height: 44 }} />
+      </View>
+    </View>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Capture setup sheet (mobile capture-setup-sheet.tsx; no nitro component port
+// exists to mount, so it lives here — the only file this port may edit).
+// Adaptations: health rechecks on interval + foreground (addAppStateListener);
+// the iOS "Open Shortcuts" button is omitted (no Linking.openURL equivalent).
+// ---------------------------------------------------------------------------
+
+/**
+ * Android: whether the capture button should carry a dot. "disconnected" while
+ * alerts aren't arriving; "missed" after a stretch they weren't, until the user
+ * opens the sheet. Re-checked every few seconds and on returning to the app.
+ */
+function useCaptureIssue(active: boolean): 'disconnected' | 'missed' | null {
+  const [issue, setIssue] = useState<'disconnected' | 'missed' | null>(null)
+  useEffect(() => {
+    if (!active) return
+    const check = () => {
+      const health = captureHealth()
+      if (health === 'disconnected') return setIssue('disconnected')
+      setIssue(health === 'connected' && listenerLog()?.gapUnseen ? 'missed' : null)
+    }
+    check()
+    const timer = setInterval(check, 4000)
+    const sub = addAppStateListener((s) => {
+      if (s === 'active') check()
+    })
+    return () => {
+      clearInterval(timer)
+      sub.remove()
+    }
+  }, [active])
+  return issue
+}
+
+/** How to turn on automatic capture: notification access on Android, a Shortcuts automation on iOS. */
+function CaptureSetupSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const mode = captureMode()
+  return (
+    <SheetHost visible={visible} onClose={onClose}>
+      <Sheet fill title="Capture payments automatically" onClose={onClose}>
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ paddingBottom: 8 }}>
+            {mode === 'notification' ? (
+              <AndroidSetup />
+            ) : mode === 'shortcut' ? (
+              <IosSetup />
+            ) : (
+              <SetupBody>{"Automatic capture needs the installed app; it isn't available here."}</SetupBody>
+            )}
+          </ScrollViewContent>
+        </ScrollView>
+      </Sheet>
+    </SheetHost>
+  )
+}
+
+function AndroidSetup() {
+  const [health, setHealth] = useState<CaptureHealth>(captureHealth)
+  const [log, setLog] = useState<ListenerLog | null>(listenerLog)
+  const [reconnecting, setReconnecting] = useState(false)
+  const enabled = health !== 'no-access' && health !== 'unsupported'
+
+  // Access can be on while the system has dropped the listener, so check the real
+  // connection, not just the setting. Re-checked while open and on coming back from settings.
+  useEffect(() => {
+    const refresh = () => {
+      setHealth(captureHealth())
+      setLog(listenerLog())
+    }
+    refresh()
+    // Seeing the sheet is seeing the gap: the dot on the header button goes.
+    markListenerGapSeen()
+    const timer = setInterval(refresh, 2000)
+    const sub = addAppStateListener((s) => {
+      if (s === 'active') refresh()
+    })
+    return () => {
+      clearInterval(timer)
+      sub.remove()
+    }
+  }, [])
+
+  // Reconnecting is asynchronous: give the system a moment before saying it failed.
+  const reconnect = () => {
+    setReconnecting(true)
+    reconnectListener()
+    setTimeout(() => {
+      setHealth(captureHealth())
+      setLog(listenerLog())
+      setReconnecting(false)
+    }, 2500)
+  }
+
+  const gap = log?.lastGap && Date.now() - log.lastGap.to.getTime() < GAP_SHOWN_MS ? log.lastGap : null
+
+  return (
+    <View layout={{ paddingBottom: 8 }}>
+      <SetupStatusLine
+        state={health === 'connected' ? 'on' : health === 'disconnected' ? 'warn' : 'off'}
+        label={
+          health === 'connected'
+            ? 'Connected: payment alerts are being captured'
+            : health === 'disconnected'
+              ? reconnecting
+                ? 'Reconnecting…'
+                : 'Not connected: access is on, but no alerts are arriving'
+              : 'Off'
+        }
+        detail={health === 'connected' && log?.connectedAt ? `Android connected it ${when(log.connectedAt)}` : null}
+      />
+      {gap && health !== 'disconnected' ? (
+        <View
+          layout={{ marginBottom: 12, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1 }}
+          style={{ borderColor: palette.hairline, background: palette.ground, cornerRadius: 12 }}
+        >
+          <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink}>
+            Alerts were missed
+          </AppText>
+          <AppText fontWeight="regular" fontSize={13} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 2 }}>
+            {`${
+              gap.from
+                ? `Not connected ${span(gap.from, gap.to)}.`
+                : `Not connected until ${when(gap.to)}, when the app reconnected it.`
+            } Payments made in that time weren't captured; add them by hand.`}
+          </AppText>
+        </View>
+      ) : null}
+      {health === 'disconnected' ? (
+        <>
+          <SetupBody>
+            {
+              "Android has disconnected the alert listener, which can happen after an app update or when the phone saves battery. Payments are not captured until it reconnects."
+            }
+          </SetupBody>
+          <View layout={{ marginBottom: 12 }}>
+            <SilverButton label={reconnecting ? 'Reconnecting…' : 'Reconnect'} variant="primary" full disabled={reconnecting} onPress={reconnect} />
+          </View>
+        </>
+      ) : null}
+      <SetupBody>
+        {"When your bank or e-wallet app (Maybank, CIMB, Touch 'n Go, Grab and others) sends a payment alert mentioning RM, it's recorded as a transaction straight away, and the matching account's balance goes up or down."}
+      </SetupBody>
+      <SetupBody>
+        {
+          "Each payment goes to the account named after the bank or card (MAE goes to your Maybank account). A payment from an app you have no account for, like Grab, is listed with no account and moves no balance. If one lands in the wrong account, or none, edit it and pick the right one: later payments from that bank or card follow your choice."
+        }
+      </SetupBody>
+      <SetupBody>
+        {'Each alert is sent to your data server to be recorded as a transaction. Chats, emails and other notifications are ignored.'}
+      </SetupBody>
+
+      <View layout={{ marginTop: 8 }}>
+        <SilverButton
+          label={enabled ? 'Notification access settings' : 'Turn on notification access'}
+          variant={enabled ? 'secondary' : 'primary'}
+          full
+          onPress={openNotificationAccessSettings}
+        />
+      </View>
+
+      <SetupHeading>{"If it doesn't work"}</SetupHeading>
+      <SetupBody>
+        {'Toggle greyed out, or a "Restricted setting" message? Open App info, tap the ⋮ menu, choose Allow restricted settings, then try again.'}
+      </SetupBody>
+      <SetupLink label="Open App info" onPress={openAppSettings} />
+      <SetupBody>
+        {'Make sure transaction alerts are switched on inside your bank and e-wallet apps. Only completed payments are captured; promos and TAC codes are skipped.'}
+      </SetupBody>
+    </View>
+  )
+}
+
+function IosSetup() {
+  return (
+    <View layout={{ paddingBottom: 8 }}>
+      <SetupBody>
+        {"iPhone doesn't let apps read other apps' notifications. Instead, a Shortcuts automation can send each Apple Pay payment here, recorded as a transaction the next time you open the app."}
+      </SetupBody>
+      <SetupBody>
+        {
+          "Each payment goes to the account named after the bank or card (MAE goes to your Maybank account). A payment from an app you have no account for, like Grab, is listed with no account and moves no balance. If one lands in the wrong account, or none, edit it and pick the right one: later payments from that bank or card follow your choice."
+        }
+      </SetupBody>
+
+      <SetupHeading>Before you start</SetupHeading>
+      <SetupBody>
+        {'You need iOS 17 or later (Settings, General, About) and your bank card added to Apple Wallet. Shortcuts finds this app\'s action once the app has been opened, which it now has.'}
+      </SetupBody>
+
+      <SetupHeading>Set it up once</SetupHeading>
+      <SetupStep n={1}>Open Shortcuts and tap Automation at the bottom, then tap + (or New Automation).</SetupStep>
+      <SetupStep n={2}>Scroll down the list and choose Transaction.</SetupStep>
+      <SetupStep n={3}>Under Card, select the cards you pay with. Leave Merchant and Category as they are.</SetupStep>
+      <SetupStep n={4}>Choose Run Immediately, not Run After Confirmation, or every payment waits for a tap. Then tap Next.</SetupStep>
+      <SetupStep n={5}>Tap New Blank Automation, then Add Action. Search for Log Card Payment and tap it.</SetupStep>
+      <SetupStep n={6}>
+        {
+          "Tap Amount and choose Shortcut Input. Then tap the blue Shortcut Input it puts there and change it to Amount. This is the step most often missed: left as Shortcut Input, the amount comes through empty."
+        }
+      </SetupStep>
+      <SetupStep n={7}>Do the same for Merchant (choose Merchant) and Card (choose Card or Pass).</SetupStep>
+      <SetupStep n={8}>Tap Done.</SetupStep>
+
+      <SetupHeading>Check it works</SetupHeading>
+      <SetupBody>
+        {'Pay for something small with Apple Pay, then open this app. The payment is in Transactions, marked Auto.'}
+      </SetupBody>
+
+      <SetupHeading>{"If it doesn't work"}</SetupHeading>
+      <SetupBody>
+        {"Nothing shows up: open Shortcuts, Automation, and check the automation is there and set to Run Immediately."}
+      </SetupBody>
+      <SetupBody>
+        {"A payment appears with no amount or the wrong merchant: redo steps 6 and 7 so each field uses its own part of Shortcut Input."}
+      </SetupBody>
+
+      <SetupHeading>What it covers</SetupHeading>
+      <SetupBody>
+        {"Only payments made with Apple Pay: tapping your phone or watch, or Apple Pay in apps and on websites. Maybank QR, DuitNow, FPX, online banking and e-wallet payments don't reach Shortcuts, so add those by hand."}
+      </SetupBody>
+    </View>
+  )
+}
+
+/** A missed stretch stays listed this long after it ended. */
+const GAP_SHOWN_MS = 7 * 24 * 60 * 60 * 1000
+
+const clock = (d: Date) => d.toLocaleTimeString('en-MY', { hour: 'numeric', minute: '2-digit' }).toLowerCase()
+
+function dayName(d: Date): string {
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const days = Math.round((startOf(new Date()) - startOf(d)) / 86_400_000)
+  if (days === 0) return 'today'
+  if (days === 1) return 'yesterday'
+  return `on ${d.toLocaleDateString('en-MY', { day: 'numeric', month: 'short' })}`
+}
+
+/** "at 2:52 pm today", "at 9:10 pm yesterday", "at 2:52 pm on 5 Dec". */
+function when(d: Date): string {
+  return `at ${clock(d)} ${dayName(d)}`
+}
+
+/** "from 2:36 pm to 2:52 pm today", or with both days when they differ. */
+function span(from: Date, to: Date): string {
+  const sameDay = dayName(from) === dayName(to)
+  return sameDay
+    ? `from ${clock(from)} to ${clock(to)} ${dayName(to)}`
+    : `from ${clock(from)} ${dayName(from)} to ${clock(to)} ${dayName(to)}`
+}
+
+function SetupStatusLine({
+  state,
+  label,
+  detail,
+}: {
+  state: 'on' | 'warn' | 'off'
+  label: string
+  detail?: string | null
+}) {
+  const color = state === 'on' ? palette.verdigrisLt : state === 'warn' ? palette.ember : palette.inkFaint
+  return (
+    <View layout={{ marginBottom: 12, flexDirection: 'row', gap: 8 }}>
+      <View layout={{ marginTop: 6, width: 8, height: 8 }} style={{ background: color, cornerRadius: 4 }} />
+      <View layout={{ flex: 1 }}>
+        <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink}>
+          {label}
+        </AppText>
+        {detail ? (
+          <AppText fontWeight="regular" fontSize={13} lineHeight={20} color={palette.inkSoft}>
+            {detail}
+          </AppText>
+        ) : null}
+      </View>
+    </View>
+  )
+}
+
+function SetupHeading({ children }: { children: string }) {
+  return (
+    <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.inkBright} layout={{ marginTop: 20, marginBottom: 4 }}>
+      {children}
+    </AppText>
+  )
+}
+
+function SetupBody({ children }: { children: string }) {
+  return (
+    <AppText fontWeight="regular" fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 12 }}>
+      {children}
+    </AppText>
+  )
+}
+
+function SetupStep({ n, children }: { n: number; children: string }) {
+  return (
+    <View layout={{ marginBottom: 8, flexDirection: 'row', gap: 12 }}>
+      <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.verdigrisLt} layout={{ width: 16 }}>
+        {String(n)}
+      </AppText>
+      <AppText fontWeight="regular" fontSize={14} lineHeight={20} color={palette.ink} layout={{ flex: 1 }}>
+        {children}
+      </AppText>
+    </View>
+  )
+}
+
+function SetupLink({ label, onPress }: { label: string; onPress: () => void }) {
+  const latest = useRef(onPress)
+  latest.current = onPress
+  const tap = useMemo(() => tapFor(() => latest.current()), [])
+  return (
+    <View layout={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginBottom: 8 }} gestureRecognizers={[tap]}>
+      <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.verdigrisLt}>
+        {label}
+      </AppText>
+    </View>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Screen
+// ---------------------------------------------------------------------------
+
 type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready' }
 
 export function TransactionsScreen() {
+  const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
   const [dataSource] = useState(createDataSource)
   const [state, setState] = useState<LoadState>({ status: 'loading' })
-  // Raw (unmasked) transactions; row labels, totals and the period slice
-  // are (re)derived from them whenever the period, paging or the
-  // hide-amounts toggle changes, so none of those need a refetch.
+  // Raw (unmasked) rows; every label is (re)derived from them whenever the period,
+  // paging, list tab or hide-amounts toggle changes, so none of those refetch.
   const [transactions, setTransactions] = useState<TransactionInterface[]>([])
+  const [repeats, setRepeats] = useState<Repeat[]>([])
+  const [dueRepeats, setDueRepeats] = useState<Repeat[]>([])
+  const [accountNames, setAccountNames] = useState<Map<number, string>>(new Map())
+  const [repeatNames, setRepeatNames] = useState<Map<number, string>>(new Map())
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editingTxn, setEditingTxn] = useState<TransactionInterface | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const [hideAmounts, setHideAmounts] = useAtom(hideAmountsAtom)
   // Mobile default period: the current month.
   const [period, setPeriod] = useState<Period>(() => periodContaining('month', new Date()))
   const [shown, setShown] = useState(PAGE_SIZE)
-  const [reviewOpen, setReviewOpen] = useState(false)
+  const [list, setList] = useState<ListKind>('all')
+  const [setupOpen, setSetupOpen] = useState(false)
+  const [duplicateTxn, setDuplicateTxn] = useState<TransactionInterface | null>(null)
   const [deletingTxn, setDeletingTxn] = useState<TransactionInterface | null>(null)
   const [deleting, setDeleting] = useState(false)
-  const [reviewBusyId, setReviewBusyId] = useState<number | null>(null)
+  const [reviewBusy, setReviewBusy] = useState(false)
+  const [dueBusyId, setDueBusyId] = useState<number | null>(null)
+  const [confirmStopId, setConfirmStopId] = useState<number | null>(null)
   const { error, isVisible, hideError, showError } = useErrorModal()
+
+  const canCapture = captureMode() != null
+  const captureIssue = useCaptureIssue(canCapture && !setupOpen)
 
   const load = useCallback(async (opts?: { refreshing?: boolean }) => {
     const isRefresh = opts?.refreshing === true
     if (isRefresh) setRefreshing(true)
     try {
-      // getAllTransactions() already returns newest first (local day,
-      // then id DESC — see transaction-service). Remote-first with an
-      // offline local-DB fallback.
-      const rows = await getAllTransactions()
-      setTransactions(rows)
+      const [txRes, accountsRes, repeatsRes, dueRes] = await Promise.allSettled([
+        getAllTransactions(),
+        getLinkableAccounts(),
+        getRepeats(),
+        getDueRepeats(),
+      ])
+      if (txRes.status === 'rejected') throw txRes.reason
+      setTransactions(txRes.value)
+      // Accounts/repeats are supporting data (subtitles, Repeating tab): a failure
+      // there leaves the ledger usable, unlike mobile's independent hooks.
+      if (accountsRes.status === 'fulfilled') {
+        setAccountNames(new Map(accountsRes.value.map((a) => [a.allocation_id, a.display_name])))
+        setRepeatNames(new Map(accountsRes.value.map((a) => [a.allocation_id, a.account_name])))
+      }
+      if (repeatsRes.status === 'fulfilled') setRepeats(repeatsRes.value)
+      if (dueRes.status === 'fulfilled') setDueRepeats(dueRes.value)
       setState({ status: 'ready' })
     } catch (err) {
       // A failed pull-to-refresh keeps the list already on screen.
@@ -330,43 +1077,21 @@ export function TransactionsScreen() {
     void load()
   }, [load])
 
-  // Transactions inside the selected period, newest first (the service
-  // order is preserved by filter), and the subset actually rendered.
-  const inView = useMemo(
-    () => transactions.filter((t) => inPeriod(period, t.occurred_at)),
+  const inView = useMemo(() => transactions.filter((t) => inPeriod(period, t.occurred_at)), [transactions, period])
+  const bounds = useMemo(
+    () => stepBounds(period, transactions.map((t) => t.occurred_at), new Date()),
     [transactions, period],
   )
-  const visible = useMemo(() => inView.slice(0, shown), [inView, shown])
-  const occurredAts = useMemo(() => transactions.map((t) => t.occurred_at), [transactions])
-  const bounds = useMemo(
-    () => stepBounds(period, occurredAts, new Date()),
-    [period, occurredAts],
-  )
-  const nearName = periodNearName(period, new Date())
-
-  const { totalIn, totalOut, attentionCount } = useMemo(() => {
-    let inTotal = 0
-    let outTotal = 0
-    let flagged = 0
-    for (const t of inView) {
-      if (t.type === 'income') inTotal += t.amount
-      else if (t.type === 'expense') outTotal += t.amount
-    }
+  const earliest = useMemo(() => {
+    let min = Infinity
     for (const t of transactions) {
-      if (t.attention != null) flagged += 1
+      const ms = new Date(t.occurred_at).getTime()
+      if (!Number.isNaN(ms) && ms < min) min = ms
     }
-    return { totalIn: inTotal, totalOut: outTotal, attentionCount: flagged }
-  }, [inView, transactions])
+    return Number.isFinite(min) ? new Date(min) : null
+  }, [transactions])
 
-  /** Captured payments awaiting review, across all periods. */
-  const pendingReview = useMemo(
-    () => transactions.filter((t) => t.attention != null),
-    [transactions],
-  )
-
-  // Keep looking at the same stretch of time when switching kind
-  // (mobile changeKind): from All to Month lands on this month, from a
-  // past year to Month lands on its last month.
+  // Keep looking at the same stretch of time when switching kind (mobile changeKind).
   const changeKind = (kind: PeriodKind) => {
     if (kind === period.kind) return
     haptic.select()
@@ -375,44 +1100,234 @@ export function TransactionsScreen() {
     setPeriod(periodContaining(kind, anchor))
     setShown(PAGE_SIZE)
   }
-
   const step = (delta: number) => {
     haptic.select()
     setPeriod((p) => shiftPeriod(p, delta))
     setShown(PAGE_SIZE)
   }
 
-  // (Re)build the list rows whenever the rendered slice or the
-  // hide-amounts toggle changes; `height`/`key` stay stable so only
-  // labels re-render.
-  useEffect(() => {
-    if (state.status !== 'ready') return
-    dataSource.replaceData(
-      visible.map((t) => ({ type: 'transaction' as const, key: String(t.id), data: toRow(t, hideAmounts), height: 68 })),
-    )
-  }, [dataSource, state.status, visible, hideAmounts])
+  const { totalIn, totalOut } = useMemo(() => flowOf(inView), [inView])
+  const netFlow = totalIn - totalOut
+  // A week or month groups by day; a year or everything groups by month (mobile).
+  const byMonth = period.kind === 'year' || period.kind === 'all'
+  const visible = useMemo(() => inView.slice(0, shown), [inView, shown])
+  const groups = useMemo(() => {
+    const out: { key: string; label: string; items: { txn: TransactionInterface; index: number }[]; net: number }[] = []
+    visible.forEach((txn, index) => {
+      const d = new Date(txn.occurred_at)
+      const valid = !Number.isNaN(d.getTime())
+      const key = !valid ? 'unknown' : byMonth ? `${d.getFullYear()}-${d.getMonth()}` : d.toDateString()
+      let g = out[out.length - 1]
+      if (!g || g.key !== key) {
+        g = {
+          key,
+          label: !valid
+            ? 'No date'
+            : byMonth
+              ? monthHeading(d)
+              : d.toLocaleDateString('en-MY', { weekday: 'short', day: 'numeric', month: 'short' }),
+          items: [],
+          net: 0,
+        }
+        out.push(g)
+      }
+      g.items.push({ txn, index })
+      g.net += signedAmount(txn)
+    })
+    return out
+  }, [visible, byMonth])
+  // A group cut by "Show more" would show a partial total, so only full groups carry one.
+  const lastGroupComplete = visible.length === inView.length
 
-  // Latest lookup for the module-scope row renderers (see note above).
-  onTransactionTap = (id) => {
+  const loading = state.status === 'loading'
+  const hasData = !loading && state.status === 'ready' && transactions.length > 0
+
+  // Sign sits between the "RM" mark and the digits; the hidden mask is left as is (mobile).
+  const netAmount = hideAmounts
+    ? formatRM(Math.abs(netFlow), { decimals: true })
+    : `RM${netFlow < 0 ? '-' : ''}${formatRM(Math.abs(netFlow), { decimals: true }).replace(/^RM\s?/, '')}`
+  const formatNetLabel = (n: number) =>
+    hideAmounts
+      ? formatRM(Math.abs(n))
+      : `${n > 0 ? '+' : n < 0 ? '-' : ''}${formatRM(Math.abs(n), { decimals: true })}`
+
+  /** Mobile TransactionListItem labels, precomputed for the recycled cells. */
+  const toRowData = (t: TransactionInterface): TxnRowData => {
+    const isTransfer = t.type === 'transfer'
+    const isIn = INFLOW_TRANSACTION_TYPES.includes(t.type)
+    const label = t.description || (t.category ? categoryLabel(t.type, t.category) : TRANSACTION_TYPE_LABELS[t.type])
+    const accountName = t.allocation_id != null ? accountNames.get(t.allocation_id) : undefined
+    const toAccountName = t.to_allocation_id != null ? accountNames.get(t.to_allocation_id) : undefined
+    const day = byMonth ? new Date(t.occurred_at) : null
+    const subtitle = [
+      day && !Number.isNaN(day.getTime()) ? day.toLocaleDateString('en-MY', { weekday: 'short', day: 'numeric' }) : null,
+      isTransfer
+        ? `${accountName ?? '?'} → ${toAccountName ?? '?'}`
+        : t.description && t.category
+          ? categoryLabel(t.type, t.category)
+          : null,
+      isTransfer ? null : (accountName ?? null),
+      t.capture_source ? 'Auto' : null,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    // A transfer is neither money in nor out, so it carries no sign. Masked amounts
+    // stay sign-less (kept nitro behaviour; mobile keeps the sign before "RM****").
+    const sign = isTransfer ? '' : isIn ? '+' : '-'
+    return {
+      id: t.id,
+      title: label,
+      subtitle: subtitle.length > 0 ? subtitle : null,
+      note: t.note,
+      icon: rowIcon(t.type, t.category),
+      iconColor: isIn ? palette.verdigrisLt : palette.inkSoft,
+      amountLabel: hideAmounts ? MASKED_AMOUNT : `${sign}${formatRM(t.amount, { decimals: true })}`,
+      amountColor: hideAmounts ? palette.inkSoft : isIn ? palette.verdigrisLt : palette.ink,
+      duplicate: t.attention === 'possible_duplicate',
+    }
+  }
+
+  // (Re)build the flat cell list whenever anything it shows changes; labels are
+  // re-derived from raw rows, so period/paging/tab/masking never need a refetch.
+  useEffect(() => {
+    if (!hasData) {
+      dataSource.replaceData([])
+      return
+    }
+    const entries: CellEntry[] = [
+      {
+        type: 'hero',
+        key: 'hero',
+        data: {
+          netAmount,
+          netFlow,
+          totalIn,
+          totalOut,
+          inLabel: formatRM(totalIn, { decimals: true }),
+          outLabel: formatRM(totalOut, { decimals: true }),
+        },
+      },
+    ]
+    if (dueRepeats.length > 0) {
+      entries.push({
+        type: 'due',
+        key: 'due',
+        data: {
+          rows: dueRepeats.map((r) => {
+            const d = describeRepeat(r, repeatNames)
+            const waiting = missedCount(r)
+            return {
+              id: r.id,
+              title: d.title,
+              detailLine: `${d.detail} · due ${formatDue(r.next_due)}`,
+              amountLabel: hideAmounts ? MASKED_AMOUNT : `${d.sign}${formatRM(r.amount, { decimals: true })}`,
+              busy: dueBusyId === r.id,
+              skipLabel: `Skip this ${FREQUENCY_WORDS[r.frequency].unit}`,
+              skipAllLabel: waiting > 1 ? `Skip all ${waiting}` : null,
+            }
+          }),
+        },
+      })
+    }
+    entries.push({
+      type: 'switchTab',
+      key: 'switch',
+      data: { selected: list, allCount: inView.length, repeatingCount: repeats.length },
+    })
+    if (list === 'repeating') {
+      entries.push({
+        type: 'repeatPlate',
+        key: 'repeats',
+        data: {
+          rows: repeats.map((r) => {
+            const d = describeRepeat(r, repeatNames)
+            const amount = hideAmounts ? MASKED_AMOUNT : `${d.sign}${formatRM(r.amount, { decimals: true })}`
+            return {
+              id: r.id,
+              titleLine: `${d.title} · ${amount}`,
+              subtitleLine: `${FREQUENCY_WORDS[r.frequency].label} · next ${formatDue(r.next_due)} · ${d.detail}`,
+              asking: confirmStopId === r.id,
+            }
+          }),
+          emptyText:
+            repeats.length === 0
+              ? 'Nothing repeats yet. Turn on Repeat when you add a transaction, for salary, a transfer, a subscription or a daily habit.'
+              : null,
+        },
+      })
+    } else if (inView.length === 0) {
+      entries.push({ type: 'emptyPlate', key: 'empty', data: { text: `Nothing recorded ${emptyPhrase(period)}.` } })
+    } else {
+      groups.forEach((g, gi) => {
+        const showNet = gi < groups.length - 1 || lastGroupComplete
+        entries.push({
+          type: 'heading',
+          key: `h-${g.key}`,
+          // pt-1 first / pt-6 after, pb-2.5, 20px line: 34 / 54 in total.
+          height: gi === 0 ? 34 : 54,
+          data: { label: g.label, netLabel: showNet && g.net !== 0 ? formatNetLabel(g.net) : null, strong: byMonth, first: gi === 0 },
+        })
+        entries.push({ type: 'group', key: `p-${g.key}`, data: { rows: g.items.map(({ txn }) => toRowData(txn)) } })
+      })
+      if (visible.length < inView.length) {
+        entries.push({
+          type: 'more',
+          key: 'more',
+          data: { label: `Show ${Math.min(PAGE_SIZE, inView.length - visible.length)} more` },
+        })
+      }
+    }
+    dataSource.replaceData(entries)
+    // formatRM/toRowData read the latest render's closure; the state they derive
+    // from (hideAmounts, accountNames, …) is listed explicitly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    dataSource,
+    hasData,
+    netAmount,
+    netFlow,
+    totalIn,
+    totalOut,
+    dueRepeats,
+    repeatNames,
+    dueBusyId,
+    hideAmounts,
+    list,
+    inView,
+    repeats,
+    confirmStopId,
+    groups,
+    byMonth,
+    lastGroupComplete,
+    visible,
+    period,
+    accountNames,
+  ])
+
+  // Latest lookups for the module-scope row renderers (see note above).
+  onTxnTap = (id) => {
     const t = transactions.find((row) => row.id === id)
     if (!t) return
     setEditingTxn(t)
     setSheetOpen(true)
   }
-
-  const reviewTap = useMemo(() => {
-    const recognizer = new TapGestureRecognizer()
-    recognizer.onTap = () => {
-      haptic.select()
-      setReviewOpen(true)
-    }
-    return recognizer
-  }, [])
+  onDuplicateTap = (id) => {
+    const t = transactions.find((row) => row.id === id)
+    if (!t) return
+    setDuplicateTxn(t)
+  }
+  onSwitchTap = (kind) => {
+    if (kind === list) return
+    haptic.select()
+    setList(kind)
+  }
+  onShowMoreTap = () => setShown((n) => n + PAGE_SIZE)
 
   const openAdd = () => {
     setEditingTxn(null)
     setSheetOpen(true)
   }
+  onAddTap = openAdd
 
   const closeSheet = () => {
     setSheetOpen(false)
@@ -430,19 +1345,56 @@ export function TransactionsScreen() {
     return { message: err instanceof Error ? err.message : String(err) }
   }
 
-  /** "Keep" on a possible duplicate: clears the server soft-flag. */
-  const handleKeep = async (t: TransactionInterface) => {
-    if (reviewBusyId != null) return
-    setReviewBusyId(t.id)
+  /** Record / skip a due repeat (mobile DueRepeats act()). */
+  const handleDueTap = async (action: 'record' | 'skip' | 'skipAll', id: number) => {
+    if (dueBusyId != null) return
+    setDueBusyId(id)
     try {
-      await acknowledgeTransaction(t.id)
+      if (action === 'record') await recordRepeat(id)
+      else await skipRepeat(id, action === 'skipAll')
       haptic.success()
       await load()
     } catch (err) {
       haptic.error()
       showError(errorPayload(err))
     } finally {
-      setReviewBusyId(null)
+      setDueBusyId(null)
+    }
+  }
+  onDueTap = (action, id) => void handleDueTap(action, id)
+
+  /** Two-tap stop, as mobile's RepeatList: first tap asks, second stops. */
+  const handleStopTap = async (id: number) => {
+    if (confirmStopId !== id) {
+      setConfirmStopId(id)
+      return
+    }
+    setConfirmStopId(null)
+    try {
+      await stopRepeat(id)
+      haptic.success()
+      await load()
+    } catch (err) {
+      haptic.error()
+      showError(errorPayload(err))
+    }
+  }
+  onStopTap = (id) => void handleStopTap(id)
+
+  /** "Keep" on a possible duplicate: clears the server soft-flag (mobile Alert action). */
+  const handleKeepDuplicate = async () => {
+    if (duplicateTxn == null || reviewBusy) return
+    setReviewBusy(true)
+    try {
+      await acknowledgeTransaction(duplicateTxn.id)
+      haptic.success()
+      setDuplicateTxn(null)
+      await load()
+    } catch (err) {
+      haptic.error()
+      showError(errorPayload(err))
+    } finally {
+      setReviewBusy(false)
     }
   }
 
@@ -453,6 +1405,7 @@ export function TransactionsScreen() {
       await deleteTransaction(deletingTxn.id)
       haptic.success()
       setDeletingTxn(null)
+      setDuplicateTxn(null)
       await load()
     } catch (err) {
       haptic.error()
@@ -463,120 +1416,84 @@ export function TransactionsScreen() {
     }
   }
 
-  /** Link a needs-account capture: close the review sheet, open its edit sheet. */
-  const handleReviewEdit = (t: TransactionInterface) => {
-    setReviewOpen(false)
-    setEditingTxn(t)
-    setSheetOpen(true)
-  }
+  const duplicateRow = duplicateTxn != null ? toRowData(duplicateTxn) : null
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
-      <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-          <View layout={{ flex: 1 }}>
-            <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
-              Activity
-            </Text>
-            {state.status === 'ready' ? (
-              <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
-                {`${inView.length} transactions · in ${formatRM(totalIn, hideAmounts)} · out ${formatRM(totalOut, hideAmounts)}`}
-              </Text>
-            ) : null}
-            {state.status === 'ready' && attentionCount > 0 ? (
-              <View layout={{ marginTop: 6 }} gestureRecognizers={[reviewTap]}>
-                <Text color={palette.gold} fontSize={13} fontWeight="medium" numberOfLines={1} iosRenderer="core-text">
-                  {`⚠ ${attentionCount} captured ${attentionCount === 1 ? 'payment needs' : 'payments need'} review — tap to review`}
-                </Text>
-              </View>
-            ) : null}
-          </View>
+    <ScreenFrame
+      title="Transactions"
+      right={
+        <>
+          {canCapture ? (
+            <IconButton
+              icon="flash-outline"
+              label={
+                captureIssue === 'disconnected'
+                  ? 'Capture payments automatically: not connected'
+                  : captureIssue === 'missed'
+                    ? 'Capture payments automatically: some alerts were missed'
+                    : 'Capture payments automatically'
+              }
+              alert={captureIssue != null}
+              onPress={() => setSetupOpen(true)}
+            />
+          ) : null}
           <IconButton
             icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
             label={hideAmounts ? 'Show amounts' : 'Hide amounts'}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
-          <QuickAddButton label="Add transaction" onPress={openAdd} />
+          <PageAddButton label="Add transaction" onPress={openAdd} />
+        </>
+      }
+    >
+      <ErrorModal visible={isVisible} error={error} onClose={hideError} />
+
+      {/* The period stays pinned above the list, so the stretch of time on screen is never out of view. */}
+      {loading || hasData ? (
+        <View layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 4 }}>
+          {loading ? (
+            <PeriodSkeleton />
+          ) : (
+            <PeriodBar
+              period={period}
+              onKind={changeKind}
+              onStep={step}
+              canBack={bounds.canBack}
+              canForward={bounds.canForward}
+              since={earliest}
+            />
+          )}
         </View>
+      ) : null}
 
-        {state.status === 'ready' && transactions.length > 0 ? (
-          <View layout={{ marginTop: 12 }}>
-            <View layout={{ flexDirection: 'row', gap: 8 }}>
-              {PERIOD_KINDS.map((k) => (
-                <PeriodChip key={k.key} label={k.label} selected={period.kind === k.key} onPress={() => changeKind(k.key)} />
-              ))}
-            </View>
-            <View layout={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
-              {period.kind === 'all' ? (
-                <View layout={{ width: 52, height: 48 }} />
-              ) : (
-                <SilverButton label="‹" variant="secondary" disabled={!bounds.canBack} onPress={() => step(-1)} />
-              )}
-              <View layout={{ flex: 1, marginHorizontal: 8, alignItems: 'center' }}>
-                <Text color={palette.inkBright} fontSize={16} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                  {periodLabel(period)}
-                </Text>
-                {period.kind === 'all' ? (
-                  occurredAts.length > 0 ? (
-                    <Text color={palette.inkSoft} fontSize={12} numberOfLines={1} iosRenderer="core-text">
-                      {`Since ${monthHeading(new Date(occurredAts.reduce((a, b) => (new Date(b).getTime() < new Date(a).getTime() ? b : a))))}`}
-                    </Text>
-                  ) : null
-                ) : nearName ? (
-                  <Text color={palette.inkSoft} fontSize={12} numberOfLines={1} iosRenderer="core-text">
-                    {nearName}
-                  </Text>
-                ) : null}
-              </View>
-              {period.kind === 'all' ? (
-                <View layout={{ width: 52, height: 48 }} />
-              ) : (
-                <SilverButton label="›" variant="secondary" disabled={!bounds.canForward} onPress={() => step(1)} />
-              )}
-            </View>
-          </View>
-        ) : null}
-      </View>
-
-      {state.status === 'loading' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">Loading transactions…</Text>
+      {loading ? (
+        <View layout={{ flex: 1, paddingHorizontal: CONTENT_INSET, paddingTop: 8 }}>
+          <LoadingRows />
         </View>
       ) : state.status === 'error' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ember} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">Couldn’t load transactions</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={4}>{state.message}</Text>
+        <View layout={{ flex: 1, paddingHorizontal: CONTENT_INSET, paddingTop: 8 }}>
+          <ErrorState message={state.message} onRetry={() => void load()} />
         </View>
-      ) : transactions.length === 0 ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">No transactions yet</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>Income and spending you add or capture will appear here.</Text>
-        </View>
-      ) : inView.length === 0 ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.inkSoft} fontWeight="semibold" numberOfLines={2}>{`Nothing recorded ${emptyPhrase(period)}.`}</Text>
+      ) : !hasData ? (
+        <View layout={{ flex: 1, paddingHorizontal: CONTENT_INSET, paddingTop: 8 }}>
+          <EmptyState
+            title="No transactions yet"
+            body="Income and expenses you record will appear here."
+            actionLabel="Add a transaction"
+            onAction={openAdd}
+          />
         </View>
       ) : (
         <List
           dataSource={dataSource}
           renderers={renderers}
           estimatedItemSize={68}
-          contentPadding={{ top: 8, right: 20, bottom: 24, left: 20 }}
+          contentPadding={{ top: 8, right: CONTENT_INSET, bottom: 24, left: CONTENT_INSET }}
           refreshControl={{ onRefresh, refreshing, tintColor: palette.gold }}
+          showsVerticalScrollIndicator={false}
           layout={{ flex: 1 }}
         />
       )}
-
-      {state.status === 'ready' && visible.length < inView.length ? (
-        <View layout={{ paddingHorizontal: 20, paddingBottom: 12 }}>
-          <SilverButton
-            label={`Show ${Math.min(PAGE_SIZE, inView.length - visible.length)} more`}
-            variant="secondary"
-            full
-            onPress={() => setShown((n) => n + PAGE_SIZE)}
-          />
-        </View>
-      ) : null}
 
       <QuickAddSheet visible={sheetOpen && editingTxn == null} onClose={closeSheet} onSaved={handleSaved} />
       <TransactionSheet
@@ -586,77 +1503,53 @@ export function TransactionsScreen() {
         onSaved={handleSaved}
       />
 
-      <SheetHost visible={reviewOpen} onClose={() => setReviewOpen(false)}>
+      <CaptureSetupSheet visible={setupOpen} onClose={() => setSetupOpen(false)} />
+
+      {/* Mobile offers Keep/Delete for a possible duplicate in an alert on the row
+          chip; nitro has no Alert, so the chip opens this sheet with the same actions.
+          Needs-account captures need no sheet: tapping the row opens the edit sheet
+          (linking the account there clears the flag on save), as in mobile. */}
+      <SheetHost visible={duplicateTxn != null} onClose={() => setDuplicateTxn(null)}>
         <Sheet
           fill
-          title="Capture review"
-          subtitle="Captured payments that need a look before they settle"
-          onClose={() => setReviewOpen(false)}
+          title="Possible duplicate"
+          subtitle="A similar payment was recorded from another device around the same time. Keep this one, or delete it?"
+          onClose={() => setDuplicateTxn(null)}
         >
           <ScrollView layout={{ flex: 1 }}>
             <ScrollViewContent layout={{ paddingBottom: 8 }}>
-              {pendingReview.length === 0 ? (
-                <Text color={palette.inkSoft} fontSize={13} lineHeight={18} numberOfLines={2}>
-                  Nothing waiting for review. Captured payments appear here when they need an account or look like a duplicate.
-                </Text>
-              ) : (
-                pendingReview.map((t) => {
-                  const row = toRow(t, hideAmounts)
-                  const busy = reviewBusyId === t.id
-                  return (
-                    <View
-                      key={t.id}
-                      layout={{ padding: 12, marginBottom: 8 }}
-                      style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
-                    >
-                      <View layout={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                        <View layout={{ flex: 1 }}>
-                          <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                            {row.title}
-                          </Text>
-                          <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                            {row.subtitle}
-                          </Text>
-                          {row.badge != null ? (
-                            <Text color={palette.gold} fontSize={11} fontWeight="medium" layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
-                              {row.badge}
-                            </Text>
-                          ) : null}
-                        </View>
-                        <View layout={{ alignItems: 'flex-end', marginLeft: 12 }}>
-                          <Text color={row.amountColor} fontSize={15} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
-                            {row.amountLabel}
-                          </Text>
-                          <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
-                            {row.dateLabel}
-                          </Text>
-                        </View>
+              {duplicateTxn != null && duplicateRow != null ? (
+                <>
+                  <Plate padded={false} radius={16}>
+                    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 14, minHeight: 68 }}>
+                      <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }} style={{ background: palette.plateHi, cornerRadius: 18 }}>
+                        <SilverIcon name={duplicateRow.icon} size={17} color={duplicateRow.iconColor} />
                       </View>
-                      <View layout={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-                        {t.attention === 'possible_duplicate' ? (
-                          <>
-                            <View layout={{ flex: 1 }}>
-                              <SilverButton label={busy ? 'Keeping…' : 'Keep'} variant="primary" full disabled={busy} loading={busy} onPress={() => void handleKeep(t)} />
-                            </View>
-                            <View layout={{ flex: 1 }}>
-                              <SilverButton label="Delete" variant="danger" full disabled={busy} onPress={() => setDeletingTxn(t)} />
-                            </View>
-                          </>
-                        ) : (
-                          <>
-                            <View layout={{ flex: 1 }}>
-                              <SilverButton label="Link account" variant="primary" full disabled={busy} onPress={() => handleReviewEdit(t)} />
-                            </View>
-                            <View layout={{ flex: 1 }}>
-                              <SilverButton label="Delete" variant="danger" full disabled={busy} onPress={() => setDeletingTxn(t)} />
-                            </View>
-                          </>
-                        )}
+                      <View layout={{ flex: 1, gap: 2 }}>
+                        <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
+                          {duplicateRow.title}
+                        </AppText>
+                        {duplicateRow.subtitle != null ? (
+                          <AppText fontWeight="regular" fontSize={13} lineHeight={18} color={palette.inkSoft} numberOfLines={1}>
+                            {duplicateRow.subtitle}
+                          </AppText>
+                        ) : null}
                       </View>
+                      <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={duplicateRow.amountColor} numberOfLines={1}>
+                        {duplicateRow.amountLabel}
+                      </AppText>
                     </View>
-                  )
-                })
-              )}
+                  </Plate>
+                  <View layout={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                    <View layout={{ flex: 1 }}>
+                      <SilverButton label={reviewBusy ? 'Keeping…' : 'Keep'} variant="primary" full disabled={reviewBusy} loading={reviewBusy} onPress={() => void handleKeepDuplicate()} />
+                    </View>
+                    <View layout={{ flex: 1 }}>
+                      <SilverButton label="Delete" variant="danger" full disabled={reviewBusy} onPress={() => setDeletingTxn(duplicateTxn)} />
+                    </View>
+                  </View>
+                </>
+              ) : null}
             </ScrollViewContent>
           </ScrollView>
         </Sheet>
@@ -670,7 +1563,6 @@ export function TransactionsScreen() {
         onConfirm={() => void handleConfirmDelete()}
         isLoading={deleting}
       />
-      <ErrorModal visible={isVisible} error={error} onClose={hideError} />
-    </View>
+    </ScreenFrame>
   )
 }

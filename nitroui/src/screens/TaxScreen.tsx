@@ -1,262 +1,209 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useAtom } from 'jotai'
-import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ScrollView, ScrollViewContent, TapGestureRecognizer, View, type StyleProps, type ViewProps } from 'nitro-ui-renderer'
 import { Share } from 'nitro-ui-share'
-import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
-import { haptic } from '../constants/motion'
-import { palette } from '../constants/palette'
-import { hideAmountsAtom } from '../state/privacy.state'
-import { Directory, File, Paths } from '../platform/file-system'
+import { AppText } from '../components/silver/app-text'
+import { HeroCard } from '../components/silver/hero-card'
 import { IconButton } from '../components/silver/icon-button'
-import { ErrorModal } from '../components/modal/error-modal'
-import { useErrorModal } from '../components/modal/useErrorModal'
 import { MoneyInput } from '../components/silver/money-input'
+import { Plate } from '../components/silver/plate'
+import { ScreenFrame } from '../components/silver/screen-frame'
 import { Sheet } from '../components/silver/sheet'
 import { SheetHost } from '../components/silver/sheet-host'
 import { SilverButton } from '../components/silver/silver-button'
+import { SilverIcon } from '../components/silver/silver-icon'
+import { VerdictFigure } from '../components/silver/verdict-figure'
+import { EmptyState, ErrorState, LoadingRows } from '../components/silver/screen-state'
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from '../components/silver/field-styles'
+import { MeasureRow } from '../components/zakat/measure-row'
+import { ErrorModal } from '../components/modal/error-modal'
+import { useErrorModal } from '../components/modal/useErrorModal'
+import { haptic } from '../constants/motion'
+import { CONTENT_INSET, palette } from '../constants/palette'
+import { formatFriendlyDate } from '../constants/format'
+import { useDestinationNav } from '../hooks/use-destination-nav'
+import { useFormatRM } from '../hooks/use-format-rm'
 import { TAX_RELIEF_CATEGORY_LABELS, type TaxReliefCategoryKey } from '../interface/tax-relief'
 import {
   applySyncDiffs,
+  dismissPendingDiffs,
   getSyncState,
   runAndRecordSyncCheck,
+  shouldRunScheduledCheck,
   type LhdnReliefDiff,
 } from '../local/lhdn-relief-sync-service'
 import { round2 } from '../local/money'
 import { getCapsForYear, getReliefSummary, getReliefTransactions, updateCap } from '../local/tax-relief-service'
+import { Directory, File, Paths } from '../platform/file-system'
 
-// Tax Relief: per-category claimed vs cap for a chosen assessment year.
-// Rendering follows TransactionsScreen/HomeScreen: `List` (native recycled
-// cells via ListDataSource) for the category rows, with the year stepper,
-// totals and the LHDN check/apply section in the static header above it.
-// Tapping a category row opens the edit-cap sheet (updateCap); the header's
-// "Check LHDN" runs runAndRecordSyncCheck and, when getSyncState reports
-// pending diffs, "Apply changes" applies all of them via
-// applySyncDiffs(year, keys) — mobile's selective-review modal is simplified
-// to apply-all here (diffs are listed inline above the button).
-// No navigation here: the parent (App.tsx) wires routes.
-// Evidence export (mobile handleExport) writes the same two-section CSV
-// to cache/tax-relief-export and hands the file URI to the share sheet
-// (the BackupScreen pattern; nitro-ui-share has no file API). Hide-amounts
-// (hideAmountsAtom, eye toggle in the header) masks claimed/cap figures.
-// Custom fonts also TODO (system font for now).
+// Pixel-exact port of mobile/app/tax-relief.tsx: ScreenFrame, HeroCard +
+// VerdictFigure ("Total claimed" / "of … across all categories"), one
+// Plate grouping the year stepper (gold chevrons, as shipped), Export,
+// the LHDN rows and Check, then "Relief categories" MeasureRows in a
+// Plate (own-max scaling per row, exactly as mobile).
+//
+// Deliberate divergences from mobile:
+// - Year stepper is bounded (2000..current year); mobile's is unbounded.
+// - LHDN error/pending/unmatched rows stack (all visible, in mobile's
+//   order) instead of mobile's ternary, which hides the later states.
+// - The two centred hand-rolled Plate dialogs (edit cap, LHDN review)
+//   become Sheets WITH a close control (mobile's have none).
+// - Caps are public LHDN figures and stay visible (`alwaysShow`) while
+//   hide-amounts is on; mobile masks them. Claimed/remaining/total stay
+//   masked (sign-less), matching mobile's personal-amount masking.
+// - The scheduled quarterly LHDN check runs once on mount, as mobile.
 
-type RowData = {
-  categoryKey: TaxReliefCategoryKey
-  cap: number
-  title: string
-  claimedLabel: string
-  claimedColor: string
-  subtitle: string
-  subtitleColor: string
-}
-
-type Rows = { relief: RowData }
-
-function createDataSource() {
-  return new ListDataSource<Rows>({
-    isContentEqualByType: {
-      relief: (before, after) =>
-        before.data.categoryKey === after.data.categoryKey &&
-        before.data.cap === after.data.cap &&
-        before.data.title === after.data.title &&
-        before.data.claimedLabel === after.data.claimedLabel &&
-        before.data.claimedColor === after.data.claimedColor &&
-        before.data.subtitle === after.data.subtitle &&
-        before.data.subtitleColor === after.data.subtitleColor,
-    },
-  })
-}
-
-/** 44px tap target with a chevron glyph — the IconButton/SilverButton TapGestureRecognizer pattern. */
-function StepperButton({ glyph, label, onPress }: { glyph: string; label: string; onPress: () => void }) {
-  void label
-  const latest = useRef({ onPress })
-  latest.current = { onPress }
-
-  const tap = useMemo(() => {
-    const recognizer = new TapGestureRecognizer()
-    recognizer.onTap = () => {
-      haptic.select()
-      latest.current.onPress()
-    }
-    return recognizer
-  }, [])
-
-  return (
-    <View
-      layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-      gestureRecognizers={[tap]}
-    >
-      <Text color={palette.gold} fontSize={26} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
-        {glyph}
-      </Text>
-    </View>
-  )
-}
-
-const rmFormatter: Intl.NumberFormat | null = (() => {
-  try {
-    return new Intl.NumberFormat('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  } catch {
-    return null
-  }
-})()
-
-function groupSelected(value: number): string {
-  const [whole, fraction] = value.toFixed(2).split('.')
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return fraction != null ? `${grouped}.${fraction}` : grouped
-}
-
-/** Same mask as HomeScreen / hooks/use-format-rm, shown while amounts are hidden. */
-const MASKED_AMOUNT = 'RM****'
-
-function formatRM(value: number, hideAmounts = false): string {
-  if (hideAmounts) return MASKED_AMOUNT
-  const rounded = round2(Math.abs(value))
-  const body = rmFormatter ? rmFormatter.format(rounded) : groupSelected(rounded)
-  return `${round2(value) < 0 ? '-' : ''}RM ${body}`
-}
+const MIN_YEAR = 2000
 
 function csvEscape(value: string): string {
   return `"${value.replace(/"/g, '""')}"`
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10)
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
-}
-
-/** Cap for the row comes from getCapsForYear (the editable source of truth), falling back to the summary's own cap. */
-function toRow(args: {
+type ReadyItem = {
   categoryKey: TaxReliefCategoryKey
   label: string
   claimed: number
   cap: number
-  hideAmounts?: boolean
-}): RowData {
-  const hide = args.hideAmounts ?? false
-  const claimed = round2(args.claimed)
-  const cap = round2(args.cap)
-  const overCap = claimed > cap
-  const remaining = Math.max(round2(cap - claimed), 0)
-  const over = round2(claimed - cap)
-  return {
-    categoryKey: args.categoryKey,
-    cap,
-    title: args.label,
-    claimedLabel: formatRM(claimed, hide),
-    claimedColor: overCap ? palette.gold : palette.inkBright,
-    subtitle: overCap
-      ? `Cap ${formatRM(cap, hide)} · ${formatRM(over, hide)} over cap`
-      : `Cap ${formatRM(cap, hide)} · ${formatRM(remaining, hide)} remaining`,
-    subtitleColor: overCap ? palette.ember : palette.inkSoft,
-  }
+  remaining: number
+  overCap: boolean
 }
 
-type LhdnLine =
-  | { kind: 'none' }
-  | { kind: 'ok'; label: string }
-  | { kind: 'error'; label: string }
+type SyncState = {
+  lastCheckedAt: string | null
+  pendingDiffs: LhdnReliefDiff[]
+  unmatched: TaxReliefCategoryKey[]
+  lastError: string | null
+}
 
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | {
-      status: 'ready'
-      categoryCount: number
-      totalClaimedLabel: string
-      totalLine: string
-      lhdnLine: LhdnLine
-      pendingDiffs: LhdnReliefDiff[]
-    }
+  | { status: 'ready'; items: ReadyItem[]; sync: SyncState | null }
 
 type EditingCap = { categoryKey: TaxReliefCategoryKey; label: string }
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+/** Mobile Pressable/TouchableOpacity row: a View carrying a tap recognizer. */
+function TapBox({
+  onPress,
+  layout,
+  style,
+  disabled,
+  children,
+}: {
+  onPress: () => void
+  layout?: ViewProps['layout']
+  style?: StyleProps
+  disabled?: boolean
+  children?: ReactNode
+}) {
+  const latest = useRef({ onPress, disabled })
+  latest.current = { onPress, disabled }
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => {
+      if (latest.current.disabled) return
+      latest.current.onPress()
+    }
+    return recognizer
+  }, [])
+  return (
+    <View isUserInteractionEnabled={!disabled} layout={layout} style={style} gestureRecognizers={[tap]}>
+      {children}
+    </View>
+  )
 }
 
 export function TaxScreen() {
-  const [dataSource] = useState(createDataSource)
-  const [year, setYear] = useState(() => new Date().getFullYear())
+  const nav = useDestinationNav()
+  const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
+  const currentYear = new Date().getFullYear()
+  const [year, setYear] = useState(currentYear)
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [reloadNonce, setReloadNonce] = useState(0)
   const { error, isVisible, hideError, showError } = useErrorModal()
 
-  // Edit-cap sheet.
   const [editing, setEditing] = useState<EditingCap | null>(null)
   const [capInput, setCapInput] = useState('')
   const [capError, setCapError] = useState<string | null>(null)
   const [savingCap, setSavingCap] = useState(false)
 
-  const [hideAmounts, setHideAmounts] = useAtom(hideAmountsAtom)
-
-  // LHDN check/apply.
-  const [syncBusy, setSyncBusy] = useState<'check' | 'apply' | null>(null)
+  const [syncBusy, setSyncBusy] = useState<'check' | 'apply' | 'dismiss' | null>(null)
   const [lhdnMessage, setLhdnMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [showSyncModal, setShowSyncModal] = useState(false)
+  const [selectedDiffs, setSelectedDiffs] = useState<Set<TaxReliefCategoryKey>>(new Set())
 
-  // Evidence export.
   const [exporting, setExporting] = useState(false)
   const [exportMessage, setExportMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
+  const reload = () => setReloadNonce((n) => n + 1)
+
   const stepYear = (delta: number) => {
+    haptic.select()
     setState({ status: 'loading' })
-    setYear((y) => y + delta)
+    setYear((y) => Math.max(MIN_YEAR, Math.min(currentYear, y + delta)))
   }
 
-  const reload = () => setReloadNonce((n) => n + 1)
+  // Scheduled quarterly check, once per mount, silent (failures surface
+  // via sync state on the next load, exactly as mobile).
+  const ranScheduledCheck = useRef(false)
+  useEffect(() => {
+    if (ranScheduledCheck.current) return
+    ranScheduledCheck.current = true
+    shouldRunScheduledCheck()
+      .then((due) => (due ? runAndRecordSyncCheck(currentYear) : null))
+      .then(() => reload())
+      .catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const [summary, caps, sync] = await Promise.all([
+          getReliefSummary(year),
+          getCapsForYear(year),
+          getSyncState().catch((): SyncState | null => null),
+        ])
+        if (cancelled) return
+        const capByCategory = new Map<TaxReliefCategoryKey, number>(caps.map((c) => [c.category_key, c.cap_amount]))
+        const items: ReadyItem[] = summary.map((s) => {
+          const cap = round2(capByCategory.get(s.category_key) ?? s.cap)
+          const claimed = round2(s.claimed)
+          return {
+            categoryKey: s.category_key,
+            label: s.label,
+            claimed,
+            cap,
+            remaining: Math.max(round2(cap - claimed), 0),
+            overCap: claimed > cap,
+          }
+        })
+        setState({ status: 'ready', items, sync })
+      } catch (err) {
+        if (!cancelled) {
+          setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [year, reloadNonce])
+
+  const ready = state.status === 'ready' ? state : null
+  const items = ready?.items ?? []
+  const sync = ready?.sync ?? null
+  const pendingDiffs = sync?.pendingDiffs ?? []
+  const unmatched = sync?.unmatched ?? []
+  const lastError = sync?.lastError ?? null
+  const totalClaimed = items.reduce((sum, s) => sum + s.claimed, 0)
+  const totalCap = items.reduce((sum, s) => sum + s.cap, 0)
 
   const openEditCap = (categoryKey: TaxReliefCategoryKey, label: string, cap: number) => {
     setEditing({ categoryKey, label })
     setCapInput(String(cap))
     setCapError(null)
   }
-  const openEditRef = useRef(openEditCap)
-  openEditRef.current = openEditCap
-
-  // In-component renderers (VaultScreen pattern): a fresh TapGestureRecognizer
-  // per cell bind, wired to the latest openEditCap via ref — recycled cells
-  // rebind with a new category/cap.
-  const renderers = useMemo<ListRenderers<Rows>>(
-    () => ({
-      relief: ({ item }) => {
-        const d = item.data
-        const tap = new TapGestureRecognizer()
-        tap.onTap = () => {
-          haptic.select()
-          openEditRef.current(d.categoryKey, d.title, d.cap)
-        }
-        return (
-          <View
-            layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
-            style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
-            gestureRecognizers={[tap]}
-          >
-            <View layout={{ flex: 1 }}>
-              <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                {d.title}
-              </Text>
-              <Text color={d.subtitleColor} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                {d.subtitle}
-              </Text>
-            </View>
-            <Text color={d.claimedColor} fontSize={15} fontWeight="semibold" layout={{ marginLeft: 12 }} numberOfLines={1} iosRenderer="core-text">
-              {d.claimedLabel}
-            </Text>
-            <Text color={palette.gold} fontSize={15} fontWeight="semibold" layout={{ marginLeft: 6 }} numberOfLines={1} iosRenderer="core-text">
-              ›
-            </Text>
-          </View>
-        )
-      },
-    }),
-    [],
-  )
 
   const handleSaveCap = async () => {
     if (!editing || savingCap) return
@@ -273,46 +220,33 @@ export function TaxScreen() {
       setEditing(null)
       reload()
     } catch (err) {
-      setCapError(errorMessage(err))
-      showError({ message: errorMessage(err) })
+      const message = err instanceof Error ? err.message : String(err)
+      setCapError(message)
+      showError({ message })
     } finally {
       setSavingCap(false)
     }
   }
 
-  // Port of mobile tax-relief.tsx handleExport: two-section CSV (summary
-  // with the editable caps, then per-transaction evidence), fetched fresh
-  // so the screen itself never holds every transaction in memory.
   const handleExport = async () => {
     if (exporting) return
     setExporting(true)
     setExportMessage(null)
     try {
-      const [summary, caps, transactions] = await Promise.all([
-        getReliefSummary(year),
-        getCapsForYear(year),
-        getReliefTransactions(year),
-      ])
-      const capByCategory = new Map<TaxReliefCategoryKey, number>(
-        caps.map((c) => [c.category_key, c.cap_amount]),
-      )
+      const transactions = await getReliefTransactions(year)
       const lines: string[] = []
       lines.push(`Tax Relief Evidence — YA${year}`)
       lines.push('')
       lines.push('Category,Claimed,Cap,Remaining')
-      for (const s of summary) {
-        const cap = round2(capByCategory.get(s.category_key) ?? s.cap)
-        const remaining = Math.max(round2(cap - s.claimed), 0)
-        lines.push([csvEscape(s.label), s.claimed, cap, remaining].join(','))
+      for (const s of items) {
+        lines.push([csvEscape(s.label), s.claimed, s.cap, s.remaining].join(','))
       }
       lines.push('')
       lines.push('Category,Date,Description,Amount,Receipts Attached')
       for (const t of transactions) {
         const d = new Date(t.occurred_at)
         const dateLabel = Number.isNaN(d.getTime()) ? t.occurred_at.slice(0, 10) : d.toLocaleDateString('en-MY')
-        lines.push(
-          [csvEscape(t.category_label), dateLabel, csvEscape(t.description ?? t.note ?? ''), t.amount, t.receipt_count].join(','),
-        )
+        lines.push([csvEscape(t.category_label), dateLabel, csvEscape(t.description ?? t.note ?? ''), t.amount, t.receipt_count].join(','))
       }
 
       const dir = new Directory(Paths.cache, 'tax-relief-export')
@@ -321,19 +255,17 @@ export function TaxScreen() {
       if (await file.exists()) await file.delete()
       await file.write(lines.join('\n'))
 
-      // nitro-ui-share has no file API: a file:// URL shares the file on
-      // iOS and as text on Android (BackupScreen pattern) — keep the saved
-      // path as the fallback either way.
       try {
         await Share.share({ url: file.uri, title: `TaxRelief-YA${year}.csv` })
       } catch {
-        // Saved path below is the fallback.
+        // Saved path below is the fallback (mobile shares the file directly).
       }
       haptic.success()
       setExportMessage({ kind: 'ok', text: `Evidence saved: ${file.uri}` })
     } catch (err) {
-      setExportMessage({ kind: 'error', text: `Couldn’t export evidence: ${errorMessage(err)}` })
-      showError({ message: errorMessage(err) })
+      const message = err instanceof Error ? err.message : String(err)
+      setExportMessage({ kind: 'error', text: `Couldn’t export evidence: ${message}` })
+      showError({ message })
     } finally {
       setExporting(false)
     }
@@ -350,249 +282,246 @@ export function TaxScreen() {
         kind: 'ok',
         text:
           result.diffs.length > 0
-            ? `LHDN check complete — ${result.diffs.length} cap ${result.diffs.length === 1 ? 'update' : 'updates'} to review below.`
+            ? `LHDN check complete — ${result.diffs.length} cap update${result.diffs.length === 1 ? '' : 's'} to review.`
             : 'LHDN check complete — no cap changes found.',
       })
     } catch (err) {
-      setLhdnMessage({ kind: 'error', text: `Couldn’t check LHDN: ${errorMessage(err)}` })
-      showError({ message: errorMessage(err) })
+      const message = err instanceof Error ? err.message : String(err)
+      setLhdnMessage({ kind: 'error', text: `Couldn’t check LHDN: ${message}` })
+      showError({ message })
     } finally {
       setSyncBusy(null)
       reload()
     }
   }
 
-  const handleApplyLhdn = async () => {
-    if (syncBusy || state.status !== 'ready' || state.pendingDiffs.length === 0) return
-    const keys = state.pendingDiffs.map((d) => d.category_key)
+  const openSyncModal = () => {
+    setSelectedDiffs(new Set(pendingDiffs.map((d) => d.category_key)))
+    setShowSyncModal(true)
+  }
+
+  const toggleDiffSelected = (key: TaxReliefCategoryKey) => {
+    haptic.select()
+    setSelectedDiffs((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  const handleApplySelectedDiffs = async () => {
+    if (syncBusy || selectedDiffs.size === 0) return
     setSyncBusy('apply')
-    setLhdnMessage(null)
     try {
-      await applySyncDiffs(year, keys)
+      await applySyncDiffs(year, Array.from(selectedDiffs))
       haptic.success()
-      setLhdnMessage({
-        kind: 'ok',
-        text: `Applied ${keys.length} LHDN cap ${keys.length === 1 ? 'update' : 'updates'}.`,
-      })
+      setShowSyncModal(false)
+      reload()
     } catch (err) {
-      setLhdnMessage({ kind: 'error', text: `Couldn’t apply LHDN updates: ${errorMessage(err)}` })
-      showError({ message: errorMessage(err) })
+      const message = err instanceof Error ? err.message : String(err)
+      setLhdnMessage({ kind: 'error', text: `Couldn’t apply LHDN updates: ${message}` })
+      showError({ message })
     } finally {
       setSyncBusy(null)
-      reload()
     }
   }
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const [summary, caps, transactions] = await Promise.all([
-          getReliefSummary(year),
-          getCapsForYear(year),
-          getReliefTransactions(year),
-        ])
-        // LHDN sync state is context only — a failure there must not blank
-        // the relief figures, so it degrades to "no line" independently.
-        const sync = await getSyncState().catch(() => null)
-        if (cancelled) return
-
-        const capByCategory = new Map<TaxReliefCategoryKey, number>(
-          caps.map((c) => [c.category_key, c.cap_amount]),
-        )
-        let totalClaimed = 0
-        let totalCap = 0
-        dataSource.replaceData(
-          summary.map((s) => {
-            const cap = capByCategory.get(s.category_key) ?? s.cap
-            totalClaimed += s.claimed
-            totalCap += cap
-            return {
-              type: 'relief' as const,
-              key: s.category_key,
-              data: toRow({ categoryKey: s.category_key, label: s.label, claimed: s.claimed, cap, hideAmounts }),
-              height: 62,
-            }
-          }),
-        )
-
-        let lhdnLine: LhdnLine = { kind: 'none' }
-        if (sync?.lastError) {
-          lhdnLine = { kind: 'error', label: `LHDN check failed: ${sync.lastError}` }
-        } else if (sync?.lastCheckedAt) {
-          const parts = [`LHDN last checked ${formatDate(sync.lastCheckedAt)}`]
-          if (sync.pendingDiffs.length > 0) {
-            parts.push(
-              `${sync.pendingDiffs.length} ${sync.pendingDiffs.length === 1 ? 'update' : 'updates'} pending review`,
-            )
-          }
-          if (sync.unmatched.length > 0) {
-            parts.push(`${sync.unmatched.length} unverified`)
-          }
-          lhdnLine = { kind: 'ok', label: parts.join(' · ') }
-        } else if (sync) {
-          lhdnLine = { kind: 'ok', label: 'LHDN caps not checked yet' }
-        }
-
-        setState({
-          status: 'ready',
-          categoryCount: summary.length,
-          totalClaimedLabel: formatRM(totalClaimed, hideAmounts),
-          totalLine:
-            `of ${formatRM(totalCap, hideAmounts)} across all categories · ` +
-            `${transactions.length} relief ${transactions.length === 1 ? 'transaction' : 'transactions'}`,
-          lhdnLine,
-          pendingDiffs: sync?.pendingDiffs ?? [],
-        })
-      } catch (err) {
-        if (!cancelled) {
-          setState({
-            status: 'error',
-            message: err instanceof Error ? err.message : String(err),
-          })
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
+  const handleDismissDiffs = async () => {
+    if (syncBusy) return
+    setSyncBusy('dismiss')
+    try {
+      await dismissPendingDiffs()
+      setShowSyncModal(false)
+      reload()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      showError({ message })
+    } finally {
+      setSyncBusy(null)
     }
-  }, [dataSource, year, reloadNonce, hideAmounts])
+  }
+
+  const divider = () => <View layout={{ height: 1, width: '100%' }} style={{ background: palette.hairlineSoft }} />
 
   return (
     <>
-    <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
-      <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
-            Tax relief
-          </Text>
+      <ScreenFrame
+        title="Tax relief"
+        onBack={nav.back}
+        dock={false}
+        right={
           <IconButton
             icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
             label={hideAmounts ? 'Show amounts' : 'Hide amounts'}
             onPress={() => setHideAmounts(!hideAmounts)}
           />
-        </View>
+        }
+      >
+        <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
+          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
+            {state.status === 'loading' ? (
+              <LoadingRows count={4} />
+            ) : state.status === 'error' ? (
+              <ErrorState message={`Couldn't load tax relief. ${state.message}`} onRetry={reload} />
+            ) : (
+              <>
+                <HeroCard>
+                  <AppText color={palette.ink} fontWeight="medium" fontSize={14} lineHeight={20}>
+                    Total claimed
+                  </AppText>
+                  <View layout={{ marginTop: 4 }}>
+                    <VerdictFigure amount={formatRM(totalClaimed, { decimals: true })} />
+                  </View>
+                  <AppText color={palette.ink} fontSize={14} lineHeight={20} layout={{ marginTop: 12 }}>
+                    {`of ${formatRM(totalCap, { decimals: true, alwaysShow: true })} across all categories`}
+                  </AppText>
+                </HeroCard>
 
-        <View layout={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
-          <StepperButton glyph="‹" label="Previous year" onPress={() => stepYear(-1)} />
-          <View layout={{ flex: 1, alignItems: 'center' }}>
-            <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} numberOfLines={1} iosRenderer="core-text">
-              {`YA${year}`}
-            </Text>
-          </View>
-          <StepperButton glyph="›" label="Next year" onPress={() => stepYear(1)} />
-        </View>
+                <Plate layout={{ marginTop: 24 }}>
+                  <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 12 }}>
+                    <TapBox
+                      onPress={() => stepYear(-1)}
+                      disabled={year <= MIN_YEAR}
+                      layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                      style={{ opacity: year <= MIN_YEAR ? 0.3 : 1 }}
+                    >
+                      <SilverIcon name="chevron-back" size={20} color={palette.gold} />
+                    </TapBox>
+                    <AppText color={palette.inkBright} fontWeight="semibold" fontSize={17} lineHeight={24} layout={{ flex: 1 }} textAlign="center">
+                      {`YA${year}`}
+                    </AppText>
+                    <TapBox
+                      onPress={() => stepYear(1)}
+                      disabled={year >= currentYear}
+                      layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                      style={{ opacity: year >= currentYear ? 0.3 : 1 }}
+                    >
+                      <SilverIcon name="chevron-forward" size={20} color={palette.gold} />
+                    </TapBox>
+                  </View>
+                  {divider()}
 
-        {state.status === 'ready' ? (
-          <View layout={{ marginTop: 8 }}>
-            <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} iosRenderer="core-text">
-              {'Total claimed'}
-            </Text>
-            <Text color={palette.gold} font={fontDisplay} fontSize={26} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
-              {state.totalClaimedLabel}
-            </Text>
-            <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 2 }} numberOfLines={2} ellipsizeMode="tail">
-              {state.totalLine}
-            </Text>
-            {state.lhdnLine.kind === 'ok' ? (
-              <Text color={palette.inkFaint} fontSize={12} layout={{ marginTop: 4 }} numberOfLines={2} ellipsizeMode="tail">
-                {state.lhdnLine.label}
-              </Text>
-            ) : state.lhdnLine.kind === 'error' ? (
-              <Text color={palette.ember} fontSize={12} layout={{ marginTop: 4 }} numberOfLines={2} ellipsizeMode="tail">
-                {state.lhdnLine.label}
-              </Text>
-            ) : null}
+                  <View layout={{ paddingTop: 16 }}>
+                    <SilverButton
+                      label={exporting ? 'Preparing export' : 'Export evidence (CSV)'}
+                      variant="secondary"
+                      full
+                      loading={exporting}
+                      disabled={exporting}
+                      accessibilityLabel="Export tax relief evidence as CSV"
+                      onPress={handleExport}
+                    />
+                    {exportMessage ? (
+                      <AppText color={exportMessage.kind === 'error' ? palette.ember : palette.inkSoft} fontSize={12} lineHeight={16} layout={{ marginTop: 8 }}>
+                        {exportMessage.text}
+                      </AppText>
+                    ) : null}
 
-            <View layout={{ marginTop: 12, gap: 8 }}>
-              <SilverButton
-                label={exporting ? 'Preparing export…' : 'Export evidence (CSV)'}
-                variant="secondary"
-                full
-                loading={exporting}
-                disabled={exporting}
-                accessibilityLabel="Export tax relief evidence as CSV"
-                onPress={handleExport}
-              />
-              {exportMessage ? (
-                <Text
-                  color={exportMessage.kind === 'error' ? palette.ember : palette.inkSoft}
-                  fontSize={12}
-                  numberOfLines={3}
-                  ellipsizeMode="tail"
-                >
-                  {exportMessage.text}
-                </Text>
-              ) : null}
-              <SilverButton
-                label={syncBusy === 'check' ? 'Checking LHDN…' : 'Check LHDN'}
-                variant="secondary"
-                full
-                loading={syncBusy === 'check'}
-                disabled={syncBusy != null}
-                accessibilityLabel="Check LHDN for relief updates"
-                onPress={handleCheckLhdn}
-              />
-              {state.pendingDiffs.length > 0 ? (
-                <>
-                  <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1}>
-                    {`LHDN may have updated ${state.pendingDiffs.length} relief ${state.pendingDiffs.length === 1 ? 'category' : 'categories'}:`}
-                  </Text>
-                  {state.pendingDiffs.map((d) => (
-                    <Text key={d.category_key} color={palette.inkSoft} fontSize={12} numberOfLines={1} ellipsizeMode="tail">
-                      {`• ${TAX_RELIEF_CATEGORY_LABELS[d.category_key]}: ${formatRM(d.current_cap, hideAmounts)} → ${formatRM(d.scraped_amount, hideAmounts)}`}
-                    </Text>
-                  ))}
-                  <SilverButton
-                    label={syncBusy === 'apply' ? 'Applying…' : `Apply changes (${state.pendingDiffs.length})`}
-                    variant="primary"
-                    full
-                    loading={syncBusy === 'apply'}
-                    disabled={syncBusy != null}
-                    accessibilityLabel="Apply LHDN relief updates"
-                    onPress={handleApplyLhdn}
-                  />
-                </>
-              ) : null}
-              {lhdnMessage ? (
-                <Text
-                  color={lhdnMessage.kind === 'error' ? palette.ember : palette.inkSoft}
-                  fontSize={12}
-                  layout={{ marginTop: 2 }}
-                  numberOfLines={3}
-                  ellipsizeMode="tail"
-                >
-                  {lhdnMessage.text}
-                </Text>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
-      </View>
+                    {lastError ? (
+                      <>
+                        <TapBox
+                          onPress={() => void handleCheckLhdn()}
+                          disabled={syncBusy != null}
+                          layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 }}
+                        >
+                          <SilverIcon name="cloud-offline-outline" size={18} color={palette.ember} />
+                          <AppText color={palette.ember} fontSize={14} lineHeight={20} layout={{ flex: 1 }}>
+                            {`Couldn't check LHDN (${lastError}). Tap to retry.`}
+                          </AppText>
+                        </TapBox>
+                        {divider()}
+                      </>
+                    ) : null}
+                    {pendingDiffs.length > 0 ? (
+                      <>
+                        <TapBox onPress={openSyncModal} layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 }}>
+                          <SilverIcon name="alert-circle-outline" size={18} color={palette.verdigrisLt} />
+                          <AppText color={palette.ink} fontSize={14} lineHeight={20} layout={{ flex: 1 }}>
+                            {`LHDN may have updated ${pendingDiffs.length} relief ${pendingDiffs.length === 1 ? 'category' : 'categories'}. Tap to review.`}
+                          </AppText>
+                          <SilverIcon name="chevron-forward" size={16} color={palette.gold} />
+                        </TapBox>
+                        {divider()}
+                      </>
+                    ) : null}
+                    {unmatched.length > 0 ? (
+                      <>
+                        <TapBox onPress={openSyncModal} layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 }}>
+                          <SilverIcon name="help-circle-outline" size={18} color={palette.inkSoft} />
+                          <AppText color={palette.ink} fontSize={14} lineHeight={20} layout={{ flex: 1 }}>
+                            {`Couldn't verify ${unmatched.length} relief ${unmatched.length === 1 ? 'category' : 'categories'} on LHDN's page. Tap to review.`}
+                          </AppText>
+                          <SilverIcon name="chevron-forward" size={16} color={palette.inkSoft} />
+                        </TapBox>
+                        {divider()}
+                      </>
+                    ) : null}
 
-      {state.status === 'loading' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">Loading tax relief…</Text>
-        </View>
-      ) : state.status === 'error' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ember} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">Couldn’t load tax relief</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={4}>{state.message}</Text>
-        </View>
-      ) : state.categoryCount === 0 ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">No relief categories</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>{`Relief categories for YA${year} will appear here.`}</Text>
-        </View>
-      ) : (
-        <List
-          dataSource={dataSource}
-          renderers={renderers}
-          estimatedItemSize={62}
-          contentPadding={{ top: 8, right: 20, bottom: 24, left: 20 }}
-          layout={{ flex: 1 }}
-        />
-      )}
+                    <TapBox
+                      onPress={() => void handleCheckLhdn()}
+                      disabled={syncBusy != null}
+                      layout={{ marginBottom: 8, marginTop: 4, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                    >
+                      <SilverIcon name="cloud-download-outline" size={16} color={palette.gold} />
+                      <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ flex: 1 }}>
+                        {syncBusy === 'check'
+                          ? 'Checking hasil.gov.my...'
+                          : sync?.lastCheckedAt
+                            ? `Last checked LHDN ${formatFriendlyDate(sync.lastCheckedAt)} · Check now`
+                            : 'Check LHDN for relief updates'}
+                      </AppText>
+                    </TapBox>
+
+                    {lhdnMessage ? (
+                      <AppText color={lhdnMessage.kind === 'error' ? palette.ember : palette.inkSoft} fontSize={12} lineHeight={16} layout={{ marginBottom: 8 }}>
+                        {lhdnMessage.text}
+                      </AppText>
+                    ) : null}
+                  </View>
+                </Plate>
+
+                <AppText color={palette.inkBright} fontWeight="semibold" fontSize={17} lineHeight={24} layout={{ marginBottom: 4, marginTop: 28 }}>
+                  Relief categories
+                </AppText>
+                <AppText color={palette.inkFaint} fontSize={12} lineHeight={16} layout={{ marginBottom: 12 }}>
+                  Each bar is what you claimed. Teal is within that category&apos;s cap; gold is the amount over it. Tap one to edit its cap.
+                </AppText>
+
+                {items.length === 0 ? (
+                  <EmptyState title="No relief categories" body={`Relief categories for YA${year} will appear here.`} />
+                ) : (
+                  <Plate>
+                    {items.map((s, i) => (
+                      <View key={s.categoryKey}>
+                        <TapBox onPress={() => openEditCap(s.categoryKey, s.label, s.cap)} layout={{ paddingVertical: 4 }}>
+                          <MeasureRow
+                            label={s.label.length > 26 ? `${s.label.slice(0, 25).trimEnd()}…` : s.label}
+                            status={`Cap ${formatRM(s.cap, { decimals: true, alwaysShow: true })}`}
+                            value={s.claimed}
+                            amount={formatRM(s.claimed, { decimals: true })}
+                            distance={s.overCap ? `${formatRM(s.claimed - s.cap, { decimals: true })} over` : `${formatRM(s.remaining, { decimals: true })} left`}
+                            tone={s.overCap ? 'gold' : 'ok'}
+                            index={i}
+                            max={Math.max(s.cap, s.claimed, 1) * 1.15}
+                            nisab={s.cap}
+                          />
+                          {s.overCap ? (
+                            <AppText color={palette.ember} fontWeight="semibold" fontSize={12} lineHeight={16} layout={{ paddingBottom: 4 }}>
+                              Over cap
+                            </AppText>
+                          ) : null}
+                        </TapBox>
+                        {i < items.length - 1 ? divider() : null}
+                      </View>
+                    ))}
+                  </Plate>
+                )}
+              </>
+            )}
+          </ScrollViewContent>
+        </ScrollView>
+      </ScreenFrame>
 
       <SheetHost
         visible={editing != null}
@@ -608,14 +537,7 @@ export function TaxScreen() {
           }}
           footer={
             <View layout={{ gap: 12 }}>
-              <SilverButton
-                label={savingCap ? 'Saving…' : 'Save'}
-                variant="primary"
-                full
-                loading={savingCap}
-                disabled={savingCap}
-                onPress={handleSaveCap}
-              />
+              <SilverButton label={savingCap ? 'Saving' : 'Save'} variant="primary" full loading={savingCap} disabled={savingCap} onPress={() => void handleSaveCap()} />
               <SilverButton
                 label="Cancel"
                 variant="secondary"
@@ -626,35 +548,100 @@ export function TaxScreen() {
             </View>
           }
         >
-          <Text color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginBottom: 16 }}>
+          <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginBottom: 16 }}>
             {`LHDN revises relief caps yearly. Adjust this if YA${year}'s published amount differs.`}
-          </Text>
+          </AppText>
           <View layout={{ marginBottom: 4 }}>
-            <Text {...fieldLabelText()}>Cap amount</Text>
+            <AppText {...fieldLabelText()}>Cap amount</AppText>
             <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-              <Text color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
+              <AppText color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
                 RM
-              </Text>
-              <MoneyInput
-                placeholder="0.00"
-                value={capInput}
-                onChangeText={setCapInput}
-                editable={!savingCap}
-                layout={{ flex: 1 }}
-              />
+              </AppText>
+              <MoneyInput placeholder="0.00" value={capInput} onChangeText={setCapInput} editable={!savingCap} layout={{ flex: 1 }} />
             </View>
             {capError ? (
-              <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
+              <AppText color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
                 {capError}
-              </Text>
+              </AppText>
             ) : (
-              <Text {...hintText()}>Tap a digit to enter the amount in sen steps.</Text>
+              <AppText {...hintText()}>Tap a digit to enter the amount in sen steps.</AppText>
             )}
           </View>
         </Sheet>
       </SheetHost>
-    </View>
-    <ErrorModal visible={isVisible} error={error} onClose={hideError} />
+
+      <SheetHost visible={showSyncModal} onClose={() => setShowSyncModal(false)}>
+        <Sheet
+          title="LHDN relief check"
+          subtitle={`Scraped from hasil.gov.my. Review each before applying. This changes YA${year}'s caps.`}
+          onClose={() => setShowSyncModal(false)}
+          footer={
+            pendingDiffs.length > 0 ? (
+              <View layout={{ gap: 12 }}>
+                <SilverButton
+                  label={syncBusy === 'apply' ? 'Applying' : `Apply (${selectedDiffs.size})`}
+                  variant="primary"
+                  full
+                  loading={syncBusy === 'apply'}
+                  disabled={syncBusy != null || selectedDiffs.size === 0}
+                  onPress={() => void handleApplySelectedDiffs()}
+                />
+                <SilverButton label={syncBusy === 'dismiss' ? 'Dismissing' : 'Dismiss all'} variant="secondary" full loading={syncBusy === 'dismiss'} disabled={syncBusy != null} onPress={() => void handleDismissDiffs()} />
+              </View>
+            ) : (
+              <SilverButton label="Close" variant="secondary" full onPress={() => setShowSyncModal(false)} />
+            )
+          }
+        >
+          <ScrollView showsVerticalScrollIndicator={false} layout={{ maxHeight: 320 }}>
+            <ScrollViewContent>
+              {pendingDiffs.length > 0 ? (
+                <View layout={{ marginBottom: 16 }}>
+                  {pendingDiffs.map((d) => {
+                    const selected = selectedDiffs.has(d.category_key)
+                    return (
+                      <View key={d.category_key}>
+                        <TapBox onPress={() => toggleDiffSelected(d.category_key)} layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 }}>
+                          <SilverIcon name={selected ? 'checkbox' : 'square-outline'} size={20} color={selected ? palette.verdigrisLt : palette.inkSoft} />
+                          <View layout={{ flex: 1 }}>
+                            <AppText color={palette.ink} fontWeight="semibold" fontSize={14} lineHeight={20}>
+                              {TAX_RELIEF_CATEGORY_LABELS[d.category_key]}
+                            </AppText>
+                            <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginTop: 2 }}>
+                              {`${formatRM(d.current_cap, { decimals: true, alwaysShow: true })} → ${formatRM(d.scraped_amount, { decimals: true, alwaysShow: true })}`}
+                            </AppText>
+                          </View>
+                        </TapBox>
+                        {divider()}
+                      </View>
+                    )
+                  })}
+                </View>
+              ) : null}
+
+              {unmatched.length > 0 ? (
+                <View>
+                  <AppText color={palette.ink} fontWeight="semibold" fontSize={14} lineHeight={20} layout={{ marginBottom: 8 }}>
+                    Couldn&apos;t verify on LHDN&apos;s page
+                  </AppText>
+                  <View layout={{ gap: 6 }}>
+                    {unmatched.map((key) => (
+                      <AppText key={key} color={palette.inkSoft} fontSize={14} lineHeight={20}>
+                        {`• ${TAX_RELIEF_CATEGORY_LABELS[key]}`}
+                      </AppText>
+                    ))}
+                  </View>
+                  <AppText color={palette.inkSoft} fontSize={12} lineHeight={16} layout={{ marginTop: 8 }}>
+                    LHDN&apos;s page wording may have changed for these. Caps above weren&apos;t touched.
+                  </AppText>
+                </View>
+              ) : null}
+            </ScrollViewContent>
+          </ScrollView>
+        </Sheet>
+      </SheetHost>
+
+      <ErrorModal visible={isVisible} error={error} onClose={hideError} />
     </>
   )
 }

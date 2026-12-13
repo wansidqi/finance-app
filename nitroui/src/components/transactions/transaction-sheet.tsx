@@ -3,12 +3,13 @@ import {
   ScrollView,
   ScrollViewContent,
   TapGestureRecognizer,
-  Text,
   TextInput,
   View,
 } from "nitro-ui-renderer";
+import { useAtom } from "jotai";
 import { palette } from "../../constants/palette";
 import { haptic } from "../../constants/motion";
+import { hideAmountsAtom } from "../../state/privacy.state";
 import {
   balanceDelta,
   type TransactionCategory,
@@ -50,19 +51,30 @@ import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
 import { AmountField } from "../silver/amount-field";
+import { AppText } from "../silver/app-text";
 import { DateField } from "../silver/date-field";
 import { Dropdown, type DropdownOption } from "../silver/dropdown";
-import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
+import {
+  chipLayout,
+  chipStyle,
+  chipText,
+  errorText,
+  fieldBoxLayout,
+  fieldBoxStyle,
+  fieldLabelText,
+} from "../silver/field-styles";
 import { Sheet } from "../silver/sheet";
 import { SheetHost } from "../silver/sheet-host";
 import { SilverButton } from "../silver/silver-button";
-import { chipLayout, chipStyle, chipText } from "../silver/field-styles";
+import { SilverIcon } from "../silver/silver-icon";
 import { SwitchRow } from "../silver/switch-row";
 import { ReceiptsSection } from "./receipts-section";
 import {
   INCOME_CATEGORIES,
+  INCOME_CATEGORY_ICONS,
   INCOME_CATEGORY_LABELS,
   SPENDING_CATEGORIES,
+  SPENDING_CATEGORY_ICONS,
   SPENDING_CATEGORY_LABELS,
   TRANSACTION_TYPE_LABELS,
   TRANSACTION_TYPES,
@@ -88,9 +100,24 @@ type Props = {
 
 /** Dropdown value for "not linked to an account". */
 const NO_ACCOUNT = "none";
-const NO_CATEGORY = "none";
 const NO_TAX_RELIEF = "none";
 const NO_LIABILITY = "none";
+
+/** Hide-amounts mask for displayed amounts in this sheet (same as hooks/use-format-rm). */
+const MASKED_AMOUNT = "RM****";
+
+type IconOption = { value: TransactionCategory; icon: string; label: string };
+
+const EXPENSE_OPTIONS: IconOption[] = SPENDING_CATEGORIES.map((c) => ({
+  value: c,
+  icon: SPENDING_CATEGORY_ICONS[c],
+  label: SPENDING_CATEGORY_LABELS[c],
+}));
+const INCOME_OPTIONS: IconOption[] = INCOME_CATEGORIES.map((c) => ({
+  value: c,
+  icon: INCOME_CATEGORY_ICONS[c],
+  label: INCOME_CATEGORY_LABELS[c],
+}));
 
 /** YYYY-MM-DD for an ISO instant's UTC day (mobile isoToCalendarDate). */
 function isoToYmd(iso: string): string {
@@ -119,14 +146,13 @@ function ymdToIso(ymd: string): string | null {
   return date.toISOString();
 }
 
-function formatRM(value: number): string {
+/** Mobile useFormatRM with decimals:true — always two fraction digits ("RM25.00"). */
+function formatMoney(value: number): string {
   const rounded = Math.round(value * 100) / 100;
-  const hasSen = Math.round(Math.abs(rounded) * 100) % 100 !== 0;
-  const body = Math.abs(rounded).toLocaleString("en-US", {
-    minimumFractionDigits: hasSen ? 2 : 0,
-    maximumFractionDigits: hasSen ? 2 : 0,
-  });
-  return `RM${body}`;
+  return `RM${Math.abs(rounded).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 type Alloc = Awaited<ReturnType<typeof getAllAllocations>>[number];
@@ -134,15 +160,25 @@ type Alloc = Awaited<ReturnType<typeof getAllAllocations>>[number];
 /**
  * Add/edit transaction form, ported from mobile add-transaction-modal.tsx.
  *
+ * Pixel/structure parity with mobile: TypeSwitch (three equal icon segments),
+ * category icon picker with the chosen name spelled out in its label, the
+ * Amount/Date row, From/To or Account dropdown with its balance-effect line,
+ * liability link/unlink, Repeat switch + frequency chips, Description, tax
+ * relief (expense only), Receipts, then the collapsed "Add a note".
+ *
  * Port notes / simplifications vs mobile:
- * - Category is a Dropdown of the category.ts labels instead of the icon
- *   grid (SilverIcon has no per-category glyphs yet).
+ * - Category is a wrapping row of the same 44pt icon cells (mobile scrolls
+ *   one row sideways; the nitro ScrollView has no horizontal mode, and a
+ *   clipped row would strand categories). Tap again to clear, like mobile.
+ *   Mobile's long-press name bubble is not ported (no onLayout in the
+ *   renderer to position it); tapping selects and the label names it, as
+ *   mobile's tap does too — so the empty-label suffix reads "· optional"
+ *   (mobile repeat-sheet's wording) instead of "hold an icon…".
  * - Date is the shared DateField over the native app-datepicker module;
  *   the YYYY-MM-DD validation below still guards the picked value.
  * - Account choices come from getAllAllocations() filtered to cash,
  *   non-live-gold lines, one (default/payment) line per account — the same
  *   rule mobile applies over getLinkableAccounts + paymentLine.
- * - Note is always shown (mobile collapses it behind "Add a note").
  * - Receipts (./receipts-section) replicate mobile's draft-on-attach flow:
  *   attaching in the Add flow creates the transaction on the fly
  *   (ensureDraftTransaction), the final save updates that draft, and
@@ -156,9 +192,15 @@ type Alloc = Awaited<ReturnType<typeof getAllAllocations>>[number];
  *   creates the repeat unless this transaction already belongs to one.
  * - The nitro TextInput is uncontrolled (defaultValue only), so plain
  *   fields remount per open via `session` keys; MoneyInput syncs itself.
+ *   The note field is multiline like mobile's; there is no autoFocus prop
+ *   in the renderer, so the keyboard does not rise when it opens.
  * - ErrorModal / ConfirmDeleteModal are siblings AFTER SheetHost so their
  *   absolute overlays paint above the sheet scrim (mobile renders the
  *   error modal inside; here paint order is sibling order).
+ * - Hide-amounts: amounts displayed in this sheet (the balance-effect and
+ *   counts-toward lines) render masked ("RM****", sign-less) while
+ *   hideAmountsAtom is on, like mobile's useFormatRM; the amount being
+ *   typed stays visible.
  */
 export function TransactionSheet({
   visible,
@@ -171,6 +213,7 @@ export function TransactionSheet({
   initialAllocationId,
 }: Props) {
   const isEditing = !!transaction;
+  const [hideAmounts] = useAtom(hideAmountsAtom);
   const [accounts, setAccounts] = useState<Alloc[]>([]);
   const [repeats, setRepeats] = useState<Awaited<ReturnType<typeof getRepeats>>>([]);
 
@@ -180,6 +223,7 @@ export function TransactionSheet({
   const [dateText, setDateText] = useState(ymdToday());
   const [description, setDescription] = useState("");
   const [note, setNote] = useState("");
+  const [noteOpen, setNoteOpen] = useState(false);
   const [accountId, setAccountId] = useState<string>(NO_ACCOUNT);
   const [toAccountId, setToAccountId] = useState<string>(NO_ACCOUNT);
   const [repeat, setRepeat] = useState(false);
@@ -222,6 +266,7 @@ export function TransactionSheet({
     setDateText(transaction ? isoToYmd(transaction.occurred_at) : ymdToday());
     setDescription(transaction?.description ?? "");
     setNote(transaction?.note ?? "");
+    setNoteOpen(!!transaction?.note);
     setAccountId(
       transaction?.allocation_id != null
         ? String(transaction.allocation_id)
@@ -336,16 +381,7 @@ export function TransactionSheet({
   const fromOptions = [pickAccount, ...accountChoices(accountId)];
   const toOptions = [pickAccount, ...accountChoices(toAccountId, linked?.asset_id)];
 
-  const categoryOptions: DropdownOption<string>[] = [
-    { value: NO_CATEGORY, label: "None (Others)" },
-    ...(type === "income" ? INCOME_CATEGORIES : SPENDING_CATEGORIES).map((c) => ({
-      value: c,
-      label:
-        type === "income"
-          ? INCOME_CATEGORY_LABELS[c as keyof typeof INCOME_CATEGORY_LABELS]
-          : SPENDING_CATEGORY_LABELS[c as keyof typeof SPENDING_CATEGORY_LABELS],
-    })),
-  ];
+  const categoryOptions = type === "income" ? INCOME_OPTIONS : EXPENSE_OPTIONS;
 
   const taxReliefOptions: DropdownOption<string>[] = [
     { value: NO_TAX_RELIEF, label: "None" },
@@ -369,7 +405,9 @@ export function TransactionSheet({
     !isTransfer || (!!linked && !!linkedTo && linked.asset_id !== linkedTo.asset_id);
   const isComplete = !!amount && numericAmount > 0 && !!isoDate && transferReady;
 
-  const money = formatRM(numericAmount > 0 ? numericAmount : 0);
+  // Displayed amounts mask while hide-amounts is on (mobile's useFormatRM);
+  // the input being typed above stays visible.
+  const money = hideAmounts ? MASKED_AMOUNT : formatMoney(numericAmount > 0 ? numericAmount : 0);
   const accountEffect =
     numericAmount > 0
       ? [
@@ -379,6 +417,10 @@ export function TransactionSheet({
           .filter(Boolean)
           .join("\n") || null
       : null;
+
+  // Reason hint for the disabled save: only once a non-positive amount is typed.
+  const amountHint =
+    amount.trim() !== "" && !(numericAmount > 0) ? "Enter an amount greater than zero" : undefined;
 
   const canRepeat = !isEditing || transaction.recurring_id == null;
   const ownRepeat =
@@ -534,6 +576,28 @@ export function TransactionSheet({
     })();
   };
 
+  // Latest-callback taps for the inline text actions (mobile's nested-text
+  // press and the "Add a note" / "Unlink" touchables).
+  const latestAction = useRef({ changeType, handleUnlinkLiability, unlinking });
+  latestAction.current = { changeType, handleUnlinkLiability, unlinking };
+  const tapExpenseHint = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => latestAction.current.changeType("expense");
+    return recognizer;
+  }, []);
+  const tapUnlink = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {
+      if (!latestAction.current.unlinking) latestAction.current.handleUnlinkLiability();
+    };
+    return recognizer;
+  }, []);
+  const tapAddNote = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => setNoteOpen(true);
+    return recognizer;
+  }, []);
+
   return (
     <>
       <SheetHost visible={visible} onClose={closeSheet} embedded={embedded}>
@@ -564,93 +628,112 @@ export function TransactionSheet({
             </View>
           }
         >
-          <ScrollView layout={{ flex: 1 }}>
+          <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false}>
             <ScrollViewContent layout={{ paddingBottom: 8 }}>
-              <Text {...fieldLabelText()}>Type</Text>
+              <AppText {...fieldLabelText()}>Type</AppText>
               <TypeSwitch value={type} onChange={changeType} />
               {isTransfer ? (
-                <Text color={palette.inkSoft} fontSize={13} lineHeight={18} layout={{ marginTop: 8 }}>
-                  Between your own accounts. Sending to someone else? Add it as an expense.
-                </Text>
+                // Money sent to someone else leaves the user's money, so it's spending, not a transfer.
+                // (Renderer Text has no nested spans, so the second sentence is its own tappable
+                // text in a wrapping row; its box is padded to a 44pt hit height.)
+                <View layout={{ marginTop: 8, flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
+                  <AppText fontSize={13} lineHeight={20} color={palette.inkSoft}>
+                    {"Between your own accounts. "}
+                  </AppText>
+                  <View
+                    layout={{ minHeight: 44, justifyContent: "center" }}
+                    gestureRecognizers={[tapExpenseHint]}
+                  >
+                    <AppText fontWeight="semibold" fontSize={13} lineHeight={20} color={palette.verdigrisLt}>
+                      Sending to someone else? Add it as an expense.
+                    </AppText>
+                  </View>
+                </View>
               ) : null}
 
               {!isTransfer ? (
                 <View layout={{ marginTop: 16 }}>
-                  <Dropdown
-                    label="Category"
-                    value={category ?? NO_CATEGORY}
+                  <View layout={{ flexDirection: "row", alignItems: "center", marginBottom: 6 }}>
+                    <AppText fontWeight="semibold" fontSize={13} lineHeight={16} color={palette.inkSoft}>
+                      Category
+                    </AppText>
+                    <AppText fontSize={13} lineHeight={16} color={palette.inkSoft}>
+                      {category ? ` · ${categoryLabel(type, category)}` : " · optional"}
+                    </AppText>
+                  </View>
+                  <CategoryIconPicker
                     options={categoryOptions}
-                    onChange={(v) => setCategory(v === NO_CATEGORY ? null : (v as TransactionCategory))}
-                    resetKey={session}
+                    value={category}
+                    // Tapping the selected category again clears it ("Others" in Reports).
+                    onChange={(c) => setCategory((prev) => (prev === c ? null : c))}
                   />
-                  {category ? (
-                    <Text color={palette.inkFaint} fontSize={12} lineHeight={16} layout={{ marginTop: -8, marginBottom: 4 }}>
-                      {categoryLabel(type, category)}
-                    </Text>
-                  ) : null}
                 </View>
               ) : null}
 
-              <View layout={{ marginTop: 16, flexDirection: "row", gap: 12 }}>
+              <View layout={{ marginTop: 16, marginBottom: 16, flexDirection: "row", gap: 12 }}>
                 <View layout={{ flex: 1 }}>
-                  <AmountField label="Amount" value={amount} onChangeText={setAmount} />
+                  <AmountField label="Amount" value={amount} onChangeText={setAmount} hint={amountHint} />
                 </View>
                 <View layout={{ flex: 1 }}>
                   <DateField label="Date" value={dateText} onChange={setDateText} placeholder={ymdToday()} />
                   {dateText.trim() && !isoDate ? (
-                    <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
-                      Enter a real date like 2026-12-12.
-                    </Text>
+                    <AppText {...errorText()}>Enter a real date like 2026-12-12.</AppText>
                   ) : null}
                 </View>
               </View>
 
-              <View layout={{ marginTop: 16 }}>
-                {isTransfer ? (
-                  <>
-                    <Dropdown
-                      label="From"
-                      value={accountId}
-                      options={fromOptions}
-                      onChange={(id) => {
-                        setAccountId(id);
-                        if (lineOf(id) && lineOf(id)?.asset_id === lineOf(toAccountId)?.asset_id) {
-                          setToAccountId(NO_ACCOUNT);
-                        }
-                      }}
-                      resetKey={session}
-                    />
-                    <Dropdown
-                      label="To"
-                      value={toAccountId}
-                      options={toOptions}
-                      onChange={setToAccountId}
-                      resetKey={session}
-                    />
-                  </>
-                ) : (
+              {isTransfer ? (
+                <>
                   <Dropdown
-                    label="Account (optional)"
+                    label="From"
                     value={accountId}
-                    options={accountOptions}
-                    onChange={setAccountId}
+                    options={fromOptions}
+                    onChange={(id) => {
+                      setAccountId(id);
+                      if (lineOf(id) && lineOf(id)?.asset_id === lineOf(toAccountId)?.asset_id) {
+                        setToAccountId(NO_ACCOUNT);
+                      }
+                    }}
                     resetKey={session}
                   />
-                )}
-                {accountEffect ? (
-                  <Text color={palette.inkSoft} fontSize={13} lineHeight={18} layout={{ marginBottom: 8 }}>
-                    {accountEffect}
-                  </Text>
-                ) : null}
-              </View>
+                  <Dropdown
+                    label="To"
+                    value={toAccountId}
+                    options={toOptions}
+                    onChange={setToAccountId}
+                    resetKey={session}
+                  />
+                </>
+              ) : (
+                <Dropdown
+                  label="Account (optional)"
+                  value={accountId}
+                  options={accountOptions}
+                  onChange={setAccountId}
+                  resetKey={session}
+                />
+              )}
+              {accountEffect ? (
+                <AppText color={palette.inkSoft} fontSize={13} lineHeight={20} layout={{ marginTop: -8, marginBottom: 16 }}>
+                  {accountEffect}
+                </AppText>
+              ) : null}
 
               {isLinkedPayment ? (
                 <View layout={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-                  <Text color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ flex: 1 }}>
+                  <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ flex: 1 }}>
                     {`Counts toward ${liabilities.find((l) => l.id === transaction.liability_id)?.name || "a commitment"}`}
-                  </Text>
+                  </AppText>
                   {canUnlink ? (
-                    <SilverButton label={unlinking ? "Unlinking" : "Unlink"} variant="text" disabled={unlinking} loading={unlinking} onPress={handleUnlinkLiability} />
+                    <View
+                      layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 16 }}
+                      style={{ opacity: unlinking ? 0.5 : 1 }}
+                      gestureRecognizers={[tapUnlink]}
+                    >
+                      <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.verdigrisLt}>
+                        Unlink
+                      </AppText>
+                    </View>
                   ) : null}
                 </View>
               ) : null}
@@ -664,9 +747,9 @@ export function TransactionSheet({
                     resetKey={session}
                   />
                   {payingId !== NO_LIABILITY ? (
-                    <Text color={palette.inkSoft} fontSize={13} lineHeight={18} layout={{ marginTop: -8, marginBottom: 16 }}>
+                    <AppText color={palette.inkSoft} fontSize={13} lineHeight={20} layout={{ marginTop: -8, marginBottom: 16 }}>
                       {`Saving counts ${money} toward it, and pays down its balance if it has one.`}
-                    </Text>
+                    </AppText>
                   ) : null}
                 </View>
               ) : null}
@@ -696,26 +779,26 @@ export function TransactionSheet({
                         ))}
                       </View>
                       {nextRepeatText ? (
-                        <Text color={palette.inkSoft} fontSize={13} lineHeight={18} layout={{ marginTop: 8 }}>
+                        <AppText color={palette.inkSoft} fontSize={13} lineHeight={20} layout={{ marginTop: 8 }}>
                           {`Next one is due ${nextRepeatText}.`}
-                        </Text>
+                        </AppText>
                       ) : null}
                     </View>
                   ) : null}
                 </View>
               ) : ownRepeat ? (
-                <Text color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginBottom: 16 }}>
+                <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginBottom: 16 }}>
                   {`Part of a ${FREQUENCY_WORDS[ownRepeat.frequency].label.toLowerCase()} repeat. Stop it from Repeating on the Activity screen.`}
-                </Text>
+                </AppText>
               ) : null}
 
               <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>Description (optional)</Text>
+                <AppText {...fieldLabelText()}>Description (optional)</AppText>
                 <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                   <TextInput
                     key={`desc-${session}`}
                     defaultValue={description}
-                    placeholder={isTransfer ? "e.g. Top up, Monthly savings" : "e.g. Salary, Groceries"}
+                    placeholder={isTransfer ? "e.g., Top up, Monthly savings" : "e.g., Salary, Groceries"}
                     layout={{ flex: 1 }}
                     onTextChanged={(change) => setDescription(change.text)}
                   />
@@ -737,7 +820,7 @@ export function TransactionSheet({
                   />
                   {taxReliefCategory ? (
                     <View layout={{ marginBottom: 16 }}>
-                      <Text {...fieldLabelText()}>Assessment year (YA)</Text>
+                      <AppText {...fieldLabelText()}>Assessment year (YA)</AppText>
                       <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                         <TextInput
                           key={`ya-${session}-${taxReliefCategory}`}
@@ -752,35 +835,54 @@ export function TransactionSheet({
                 </View>
               ) : null}
 
-              <View layout={{ marginBottom: 8 }}>
-                <Text {...fieldLabelText()}>Note</Text>
-                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <TextInput
-                    key={`note-${session}`}
-                    defaultValue={note}
-                    placeholder="Any extra detail"
-                    layout={{ flex: 1 }}
-                    onTextChanged={(change) => setNote(change.text)}
-                  />
+              {isEditing ? (
+                <ReceiptsSection
+                  transactionId={transaction.id}
+                  onDeleteRequest={(receipt) => setReceiptToDelete(receipt)}
+                  reloadKey={receiptsReloadKey}
+                />
+              ) : (
+                <ReceiptsSection
+                  transactionId={draftTransactionId}
+                  onRequireTransactionId={ensureDraftTransaction}
+                  onDeleteRequest={(receipt) => setReceiptToDelete(receipt)}
+                  reloadKey={receiptsReloadKey}
+                />
+              )}
+
+              {/* Note, tucked away until wanted */}
+              {noteOpen ? (
+                <View layout={{ marginTop: 16 }}>
+                  <AppText {...fieldLabelText()}>Note</AppText>
+                  <View layout={{ ...fieldBoxLayout(), paddingVertical: 12 }} style={fieldBoxStyle()}>
+                    <TextInput
+                      key={`note-${session}`}
+                      defaultValue={note}
+                      placeholder="Any extra detail"
+                      multiline
+                      layout={{ flex: 1 }}
+                      onTextChanged={(change) => setNote(change.text)}
+                    />
+                  </View>
                 </View>
-                <Text {...hintText()}>{`Optional, saved with the transaction.`}</Text>
-              </View>
-              <View layout={{ marginTop: 8, marginBottom: 8 }}>
-                {isEditing ? (
-                  <ReceiptsSection
-                    transactionId={transaction.id}
-                    onDeleteRequest={(receipt) => setReceiptToDelete(receipt)}
-                    reloadKey={receiptsReloadKey}
-                  />
-                ) : (
-                  <ReceiptsSection
-                    transactionId={draftTransactionId}
-                    onRequireTransactionId={ensureDraftTransaction}
-                    onDeleteRequest={(receipt) => setReceiptToDelete(receipt)}
-                    reloadKey={receiptsReloadKey}
-                  />
-                )}
-              </View>
+              ) : (
+                <View
+                  layout={{
+                    marginTop: 8,
+                    minHeight: 44,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    alignSelf: "flex-start",
+                  }}
+                  gestureRecognizers={[tapAddNote]}
+                >
+                  <SilverIcon name="create-outline" size={18} color={palette.inkSoft} />
+                  <AppText fontSize={14} lineHeight={20} color={palette.inkSoft}>
+                    Add a note
+                  </AppText>
+                </View>
+              )}
             </ScrollViewContent>
           </ScrollView>
         </Sheet>
@@ -808,12 +910,20 @@ export function TransactionSheet({
   );
 }
 
+const TYPE_ICONS: Record<TransactionType, string> = {
+  income: "arrow-down",
+  expense: "arrow-up",
+  transfer: "swap-horizontal",
+};
+
+/** Income / Expense / Transfer: three equal segments, every option one tap. */
 function TypeSwitch({ value, onChange }: { value: TransactionType; onChange: (t: TransactionType) => void }) {
   return (
     <View layout={{ flexDirection: "row", gap: 8 }}>
       {TRANSACTION_TYPES.map((t) => (
-        <Chip
+        <TypeSegment
           key={t}
+          icon={TYPE_ICONS[t]}
           label={TRANSACTION_TYPE_LABELS[t]}
           selected={t === value}
           onPress={() => onChange(t)}
@@ -823,12 +933,99 @@ function TypeSwitch({ value, onChange }: { value: TransactionType; onChange: (t:
   );
 }
 
-function FrequencyChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  return <Chip label={label} selected={selected} onPress={onPress} />;
+function TypeSegment({
+  icon,
+  label,
+  selected,
+  onPress,
+}: {
+  icon: string;
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const latest = useRef({ selected, onPress });
+  latest.current = { selected, onPress };
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {
+      // Already selected: mobile returns before the haptic.
+      if (latest.current.selected) return;
+      haptic.select();
+      latest.current.onPress();
+    };
+    return recognizer;
+  }, []);
+  return (
+    <View
+      layout={{
+        minHeight: 44,
+        flex: 1,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        borderWidth: 1,
+        paddingHorizontal: 8,
+      }}
+      style={{
+        borderColor: selected ? palette.verdigrisLt : palette.verdigrisDeep,
+        background: selected ? palette.verdigrisDeep : "transparent",
+        cornerRadius: 999,
+      }}
+      gestureRecognizers={[tap]}
+    >
+      <SilverIcon name={icon} size={15} color={selected ? palette.inkBright : palette.inkSoft} />
+      <AppText
+        fontSize={14}
+        lineHeight={20}
+        fontWeight={selected ? "semibold" : "regular"}
+        color={selected ? palette.inkBright : palette.ink}
+        numberOfLines={1}
+      >
+        {label}
+      </AppText>
+    </View>
+  );
 }
 
-/** One segmented/pill option: TapGestureRecognizer on the chip box (renderer press pattern). */
-function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+/**
+ * Categories as 44pt icon cells (mobile's CategoryIconPicker). Mobile lays
+ * them in one sideways-scrolling row; here they wrap (see the sheet header
+ * note). The chosen name is spelled out by the field label above.
+ */
+function CategoryIconPicker({
+  options,
+  value,
+  onChange,
+}: {
+  options: IconOption[];
+  value: TransactionCategory | null;
+  onChange: (value: TransactionCategory) => void;
+}) {
+  return (
+    <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {options.map((o) => (
+        <CategoryCell
+          key={o.value}
+          icon={o.icon}
+          selected={o.value === value}
+          onPress={() => onChange(o.value)}
+        />
+      ))}
+    </View>
+  );
+}
+
+function CategoryCell({
+  icon,
+  selected,
+  onPress,
+}: {
+  icon: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
   const latest = useRef(onPress);
   latest.current = onPress;
   const tap = useMemo(() => {
@@ -840,8 +1037,50 @@ function Chip({ label, selected, onPress }: { label: string; selected: boolean; 
     return recognizer;
   }, []);
   return (
+    <View
+      layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderWidth: 1 }}
+      style={{
+        borderColor: selected ? palette.verdigrisLt : palette.verdigrisDeep,
+        background: selected ? palette.verdigrisDeep : "transparent",
+        cornerRadius: 12,
+      }}
+      gestureRecognizers={[tap]}
+    >
+      <SilverIcon name={icon} size={20} color={selected ? palette.inkBright : palette.ink} />
+    </View>
+  );
+}
+
+function FrequencyChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  // Mobile haptics only when the frequency actually changes.
+  return <Chip label={label} selected={selected} hapticOnTap={!selected} onPress={onPress} />;
+}
+
+/** One segmented/pill option: TapGestureRecognizer on the chip box (renderer press pattern). */
+function Chip({
+  label,
+  selected,
+  hapticOnTap = true,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  hapticOnTap?: boolean;
+  onPress: () => void;
+}) {
+  const latest = useRef({ onPress, hapticOnTap });
+  latest.current = { onPress, hapticOnTap };
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {
+      if (latest.current.hapticOnTap) haptic.select();
+      latest.current.onPress();
+    };
+    return recognizer;
+  }, []);
+  return (
     <View layout={chipLayout()} style={chipStyle(selected)} gestureRecognizers={[tap]}>
-      <Text {...chipText(selected)}>{label}</Text>
+      <AppText {...chipText(selected)}>{label}</AppText>
     </View>
   );
 }

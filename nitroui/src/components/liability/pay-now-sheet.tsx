@@ -1,25 +1,30 @@
 import { useEffect, useMemo, useState } from "react";
-import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
-import { ErrorModal } from "../modal/error-modal";
-import { useErrorModal } from "../modal/useErrorModal";
-import { DateField } from "../silver/date-field";
-import { Dropdown, type DropdownOption } from "../silver/dropdown";
-import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
-import { MoneyInput } from "../silver/money-input";
-import { Sheet } from "../silver/sheet";
-import { SheetHost } from "../silver/sheet-host";
-import { SilverButton } from "../silver/silver-button";
+import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
+import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
 import type { LiabilityInterface } from "../../interface/liability";
 import { getAllAllocations } from "../../local/asset-service";
 import { payLiability } from "../../local/commitment-payment";
 import { round2 } from "../../local/money";
 import { today } from "../../local/recurring-service";
+import { ErrorModal } from "../modal/error-modal";
+import { useErrorModal } from "../modal/useErrorModal";
+import { AppText } from "../silver/app-text";
+import { DateField } from "../silver/date-field";
+import { Dropdown, type DropdownOption } from "../silver/dropdown";
+import { errorText } from "../silver/field-styles";
+import { MoneyInput } from "../silver/money-input";
+import { Sheet } from "../silver/sheet";
+import { SheetHost } from "../silver/sheet-host";
+import { SilverButton } from "../silver/silver-button";
 
 // Pay-now form, ported from mobile's inline make-payment flow
 // (mobile/components/liability/index.tsx LiabilityListItem and
 // mobile/app/liability/[id].tsx LiabilityCard) plus its PayFromDropdown
-// (mobile/components/liability/pay-from.tsx).
+// (mobile/components/liability/pay-from.tsx): the account choice first
+// (compact dropdown, label inside the field), then the amount box, 8
+// apart. The sheet keeps the nitro fill + pinned-footer shape, so the
+// inline "Pay Now" button becomes the footer action.
 //
 // Differences from mobile, per the nitro port conventions:
 // - Account choices come from getAllAllocations() filtered to cash,
@@ -30,8 +35,13 @@ import { today } from "../../local/recurring-service";
 // - Mobile's inline form has no date (payLiability stamps now); here the
 //   shared DateField (default today) supplies `paidAt` as UTC-midnight ISO,
 //   the same ymdToIso conversion transaction-sheet.tsx uses.
+// - The amount box follows mobile's inline input look (min-height 48,
+//   radius 12, ink-soft border on ground, padding 12/8) rather than the
+//   raised sheet field, mirroring the mobile pay form exactly.
 // - Errors surface via ErrorModal rendered after SheetHost (sibling order
-//   paints it above the sheet scrim), as in liability-sheet.tsx.
+//   paints it above the sheet scrim), as in liability-sheet.tsx. The
+//   amount in the editable field stays visible under hide-amounts, as in
+//   mobile; no other stored amount is displayed here.
 
 type Props = {
   visible: boolean;
@@ -72,6 +82,7 @@ export function PayNowSheet({ visible, liability, onClose, onSaved }: Props) {
   const [payFrom, setPayFrom] = useState("");
   const [dateText, setDateText] = useState(today());
   const [attempted, setAttempted] = useState(false);
+  const [touched, setTouched] = useState({ amount: false, payFrom: false, date: false });
   const [busy, setBusy] = useState(false);
   const [seedKey, setSeedKey] = useState(0);
 
@@ -83,6 +94,7 @@ export function PayNowSheet({ visible, liability, onClose, onSaved }: Props) {
     setPayFrom(liability?.pay_from_asset_id != null ? String(liability.pay_from_asset_id) : "");
     setDateText(today());
     setAttempted(false);
+    setTouched({ amount: false, payFrom: false, date: false });
     setSeedKey((k) => k + 1);
 
     let cancelled = false;
@@ -129,11 +141,12 @@ export function PayNowSheet({ visible, liability, onClose, onSaved }: Props) {
     payFrom: payFrom === "" ? "Choose where this payment comes from" : null,
     date: ymdToIso(dateText) == null ? "Enter the payment date as YYYY-MM-DD" : null,
   };
+  const isComplete = !errors.amount && !errors.payFrom && !errors.date;
 
   const handlePay = async () => {
     if (!liability) return;
     setAttempted(true);
-    if (errors.amount || errors.payFrom || errors.date) return;
+    if (!isComplete) return;
     const paidAt = ymdToIso(dateText);
     if (paidAt == null || amountNum == null) return;
     setBusy(true);
@@ -147,9 +160,11 @@ export function PayNowSheet({ visible, liability, onClose, onSaved }: Props) {
         assetId: payFrom === NO_ACCOUNT ? null : Number(payFrom),
         paidAt,
       });
+      haptic.success();
       onSaved?.();
       onClose();
     } catch (err) {
+      haptic.error();
       showError({ message: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusy(false);
@@ -166,67 +181,91 @@ export function PayNowSheet({ visible, liability, onClose, onSaved }: Props) {
           onClose={onClose}
           footer={
             <SilverButton
-              label={busy ? "Paying…" : "Pay now"}
+              label="Pay Now"
               variant="primary"
               full
               loading={busy}
-              disabled={busy}
+              disabled={!isComplete || busy}
               onPress={handlePay}
             />
           }
         >
           <ScrollView layout={{ flex: 1 }}>
             <ScrollViewContent layout={{ paddingBottom: 8 }}>
-              <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>Amount</Text>
-                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <Text color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
-                    RM
-                  </Text>
-                  <MoneyInput
-                    placeholder="0.00"
-                    value={amount}
-                    onChangeText={setAmount}
-                    editable={!busy}
-                    layout={{ flex: 1 }}
+              <View layout={{ gap: 8 }}>
+                <View>
+                  <Dropdown
+                    label="Pay from"
+                    value={payFrom}
+                    options={payFromOptions}
+                    onChange={(v) => {
+                      setPayFrom(v);
+                      setTouched((t) => ({ ...t, payFrom: true }));
+                    }}
+                    placeholder="Select account"
+                    compact
+                    resetKey={seedKey}
+                    disabled={busy}
                   />
+                  {attempted || touched.payFrom ? (
+                    errors.payFrom ? (
+                      <AppText {...errorText()}>{errors.payFrom}</AppText>
+                    ) : null
+                  ) : null}
                 </View>
-                {attempted && errors.amount ? (
-                  <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
-                    {errors.amount}
-                  </Text>
-                ) : null}
+
+                <View>
+                  <View
+                    layout={{
+                      minHeight: 48,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      borderWidth: 1,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                    }}
+                    style={{
+                      background: palette.ground,
+                      borderColor: palette.inkSoft,
+                      cornerRadius: 12,
+                      opacity: busy ? 0.5 : 1,
+                    }}
+                  >
+                    <MoneyInput
+                      placeholder="Amount (RM)"
+                      value={amount}
+                      onChangeText={(v) => {
+                        setAmount(v);
+                        setTouched((t) => ({ ...t, amount: true }));
+                      }}
+                      editable={!busy}
+                      layout={{ flex: 1 }}
+                    />
+                  </View>
+                  {attempted || touched.amount ? (
+                    errors.amount ? (
+                      <AppText {...errorText()}>{errors.amount}</AppText>
+                    ) : null
+                  ) : null}
+                </View>
               </View>
 
-              <Dropdown
-                label="Pay from"
-                value={payFrom}
-                options={payFromOptions}
-                onChange={setPayFrom}
-                placeholder="Select account"
-                resetKey={seedKey}
-              />
-              {attempted && errors.payFrom ? (
-                <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginBottom: 16 }}>
-                  {errors.payFrom}
-                </Text>
-              ) : null}
-
-              <View layout={{ marginBottom: 16 }}>
+              <View layout={{ marginTop: 16 }}>
                 <DateField
                   label="Payment date"
                   value={dateText}
-                  onChange={setDateText}
+                  onChange={(iso) => {
+                    setDateText(iso);
+                    setTouched((t) => ({ ...t, date: true }));
+                  }}
                   placeholder={today()}
                   disabled={busy}
                 />
-                {attempted && errors.date ? (
-                  <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
-                    {errors.date}
-                  </Text>
-                ) : (
-                  <Text {...hintText()}>Tap to choose the payment date.</Text>
-                )}
+                {attempted || touched.date ? (
+                  errors.date ? (
+                    <AppText {...errorText()}>{errors.date}</AppText>
+                  ) : null
+                ) : null}
               </View>
             </ScrollViewContent>
           </ScrollView>
@@ -234,5 +273,5 @@ export function PayNowSheet({ visible, liability, onClose, onSaved }: Props) {
       </SheetHost>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
     </>
-  )
+  );
 }

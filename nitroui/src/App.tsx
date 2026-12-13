@@ -1,31 +1,20 @@
-import { useEffect, useMemo, useState, type ComponentType } from 'react'
+import { useEffect, useRef, useState, type ComponentType } from 'react'
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
-import { Provider, getDefaultStore, useAtom, useAtomValue } from 'jotai'
-import { Platform } from 'nitro-ui-core'
-import { createBottomTabNavigator, createStackNavigator, NavigationContainer, type TabBarSymbol } from 'nitro-ui-navigation'
-import { TapGestureRecognizer, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer'
-import tabHomeIcon from './assets/icons/tab-home.svg'
-import tabActivityIcon from './assets/icons/tab-activity.svg'
-import tabCommitmentIcon from './assets/icons/tab-commitment.svg'
-import tabReportsIcon from './assets/icons/tab-reports.svg'
-import tabGoalsIcon from './assets/icons/tab-goals.svg'
-import tabZakatIcon from './assets/icons/tab-zakat.svg'
-import tabRemindersIcon from './assets/icons/tab-reminders.svg'
-import tabVaultIcon from './assets/icons/tab-vault.svg'
-import tabTaxIcon from './assets/icons/tab-tax.svg'
-import tabThemeIcon from './assets/icons/tab-theme.svg'
-import tabBackupIcon from './assets/icons/tab-backup.svg'
-import tabMoreIcon from './assets/icons/tab-more.svg'
+import { Provider, getDefaultStore, useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { createStackNavigator, NavigationContainer } from 'nitro-ui-navigation'
+import { View } from 'nitro-ui-renderer'
 import { palette } from './constants/palette'
 import { applyPalette, syncCssVariables } from './constants/themes'
 import { normalizeDockSlots } from './constants/destinations'
-import { haptic } from './constants/motion'
 import { navigateToAssetDetail, navigateToDestination, navigateToLiabilityDetail, navigationRef } from './hooks/use-destination-nav'
 import { addDeepLinkListener, getInitialDeepLink, parseDeepLink } from './platform/deep-links'
-import { QuickAddSheet } from './components/silver/quick-add'
+import { QuickAddSheet, type QuickAddMode } from './components/silver/quick-add'
+import { Dock, MORE_TAB } from './components/silver/dock'
+import { sheetOpenCountAtom } from './components/silver/sheet-host'
+import { PushedScreen, TabScreen } from './components/silver/screen-mode'
 import { dockSlotsAtom } from './state/dock.state'
-import { getThemeSettings } from './local/ui-settings-service'
-import { customThemeAtom, themeIdAtom } from './state/theme.state'
+import { getDockSlots, getThemeSettings } from './local/ui-settings-service'
+import { customThemeAtom, themeIdAtom, themeReopen } from './state/theme.state'
 import { purgeLegacyDataSourceKey, shouldShowSignInGate } from './local/data-source'
 import { initServerSession, onServerSessionChange } from './local/server-session'
 import { drainPendingBackgroundTasks } from './platform/background-tasks'
@@ -80,8 +69,9 @@ import { ZakatScreen } from './screens/ZakatScreen'
 //     |- Theme       tab twin of destination "theme"      (mobile tab "tab-theme",    href "/theme")
 //     |- Backup      tab twin of destination "backup"     (mobile tab "tab-backup",   href "/backup")
 //     |- More        always-last tab, no DESTINATIONS entry
-//   The live Tab navigator only registers the twins of the pinned dock
-//   slots (in slot order) + More; see Tabs() below.
+//   Tabs is a custom switcher (see Tabs() below): it renders the twins of
+//   the pinned dock slots (in slot order) + More over the ported Dock,
+//   selected by the `screen` route param.
 //   HomePushed        destination "home"       (mobile pushed href "/home")
 //   ActivityPushed    destination "activity"   (mobile pushed href "/activity")
 //   CommitmentPushed  destination "commitment" (mobile pushed href "/commitments")
@@ -130,105 +120,191 @@ type RootStackRoutes = {
   LiabilityDetail: { id: string }
 }
 
-const Tab = createBottomTabNavigator<TabRoutes>()
 const Stack = createStackNavigator<RootStackRoutes>()
 
 // Dock-driven tab twins: destination id -> tab route + screen component
-// (the same component as its pushed stack twin below) + iOS SF Symbol
-// (validated against the installed sf-symbols-typescript types via
-// TabBarSymbol). `title` is the destination's short label (mobile dock
-// parity). Keep route names in sync with TAB_ROUTE_BY_DESTINATION_ID in
-// src/hooks/use-destination-nav.ts.
+// (the same component as its pushed stack twin below). `title` is the
+// destination's short label (mobile dock parity). Keep route names in
+// sync with TAB_ROUTE_BY_DESTINATION_ID in src/hooks/use-destination-nav.ts.
+// The native tab-bar icons that used to live here (SF Symbols / Android
+// SVGs) are gone with the native tab bar: components/silver/dock.tsx
+// renders mobile's Ionicons-style glyphs itself.
 type TabTwin = {
   route: Exclude<keyof TabRoutes, 'More'>
   component: ComponentType<any>
-  sfSymbol: TabBarSymbol['sfSymbol']
-  androidIcon: typeof tabHomeIcon
   title: string
 }
 
 const TAB_TWIN_BY_DESTINATION_ID: Record<string, TabTwin> = {
-  home: { route: 'Home', component: HomeScreen, sfSymbol: 'house', androidIcon: tabHomeIcon, title: 'Home' },
-  activity: { route: 'Activity', component: TransactionsScreen, sfSymbol: 'arrow.left.arrow.right', androidIcon: tabActivityIcon, title: 'Activity' },
-  commitment: { route: 'Commitment', component: CommitmentsScreen, sfSymbol: 'creditcard', androidIcon: tabCommitmentIcon, title: 'Commitment' },
-  reports: { route: 'Reports', component: ReportsScreen, sfSymbol: 'chart.pie', androidIcon: tabReportsIcon, title: 'Reports' },
-  goals: { route: 'Goals', component: GoalsScreen, sfSymbol: 'flag', androidIcon: tabGoalsIcon, title: 'Goals' },
-  zakat: { route: 'Zakat', component: ZakatScreen, sfSymbol: 'moon', androidIcon: tabZakatIcon, title: 'Zakat' },
-  reminders: { route: 'Reminders', component: RemindersScreen, sfSymbol: 'bell', androidIcon: tabRemindersIcon, title: 'Reminders' },
-  vault: { route: 'Vault', component: VaultScreen, sfSymbol: 'lock', androidIcon: tabVaultIcon, title: 'Vault' },
-  tax: { route: 'Tax', component: TaxScreen, sfSymbol: 'receipt', androidIcon: tabTaxIcon, title: 'Tax' },
-  theme: { route: 'Theme', component: ThemeScreen, sfSymbol: 'paintpalette', androidIcon: tabThemeIcon, title: 'Theme' },
-  backup: { route: 'Backup', component: BackupScreen, sfSymbol: 'gearshape', androidIcon: tabBackupIcon, title: 'Backup' },
+  home: { route: 'Home', component: HomeScreen, title: 'Home' },
+  activity: { route: 'Activity', component: TransactionsScreen, title: 'Activity' },
+  commitment: { route: 'Commitment', component: CommitmentsScreen, title: 'Commitment' },
+  reports: { route: 'Reports', component: ReportsScreen, title: 'Reports' },
+  goals: { route: 'Goals', component: GoalsScreen, title: 'Goals' },
+  zakat: { route: 'Zakat', component: ZakatScreen, title: 'Zakat' },
+  reminders: { route: 'Reminders', component: RemindersScreen, title: 'Reminders' },
+  vault: { route: 'Vault', component: VaultScreen, title: 'Vault' },
+  tax: { route: 'Tax', component: TaxScreen, title: 'Tax' },
+  theme: { route: 'Theme', component: ThemeScreen, title: 'Theme' },
+  backup: { route: 'Backup', component: BackupScreen, title: 'Backup' },
 }
 
-// Android tab icons: per-destination outline SVGs in assets/icons/tab-*.svg
-// (generated from Ionicons paths; resting state only). Focused variants
-// are not wireable today: no per-state assets exist in src/assets/icons,
-// and nitro-ui-navigation's TabBarIcon is a single TabBarImage |
-// TabBarSymbol with no focused/unfocused slot.
+function componentForTabRoute(route: string): ComponentType<any> {
+  if (route === MORE_TAB) return MoreScreen
+  const twin = Object.values(TAB_TWIN_BY_DESTINATION_ID).find((t) => t.route === route)
+  return twin?.component ?? HomeScreen
+}
+
+// Pushed-screen wrappers, placed exactly where mobile has them
+// (mobile/app/*.tsx): Home/Activity/Commitments/Reports/Zakat/Tax/Theme
+// are wrapped in PushedScreen; Goals/Reminders/Vault/Backup (and
+// ThemeCustom/DockSettings) are BARE — their screens carry explicit
+// onBack/dock props instead. Tab twins are wrapped in TabScreen inside
+// Tabs() below, as mobile's app/(tabs)/* routes do.
+const PushedHomeScreen = () => (
+  <PushedScreen>
+    <HomeScreen />
+  </PushedScreen>
+)
+const PushedActivityScreen = () => (
+  <PushedScreen>
+    <TransactionsScreen />
+  </PushedScreen>
+)
+const PushedCommitmentScreen = () => (
+  <PushedScreen>
+    <CommitmentsScreen />
+  </PushedScreen>
+)
+const PushedReportsScreen = () => (
+  <PushedScreen>
+    <ReportsScreen />
+  </PushedScreen>
+)
+const PushedZakatScreen = () => (
+  <PushedScreen>
+    <ZakatScreen />
+  </PushedScreen>
+)
+const PushedTaxScreen = () => (
+  <PushedScreen>
+    <TaxScreen />
+  </PushedScreen>
+)
+const PushedThemeScreen = () => (
+  <PushedScreen>
+    <ThemeScreen />
+  </PushedScreen>
+)
 // QueryClientProvider is wired below (mobile parity) so the ported
 // services' hooks and the startup sync components can run; most screens
 // still call the ported local services directly. Jotai: Provider below is
 // bound to the default store (getDefaultStore()), no new store is created.
-function Tabs() {
+// Which quick-add form the centre "+" starts on per tab (mobile dock.tsx
+// ADD_MODE, keyed by nitro tab route name).
+const ADD_MODE: Record<string, QuickAddMode> = {
+  Home: 'asset',
+  Activity: 'transaction',
+  Commitment: 'commitment',
+  Goals: 'goal',
+}
+
+// Tab shell: mobile's Dock as the only tab bar. Investigated wiring routes
+// (nitro-ui-navigation 0.6.0 types + docs): createBottomTabNavigator's
+// NavigatorProps have no custom `tabBar` prop, TabNavigationOptions has
+// no tabBarStyle/visibility option (title/icon/badge/lazy only), and the
+// NavigationTabs native spec exposes no hide API — so the native bar
+// cannot be replaced or hidden through the navigator, and an overlay
+// Dock sibling would still sit under the iOS UITabBar. The working route
+// is this custom switcher: Tabs is a plain stack screen that renders the
+// active tab twin (TabScreen-wrapped, as mobile's (tabs) routes) over
+// the ported Dock, keeping visited tabs mounted (hidden) like mobile's
+// lazy tab navigator. The external contract is preserved: navigate(
+// "Tabs", { screen }) — used by useDestinationNav for pinned destinations,
+// deep links and sign-in landing — is read from route params and switches
+// the active tab. When the current tab is unpinned (e.g. from
+// DockSettings above it) the first slot takes over, as mobile's Dock
+// effect does. Known divergence: Android Back at the tab root exits
+// instead of mobile's backBehavior="firstRoute" hop to the first tab.
+function Tabs(props: { route?: { params?: { screen?: string } } }) {
+  const sheetOpenCount = useAtomValue(sheetOpenCountAtom)
   const rawSlots = useAtomValue(dockSlotsAtom)
   // normalizeDockSlots guarantees 3 distinct known ids (defaults otherwise),
-  // so empty/invalid slots can never produce an empty tab bar.
+  // so empty/invalid slots can never produce an empty bar.
   const slots = normalizeDockSlots(rawSlots)
+  const slotKey = slots.join(',')
   const twins = slots
     .map((id) => TAB_TWIN_BY_DESTINATION_ID[id])
     .filter((twin): twin is TabTwin => twin !== undefined)
   const pinned = twins.length > 0 ? twins : [TAB_TWIN_BY_DESTINATION_ID.home]
-  const insets = useSafeAreaInsets()
+  const [activeRoute, setActiveRoute] = useState<string>(pinned[0].route)
+  const [visited, setVisited] = useState<string[]>([pinned[0].route])
   const [quickAddOpen, setQuickAddOpen] = useState(false)
-  // Centre "+" above the native tab bar: QuickAddButton's floating mode is
-  // fixed bottom-right (right: 20), so compose the same gold circle here
-  // (TapGestureRecognizer + selection haptic, as in quick-add.tsx) and open
-  // the shared QuickAddSheet. Sibling of the Tab navigator, so it shows on
-  // every tab screen and never on pushed routes (which have no tab bar).
-  const quickAddTap = useMemo(() => {
-    const recognizer = new TapGestureRecognizer()
-    recognizer.onTap = () => {
-      haptic.select()
-      setQuickAddOpen(true)
+
+  const markVisited = (route: string) =>
+    setVisited((prev) => (prev.includes(route) ? prev : [...prev, route]))
+
+  // External tab switches (navigate("Tabs", { screen })) arrive as params.
+  const paramScreen = props.route?.params?.screen
+  useEffect(() => {
+    if (!paramScreen) return
+    const routes = [...pinned.map((t) => t.route), MORE_TAB]
+    if (routes.includes(paramScreen)) {
+      setActiveRoute(paramScreen)
+      markVisited(paramScreen)
     }
-    return recognizer
-  }, [])
-  // nitro-ui-navigation has no custom tabBar and shows every registered
-  // Tab.Screen, so remount the navigator (key = slot list) registering
-  // ONLY the pinned twins, in dock order, + More last.
+    // pinned is derived from slotKey; re-run when either changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paramScreen, slotKey])
+
+  // The current tab was just unpinned: jump to the first slot.
+  useEffect(() => {
+    const routes = [...pinned.map((t) => t.route), MORE_TAB]
+    if (!routes.includes(activeRoute)) {
+      const first = pinned[0].route
+      setActiveRoute(first)
+      markVisited(first)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slotKey, activeRoute])
+
+  const selectTab = (route: string) => {
+    setActiveRoute(route)
+    markVisited(route)
+  }
+
   return (
-    <>
-    <Tab.Navigator key={slots.join(',')} initialRouteName={pinned[0].route}>
-      {pinned.map((twin) => (
-        <Tab.Screen
-          key={twin.route}
-          name={twin.route}
-          component={twin.component}
-          options={{
-            title: twin.title,
-            tabBarIcon: Platform.select({
-              ios: { sfSymbol: twin.sfSymbol },
-              android: twin.androidIcon,
-            }),
-          }}
-        />
-      ))}
-      <Tab.Screen name="More" component={MoreScreen} options={{ title: 'More', tabBarIcon: Platform.select({ ios: { sfSymbol: 'ellipsis.circle' }, android: tabMoreIcon }) }} />
-    </Tab.Navigator>
-    <View
-      layout={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 56, alignItems: 'center' }}
-    >
-      <View
-        layout={{ width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderWidth: 1 }}
-        style={{ background: palette.gold, borderColor: palette.gold, cornerRadius: 28 }}
-        gestureRecognizers={[quickAddTap]}
-      >
-        <Text color={palette.ground} fontSize={28} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">+</Text>
-      </View>
+    <View layout={{ flex: 1 }}>
+      {visited.map((route) => {
+        const Component = componentForTabRoute(route)
+        const isActive = route === activeRoute
+        return (
+          <View
+            key={route}
+            isUserInteractionEnabled={isActive}
+            layout={
+              isActive
+                ? { flex: 1 }
+                : { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }
+            }
+            style={isActive ? undefined : { opacity: 0 }}
+          >
+            <TabScreen>
+              <Component />
+            </TabScreen>
+          </View>
+        )
+      })}
+      {sheetOpenCount === 0 ? (
+        <Dock activeRoute={activeRoute} onTabPress={selectTab} onCentrePress={() => setQuickAddOpen(true)} />
+      ) : null}
+      <QuickAddSheet
+        visible={quickAddOpen}
+        onClose={() => setQuickAddOpen(false)}
+        initialMode={ADD_MODE[activeRoute] ?? 'transaction'}
+        showSwitcher
+      />
     </View>
-    <QuickAddSheet visible={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
-    </>
   )
 }
 
@@ -250,17 +326,28 @@ export function App() {
   const [needsSignIn, setNeedsSignIn] = useState(false)
   const [themeId, setThemeIdAtom] = useAtom(themeIdAtom)
   const [custom, setCustomAtom] = useAtom(customThemeAtom)
+  const setDockSlotsAtom = useSetAtom(dockSlotsAtom)
+  const dockSlots = useAtomValue(dockSlotsAtom)
+  // Latest dock slots for the session listener below (mount-only effect
+  // closure cannot read the atom value directly).
+  const dockSlotsRef = useRef(dockSlots)
+  dockSlotsRef.current = dockSlots
   const themeKey = themeId === 'custom' ? `custom-${JSON.stringify(custom)}` : themeId
   // Load saved theme before first paint of the navigator tree (mirrors
   // mobile _layout): applyPalette mutates the live JS palette object.
   useEffect(() => {
-    getThemeSettings()
+    const themeLoad = getThemeSettings()
       .then((t) => {
         setCustomAtom(t.custom)
         setThemeIdAtom(t.themeId)
       })
       .catch((err) => console.warn('Failed to load theme', err))
-      .finally(() => setThemeLoaded(true))
+    // Mobile _layout hydrates the dock slots alongside the theme, so the
+    // first paint already shows the saved tab bar.
+    const dockLoad = getDockSlots()
+      .then((slots) => setDockSlotsAtom(normalizeDockSlots(slots)))
+      .catch((err) => console.warn('Failed to load tab bar layout', err))
+    Promise.all([themeLoad, dockLoad]).finally(() => setThemeLoaded(true))
     // Once: subsequent changes flow through ThemeScreen (apply + persist +
     // atom); remount via themeKey below recolors palette readers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -269,9 +356,9 @@ export function App() {
   // (mirrors mobile _layout): purge the retired mode key, load the server
   // session, then keep `needsSignIn` in step with sign-in/sign-out anywhere
   // in the app. Signing in drops query results fetched for the previous
-  // account (resetQueries, as mobile does); mobile also navigates to the
-  // first dock tab synchronously here — skipped in NitroUI (the gate
-  // simply lifts over the current screen).
+  // account (resetQueries, as mobile does) and land on the first dock tab
+  // via the Tabs route params (mobile navigates to the first slot
+  // synchronously here).
   // Note: HomeScreen also calls initServerSession() (its own smoke read);
   // the re-read is idempotent, so no duplication risk.
   useEffect(() => {
@@ -294,10 +381,21 @@ export function App() {
     const offSession = onServerSessionChange((s) => {
       const wasSignedIn = signedIn
       signedIn = s !== null
-      refreshGate()
       if (s !== null && !wasSignedIn) {
+        // Land on the first dock tab before the gate lifts (mobile
+        // _layout): switch Tabs to the first slot via route params.
+        const firstId = normalizeDockSlots(dockSlotsRef.current)[0]
+        const firstRoute = firstId ? TAB_TWIN_BY_DESTINATION_ID[firstId]?.route : undefined
+        const nav = navigationRef.current as unknown as {
+          isReady?: () => boolean
+          navigate?: (name: string, params?: Record<string, unknown>) => void
+        } | null
+        if (nav && firstRoute && !(typeof nav.isReady === 'function' && !nav.isReady())) {
+          nav.navigate?.('Tabs', { screen: firstRoute })
+        }
         void queryClient.resetQueries().catch(() => {})
       }
+      refreshGate()
     })
     return () => {
       live = false
@@ -384,6 +482,29 @@ export function App() {
     return () => clearTimeout(timer)
   }, [])
   const ready = startupReady && splashDone
+  // Theme reopen (mobile _layout parity): applying a theme remounts the
+  // tree on themeKey, which resets navigation to the Tabs root; when the
+  // theme screens flagged themeReopen, push the pushed Theme screen again
+  // so the user lands back where they applied it. Mobile skips the push
+  // when its preserved router state already shows a theme route; NitroUI's
+  // remount always resets, so the push is unconditional here (a tab-pinned
+  // Theme therefore reopens as its pushed twin — noted divergence).
+  useEffect(() => {
+    if (!themeReopen.pending) return
+    themeReopen.pending = false
+    if (!ready) return
+    const timer = setTimeout(() => {
+      const nav = navigationRef.current as unknown as {
+        isReady?: () => boolean
+        dispatch?: (action: unknown) => void
+        navigate?: (name: string) => void
+      } | null
+      if (!nav || (typeof nav.isReady === 'function' && !nav.isReady())) return
+      if (typeof nav.dispatch === 'function') nav.dispatch({ type: 'PUSH', payload: { name: 'ThemePushed' } })
+      else nav.navigate?.('ThemePushed')
+    }, 100)
+    return () => clearTimeout(timer)
+  }, [themeKey, ready])
   // Android Back pass-through at the stack root. nitro-ui-navigation's
   // onAndroidBackPress is `() => void` (StackNavigationOptions): there is
   // no boolean return to decline a press — while a handler is installed
@@ -448,16 +569,16 @@ export function App() {
         >
           <Stack.Screen name="Tabs" component={Tabs} />
           <Stack.Screen name="DockSettings" component={DockSettingsScreen} />
-          <Stack.Screen name="HomePushed" component={HomeScreen} />
-          <Stack.Screen name="ActivityPushed" component={TransactionsScreen} />
-          <Stack.Screen name="CommitmentPushed" component={CommitmentsScreen} />
-          <Stack.Screen name="ReportsPushed" component={ReportsScreen} />
+          <Stack.Screen name="HomePushed" component={PushedHomeScreen} />
+          <Stack.Screen name="ActivityPushed" component={PushedActivityScreen} />
+          <Stack.Screen name="CommitmentPushed" component={PushedCommitmentScreen} />
+          <Stack.Screen name="ReportsPushed" component={PushedReportsScreen} />
           <Stack.Screen name="GoalsPushed" component={GoalsScreen} />
-          <Stack.Screen name="ZakatPushed" component={ZakatScreen} />
+          <Stack.Screen name="ZakatPushed" component={PushedZakatScreen} />
           <Stack.Screen name="RemindersPushed" component={RemindersScreen} />
           <Stack.Screen name="VaultPushed" component={VaultScreen} />
-          <Stack.Screen name="TaxPushed" component={TaxScreen} />
-          <Stack.Screen name="ThemePushed" component={ThemeScreen} />
+          <Stack.Screen name="TaxPushed" component={PushedTaxScreen} />
+          <Stack.Screen name="ThemePushed" component={PushedThemeScreen} />
           <Stack.Screen name="ThemeCustom" component={ThemeCustomScreen} />
           <Stack.Screen name="BackupPushed" component={BackupScreen} />
           <Stack.Screen name="AssetDetail" component={AssetDetailScreen} />

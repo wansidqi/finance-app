@@ -1,124 +1,56 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Image, List, ListDataSource, TapGestureRecognizer, Text, View, type ListItem, type ListRenderers } from 'nitro-ui-renderer'
-import { ImageLoader } from 'nitro-ui-renderer/hybrids'
-import { EditDocumentSheet } from '../components/document-vault/edit-document-sheet'
+import { ScrollView, ScrollViewContent, TapGestureRecognizer, TextInput, View } from 'nitro-ui-renderer'
+import { Share } from 'nitro-ui-share'
+import { AppText } from '../components/silver/app-text'
 import { ConfirmDeleteModal } from '../components/modal/confirm-delete-modal'
-import { IconButton } from '../components/silver/icon-button'
+import { ErrorModal } from '../components/modal/error-modal'
+import { useErrorModal } from '../components/modal/useErrorModal'
+import { AddDocumentSheet } from '../components/document-vault/add-document-sheet'
+import { DocumentListItem } from '../components/document-vault/document-list-item'
+import { DocumentPreviewModal } from '../components/document-vault/document-preview-modal'
+import { EditDocumentSheet } from '../components/document-vault/edit-document-sheet'
+import { VaultHeroSkeleton, VaultSkeletonLoader } from '../components/document-vault/skeleton-loader'
+import { HeroCard } from '../components/silver/hero-card'
+import { PageAddButton } from '../components/silver/page-add'
 import { Plate } from '../components/silver/plate'
+import { ScreenFrame } from '../components/silver/screen-frame'
 import { SilverButton } from '../components/silver/silver-button'
+import { SilverIcon } from '../components/silver/silver-icon'
+import { VerdictFigure } from '../components/silver/verdict-figure'
+import { ErrorState } from '../components/silver/screen-state'
+import { CONTENT_INSET, palette } from '../constants/palette'
 import { haptic } from '../constants/motion'
-import { palette } from '../constants/palette'
 import type { VaultDocumentInterface } from '../interface/document-vault'
-import { addVaultDocument, deleteVaultDocument, getAllDocuments, getVaultDocumentData } from '../local/vault-service'
-import { getDocumentAsync } from '../platform/document-picker'
+import { deleteVaultDocument, getAllDocuments, getVaultDocumentData } from '../local/vault-service'
 import { Directory, File, Paths } from '../platform/file-system'
-import { PdfViewer } from '../platform/pdf-viewer'
-import { WebView } from '../platform/webview'
-import { fontDisplay } from '../theme/fonts'
+import { goBack } from '../hooks/use-destination-nav'
 
-// Read-only Document Vault (pilot): metadata list grouped by folder, with
-// an in-screen detail panel on tap. Rendering follows TransactionsScreen:
-// `List` (native recycled cells via ListDataSource) because documents are
-// an unbounded collection; ScrollView would keep every row in the tree.
-// No navigation here: the parent (App.tsx) wires routes.
-// File preview: PDFs render in the native PdfViewer and web pages in the
-// native WebView (bytes are written to a cache file first, below); images
-// render through a renderer ImageLoader fed the document bytes (the
-// receipts-section pattern).
-// Add: "Add document" picks a file (app-documentpicker), reads its bytes
-// and stores it via addVaultDocument — the document is named after the
-// file stem (no name/folder/note form yet). Edit/delete live in the detail
-// panel (EditDocumentSheet / ConfirmDeleteModal). Bundled fonts live in
-// src/theme/fonts; only the screen title uses one so far.
+// Pixel-exact port of mobile/components/document-vault/index.tsx onto nitro
+// primitives; the add/edit sheets, preview modal, list item and skeletons
+// are the shared components in components/document-vault/ (mobile-faithful
+// ports). ScreenFrame carries mobile's explicit onBack/dock={false} (the
+// pushed route is BARE in mobile — no PushedScreen wrapper, see App.tsx —
+// so the back control comes from this prop, suppressed in tab mode by
+// ScreenFrame). Functional fixes that do not alter visuals: load errors
+// surface as the shared ErrorState retry plate (mobile swallows them into
+// the empty state), mobile's Alert.alert cases (no in-app preview, can't
+// save file) surface through ErrorModal, and a preview whose bytes fail to
+// prepare opens the preview modal's distinct failed state (null uri)
+// instead of conflating it with loading.
 
-type HeaderRowData = { title: string; countLabel: string }
+const PREVIEWABLE_MIME_TYPES = new Set(['application/pdf', 'text/html', 'application/xhtml+xml'])
+const isPreviewable = (mimeType: string) => mimeType.startsWith('image/') || PREVIEWABLE_MIME_TYPES.has(mimeType)
 
-type DocumentRowData = {
-  id: number
-  title: string
-  subtitle: string
-  sizeLabel: string
+function daysUntil(dateIso: string): number {
+  const ms = new Date(dateIso).getTime() - Date.now()
+  return Math.ceil(ms / (1000 * 60 * 60 * 24))
 }
 
-type Rows = { header: HeaderRowData; document: DocumentRowData }
-
-function createDataSource() {
-  return new ListDataSource<Rows>({
-    isContentEqualByType: {
-      header: (before, after) =>
-        before.data.title === after.data.title && before.data.countLabel === after.data.countLabel,
-      document: (before, after) =>
-        before.data.id === after.data.id &&
-        before.data.title === after.data.title &&
-        before.data.subtitle === after.data.subtitle &&
-        before.data.sizeLabel === after.data.sizeLabel,
-    },
-  })
-}
-
-// The vault interface has no category field (the legacy `category` DB
-// column is hardcoded to 'document' in vault-service) — the category label
-// shown here is the file-type label derived from mime_type, mirroring
-// mobile/components/document-vault.
-function categoryLabel(mimeType: string): string {
-  if (mimeType === 'application/pdf') return 'PDF'
-  if (mimeType.startsWith('image/')) return 'Image'
-  if (mimeType === 'text/html' || mimeType === 'application/xhtml+xml') return 'Web page'
-  return 'File'
-}
-
-// Mirrors mobile's formatSize.
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-/** `YYYY-MM-DD` (the stored shape) formatted from its parts, so no timezone shift; anything else falls back to Date parsing. */
-function formatDatePart(iso: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
-  if (match) {
-    const month = MONTHS[Number(match[2]) - 1]
-    return month ? `${Number(match[3])} ${month} ${match[1]}` : iso
-  }
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
-}
-
-function todayIsoLocal(): string {
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-}
-
-function expiryLabel(doc: VaultDocumentInterface): string | null {
-  if (!doc.expiry_date) return null
-  const part = doc.expiry_date.slice(0, 10)
-  const verb = /^\d{4}-\d{2}-\d{2}$/.test(part) && part < todayIsoLocal() ? 'Expired' : 'Expires'
-  return `${verb} ${formatDatePart(doc.expiry_date)}`
-}
-
-function toRow(doc: VaultDocumentInterface): DocumentRowData {
-  const subtitleParts = [categoryLabel(doc.mime_type)]
-  const expiry = expiryLabel(doc)
-  if (expiry) subtitleParts.push(expiry)
-  return {
-    id: doc.id,
-    title: doc.name,
-    subtitle: subtitleParts.join(' · '),
-    sizeLabel: formatSize(doc.size_bytes),
-  }
-}
+type FolderGroup = { folder: string; docs: VaultDocumentInterface[] }
 
 // Same shape as mobile's grouping: folder is a freeform tag on each row,
-// grouped client-side; untagged documents collect under "Unfiled".
-function groupByFolder(docs: VaultDocumentInterface[]): {
-  groups: { folder: string; docs: VaultDocumentInterface[] }[]
-  ungrouped: VaultDocumentInterface[]
-} {
+// grouped client-side rather than a separate folders table.
+function groupByFolder(docs: VaultDocumentInterface[]): { groups: FolderGroup[]; ungrouped: VaultDocumentInterface[] } {
   const map = new Map<string, VaultDocumentInterface[]>()
   const ungrouped: VaultDocumentInterface[] = []
   for (const doc of docs) {
@@ -137,177 +69,38 @@ function groupByFolder(docs: VaultDocumentInterface[]): {
   return { groups, ungrouped }
 }
 
-function collectionLabel(count: number): string {
-  return `${count} ${count === 1 ? 'document' : 'documents'}`
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error ? err.message : fallback
 }
 
-/**
- * Tappable document cell. List has no selection callback, so — like
- * IconButton/SilverButton — tap is a TapGestureRecognizer on the cell View,
- * reading the latest id/callback through a ref for recycled cells.
- */
-function DocumentRow({
-  data,
-  selected,
-  onSelect,
-}: {
-  data: DocumentRowData
-  selected: boolean
-  onSelect: (id: number) => void
-}) {
-  const latest = useRef({ id: data.id, onSelect })
-  latest.current = { id: data.id, onSelect }
+type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready' }
 
-  const tap = useMemo(() => {
-    const recognizer = new TapGestureRecognizer()
-    recognizer.onTap = () => {
-      haptic.select()
-      latest.current.onSelect(latest.current.id)
-    }
-    return recognizer
-  }, [])
-
-  return (
-    <View
-      layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
-      style={{
-        background: palette.plate,
-        borderColor: selected ? palette.gold : palette.hairlineSoft,
-        cornerRadius: 12,
-      }}
-      gestureRecognizers={[tap]}
-    >
-      <View layout={{ flex: 1 }}>
-        <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-          {data.title}
-        </Text>
-        <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-          {data.subtitle}
-        </Text>
-      </View>
-      <Text color={palette.inkFaint} fontSize={12} layout={{ marginLeft: 12 }} numberOfLines={1} iosRenderer="core-text">
-        {data.sizeLabel}
-      </Text>
-      <Text color={palette.gold} fontSize={15} fontWeight="semibold" layout={{ marginLeft: 8 }} numberOfLines={1} iosRenderer="core-text">
-        {selected ? '‹' : '›'}
-      </Text>
-    </View>
-  )
-}
-
-function DetailRow({ label, value }: { label: string; value: string }) {
-  return (
-    <View layout={{ flexDirection: 'row', paddingVertical: 4 }}>
-      <Text color={palette.inkFaint} fontSize={12} layout={{ width: 72 }} numberOfLines={1} iosRenderer="core-text">
-        {label}
-      </Text>
-      <Text color={palette.ink} fontSize={13} layout={{ flex: 1 }} numberOfLines={4}>
-        {value}
-      </Text>
-    </View>
-  )
-}
-
-type LoadState =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; count: number }
+type Viewing = { uri: string | null; mimeType: string | null } | null
 
 export function VaultScreen() {
-  const [dataSource] = useState(createDataSource)
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [documents, setDocuments] = useState<VaultDocumentInterface[]>([])
-  const [selectedId, setSelectedId] = useState<number | null>(null)
-  // Cache-file URI of the selected PDF's bytes, for the native PdfViewer.
-  const [pdfUri, setPdfUri] = useState<string | null>(null)
-  // Cache-file URI of the selected HTML document's bytes, for the WebView.
-  const [htmlUri, setHtmlUri] = useState<string | null>(null)
-  // Bytes of the selected image, for the renderer Image preview below.
-  const [imageBytes, setImageBytes] = useState<Uint8Array | null>(null)
-  const [addBusy, setAddBusy] = useState(false)
-  const [addError, setAddError] = useState<string | null>(null)
-  const [editVisible, setEditVisible] = useState(false)
-  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [query, setQuery] = useState('')
+  const [searchNonce, setSearchNonce] = useState(0)
+  const [modalVisible, setModalVisible] = useState(false)
+  const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [editingDoc, setEditingDoc] = useState<VaultDocumentInterface | null>(null)
+  const [viewing, setViewing] = useState<Viewing>(null)
+  const [busyId, setBusyId] = useState<number | null>(null)
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set())
   const [deleting, setDeleting] = useState(false)
-  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const { error, isVisible, hideError, showError } = useErrorModal()
 
-  // Stable toggle: tapping the selected row again closes the detail panel.
-  const handleSelect = useCallback((id: number) => {
-    setSelectedId((prev) => (prev === id ? null : id))
+  const loadDocuments = useCallback(async (isCancelled: () => boolean = () => false) => {
+    try {
+      const docs = await getAllDocuments()
+      if (isCancelled()) return
+      setDocuments(docs)
+      setState({ status: 'ready' })
+    } catch (err) {
+      if (!isCancelled()) setState({ status: 'error', message: errorMessage(err, 'Couldn’t load documents') })
+    }
   }, [])
-
-  // Recreated when selection changes so recycled cells rebind their
-  // selected border/chevron (ListCell memoizes on renderer identity).
-  const renderers = useMemo<ListRenderers<Rows>>(
-    () => ({
-      header: ({ item }) => {
-        const d = item.data
-        return (
-          <View layout={{ flexDirection: 'row', alignItems: 'baseline', paddingHorizontal: 2, paddingTop: 10, paddingBottom: 6 }}>
-            <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-              {d.title}
-            </Text>
-            <Text color={palette.inkFaint} fontSize={12} layout={{ marginLeft: 8 }} numberOfLines={1} iosRenderer="core-text">
-              {d.countLabel}
-            </Text>
-          </View>
-        )
-      },
-      document: ({ item }) => (
-        <DocumentRow data={item.data} selected={item.data.id === selectedId} onSelect={handleSelect} />
-      ),
-    }),
-    [selectedId, handleSelect],
-  )
-
-  const loadDocuments = useCallback(
-    async (isCancelled: () => boolean = () => false) => {
-      try {
-        // getAllDocuments() returns metadata only (newest first), never the
-        // file bytes — those load separately via getVaultDocumentData.
-        const docs = await getAllDocuments()
-        if (isCancelled()) return
-        const { groups, ungrouped } = groupByFolder(docs)
-        const entries: ListItem<Rows>[] = []
-        for (const group of groups) {
-          entries.push({
-            type: 'header',
-            key: `folder-${group.folder}`,
-            data: { title: group.folder, countLabel: collectionLabel(group.docs.length) },
-            height: 36,
-          })
-          for (const doc of group.docs) {
-            entries.push({ type: 'document', key: String(doc.id), data: toRow(doc), height: 62 })
-          }
-        }
-        if (ungrouped.length > 0) {
-          if (groups.length > 0) {
-            entries.push({
-              type: 'header',
-              key: 'folder-unfiled',
-              data: { title: 'Unfiled', countLabel: collectionLabel(ungrouped.length) },
-              height: 36,
-            })
-          }
-          for (const doc of ungrouped) {
-            entries.push({ type: 'document', key: String(doc.id), data: toRow(doc), height: 62 })
-          }
-        }
-        if (isCancelled()) return
-        dataSource.replaceData(entries)
-        setDocuments(docs)
-        setState({ status: 'ready', count: docs.length })
-      } catch (err) {
-        if (!isCancelled()) {
-          setState({
-            status: 'error',
-            message: err instanceof Error ? err.message : String(err),
-          })
-        }
-      }
-    },
-    [dataSource],
-  )
 
   useEffect(() => {
     let cancelled = false
@@ -317,295 +110,366 @@ export function VaultScreen() {
     }
   }, [loadDocuments])
 
-  // Pick a file, read its (cache-copied) bytes, store it in the vault and
-  // reload the list. Cancelling the picker is a no-op; failures show
-  // inline under the button. The document takes the file's stem as its
-  // name — there is no name/folder form on this screen yet.
-  const handleAddDocument = useCallback(async () => {
-    if (addBusy) return
-    setAddBusy(true)
-    setAddError(null)
-    try {
-      const result = await getDocumentAsync({ type: '*/*' })
-      if (result.canceled || !result.assets[0]) return
-      const asset = result.assets[0]
-      const bytes = await new File(asset.uri).bytes()
-      const stem = asset.name.replace(/\.[^.]*$/, '').trim()
-      await addVaultDocument({
-        name: stem || 'Document',
-        file_name: asset.name,
-        mime_type: asset.mimeType ?? 'application/octet-stream',
-        bytes,
-      })
-      await loadDocuments()
-    } catch (err) {
-      setAddError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setAddBusy(false)
-    }
-  }, [addBusy, loadDocuments])
+  const retry = useCallback(() => {
+    setState({ status: 'loading' })
+    void loadDocuments()
+  }, [loadDocuments])
 
-  const selected = selectedId != null ? documents.find((d) => d.id === selectedId) ?? null : null
-  const expiry = selected ? expiryLabel(selected) : null
-  const isPdf = selected?.mime_type === 'application/pdf'
-  const isHtml =
-    selected?.mime_type === 'text/html' ||
-    selected?.mime_type === 'application/xhtml+xml' ||
-    selected?.mime_type === 'application/xhtml'
-  const isImage = !!selected && selected.mime_type.startsWith('image/')
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return documents
+    return documents.filter((d) => d.name.toLowerCase().includes(q) || (d.note ?? '').toLowerCase().includes(q))
+  }, [documents, query])
 
-  // Image preview, following src/components/transactions/receipts-section.tsx:
-  // the document bytes come from getVaultDocumentData and are handed to a
-  // renderer ImageLoader as an ArrayBuffer. Unlike receipts (which builds
-  // the loader lazily), the bytes are loaded into state first so the panel
-  // can show a "Loading preview…" placeholder meanwhile.
-  const imageLoader = useMemo(
-    () =>
-      imageBytes
-        ? new ImageLoader(async () => {
-            const bytes = imageBytes
-            return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-          })
-        : null,
-    [imageBytes],
+  // Grouping only makes sense while browsing — an active search shows flat matches.
+  const { groups, ungrouped } = useMemo(
+    () => (query.trim() ? { groups: [] as FolderGroup[], ungrouped: filtered } : groupByFolder(filtered)),
+    [filtered, query],
   )
 
-  // PdfViewer needs a file path but vault bytes live in SQLite: write the
-  // selected PDF to a cache file, then show the viewer. Best-effort — on
-  // any failure pdfUri stays null and the detail panel shows the note.
-  const selectedPdfId = isPdf ? selected.id : null
-  useEffect(() => {
-    setPdfUri(null)
-    if (selectedPdfId == null) return
-    let cancelled = false
-    ;(async () => {
-      try {
-        const data = await getVaultDocumentData(selectedPdfId)
-        if (cancelled || !data) return
-        const dir = new Directory(Paths.cache, 'vault-preview')
-        await dir.create({ intermediates: true })
-        const file = new File(dir, `document-${selectedPdfId}.pdf`)
-        await file.write(data.data)
-        if (!cancelled) setPdfUri(file.uri)
-      } catch {
-        if (!cancelled) setPdfUri(null)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [selectedPdfId])
+  // Scratch space for a document's bytes while previewing/downloading.
+  const writeToScratchFile = useCallback(async (doc: VaultDocumentInterface) => {
+    const full = await getVaultDocumentData(doc.id)
+    if (!full) return null
+    const dir = new Directory(Paths.cache, 'vault-document-view')
+    await dir.create({ intermediates: true })
+    const file = new File(dir, full.file_name)
+    if (await file.exists()) await file.delete()
+    await file.write(full.data)
+    return { uri: file.uri, mimeType: full.mime_type }
+  }, [])
 
-  // WebView needs a file path too: stage the selected HTML document to a
-  // cache .html file (same vault-preview dir as the PDF staging), then show
-  // it via its file:// URI. Best-effort, like the PDF staging above.
-  const selectedHtmlId = isHtml ? selected.id : null
-  useEffect(() => {
-    setHtmlUri(null)
-    if (selectedHtmlId == null) return
-    let cancelled = false
-    ;(async () => {
+  const handlePreview = useCallback(
+    async (doc: VaultDocumentInterface) => {
+      setBusyId(doc.id)
       try {
-        const data = await getVaultDocumentData(selectedHtmlId)
-        if (cancelled || !data) return
-        const dir = new Directory(Paths.cache, 'vault-preview')
-        await dir.create({ intermediates: true })
-        const file = new File(dir, `document-${selectedHtmlId}.html`)
-        await file.write(data.data)
-        if (!cancelled) setHtmlUri(file.uri)
-      } catch {
-        if (!cancelled) setHtmlUri(null)
+        const written = await writeToScratchFile(doc)
+        if (!written) {
+          // Distinct preview-failed state (the modal's failed message),
+          // never conflated with loading or the no-preview case.
+          setViewing({ uri: null, mimeType: null })
+          return
+        }
+        if (isPreviewable(written.mimeType)) {
+          setViewing({ uri: written.uri, mimeType: written.mimeType })
+        } else {
+          showError({ message: 'No in-app preview: this file type can’t be previewed in the app — use Download instead.' })
+        }
+      } catch (err) {
+        haptic.error()
+        setViewing({ uri: null, mimeType: null })
+      } finally {
+        setBusyId(null)
       }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [selectedHtmlId])
+    },
+    [showError, writeToScratchFile],
+  )
 
-  const selectedImageId = isImage ? selected.id : null
-  useEffect(() => {
-    setImageBytes(null)
-    if (selectedImageId == null) return
-    let cancelled = false
-    ;(async () => {
+  const handleDownload = useCallback(
+    async (doc: VaultDocumentInterface) => {
+      setBusyId(doc.id)
       try {
-        const data = await getVaultDocumentData(selectedImageId)
-        if (cancelled || !data) return
-        setImageBytes(data.data)
-      } catch {
-        if (!cancelled) setImageBytes(null)
+        const written = await writeToScratchFile(doc)
+        if (!written) {
+          showError({ message: 'Couldn’t prepare this file for downloading.' })
+          return
+        }
+        try {
+          await Share.share({ url: written.uri, title: doc.file_name })
+        } catch {
+          showError({ message: 'Can’t save file: no app is available on this device to save this file.' })
+        }
+      } catch (err) {
+        haptic.error()
+        showError({ message: errorMessage(err, 'Couldn’t prepare this file for downloading.') })
+      } finally {
+        setBusyId(null)
       }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [selectedImageId])
+    },
+    [showError, writeToScratchFile],
+  )
 
-  const handleDeleteDocument = useCallback(async () => {
-    if (selectedId == null || deleting) return
+  const handleDelete = useCallback(async () => {
+    if (deletingId == null || deleting) return
     setDeleting(true)
-    setDeleteError(null)
     try {
-      await deleteVaultDocument(selectedId)
+      await deleteVaultDocument(deletingId)
       haptic.success()
-      setConfirmingDelete(false)
-      setSelectedId(null)
+      setDeletingId(null)
       await loadDocuments()
     } catch (err) {
       haptic.error()
-      setConfirmingDelete(false)
-      setDeleteError(err instanceof Error ? err.message : String(err))
+      setDeletingId(null)
+      showError({ message: errorMessage(err, 'Couldn’t delete document') })
     } finally {
       setDeleting(false)
     }
-  }, [selectedId, deleting, loadDocuments])
+  }, [deleting, deletingId, loadDocuments, showError])
+
+  const toggleFolder = (folder: string) => {
+    haptic.select()
+    setCollapsedFolders((prev) => {
+      const next = new Set(prev)
+      if (next.has(folder)) next.delete(folder)
+      else next.add(folder)
+      return next
+    })
+  }
+
+  const allFoldersCollapsed = groups.length > 0 && groups.every((g) => collapsedFolders.has(g.folder))
+  const toggleAllFolders = () => {
+    haptic.select()
+    setCollapsedFolders(allFoldersCollapsed ? new Set() : new Set(groups.map((g) => g.folder)))
+  }
+
+  const total = documents.length
+  const soonest = useMemo(() => {
+    let best: { doc: VaultDocumentInterface; days: number } | null = null
+    for (const d of documents) {
+      if (!d.expiry_date) continue
+      const days = daysUntil(d.expiry_date)
+      if (days < 0) continue
+      if (!best || days < best.days) best = { doc: d, days }
+    }
+    return best
+  }, [documents])
+  const verdictLine = soonest
+    ? `${soonest.doc.name} expires ${soonest.days === 0 ? 'today' : `in ${soonest.days} ${soonest.days === 1 ? 'day' : 'days'}`}.`
+    : total === 0
+      ? 'Nothing stored yet.'
+      : 'None expiring.'
+
+  const loading = state.status === 'loading'
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
-      <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
-          Document vault
-        </Text>
-        {state.status === 'ready' ? (
-          <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
-            {collectionLabel(state.count)}
-          </Text>
-        ) : null}
-        <View layout={{ marginTop: 12 }}>
-          <SilverButton
-            label="Add document"
-            variant="primary"
-            full
-            accessibilityLabel="Add document"
-            disabled={state.status === 'loading'}
-            loading={addBusy}
-            onPress={() => void handleAddDocument()}
-          />
-        </View>
-        {addError ? (
-          <View layout={{ marginTop: 8 }}>
-            <Text color={palette.ember} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
-              Couldn’t add document
-            </Text>
-            <Text color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={4}>
-              {addError}
-            </Text>
-          </View>
-        ) : null}
-      </View>
+    <View layout={{ flex: 1 }}>
+      <ScreenFrame
+        title="Document vault"
+        onBack={() => goBack()}
+        dock={false}
+        right={<PageAddButton label="Add document" onPress={() => setModalVisible(true)} keepInTab />}
+      >
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
+            {loading ? (
+              <VaultHeroSkeleton />
+            ) : (
+              <HeroCard>
+                <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink}>
+                  Documents
+                </AppText>
+                <View layout={{ marginTop: 4 }}>
+                  <VerdictFigure unit={null} amount={String(total)} />
+                </View>
+                <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={2}>
+                  {verdictLine}
+                </AppText>
+              </HeroCard>
+            )}
 
-      {selected ? (
-        <View layout={{ paddingHorizontal: 20, paddingBottom: 8 }}>
-          <Plate layout={{ marginBottom: 4 }}>
-            <View layout={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-              <View layout={{ flex: 1 }}>
-                <Text color={palette.inkBright} fontSize={16} fontWeight="semibold" numberOfLines={2} ellipsizeMode="tail">
-                  {selected.name}
-                </Text>
+            {/* Search field (real even while the list skeleton shows, as mobile). */}
+            <View
+              layout={{ marginTop: 24, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderWidth: 1 }}
+              style={{ borderColor: palette.hairline, background: palette.plate, cornerRadius: 16 }}
+            >
+              <SilverIcon name="search" size={16} color={palette.inkSoft} />
+              <TextInput
+                key={`search-${searchNonce}`}
+                placeholder="Search by name or note"
+                layout={{ flex: 1 }}
+                onTextChanged={(change) => setQuery(change.text)}
+              />
+              {query.length > 0 ? (
+                <SearchClearButton
+                  onPress={() => {
+                    setQuery('')
+                    setSearchNonce((n) => n + 1)
+                  }}
+                />
+              ) : null}
+            </View>
+
+            {loading ? (
+              <VaultSkeletonLoader />
+            ) : state.status === 'error' ? (
+              <View layout={{ marginTop: 24 }}>
+                <ErrorState message={state.message} onRetry={retry} />
               </View>
-              <IconButton icon="close" label="Close details" onPress={() => setSelectedId(null)} />
-            </View>
-            {isPdf && pdfUri ? <PdfViewer uri={pdfUri} layout={{ height: 320, marginBottom: 8 }} /> : null}
-            {isHtml && htmlUri ? <WebView url={htmlUri} layout={{ height: 320, marginBottom: 8 }} /> : null}
-            {isImage && imageLoader ? (
-              <Image
-                image={imageLoader}
-                resizeMode="contain"
-                recyclingKey={String(selected.id)}
-                layout={{ width: '100%', height: 220, marginBottom: 8 }}
-              />
-            ) : null}
-            <DetailRow label="Category" value={categoryLabel(selected.mime_type)} />
-            <DetailRow label="Folder" value={selected.folder?.trim() ? selected.folder.trim() : 'Unfiled'} />
-            <DetailRow label="File" value={selected.file_name} />
-            <DetailRow label="Size" value={formatSize(selected.size_bytes)} />
-            <DetailRow label="Expiry" value={expiry ?? '—'} />
-            <DetailRow label="Note" value={selected.note?.trim() ? selected.note.trim() : '—'} />
-            {!(isImage && imageLoader) && !(isHtml && htmlUri) ? (
-              <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 6 }} numberOfLines={2}>
-                {isPdf
-                  ? pdfUri
-                    ? 'Tap and scroll to read the pages.'
-                    : 'Loading preview…'
-                  : isHtml
-                    ? 'Loading preview…'
-                    : isImage
-                      ? 'Loading preview…'
-                      : 'Preview unavailable — file viewer coming soon.'}
-              </Text>
-            ) : null}
-            {deleteError ? (
-              <Text color={palette.ember} fontSize={12} layout={{ marginTop: 6 }} numberOfLines={3}>
-                Couldn’t delete document: {deleteError}
-              </Text>
-            ) : null}
-            <View layout={{ gap: 8, marginTop: 12 }}>
-              <SilverButton
-                label="Edit document"
-                variant="secondary"
-                full
-                accessibilityLabel="Edit document"
-                disabled={deleting}
-                onPress={() => {
-                  setDeleteError(null)
-                  setEditVisible(true)
-                }}
-              />
-              <SilverButton
-                label="Delete document"
-                variant="danger"
-                full
-                accessibilityLabel="Delete document"
-                disabled={deleting}
-                loading={deleting}
-                onPress={() => {
-                  setDeleteError(null)
-                  setConfirmingDelete(true)
-                }}
-              />
-            </View>
-          </Plate>
-        </View>
-      ) : null}
+            ) : filtered.length > 0 ? (
+              <View layout={{ marginTop: 24 }}>
+                <View layout={{ marginBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <AppText color={palette.inkBright} fontWeight="semibold" fontSize={17} lineHeight={24} numberOfLines={1} iosRenderer="core-text">
+                    {query.trim() ? 'Matches' : 'Your documents'}
+                  </AppText>
+                  {groups.length > 0 ? (
+                    <TextAction
+                      label={allFoldersCollapsed ? 'Expand all' : 'Collapse all'}
+                      color={palette.verdigrisLt}
+                      onPress={toggleAllFolders}
+                    />
+                  ) : null}
+                </View>
 
-      {state.status === 'loading' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">Loading documents…</Text>
-        </View>
-      ) : state.status === 'error' ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ember} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">Couldn’t load documents</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={4}>{state.message}</Text>
-        </View>
-      ) : state.count === 0 ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">No documents yet</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>Your IC, passport or insurance policies will appear here once added.</Text>
-        </View>
-      ) : (
-        <List
-          dataSource={dataSource}
-          renderers={renderers}
-          estimatedItemSize={62}
-          contentPadding={{ top: 8, right: 20, bottom: 24, left: 20 }}
-          layout={{ flex: 1 }}
-        />
-      )}
+                {groups.map((group) => {
+                  const isCollapsed = collapsedFolders.has(group.folder)
+                  return (
+                    <View key={group.folder} layout={{ marginBottom: 12 }}>
+                      <Plate padded={false}>
+                        <FolderHeader
+                          folder={group.folder}
+                          count={group.docs.length}
+                          collapsed={isCollapsed}
+                          onPress={() => toggleFolder(group.folder)}
+                        />
+                        {isCollapsed ? null : group.docs.map((doc) => (
+                          <DocumentListItem
+                            key={doc.id}
+                            doc={doc}
+                            isBusy={busyId === doc.id}
+                            onPreview={() => void handlePreview(doc)}
+                            onDownload={() => void handleDownload(doc)}
+                            onEdit={() => setEditingDoc(doc)}
+                            onDelete={() => setDeletingId(doc.id)}
+                          />
+                        ))}
+                      </Plate>
+                    </View>
+                  )
+                })}
 
+                {ungrouped.length > 0 ? (
+                  <Plate padded={false}>
+                    {groups.length > 0 ? (
+                      <View layout={{ minHeight: 52, justifyContent: 'center', paddingHorizontal: 18 }}>
+                        <AppText color={palette.inkBright} fontWeight="semibold" fontSize={16} lineHeight={24} numberOfLines={1} iosRenderer="core-text">
+                          Unfiled
+                        </AppText>
+                      </View>
+                    ) : null}
+                    {ungrouped.map((doc) => (
+                      <DocumentListItem
+                        key={doc.id}
+                        doc={doc}
+                        isBusy={busyId === doc.id}
+                        onPreview={() => void handlePreview(doc)}
+                        onDownload={() => void handleDownload(doc)}
+                        onEdit={() => setEditingDoc(doc)}
+                        onDelete={() => setDeletingId(doc.id)}
+                      />
+                    ))}
+                  </Plate>
+                ) : null}
+              </View>
+            ) : (
+              <View layout={{ marginTop: 24 }}>
+                <Plate>
+                  <AppText color={palette.inkSoft} fontSize={14} lineHeight={20}>
+                    {query ? 'No matches.' : 'No documents yet. Your IC, passport or insurance policies will appear here, stored on this device.'}
+                  </AppText>
+                  {!query ? (
+                    <View layout={{ marginTop: 16 }}>
+                      <SilverButton label="Add a document" variant="secondary" onPress={() => setModalVisible(true)} />
+                    </View>
+                  ) : null}
+                </Plate>
+              </View>
+            )}
+          </ScrollViewContent>
+        </ScrollView>
+      </ScreenFrame>
+
+      <AddDocumentSheet visible={modalVisible} onClose={() => setModalVisible(false)} onSaved={() => void loadDocuments()} />
       <EditDocumentSheet
-        visible={editVisible}
-        document={selected}
-        onClose={() => setEditVisible(false)}
+        visible={editingDoc != null}
+        document={editingDoc}
+        onClose={() => setEditingDoc(null)}
         onSaved={() => void loadDocuments()}
       />
       <ConfirmDeleteModal
-        visible={confirmingDelete}
+        visible={deletingId != null}
         title="Delete this document?"
-        description={`“${selected?.name ?? ''}” will be removed. This can't be undone.`}
-        onCancel={() => setConfirmingDelete(false)}
-        onConfirm={() => void handleDeleteDocument()}
+        description="This can't be undone."
+        onCancel={() => setDeletingId(null)}
+        onConfirm={() => void handleDelete()}
         isLoading={deleting}
       />
+      <DocumentPreviewModal
+        visible={viewing != null}
+        uri={viewing?.uri ?? null}
+        mimeType={viewing?.mimeType ?? null}
+        onClose={() => setViewing(null)}
+      />
+      <ErrorModal visible={isVisible} error={error} onClose={hideError} />
+    </View>
+  )
+}
+
+/** 44px transparent hit box around the 18px clear icon (mobile hitSlop 12; visual size unchanged). */
+function SearchClearButton({ onPress }: { onPress: () => void }) {
+  const latest = useRef(onPress)
+  latest.current = onPress
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => latest.current()
+    return recognizer
+  }, [])
+  return (
+    <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -12 }} gestureRecognizers={[tap]}>
+      <SilverIcon name="close-circle" size={18} color={palette.inkSoft} />
+    </View>
+  )
+}
+
+/** Semibold text action with a 44px hit height (mobile's row action links). */
+function TextAction({ label, color, disabled, onPress }: { label: string; color: string; disabled?: boolean; onPress: () => void }) {
+  const latest = useRef({ onPress, disabled })
+  latest.current = { onPress, disabled }
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => {
+      if (!latest.current.disabled) latest.current.onPress()
+    }
+    return recognizer
+  }, [])
+  return (
+    <View layout={{ minHeight: 44, justifyContent: 'center' }} isUserInteractionEnabled={!disabled} gestureRecognizers={[tap]}>
+      <AppText color={color} fontWeight="semibold" fontSize={14} lineHeight={20} numberOfLines={1} iosRenderer="core-text">
+        {label}
+      </AppText>
+    </View>
+  )
+}
+
+function FolderHeader({
+  folder,
+  count,
+  collapsed,
+  onPress,
+}: {
+  folder: string
+  count: number
+  collapsed: boolean
+  onPress: () => void
+}) {
+  const latest = useRef(onPress)
+  latest.current = onPress
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => latest.current()
+    return recognizer
+  }, [])
+  return (
+    <View
+      layout={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18 }}
+      gestureRecognizers={[tap]}
+    >
+      <AppText color={palette.inkBright} fontWeight="semibold" fontSize={16} lineHeight={24} numberOfLines={1} iosRenderer="core-text">
+        {folder}
+      </AppText>
+      <AppText color={palette.inkSoft} fontSize={12} lineHeight={16} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
+        {`${count} ${count === 1 ? 'document' : 'documents'}`}
+      </AppText>
+      <SilverIcon name={collapsed ? 'chevron-forward' : 'chevron-down'} size={16} color={palette.gold} />
     </View>
   )
 }
