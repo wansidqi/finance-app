@@ -3,7 +3,9 @@ import { AnimationCurve, ScrollView, ScrollViewContent, Text, View, type ViewRef
 import { Clipboard } from "nitro-ui-clipboard";
 import { duration, haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
+import { fontSansRegular, fontSansSemiBold } from "../../theme/fonts";
 import { Plate } from "../silver/plate";
+import { useBackInterceptor } from "../silver/sheet-host";
 import { SilverButton } from "../silver/silver-button";
 
 interface ErrorModalProps {
@@ -17,13 +19,18 @@ interface ErrorModalProps {
  * precedent instead of RN Modal: renders nothing when not visible and must be
  * mounted in a full-screen container, after the content it covers.
  * Copy uses nitro-ui-clipboard's synchronous setString. The 10s auto-close
- * and error haptic match mobile.
+ * and error haptic match mobile. Hardware Back closes it via the
+ * back-interceptor registry in `sheet-host` (mobile's Modal had no
+ * `onRequestClose`, so this is a small parity-plus); the hosting screen must
+ * forward `onAndroidBackPress` to `consumeBackInterceptor` for it to fire.
  */
 export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
   const errorString = JSON.stringify(error, null, 2) ?? "";
   const cardRef = useRef<ViewRef>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  useBackInterceptor(visible, onClose);
 
   useEffect(() => {
     if (!visible) return;
@@ -72,10 +79,10 @@ export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
         <Plate padded={false} radius={24}>
           <View layout={{ padding: 24 }}>
             <View layout={{ marginBottom: 16 }}>
-              <Text fontSize={20} lineHeight={28} fontWeight="semibold" color={palette.inkBright}>
+              <Text font={fontSansSemiBold} fontSize={20} lineHeight={28} color={palette.inkBright}>
                 {"Something went wrong"}
               </Text>
-              <Text fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 4 }}>
+              <Text font={fontSansRegular} fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 4 }}>
                 {"An unexpected error occurred"}
               </Text>
             </View>
@@ -86,7 +93,7 @@ export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
             >
               <ScrollView layout={{ maxHeight: 240 }}>
                 <ScrollViewContent>
-                  <Text fontSize={12} lineHeight={16} color={palette.ember}>
+                  <Text font={fontSansRegular} fontSize={12} lineHeight={16} color={palette.ember}>
                     {errorString}
                   </Text>
                 </ScrollViewContent>

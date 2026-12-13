@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
 import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
+import { LiabilitySheet } from '../components/liability/liability-sheet'
+import { PayNowSheet } from '../components/liability/pay-now-sheet'
+import { fieldBoxLayout, fieldBoxStyle, fieldLabelText } from '../components/silver/field-styles'
+import { MoneyInput } from '../components/silver/money-input'
 import { Plate } from '../components/silver/plate'
 import { ScreenFrame } from '../components/silver/screen-frame'
 import { SilverButton } from '../components/silver/silver-button'
@@ -8,14 +12,20 @@ import { palette } from '../constants/palette'
 import { goBack } from '../hooks/use-destination-nav'
 import type { LiabilityInterface } from '../interface/liability'
 import { getAllAssets } from '../local/asset-service'
-import { deleteLiability, getLiabilityById } from '../local/liability-service'
+import { deleteLiability, getLiabilityById, updateLiability } from '../local/liability-service'
 import { round2 } from '../local/money'
 
 // Real liability detail (mobile app/liability/[id].tsx): hero balance /
-// monthly commitment plus the liability fields below. Pay-now and edit
-// flows from mobile are NOT ported yet — TODO. Delete is included
-// (deleteLiability export exists) as a simple tap-to-confirm inline
-// state, then pops back via goBack().
+// monthly commitment plus the liability fields below. Pay now opens
+// PayNowSheet, Edit opens LiabilitySheet (edit mode), and "Set total
+// balance" is an inline MoneyInput row saving via updateLiability.
+// Delete is included (deleteLiability export exists) as a simple
+// tap-to-confirm inline state, then pops back via goBack().
+// TODO(move money): mobile's move-money flow moves money between two
+// allocation lines of one asset account
+// (mobile/components/asset/move-money-sheet.tsx) — there is no
+// liability-to-liability transfer in mobile, and liability-service.ts
+// exports no transfer/move between liabilities, so none is ported here.
 
 const rmFormatter: Intl.NumberFormat | null = (() => {
   try {
@@ -36,6 +46,8 @@ function formatRM(value: number): string {
   const body = rmFormatter ? rmFormatter.format(rounded) : groupSelected(rounded)
   return `${round2(value) < 0 ? '-' : ''}RM ${body}`
 }
+
+const toAmountText = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
 
 /** ISO date part (YYYY-MM-DD) shown directly, per pilot convention. */
 function isoDatePart(value: string | Date | null | undefined): string | null {
@@ -73,6 +85,15 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [showPaySheet, setShowPaySheet] = useState(false)
+  const [showEditSheet, setShowEditSheet] = useState(false)
+  const [showSetTotal, setShowSetTotal] = useState(false)
+  const [setTotalText, setSetTotalText] = useState('')
+  const [savingTotal, setSavingTotal] = useState(false)
+  const [setTotalError, setSetTotalError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+
+  const reload = () => setReloadKey((k) => k + 1)
 
   // Mobile parses with Number(id); empty/NaN/non-finite ids are not found.
   const rawId = route.params?.id ?? ''
@@ -115,7 +136,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
     return () => {
       cancelled = true
     }
-  }, [liabilityId, idValid])
+  }, [liabilityId, idValid, reloadKey])
 
   const handleDelete = () => {
     if (deleting || state.status !== 'ready') return
@@ -129,6 +150,38 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
         setDeleting(false)
         setConfirmDelete(false)
         setDeleteError(err instanceof Error ? err.message : String(err))
+      }
+    })()
+  }
+
+  const openSetTotal = () => {
+    if (state.status !== 'ready') return
+    setSetTotalText(
+      state.liability.total_balance != null ? toAmountText(round2(state.liability.total_balance)) : '',
+    )
+    setSetTotalError(null)
+    setShowSetTotal(true)
+  }
+
+  const handleSetTotal = () => {
+    if (savingTotal || state.status !== 'ready') return
+    const value = setTotalText.trim() === '' ? null : Number(setTotalText)
+    if (value == null || !Number.isFinite(value) || value < 0) {
+      setSetTotalError('Enter a valid amount')
+      return
+    }
+    setSavingTotal(true)
+    setSetTotalError(null)
+    ;(async () => {
+      try {
+        // liability-service.updateLiability(id, data) — only total_balance changes.
+        await updateLiability(state.liability.id, { total_balance: round2(value) })
+        setSavingTotal(false)
+        setShowSetTotal(false)
+        reload()
+      } catch (err) {
+        setSavingTotal(false)
+        setSetTotalError(err instanceof Error ? err.message : String(err))
       }
     })()
   }
@@ -253,6 +306,52 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
               )
             })()}
 
+            <View layout={{ marginTop: 8, gap: 8 }}>
+              <SilverButton label="Pay now" variant="primary" full onPress={() => setShowPaySheet(true)} />
+              <SilverButton label="Edit liability" variant="secondary" full onPress={() => setShowEditSheet(true)} />
+              {showSetTotal ? (
+                <View>
+                  <Text {...fieldLabelText()}>Total balance</Text>
+                  <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
+                    <Text color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
+                      RM
+                    </Text>
+                    <MoneyInput
+                      placeholder="0.00"
+                      value={setTotalText}
+                      onChangeText={setSetTotalText}
+                      editable={!savingTotal}
+                      layout={{ flex: 1 }}
+                    />
+                  </View>
+                  {setTotalError ? (
+                    <Text color={palette.ember} fontSize={13} layout={{ marginTop: 8 }} numberOfLines={4}>
+                      {`Couldn’t set total balance: ${setTotalError}`}
+                    </Text>
+                  ) : null}
+                  <View layout={{ marginTop: 8, gap: 8 }}>
+                    <SilverButton
+                      label={savingTotal ? 'Saving…' : 'Save total balance'}
+                      variant="primary"
+                      full
+                      loading={savingTotal}
+                      disabled={savingTotal}
+                      onPress={handleSetTotal}
+                    />
+                    <SilverButton
+                      label="Cancel"
+                      variant="secondary"
+                      full
+                      disabled={savingTotal}
+                      onPress={() => setShowSetTotal(false)}
+                    />
+                  </View>
+                </View>
+              ) : (
+                <SilverButton label="Set total balance" variant="secondary" full onPress={openSetTotal} />
+              )}
+            </View>
+
             {deleteError ? (
               <Text color={palette.ember} fontSize={13} layout={{ marginTop: 8, marginBottom: 8 }} numberOfLines={4}>
                 {`Delete failed: ${deleteError}`}
@@ -274,6 +373,22 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
           </ScrollViewContent>
         </ScrollView>
       )}
+      {state.status === 'ready' ? (
+        <>
+          <PayNowSheet
+            visible={showPaySheet}
+            liability={state.liability}
+            onClose={() => setShowPaySheet(false)}
+            onSaved={reload}
+          />
+          <LiabilitySheet
+            visible={showEditSheet}
+            liability={state.liability}
+            onClose={() => setShowEditSheet(false)}
+            onSaved={reload}
+          />
+        </>
+      ) : null}
     </ScreenFrame>
   )
 }

@@ -9,12 +9,14 @@
         "aes-js": "^3.1.2",
         "app-applifecycle": "workspace:*",
         "app-backgroundtasks": "workspace:*",
+        "app-colorpicker": "workspace:*",
         "app-datepicker": "workspace:*",
         "app-deeplinks": "workspace:*",
         "app-documentpicker": "workspace:*",
         "app-legacysecurestore": "workspace:*",
         "app-pdfviewer": "workspace:*",
         "app-transactioncapture": "workspace:*",
+        "app-webview": "workspace:*",
         "jotai": "2.8.0",
         "nitro-google-signin": "^0.1.1",
         "nitro-keychain": "0.1.0",
@@ -58,6 +60,13 @@
         "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
       },
     },
+    "Modules/ColorPicker": {
+      "name": "app-colorpicker",
+      "version": "0.0.0",
+      "dependencies": {
+        "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+      },
+    },
     "Modules/DatePicker": {
       "name": "app-datepicker",
       "version": "0.0.0",
@@ -96,6 +105,13 @@
     },
     "Modules/TransactionCapture": {
       "name": "app-transactioncapture",
+      "version": "0.0.0",
+      "dependencies": {
+        "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+      },
+    },
+    "Modules/WebView": {
+      "name": "app-webview",
       "version": "0.0.0",
       "dependencies": {
         "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
@@ -272,6 +288,8 @@
 
     "app-backgroundtasks": ["app-backgroundtasks@workspace:Modules/BackgroundTasks"],
 
+    "app-colorpicker": ["app-colorpicker@workspace:Modules/ColorPicker"],
+
     "app-datepicker": ["app-datepicker@workspace:Modules/DatePicker"],
 
     "app-deeplinks": ["app-deeplinks@workspace:Modules/DeepLinks"],
@@ -283,6 +301,8 @@
     "app-pdfviewer": ["app-pdfviewer@workspace:Modules/PdfViewer"],
 
     "app-transactioncapture": ["app-transactioncapture@workspace:Modules/TransactionCapture"],
+
+    "app-webview": ["app-webview@workspace:Modules/WebView"],
 
     "balanced-match": ["balanced-match@4.0.4", "", {}, "sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA=="],
 

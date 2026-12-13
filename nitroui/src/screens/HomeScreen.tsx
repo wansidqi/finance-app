@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useAtom } from 'jotai'
 import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
 import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
 import logo from '../assets/logo.svg'
@@ -11,6 +12,7 @@ import { getAllAssets } from '../local/asset-service'
 import { CURRENT_SCHEMA_VERSION, getDb } from '../local/db'
 import { round2 } from '../local/money'
 import { initServerSession } from '../local/server-session'
+import { hideAmountsAtom } from '../state/privacy.state'
 import { captureMode, peekQueue } from '../transaction-capture'
 
 // Real Home (pilot): net-worth header + account rows via asset-service.
@@ -19,8 +21,12 @@ import { captureMode, peekQueue } from '../transaction-capture'
 // every row in the tree (docs/components/list.md vs scroll-view.md).
 // Row tap navigates to the asset detail route; the header "+" opens
 // AssetSheet (create; edit mode is driven from the detail screen).
-// TODO: hide-amounts privacy
-// toggle, liabilities/net-worth split (mobile subtracts debt; asset-service
+// Hide-amounts: the header eye toggles `hideAmountsAtom` (persisted by
+// PrivacySync via ui-settings-service); row + net-worth amounts then render
+// masked (`RM****`, same mask as hooks/use-format-rm) instead of
+// formatSignedRM — masked manually here because this screen's amounts are
+// precomputed signed/2-decimal labels rather than hook-format calls.
+// TODO: liabilities/net-worth split (mobile subtracts debt; asset-service
 // exposes no net-worth total, so the header sums account balances here),
 // pull-to-refresh, and custom fonts (system font for now).
 
@@ -112,13 +118,17 @@ function formatRM(value: number): string {
   return `RM ${body}`
 }
 
+/** Same mask as hooks/use-format-rm's MASK, shown while amounts are hidden. */
+const MASKED_AMOUNT = 'RM****'
+
 /** Signed balance: negatives get a leading minus, positives a leading plus. */
-function formatSignedRM(value: number): string {
+function formatSignedRM(value: number, hideAmounts = false): string {
+  if (hideAmounts) return MASKED_AMOUNT
   const rounded = round2(value)
   return `${rounded < 0 ? '-' : '+'}${formatRM(rounded)}`
 }
 
-function toRow(a: AssetInterface): RowData {
+function toRow(a: AssetInterface, hideAmounts = false): RowData {
   const subtitleParts: string[] = []
   if (a.platform?.trim()) subtitleParts.push(a.platform.trim())
   subtitleParts.push(`${a.allocation_count} ${a.allocation_count === 1 ? 'allocation' : 'allocations'}`)
@@ -129,7 +139,7 @@ function toRow(a: AssetInterface): RowData {
     subtitle: subtitleParts.join(' · '),
     categoryLabel: a.categories.map((c) => CATEGORY_LABELS[c] ?? c).join(' · '),
     categoryTint: firstCategory ? categoryColor(firstCategory) : palette.inkSoft,
-    amountLabel: formatSignedRM(a.price),
+    amountLabel: formatSignedRM(a.price, hideAmounts),
     amountColor: round2(a.price) < 0 ? palette.ember : palette.inkBright,
   }
 }
@@ -137,7 +147,7 @@ function toRow(a: AssetInterface): RowData {
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; count: number; netWorthLabel: string }
+  | { status: 'ready'; count: number; netWorth: number }
 
 export function HomeScreen() {
   const [dataSource] = useState(createDataSource)
@@ -149,6 +159,10 @@ export function HomeScreen() {
   const [smoke, setSmoke] = useState('storage: starting…')
   const [showAssetSheet, setShowAssetSheet] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [hideAmounts, setHideAmounts] = useAtom(hideAmountsAtom)
+  // Raw (unmasked) accounts; row labels are (re)derived from them whenever
+  // the hide-amounts toggle flips, so masking never needs a refetch.
+  const [assets, setAssets] = useState<AssetInterface[] | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -167,10 +181,8 @@ export function HomeScreen() {
             x.id - y.id,
         )
         const netWorth = round2(ordered.reduce((sum, a) => sum + a.price, 0))
-        dataSource.replaceData(
-          ordered.map((a) => ({ type: 'account' as const, key: String(a.id), data: toRow(a), height: 76 })),
-        )
-        setState({ status: 'ready', count: ordered.length, netWorthLabel: formatSignedRM(netWorth) })
+        setAssets(ordered)
+        setState({ status: 'ready', count: ordered.length, netWorth })
       } catch (err) {
         if (!cancelled) {
           setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
@@ -180,7 +192,16 @@ export function HomeScreen() {
     return () => {
       cancelled = true
     }
-  }, [dataSource, reloadKey])
+  }, [reloadKey])
+
+  // (Re)build the list rows whenever the accounts or the hide-amounts
+  // toggle change; `height`/`key` stay stable so only labels re-render.
+  useEffect(() => {
+    if (!assets) return
+    dataSource.replaceData(
+      assets.map((a) => ({ type: 'account' as const, key: String(a.id), data: toRow(a, hideAmounts), height: 76 })),
+    )
+  }, [dataSource, assets, hideAmounts])
 
   useEffect(() => {
     let cancelled = false
@@ -212,6 +233,11 @@ export function HomeScreen() {
           <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
             Home
           </Text>
+          <IconButton
+            icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
+            label={hideAmounts ? 'Show amounts' : 'Hide amounts'}
+            onPress={() => setHideAmounts(!hideAmounts)}
+          />
           <IconButton icon="add" label="Add account" onPress={() => setShowAssetSheet(true)} />
         </View>
         {state.status === 'ready' ? (
@@ -220,7 +246,7 @@ export function HomeScreen() {
               {'Net worth'}
             </Text>
             <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
-              {state.netWorthLabel}
+              {formatSignedRM(state.netWorth, hideAmounts)}
             </Text>
             <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
               {`${state.count} ${state.count === 1 ? 'account' : 'accounts'}`}

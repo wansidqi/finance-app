@@ -23,13 +23,19 @@ import fontDisplayTtf from '../assets/fonts/Sora_600SemiBold.ttf'
  *   <Text font={fontSansSemiBold} fontSize={15}>…</Text>
  *   <Text font={fontDisplay} fontSize={26}>…</Text>
  *
+ * `AppText` (`src/components/silver/app-text.tsx`) is the themed Text
+ * wrapper: it takes the renderer's Text props unchanged and, unless an
+ * explicit `font` is passed, maps `fontWeight` to a bundled face here
+ * (regular -> fontSansRegular, medium -> fontSansMedium,
+ * semibold -> fontSansSemiBold, bold -> fontSansBold).
+ *
  * TODO (incremental rollout): bundled fonts are applied only to silver
  * primitives (buttons, switch rows, dropdowns, field labels, screen
  * titles) and to screen main titles / section headers / hero amounts.
  * Body and row texts across screens and the remaining silver components
- * still render in the system font. Full retrofit: introduce a themed
- * Text wrapper that maps fontWeight -> face centrally, then migrate
- * every remaining Text instance to it.
+ * still render in the system font. Full retrofit: migrate every remaining
+ * Text instance in screens to `AppText` (silver primitives may keep direct
+ * `font=` props where they already pin their faces).
  */
 export const fontSansRegular: FontAsset = fontSansRegularTtf
 export const fontSansMedium: FontAsset = fontSansMediumTtf

@@ -13,6 +13,99 @@ import { palette } from "../../constants/palette";
 import { SheetDragContext, useWindowHeight } from "./sheet";
 
 /**
+ * Android hardware-Back interceptors for in-screen overlays (sheets, modals).
+ *
+ * Why a registry: neither nitro-ui-renderer nor nitro-ui-core exposes a
+ * global hardware-Back listener (no BackHandler/addEventListener equivalent
+ * in their `src/`), and the only Back hook shipping today is the navigation
+ * screen option `onAndroidBackPress` (`StackNavigationOptions`, wired in
+ * `StackScreen` from `Stack.Screen` options / `screenOptions`). Sheets and
+ * modals here are in-screen overlays, not routes, so a screen-level handler
+ * cannot see their state: they register themselves here while visible
+ * (mobile parity: RN `Modal onRequestClose` on SheetHost/ConfirmDeleteModal),
+ * and the mounted screen forwards its Back press to the registry.
+ *
+ * Semantics: handlers form a stack; `consumeBackInterceptor` invokes only
+ * the most recently registered one (the overlay painted on top) and returns
+ * `true`. It does not unregister it — the owner unregisters by hiding or
+ * unmounting (see `useBackInterceptor`), so a handler that declines to close
+ * keeps receiving Back presses instead of silently dropping to the screen
+ * below.
+ *
+ * Parent wiring needed (in the navigator/screens — NOT done here): every
+ * stack screen that can host an overlay must install `onAndroidBackPress`
+ * and fall through to the default pop when nothing is registered, because
+ * a screen with a handler skips the native stack pop/preview:
+ *
+ * ```tsx
+ * import { consumeBackInterceptor } from "../components/silver/sheet-host";
+ *
+ * <Stack.Screen
+ *   name="…"
+ *   component={…}
+ *   options={({ navigation }) => ({
+ *     onAndroidBackPress: () => {
+ *       if (!consumeBackInterceptor()) navigation.goBack();
+ *     },
+ *   })}
+ * />
+ * ```
+ *
+ * Caveat: at a stack root `navigation.goBack()` is a no-op, so with the
+ * handler always installed root Back is swallowed when no overlay is open
+ * instead of passing to Android (exiting the app) as it would with no
+ * handler. Root screens hosting sheets either accept that or install the
+ * handler conditionally from their own visible-overlay state.
+ */
+export type BackInterceptor = () => void;
+
+const backInterceptors: BackInterceptor[] = [];
+
+/** Register `handler` as a Back interceptor; returns its unregister fn. */
+export function registerBackInterceptor(handler: BackInterceptor): () => void {
+  if (!backInterceptors.includes(handler)) backInterceptors.push(handler);
+  return () => unregisterBackInterceptor(handler);
+}
+
+/** Remove every registration of `handler` (no-op if not registered). */
+export function unregisterBackInterceptor(handler: BackInterceptor): void {
+  for (let i = backInterceptors.length - 1; i >= 0; i--) {
+    if (backInterceptors[i] === handler) backInterceptors.splice(i, 1);
+  }
+}
+
+/** Whether any overlay currently intercepts Back. */
+export function hasBackInterceptor(): boolean {
+  return backInterceptors.length > 0;
+}
+
+/**
+ * Dispatch a hardware-Back press to the topmost interceptor, if any.
+ * Returns `true` when one consumed it (the screen must NOT also pop);
+ * `false` means the caller should fall through to its default pop/exit.
+ */
+export function consumeBackInterceptor(): boolean {
+  const top = backInterceptors[backInterceptors.length - 1];
+  if (!top) return false;
+  top();
+  return true;
+}
+
+/**
+ * Register `handler` while `active`, unregistering on hide/unmount. The
+ * latest handler is kept in a ref so a fresh `onClose`/`onCancel` identity
+ * does not churn the registration.
+ */
+export function useBackInterceptor(active: boolean, handler: BackInterceptor): void {
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+  useEffect(() => {
+    if (!active) return undefined;
+    return registerBackInterceptor(() => handlerRef.current());
+  }, [active]);
+}
+
+/**
  * Drag-down-to-dismiss for a bottom sheet: the gesture follows the finger, then
  * either flies off (far or fast enough, calling `onClose`) or settles back.
  * Attach `gesture` via `SheetDragContext` and `sheetRef` to the sheet wrapper.
@@ -127,11 +220,16 @@ type Props = {
  * - No RN `Modal`: this renders an absolute-fill overlay of its nearest
  *   parent, so it must be mounted in a full-screen container to cover the
  *   whole screen (and above siblings rendered after it). Android system Back
- *   is not intercepted (the native modal presentation would handle it).
+ *   closes it via the back-interceptor registry above (mobile's
+ *   `onRequestClose`), but only once the hosting screen wires
+ *   `onAndroidBackPress` to `consumeBackInterceptor` — see there.
  * - Keyboard avoidance is `paddingBottom: useKeyboardInset()` on the scrim,
  *   per docs/keyboard/use-keyboard-inset.md, replacing KeyboardAvoidingView.
  */
 export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: Props) {
+  // Hardware Back closes the sheet (mobile Modal onRequestClose) when the
+  // hosting screen forwards its onAndroidBackPress to the registry.
+  useBackInterceptor(visible, onClose);
   const drag = useSheetDrag(visible, onClose);
   const keyboardInset = useKeyboardInset();
   const embeddedRef = useRef<ViewRef>(null);

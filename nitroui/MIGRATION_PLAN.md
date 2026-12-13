@@ -1,7 +1,44 @@
 # NitroUI migration plan — Finance Notifier (Zakat Tracker)
 
-Status: **migration in progress — all remaining feature items landed; first device verification passed on emulator; production identifiers + release build in progress.**
+Status: **migration in progress — all feature items landed; verified on emulator (debug + release); remaining: signed-in walkthrough, Phase 6 upgrade test, iOS first build.**
 Last updated: 2026-12-13.
+
+Progress log (2026-12-13, do-everything round — 12 parallel agents):
+
+- Write flows completed: Zakat pay + start-haul (note: service has no
+  amount/note column — paid date only is persisted); commitment pay-now
+  sheet + LiabilityDetail pay/set-total/edit; reminder CRUD sheet
+  (create/edit/delete + notification resync); Tax cap editing + LHDN
+  check/apply; Reports day/week/month period switcher; Goals move
+  (within-folder) + folder collapse; AssetDetail edit-account +
+  allocation CRUD + move-money; BackupScreen server-backup
+  download/share (Android share sends URI as text — nitro-ui-share has
+  no file API); Vault edit sheet + delete + image preview.
+- `Modules/WebView` (WKWebView / android.webkit.WebView native view) +
+  Vault HTML preview; `Modules/ColorPicker` (Android RGB SeekBar dialog,
+  iOS UIColorPicker) wired into ThemeCustom swatches.
+- Goal target date + vault expiry now use native DateField; Home gains
+  hide-amounts eye toggle (instant mask, PrivacySync persists);
+  ThemeVeil mounted in App.tsx bound to nitro-motion `veilOpacity`;
+  Android hardware back forwarded through the sheet back-interceptor
+  registry via Stack `onAndroidBackPress`.
+- `AppText` themed-Text wrapper created (fontWeight -> bundled face);
+  silver sheet/modal texts converted. Android tab icons wired per
+  destination.
+- CI: `.github/workflows/nitroui-android.yml` (Ubuntu, JDK 17, SDK 36 +
+  NDK 29, frozen install, prepare, typecheck, release build, artifact
+  upload; production signing via secrets documented, debug-signed
+  today). YAML validated.
+- Verified: typecheck clean; Android debug APK builds with 24 modules
+  incl. WebView/ColorPicker/DatePicker/LegacySecureStore Kotlin.
+  Known remaining gaps: nitrowind CSS-variable sync still no-op
+  (JS palette is the live theming path); sheet back at stack root
+  swallows Back (goBack no-op) instead of exiting; moveGoal is
+  within-folder (mobile sheet moves globally); Zakat pay amount is
+  collected but not persisted (no backend column); iOS ColorPicker
+  has no true cancel (Done resolves current color). Signed-in
+  walkthrough + Phase 6 upgrade test + iOS first build still pending
+  (need account/signing/Mac respectively).
 
 Progress log (2026-12-13, completion round):
 

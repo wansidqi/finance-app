@@ -13,6 +13,7 @@ import { addVaultDocument, deleteVaultDocument, getAllDocuments, getVaultDocumen
 import { getDocumentAsync } from '../platform/document-picker'
 import { Directory, File, Paths } from '../platform/file-system'
 import { PdfViewer } from '../platform/pdf-viewer'
+import { WebView } from '../platform/webview'
 import { fontDisplay } from '../theme/fonts'
 
 // Read-only Document Vault (pilot): metadata list grouped by folder, with
@@ -20,11 +21,10 @@ import { fontDisplay } from '../theme/fonts'
 // `List` (native recycled cells via ListDataSource) because documents are
 // an unbounded collection; ScrollView would keep every row in the tree.
 // No navigation here: the parent (App.tsx) wires routes.
-// File preview: PDFs render in the native PdfViewer (bytes are written to
-// a cache file first, below); images render through a renderer ImageLoader
-// fed the document bytes (the receipts-section pattern). TODO: web page
-// preview (WebView module does not exist yet) — those still show the
-// "preview unavailable" note.
+// File preview: PDFs render in the native PdfViewer and web pages in the
+// native WebView (bytes are written to a cache file first, below); images
+// render through a renderer ImageLoader fed the document bytes (the
+// receipts-section pattern).
 // Add: "Add document" picks a file (app-documentpicker), reads its bytes
 // and stores it via addVaultDocument — the document is named after the
 // file stem (no name/folder/note form yet). Edit/delete live in the detail
@@ -220,6 +220,8 @@ export function VaultScreen() {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   // Cache-file URI of the selected PDF's bytes, for the native PdfViewer.
   const [pdfUri, setPdfUri] = useState<string | null>(null)
+  // Cache-file URI of the selected HTML document's bytes, for the WebView.
+  const [htmlUri, setHtmlUri] = useState<string | null>(null)
   // Bytes of the selected image, for the renderer Image preview below.
   const [imageBytes, setImageBytes] = useState<Uint8Array | null>(null)
   const [addBusy, setAddBusy] = useState(false)
@@ -346,6 +348,10 @@ export function VaultScreen() {
   const selected = selectedId != null ? documents.find((d) => d.id === selectedId) ?? null : null
   const expiry = selected ? expiryLabel(selected) : null
   const isPdf = selected?.mime_type === 'application/pdf'
+  const isHtml =
+    selected?.mime_type === 'text/html' ||
+    selected?.mime_type === 'application/xhtml+xml' ||
+    selected?.mime_type === 'application/xhtml'
   const isImage = !!selected && selected.mime_type.startsWith('image/')
 
   // Image preview, following src/components/transactions/receipts-section.tsx:
@@ -389,6 +395,32 @@ export function VaultScreen() {
       cancelled = true
     }
   }, [selectedPdfId])
+
+  // WebView needs a file path too: stage the selected HTML document to a
+  // cache .html file (same vault-preview dir as the PDF staging), then show
+  // it via its file:// URI. Best-effort, like the PDF staging above.
+  const selectedHtmlId = isHtml ? selected.id : null
+  useEffect(() => {
+    setHtmlUri(null)
+    if (selectedHtmlId == null) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const data = await getVaultDocumentData(selectedHtmlId)
+        if (cancelled || !data) return
+        const dir = new Directory(Paths.cache, 'vault-preview')
+        await dir.create({ intermediates: true })
+        const file = new File(dir, `document-${selectedHtmlId}.html`)
+        await file.write(data.data)
+        if (!cancelled) setHtmlUri(file.uri)
+      } catch {
+        if (!cancelled) setHtmlUri(null)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedHtmlId])
 
   const selectedImageId = isImage ? selected.id : null
   useEffect(() => {
@@ -474,6 +506,7 @@ export function VaultScreen() {
               <IconButton icon="close" label="Close details" onPress={() => setSelectedId(null)} />
             </View>
             {isPdf && pdfUri ? <PdfViewer uri={pdfUri} layout={{ height: 320, marginBottom: 8 }} /> : null}
+            {isHtml && htmlUri ? <WebView url={htmlUri} layout={{ height: 320, marginBottom: 8 }} /> : null}
             {isImage && imageLoader ? (
               <Image
                 image={imageLoader}
@@ -488,15 +521,17 @@ export function VaultScreen() {
             <DetailRow label="Size" value={formatSize(selected.size_bytes)} />
             <DetailRow label="Expiry" value={expiry ?? '—'} />
             <DetailRow label="Note" value={selected.note?.trim() ? selected.note.trim() : '—'} />
-            {!(isImage && imageLoader) ? (
+            {!(isImage && imageLoader) && !(isHtml && htmlUri) ? (
               <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 6 }} numberOfLines={2}>
                 {isPdf
                   ? pdfUri
                     ? 'Tap and scroll to read the pages.'
                     : 'Loading preview…'
-                  : isImage
+                  : isHtml
                     ? 'Loading preview…'
-                    : 'Preview unavailable — file viewer coming soon.'}
+                    : isImage
+                      ? 'Loading preview…'
+                      : 'Preview unavailable — file viewer coming soon.'}
               </Text>
             ) : null}
             {deleteError ? (

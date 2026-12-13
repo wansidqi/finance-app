@@ -4,6 +4,7 @@ import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
+import { DateField } from "../silver/date-field";
 import { MoneyInput } from "../silver/money-input";
 import { Sheet } from "../silver/sheet";
 import { SheetHost } from "../silver/sheet-host";
@@ -17,8 +18,7 @@ import { round2 } from "../../local/money";
 // Pragmatic port of mobile/components/goals/goal-sheet.tsx.
 // Included vs mobile: name, target amount, target date, folder, note, icon
 // name, and source allocations. Skipped/simplified:
-// - Target date is a validated YYYY-MM-DD text field, not mobile's native
-//   date picker. TODO: native date picker.
+// - Target date uses the shared DateField (native picker, YYYY-MM-DD).
 // - Icon is a selectable grid of the mobile GOAL_ICONS glyphs (SilverIcon
 //   now maps the full Ionicons path set).
 // - Sources are a simple check-toggle list (mobile has a separate searchable
@@ -282,24 +282,19 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
               </View>
 
               <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>By (optional, YYYY-MM-DD)</Text>
-                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <TextInput
-                    key={`date-${seedKey}`}
-                    defaultValue={targetDate}
-                    placeholder="2027-12-31"
-                    isUserInteractionEnabled={!busy}
-                    layout={{ flex: 1 }}
-                    onTextChanged={(change) => setTargetDate(change.text)}
-                  />
-                </View>
+                <DateField
+                  label="Target date (optional)"
+                  value={targetDate}
+                  onChange={setTargetDate}
+                  placeholder="Select date"
+                  hint={attempted && errors.targetDate ? undefined : "Leave empty for no target date."}
+                  disabled={busy}
+                />
                 {attempted && errors.targetDate ? (
                   <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
                     {errors.targetDate}
                   </Text>
-                ) : (
-                  <Text {...hintText()}>Leave empty for no target date. TODO: native date picker.</Text>
-                )}
+                ) : null}
               </View>
 
               <View layout={{ marginBottom: 16 }}>

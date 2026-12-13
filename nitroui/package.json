@@ -31,7 +31,9 @@
     "app-applifecycle": "workspace:*",
     "app-deeplinks": "workspace:*",
     "app-legacysecurestore": "workspace:*",
-    "app-datepicker": "workspace:*"
+    "app-datepicker": "workspace:*",
+    "app-webview": "workspace:*",
+    "app-colorpicker": "workspace:*"
   },
   "workspaces": [
     "Modules/*"

@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "colorpicker"
+  ],
+  "apple": {
+    "moduleName": "ColorPicker"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "colorpicker"
+    ],
+    "cxxLibName": "ColorPicker"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

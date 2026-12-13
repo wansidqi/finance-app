@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ScrollView, ScrollViewContent, TapGestureRecognizer, Text, TextInput, View } from "nitro-ui-renderer";
 import { haptic } from "../../constants/motion";
 import type { VaultDocumentInterface } from "../../interface/document-vault";
-import { updateVaultDocument } from "../../local/vault-service";
+import { getAllDocuments, updateVaultDocument } from "../../local/vault-service";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
@@ -16,8 +16,8 @@ import { palette } from "../../constants/palette";
 // metadata: name, folder, note, expiry. Gaps vs mobile:
 // - No file replacement (mobile's camera/photo/file pickers) — the stored
 //   file is left untouched; updateVaultDocument is called without `file`.
-// - No existing-folder suggestions (mobile chips) — TODO: chips from the
-//   distinct folders already in the vault.
+// - Existing-folder suggestion chips (mobile parity) list the distinct
+//   folders already in the vault; tapping one fills the folder field.
 // - Expiry uses the native DateField picker (Modules/DatePicker); mobile's
 //   on/off switch is not replicated — empty value means no expiry (null).
 
@@ -39,6 +39,56 @@ function isValidIsoDate(value: string): boolean {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
+/** Tappable existing-folder chip (mobile parity), following IconTile's
+ *  latest-ref TapGestureRecognizer pattern. Tapping a selected chip again
+ *  re-selects it (no-op besides haptic in the parent handler). */
+function FolderChip({
+  label,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  label: string;
+  selected: boolean;
+  disabled: boolean;
+  onSelect: () => void;
+}) {
+  const latest = useRef({ onSelect, disabled });
+  latest.current = { onSelect, disabled };
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {
+      if (latest.current.disabled) return;
+      latest.current.onSelect();
+    };
+    return recognizer;
+  }, []);
+
+  return (
+    <View
+      layout={{
+        minHeight: 36,
+        justifyContent: "center",
+        paddingHorizontal: 14,
+        marginRight: 8,
+        marginTop: 8,
+        borderWidth: 1,
+      }}
+      style={{
+        background: selected ? palette.verdigrisDeep : "transparent",
+        borderColor: selected ? palette.gold : palette.verdigrisDeep,
+        cornerRadius: 18,
+        opacity: disabled ? 0.5 : 1,
+      }}
+      gestureRecognizers={[tap]}
+    >
+      <Text color={selected ? palette.inkBright : palette.ink} fontSize={14} lineHeight={20} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
 export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props) {
   const { error, isVisible, hideError, showError } = useErrorModal();
 
@@ -50,6 +100,9 @@ export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props
   // seedKey remount pushes the seeded defaultValue into the fields (same
   // approach as asset-sheet.tsx).
   const [seedKey, setSeedKey] = useState(0);
+  // Remount key for the (uncontrolled) folder TextInput when a chip sets it.
+  const [folderSeed, setFolderSeed] = useState(0);
+  const [existingFolders, setExistingFolders] = useState<string[]>([]);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -62,6 +115,28 @@ export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props
     setAttempted(false);
     setSeedKey((k) => k + 1);
   }, [visible, document]);
+
+  // Distinct folders already in the vault, for the suggestion chips
+  // (mobile parity). Best-effort: on failure the chips just stay hidden.
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const docs = await getAllDocuments();
+        if (cancelled) return;
+        const names = docs
+          .map((d) => d.folder?.trim())
+          .filter((f): f is string => !!f);
+        setExistingFolders(Array.from(new Set(names)).sort());
+      } catch {
+        if (!cancelled) setExistingFolders([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [visible]);
 
   const nameError = name.trim() ? null : "Name is required";
   const expiryText = expiry.trim();
@@ -136,7 +211,7 @@ export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props
                 <Text {...fieldLabelText()}>Folder (optional)</Text>
                 <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                   <TextInput
-                    key={`folder-${seedKey}`}
+                    key={`folder-${seedKey}-${folderSeed}`}
                     defaultValue={folder}
                     placeholder='e.g., "IC", "Project A"'
                     isUserInteractionEnabled={!busy}
@@ -144,7 +219,23 @@ export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props
                     onTextChanged={(change) => setFolder(change.text)}
                   />
                 </View>
-                {/* TODO: existing-folder suggestion chips (mobile parity). */}
+                {existingFolders.length > 0 ? (
+                  <View layout={{ flexDirection: "row", flexWrap: "wrap" }}>
+                    {existingFolders.map((f) => (
+                      <FolderChip
+                        key={f}
+                        label={f}
+                        selected={folder.trim() === f}
+                        disabled={busy}
+                        onSelect={() => {
+                          haptic.select();
+                          setFolder(f);
+                          setFolderSeed((k) => k + 1);
+                        }}
+                      />
+                    ))}
+                  </View>
+                ) : null}
               </View>
 
               <View layout={{ marginBottom: 16 }}>

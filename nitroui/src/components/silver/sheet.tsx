@@ -8,6 +8,7 @@ import {
   useSafeAreaInsets,
 } from "nitro-ui-renderer";
 import { palette } from "../../constants/palette";
+import { fontSansRegular, fontSansSemiBold } from "../../theme/fonts";
 import { DismissKeyboard } from "./dismiss-keyboard";
 import { SilverIcon } from "./silver-icon";
 
@@ -136,11 +137,11 @@ export function Sheet({ title, subtitle, onClose, children, header, footer, fill
             }}
           >
             <View layout={{ flex: 1, paddingRight: 12 }}>
-              <Text fontSize={20} lineHeight={28} fontWeight="semibold" color={palette.inkBright}>
+              <Text font={fontSansSemiBold} fontSize={20} lineHeight={28} color={palette.inkBright}>
                 {title}
               </Text>
               {subtitle ? (
-                <Text fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 2 }}>
+                <Text font={fontSansRegular} fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 2 }}>
                   {subtitle}
                 </Text>
               ) : null}

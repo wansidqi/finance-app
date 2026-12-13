@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { List, ListDataSource, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
 import { fontDisplay } from '../theme/fonts'
+import { ReminderSheet } from '../components/reminders/reminder-sheet'
+import { PageAddButton } from '../components/silver/page-add'
 import { SilverButton } from '../components/silver/silver-button'
 import { palette } from '../constants/palette'
 import type { ReminderInterface, ReminderRecurrence } from '../interface/reminder'
@@ -12,12 +14,13 @@ import { syncReminderNotifications } from '../services/reminder-notifications'
 // TransactionsScreen: `List` (native recycled cells via ListDataSource).
 // Note: ReminderInterface has no amount/category field in this port, so
 // there is nothing monetary to show per row — `note` is surfaced instead.
-// TODO(real port): create/edit/delete reminder flows (service functions
-// exist: createReminder/updateReminder/deleteReminder), mark-paid, custom
-// notification timing editing, pull-to-refresh, and remount/rebind on theme
-// change. Mobile has no user-facing pause control (pause is internal, e.g.
-// a liability paid off); pause/resume here is wired per the screen brief --
-// pauseReminder() pauses, resume goes through updateReminder(status).
+// Create/edit/delete live in ReminderSheet (opened by the header "+"
+// button, or by tapping a row to edit it); saving there reloads this list
+// via onSaved. TODO(real port): mark-paid, pull-to-refresh, and
+// remount/rebind on theme change. Mobile has no user-facing pause control
+// (pause is internal, e.g. a liability paid off); pause/resume here is
+// wired per the screen brief -- pauseReminder() pauses, resume goes
+// through updateReminder(status).
 
 type RowData = {
   id: number
@@ -36,16 +39,22 @@ type Rows = { reminder: RowData }
 // on every render of the screen below. Recycled cells re-render with the
 // row's own id, and SilverButton keeps its own latest-props ref.
 let onTogglePause: ((id: number) => void) | null = null
+let onReminderTap: ((id: number) => void) | null = null
 
 const renderers: ListRenderers<Rows> = {
   reminder: ({ item }) => {
     const d = item.data
+    // Fresh recognizer per cell bind: recycled cells rebind with a new id.
+    // Attached to the text area only, so tapping Pause/Resume does not also
+    // open the edit sheet.
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => onReminderTap?.(d.id)
     return (
       <View
         layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
         style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
       >
-        <View layout={{ flex: 1 }}>
+        <View layout={{ flex: 1 }} gestureRecognizers={[tap]}>
           <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
             {d.title}
           </Text>
@@ -160,6 +169,8 @@ export function RemindersScreen() {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [busyId, setBusyId] = useState<number | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [sheetVisible, setSheetVisible] = useState(false)
+  const [editingReminder, setEditingReminder] = useState<ReminderInterface | null>(null)
   const remindersRef = useRef<ReminderInterface[]>([])
 
   function applyReminders(reminders: ReminderInterface[], nextBusyId: number | null) {
@@ -235,16 +246,47 @@ export function RemindersScreen() {
     }
   }
 
+  function openAddSheet() {
+    setEditingReminder(null)
+    setSheetVisible(true)
+  }
+
+  function openEditSheet(id: number) {
+    const reminder = remindersRef.current.find((r) => r.id === id)
+    if (!reminder) return
+    setEditingReminder(reminder)
+    setSheetVisible(true)
+  }
+
+  // The sheet has already saved (create/update/delete) and resynced
+  // notifications best-effort; reload so the list shows the change.
+  async function handleSheetSaved() {
+    setActionError(null)
+    try {
+      const reminders = await getAllReminders()
+      applyReminders(reminders, null)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   onTogglePause = (id) => {
     void handleTogglePause(id)
+  }
+
+  onReminderTap = (id) => {
+    openEditSheet(id)
   }
 
   return (
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
-          Reminders
-        </Text>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
+            Reminders
+          </Text>
+          <PageAddButton label="Add reminder" onPress={openAddSheet} keepInTab />
+        </View>
         {state.status === 'ready' ? (
           <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
             {`${state.count} ${state.count === 1 ? 'reminder' : 'reminders'} · ${state.activeCount} active · ${state.pausedCount} paused`}
@@ -274,7 +316,8 @@ export function RemindersScreen() {
       ) : state.count === 0 ? (
         <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
           <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">No reminders yet</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>Bills and payments you want a nudge for will appear here.</Text>
+          <Text color={palette.inkSoft} layout={{ marginTop: 8, marginBottom: 16 }} numberOfLines={2}>Bills and payments you want a nudge for will appear here.</Text>
+          <SilverButton label="Add a reminder" variant="secondary" onPress={openAddSheet} />
         </View>
       ) : (
         <List
@@ -285,6 +328,13 @@ export function RemindersScreen() {
           layout={{ flex: 1 }}
         />
       )}
+
+      <ReminderSheet
+        visible={sheetVisible}
+        onClose={() => setSheetVisible(false)}
+        reminder={editingReminder}
+        onSaved={handleSheetSaved}
+      />
     </View>
   )
 }

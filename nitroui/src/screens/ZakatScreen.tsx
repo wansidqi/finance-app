@@ -6,7 +6,14 @@ import { MALAYSIA_STATE_LABELS, type NisabSource } from '../interface/nisab-stat
 import type { ZakatTrackerDto } from '../interface/zakat'
 import { round2 } from '../local/money'
 import { resolveNisab } from '../local/nisab-resolver'
-import { getAllCategories } from '../local/zakat-service'
+import { getAllCategories, setHaulStart } from '../local/zakat-service'
+import { haptic } from '../constants/motion'
+import { ErrorModal } from '../components/modal/error-modal'
+import { useErrorModal } from '../components/modal/useErrorModal'
+import { Sheet } from '../components/silver/sheet'
+import { SheetHost } from '../components/silver/sheet-host'
+import { SilverButton } from '../components/silver/silver-button'
+import { PayZakatSheet, todayIsoDate } from '../components/zakat/pay-zakat-sheet'
 
 // Real Zakat screen (pilot): per-category due amounts + nisab banner.
 // Rendering uses ScrollView + ScrollViewContent (not List) because this is
@@ -14,9 +21,8 @@ import { getAllCategories } from '../local/zakat-service'
 // is exactly the ScrollView case in docs/components/scroll-view.md; List
 // (recycled cells) is for long feeds such as Home's accounts.
 // No navigation here: the parent (App.tsx) wires routes.
-// TODO: payment actions — "Pay zakat now" (upsertTracker), editing haul
-// start (setHaulStart), location detection, and the full state-nisab list.
-// Read-only for now; custom fonts also TODO (system font for now).
+// TODO: location detection and the full state-nisab list; custom fonts
+// also TODO (system font for now).
 
 const CATEGORY_LABELS: Record<string, string> = {
   CASH: 'Cash & Savings',
@@ -92,6 +98,30 @@ type LoadState =
 
 export function ZakatScreen() {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
+  const [reloadKey, setReloadKey] = useState(0)
+  const [payingCategory, setPayingCategory] = useState<ZakatTrackerDto | null>(null)
+  const [haulConfirmCategory, setHaulConfirmCategory] = useState<ZakatTrackerDto | null>(null)
+  const [haulBusy, setHaulBusy] = useState(false)
+  const { error: errorModalError, isVisible: errorModalVisible, hideError, showError } = useErrorModal()
+
+  const reload = () => setReloadKey((k) => k + 1)
+
+  const handleStartHaul = async () => {
+    if (!haulConfirmCategory) return
+    setHaulBusy(true)
+    try {
+      // setHaulStart(category, isoDate) — service uppercases the category.
+      await setHaulStart(haulConfirmCategory.category, todayIsoDate())
+      haptic.success()
+      setHaulConfirmCategory(null)
+      reload()
+    } catch (err) {
+      setHaulConfirmCategory(null)
+      showError({ message: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setHaulBusy(false)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -138,7 +168,9 @@ export function ZakatScreen() {
     return () => {
       cancelled = true
     }
-  }, [])
+    // Re-runs after a payment/haul save; the previous ready state stays on
+    // screen until the fresh fetch lands (no loading flash).
+  }, [reloadKey])
 
   return (
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
@@ -193,40 +225,101 @@ export function ZakatScreen() {
               if (dueDate) subtitleParts.push(`Next due ${dueDate}`)
               const lastPaid = isoDatePart(c.last_paid_date)
               if (lastPaid) subtitleParts.push(`Last paid ${lastPaid}`)
+              // Start-haul only makes sense before a haul exists: once
+              // haul_start_date is set (PENDING, in progress), resetting it
+              // to today would restart the year, so gate on it being unset.
+              const canStartHaul = c.haul_status === 'PENDING' && !c.haul_start_date
               return (
                 <View
                   key={c.category}
-                  layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
+                  layout={{ padding: 12, marginBottom: 8 }}
                   style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
                 >
-                  <View layout={{ flex: 1 }}>
-                    <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                      {label}
-                    </Text>
-                    <Text color={categoryColor(c.category)} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                      {subtitleParts.join(' · ')}
-                    </Text>
+                  <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <View layout={{ flex: 1 }}>
+                      <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                        {label}
+                      </Text>
+                      <Text color={categoryColor(c.category)} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                        {subtitleParts.join(' · ')}
+                      </Text>
+                    </View>
+                    <View layout={{ alignItems: 'flex-end', marginLeft: 12 }}>
+                      <Text
+                        color={isDue(c) && due > 0 ? palette.gold : palette.inkBright}
+                        fontSize={15}
+                        fontWeight="semibold"
+                        numberOfLines={1}
+                        iosRenderer="core-text"
+                      >
+                        {due > 0 ? formatRM(due) : '—'}
+                      </Text>
+                      <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+                        {`Held ${formatRM(c.value)}`}
+                      </Text>
+                    </View>
                   </View>
-                  <View layout={{ alignItems: 'flex-end', marginLeft: 12 }}>
-                    <Text
-                      color={isDue(c) && due > 0 ? palette.gold : palette.inkBright}
-                      fontSize={15}
-                      fontWeight="semibold"
-                      numberOfLines={1}
-                      iosRenderer="core-text"
-                    >
-                      {due > 0 ? formatRM(due) : '—'}
-                    </Text>
-                    <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
-                      {`Held ${formatRM(c.value)}`}
-                    </Text>
-                  </View>
+                  {due > 0 || canStartHaul ? (
+                    <View layout={{ marginTop: 10, gap: 8 }}>
+                      {due > 0 ? (
+                        <SilverButton label="Pay zakat" variant="primary" full onPress={() => setPayingCategory(c)} />
+                      ) : null}
+                      {canStartHaul ? (
+                        <SilverButton label="Start haul" variant="secondary" full onPress={() => setHaulConfirmCategory(c)} />
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
               )
             })}
           </ScrollViewContent>
         </ScrollView>
       )}
+
+      <PayZakatSheet
+        visible={payingCategory != null}
+        category={payingCategory}
+        categoryLabel={payingCategory ? (CATEGORY_LABELS[payingCategory.category] ?? payingCategory.category) : ''}
+        onClose={() => setPayingCategory(null)}
+        onPaid={reload}
+      />
+
+      <SheetHost visible={haulConfirmCategory != null} onClose={() => setHaulConfirmCategory(null)}>
+        <Sheet
+          title="Start haul?"
+          subtitle={
+            haulConfirmCategory
+              ? `Start the haul year for ${CATEGORY_LABELS[haulConfirmCategory.category] ?? haulConfirmCategory.category} today (${todayIsoDate()})? Zakat will be due one hijri year from this date.`
+              : undefined
+          }
+          onClose={() => setHaulConfirmCategory(null)}
+          footer={
+            <View layout={{ gap: 12 }}>
+              <SilverButton
+                label={haulBusy ? 'Starting…' : 'Start haul'}
+                variant="primary"
+                full
+                loading={haulBusy}
+                disabled={haulBusy}
+                onPress={handleStartHaul}
+              />
+              <SilverButton
+                label="Cancel"
+                variant="secondary"
+                full
+                disabled={haulBusy}
+                onPress={() => setHaulConfirmCategory(null)}
+              />
+            </View>
+          }
+        >
+          <Text color={palette.inkSoft} fontSize={14} lineHeight={20} numberOfLines={4}>
+            The haul counts one full hijri year from when you first held nisab. You can correct the paid date later by recording a payment.
+          </Text>
+        </Sheet>
+      </SheetHost>
+
+      <ErrorModal visible={errorModalVisible} error={errorModalError} onClose={hideError} />
     </View>
   )
 }

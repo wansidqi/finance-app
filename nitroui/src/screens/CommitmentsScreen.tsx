@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
 import { fontDisplay } from '../theme/fonts'
 import { LiabilitySheet } from '../components/liability/liability-sheet'
+import { PayNowSheet } from '../components/liability/pay-now-sheet'
 import { IconButton } from '../components/silver/icon-button'
 import { palette } from '../constants/palette'
 import { navigateToLiabilityDetail } from '../hooks/use-destination-nav'
@@ -24,10 +25,14 @@ import { round2 } from '../local/money'
 // Category casing is inconsistent between create ("Commitment") and edit
 // ("COMMITMENT") flows, so compare case-insensitively.
 // The header "+" opens LiabilitySheet (create; edit/delete ride along in
-// its edit mode, driven from the detail screen).
-// TODO(real port): pay-now form (payFrom dropdown + MoneyInput),
-// hide-amounts privacy toggle, pull-to-refresh (List refreshControl),
-// remount/rebind on theme change, and custom fonts (system font for now).
+// its edit mode, driven from the detail screen). Each row's "Pay" pill
+// opens PayNowSheet (pay-from dropdown + MoneyInput + date), following the
+// GoalsScreen row-pill pattern: the module-scope `onPayLiability` callback
+// below is re-pointed by CommitmentsScreen each render, since the List
+// renderers are module-scope and recycled cells rebind with a new id.
+// TODO(real port): hide-amounts privacy toggle, pull-to-refresh (List
+// refreshControl), remount/rebind on theme change, and custom fonts
+// (system font for now).
 
 type LiabilityRowData = {
   id: number
@@ -48,6 +53,9 @@ type SectionRowData = {
 
 type Rows = { section: SectionRowData; liability: LiabilityRowData }
 
+/** Re-pointed by CommitmentsScreen each render; row Pay pills call it per cell bind. */
+let onPayLiability: ((liabilityId: number) => void) | null = null
+
 const renderers: ListRenderers<Rows> = {
   section: ({ item }) => {
     const d = item.data
@@ -64,15 +72,19 @@ const renderers: ListRenderers<Rows> = {
   },
   liability: ({ item }) => {
     const d = item.data
-    // Fresh recognizer per cell bind: recycled cells rebind with a new id.
+    // Fresh recognizers per cell bind: recycled cells rebind with a new id.
+    // The row tap sits on the content area only, so the sibling Pay pill
+    // (its own recognizer) never also triggers navigation.
     const tap = new TapGestureRecognizer()
     tap.onTap = () => navigateToLiabilityDetail(d.id)
+    const payTap = new TapGestureRecognizer()
+    payTap.onTap = () => onPayLiability?.(d.id)
     return (
       <View
         layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
         style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
-        gestureRecognizers={[tap]}
       >
+        <View layout={{ flexDirection: 'row', alignItems: 'center', flex: 1 }} gestureRecognizers={[tap]}>
         <View layout={{ flex: 1 }}>
           <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
             {d.title}
@@ -92,6 +104,16 @@ const renderers: ListRenderers<Rows> = {
           </Text>
           <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
             {d.balanceLabel}
+          </Text>
+        </View>
+        </View>
+        <View
+          layout={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, marginLeft: 10, borderWidth: 1 }}
+          style={{ borderColor: palette.verdigrisDeep, cornerRadius: 18 }}
+          gestureRecognizers={[payTap]}
+        >
+          <Text color={palette.verdigrisLt} fontSize={12} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
+            Pay
           </Text>
         </View>
       </View>
@@ -252,7 +274,14 @@ export function CommitmentsScreen() {
   const [dataSource] = useState(createDataSource)
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [showLiabilitySheet, setShowLiabilitySheet] = useState(false)
+  const [payTarget, setPayTarget] = useState<LiabilityInterface | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  // Row Pay pills resolve their liability from the last loaded list.
+  const liabilitiesRef = useRef<LiabilityInterface[]>([])
+  onPayLiability = (liabilityId: number) => {
+    const liability = liabilitiesRef.current.find((l) => l.id === liabilityId)
+    if (liability) setPayTarget(liability)
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -262,6 +291,7 @@ export function CommitmentsScreen() {
         // monthly_payment, remaining_month and the linked reminder due date.
         const liabilities = await getAllLiabilities()
         if (cancelled) return
+        liabilitiesRef.current = liabilities
         const totalMonthly = round2(liabilities.reduce((sum, l) => sum + (l.monthly_payment ?? 0), 0))
         const totalDebt = round2(
           liabilities.filter((l) => !isCommitmentOf(l)).reduce((sum, l) => sum + (l.total_balance ?? 0), 0),
@@ -340,6 +370,12 @@ export function CommitmentsScreen() {
       <LiabilitySheet
         visible={showLiabilitySheet}
         onClose={() => setShowLiabilitySheet(false)}
+        onSaved={() => setReloadKey((k) => k + 1)}
+      />
+      <PayNowSheet
+        visible={payTarget != null}
+        liability={payTarget}
+        onClose={() => setPayTarget(null)}
         onSaved={() => setReloadKey((k) => k + 1)}
       />
     </View>

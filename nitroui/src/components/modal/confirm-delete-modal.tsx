@@ -2,7 +2,9 @@ import { useEffect, useRef } from "react";
 import { AnimationCurve, Text, View, type ViewRef } from "nitro-ui-renderer";
 import { duration, haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
+import { fontSansRegular, fontSansSemiBold } from "../../theme/fonts";
 import { Plate } from "../silver/plate";
+import { useBackInterceptor } from "../silver/sheet-host";
 import { SilverButton } from "../silver/silver-button";
 
 interface ConfirmDeleteModalProps {
@@ -12,14 +14,21 @@ interface ConfirmDeleteModalProps {
   onCancel: () => void;
   onConfirm: () => void;
   isLoading?: boolean;
+  /** Confirm button label (default "Delete"); loading appends "…". */
+  confirmLabel?: string;
+  /** Cancel button label (default "Cancel"). */
+  cancelLabel?: string;
 }
 
 /**
  * Centered confirm overlay (backdrop + Plate), following the in-screen
  * overlay precedent instead of RN Modal: renders nothing when not visible and
  * must be mounted in a full-screen container, after the content it covers.
- * The scrim is not tappable (matching mobile); Android system Back is not
- * intercepted, unlike the old Modal onRequestClose.
+ * The scrim is not tappable (matching mobile). Android system Back cancels
+ * via the back-interceptor registry in `sheet-host` (mobile's Modal
+ * `onRequestClose={onCancel}`, unconditional even while loading), but only
+ * once the hosting screen forwards `onAndroidBackPress` to
+ * `consumeBackInterceptor`.
  */
 export function ConfirmDeleteModal({
   visible,
@@ -28,8 +37,12 @@ export function ConfirmDeleteModal({
   onCancel,
   onConfirm,
   isLoading = false,
+  confirmLabel = "Delete",
+  cancelLabel = "Cancel",
 }: ConfirmDeleteModalProps) {
   const cardRef = useRef<ViewRef>(null);
+
+  useBackInterceptor(visible, onCancel);
 
   useEffect(() => {
     if (visible) haptic.select();
@@ -69,22 +82,22 @@ export function ConfirmDeleteModal({
       <View ref={cardRef} layout={{ width: "100%" }}>
         <Plate padded={false} radius={24}>
           <View layout={{ padding: 24 }}>
-            <Text fontSize={20} lineHeight={28} fontWeight="semibold" color={palette.inkBright} layout={{ marginBottom: 8 }}>
+            <Text font={fontSansSemiBold} fontSize={20} lineHeight={28} color={palette.inkBright} layout={{ marginBottom: 8 }}>
               {title}
             </Text>
-            <Text fontSize={14} lineHeight={20} color={palette.inkSoft}>
+            <Text font={fontSansRegular} fontSize={14} lineHeight={20} color={palette.inkSoft}>
               {description}
             </Text>
 
             <View layout={{ marginTop: 24, gap: 12 }}>
               <SilverButton
-                label={isLoading ? "Deleting..." : "Delete"}
+                label={isLoading ? `${confirmLabel}…` : confirmLabel}
                 variant="danger"
                 onPress={onConfirm}
                 disabled={isLoading}
                 full
               />
-              <SilverButton label="Cancel" variant="secondary" onPress={onCancel} disabled={isLoading} full />
+              <SilverButton label={cancelLabel} variant="secondary" onPress={onCancel} disabled={isLoading} full />
             </View>
           </View>
         </Plate>

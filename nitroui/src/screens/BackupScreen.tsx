@@ -18,6 +18,9 @@ import { ErrorModal } from '../components/modal/error-modal'
 import { useErrorModal } from '../components/modal/useErrorModal'
 import { RecoveryKeySheet, type RecoveryKeySheetMode } from '../components/backup/recovery-key-sheet'
 import { RestoreKeySheet } from '../components/backup/restore-key-sheet'
+import { Share } from 'nitro-ui-share'
+import { Directory, File, Paths } from '../platform/file-system'
+import { downloadServerData } from '../services/server-export'
 
 // Real Backup & Restore screen (pilot): Drive connection status, last-backup
 // info, manual "Back up now", restorable list of available Drive backups, and
@@ -30,7 +33,17 @@ import { RestoreKeySheet } from '../components/backup/restore-key-sheet'
 // this device's stored key (restoreFromBackup's same-environment path);
 // a typed key is imported as this device's key (and also passed via
 // options.recoveryKeyHex for any cross-environment backup) before restoring.
-// TODO(real port): server-backup download/share.
+// Server backup (mobile parity): downloadServerData() (../services/server-export)
+// fetches the full server export (every replaced table, blob tables one request
+// at a time, files base64), serialized as { exported_at, tables } to
+// `server-backups/server-backup-<stamp>.json` under Paths.document — same dir
+// and naming as mobile — then handed to the system share sheet.
+// Gap: nitro-ui-share has no file API (Share.share takes text/url/title only).
+// Its iOS implementation puts the URL into UIActivityViewController, so a
+// file:// URL shares the file itself; its Android implementation shares the
+// URL as plain text (type text/plain), so no file attachment leaves the app
+// there. The written file + its path are therefore always surfaced below the
+// section (mobile's "saved to …" fallback) and sharing failure is non-fatal.
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -84,6 +97,10 @@ export function BackupScreen() {
     visible: false,
     mode: 'view',
   })
+  const [serverBackupBusy, setServerBackupBusy] = useState(false)
+  const [serverBackupProgress, setServerBackupProgress] = useState<string | null>(null)
+  const [serverBackupPath, setServerBackupPath] = useState<string | null>(null)
+  const [serverBackupError, setServerBackupError] = useState<string | null>(null)
 
   const refreshBackups = useCallback(async () => {
     try {
@@ -275,6 +292,47 @@ export function BackupScreen() {
     }
   }
 
+  // Offers an already-written server backup file to the share sheet.
+  // Non-fatal by design (mobile parity): the file stays on this phone and
+  // its path is shown in the section whatever the sheet does — see the
+  // nitro-ui-share gap in the header.
+  const handleShareServerBackup = async (uri: string) => {
+    try {
+      await Share.share({ url: uri, title: 'Download server backup' })
+    } catch {
+      // Saved path below is the fallback; nothing to surface beyond it.
+    }
+  }
+
+  const handleDownloadServerBackup = async () => {
+    if (serverBackupBusy || busy || restoreBusy) return
+    setServerBackupBusy(true)
+    setServerBackupError(null)
+    setServerBackupProgress('Downloading…')
+    setNotice(null)
+    try {
+      const tables = await downloadServerData((p) => {
+        setServerBackupProgress(p.table ? `Downloading ${p.table}…` : 'Downloading…')
+      })
+      const dir = new Directory(Paths.document, 'server-backups')
+      if (!(await dir.exists())) await dir.create({ intermediates: true })
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const file = new File(dir, `server-backup-${stamp}.json`)
+      if (await file.exists()) await file.delete()
+      await file.write(JSON.stringify({ exported_at: new Date().toISOString(), tables }))
+      setServerBackupPath(file.uri)
+      haptic.success()
+      await handleShareServerBackup(file.uri)
+      setNotice({ kind: 'success', text: `Server backup saved: ${file.uri}` })
+    } catch (err) {
+      haptic.error()
+      setServerBackupError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setServerBackupBusy(false)
+      setServerBackupProgress(null)
+    }
+  }
+
   const settings = state.status === 'ready' ? state.settings : null
   const isConnected = connected || settings?.google_account_email != null
 
@@ -461,6 +519,51 @@ export function BackupScreen() {
               Keep your recovery key somewhere safe — without it, encrypted backups can&apos;t be restored on a new
               device or after reinstalling. Only the latest backup is kept; each new backup replaces the previous one.
             </Text>
+
+            <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+              Server backup
+            </Text>
+            <Plate>
+              <Text color={palette.ink} fontSize={15} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
+                Download server backup
+              </Text>
+              <Text color={palette.inkSoft} fontSize={14} layout={{ marginTop: 4, marginBottom: 16 }} numberOfLines={3}>
+                Save a full copy of your server data — every table, including receipt and document files — as a JSON
+                file on this phone.
+              </Text>
+              <View layout={{ gap: 12 }}>
+                <SilverButton
+                  label={serverBackupBusy ? 'Downloading…' : 'Download server backup'}
+                  loading={serverBackupBusy}
+                  disabled={serverBackupBusy || busy || restoreBusy}
+                  onPress={() => void handleDownloadServerBackup()}
+                />
+                {serverBackupPath && !serverBackupBusy ? (
+                  <SilverButton
+                    label="Share server backup"
+                    variant="secondary"
+                    disabled={busy || restoreBusy}
+                    onPress={() => void handleShareServerBackup(serverBackupPath)}
+                    full
+                  />
+                ) : null}
+              </View>
+              {serverBackupBusy && serverBackupProgress ? (
+                <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
+                  {serverBackupProgress}
+                </Text>
+              ) : null}
+              {serverBackupPath ? (
+                <Text color={palette.inkFaint} fontSize={13} layout={{ marginTop: 12 }} numberOfLines={3}>
+                  {`Saved to ${serverBackupPath}`}
+                </Text>
+              ) : null}
+              {serverBackupError ? (
+                <Text color={palette.ember} fontSize={14} layout={{ marginTop: 12 }} numberOfLines={3}>
+                  {serverBackupError}
+                </Text>
+              ) : null}
+            </Plate>
           </ScrollViewContent>
         </ScrollView>
       )}
@@ -491,6 +594,7 @@ export function BackupScreen() {
         onCancel={closeRestoreFlow}
         onConfirm={() => void handleConfirmRestore()}
         isLoading={restoreBusy}
+        confirmLabel="Restore"
       />
       <ErrorModal visible={errorModalVisible} error={errorModalError} onClose={hideError} />
       </>

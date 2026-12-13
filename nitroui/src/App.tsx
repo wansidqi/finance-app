@@ -39,6 +39,8 @@ import { TransactionCaptureSync } from './components/syncs/capture-sync'
 import { ZakatReminderSync } from './components/syncs/zakat-reminder-sync'
 import { StateNisabSync } from './components/syncs/state-nisab-sync'
 import { ServerSignInGate } from './components/server-auth/server-sign-in-gate'
+import { consumeBackInterceptor } from './components/silver/sheet-host'
+import { ThemeVeil } from './components/theme-veil'
 import { registerBackupBackgroundTask } from './services/backup-background-task'
 import { registerReminderBackgroundTask } from './services/reminder-background-task'
 import { registerZakatBackgroundTask } from './services/zakat-background-task'
@@ -404,7 +406,20 @@ export function App() {
       ) : null}
       {ready ? (
       <NavigationContainer ref={navigationRef as any}>
-        <Stack.Navigator initialRouteName="Tabs" screenOptions={{ headerShown: false }}>
+        <Stack.Navigator
+          initialRouteName="Tabs"
+          screenOptions={({ navigation }) => ({
+            headerShown: false,
+            // Android hardware back: overlay sheets/modals register back
+            // interceptors (sheet-host registry); consume one first, else
+            // fall through to the native pop. Root-screen caveat: goBack()
+            // at the root is a no-op, so Back at root does nothing instead
+            // of exiting (matches mobile Modal behavior closely enough).
+            onAndroidBackPress: () => {
+              if (!consumeBackInterceptor()) navigation.goBack()
+            },
+          })}
+        >
           <Stack.Screen name="Tabs" component={Tabs} />
           <Stack.Screen name="DockSettings" component={DockSettingsScreen} />
           <Stack.Screen name="HomePushed" component={HomeScreen} />
@@ -425,6 +440,7 @@ export function App() {
       </NavigationContainer>
       ) : null}
       {ready && needsSignIn ? <ServerSignInGate /> : null}
+      <ThemeVeil />
       </View>
       </QueryClientProvider>
     </Provider>

@@ -15,15 +15,16 @@ import {
   type CustomTheme,
 } from '../constants/themes'
 import { goBack } from '../hooks/use-destination-nav'
+import { pickColor } from '../platform/color-picker'
 import { setThemeSettings } from '../local/ui-settings-service'
 import { customThemeAtom, themeIdAtom, themeReopen } from '../state/theme.state'
 
 // Custom colours editor (mobile app/theme-custom.tsx port). Four draft colours
 // (background / accent / vein / text) feed a live preview; nothing is applied
 // to the app palette or persisted until "Use these colors" is tapped.
-// TODO(color-picker): nitro-ui-renderer has no native colour picker, so entry
-// is a hex TextInput validated as #RRGGBB. Swap in a picker here when one lands
-// (mobile used components/silver/color-picker.tsx on top of the same draft).
+// Tapping a row's swatch opens the native colour picker (src/platform/
+// color-picker.ts) seeded with that field's draft value; the hex TextInput
+// below remains as a typed fallback for the selected row.
 // TODO(theme-transition): mobile wrapped the apply in transitionTheme (veil
 // fade); not ported — ThemeScreen has the same gap.
 
@@ -44,6 +45,7 @@ function ColorRow({
   active,
   divider,
   onSelect,
+  onPick,
 }: {
   fieldKey: keyof CustomTheme
   label: string
@@ -52,12 +54,20 @@ function ColorRow({
   active: boolean
   divider: boolean
   onSelect: (key: keyof CustomTheme) => void
+  onPick: (key: keyof CustomTheme) => void
 }) {
   const latest = useRef(onSelect)
   latest.current = onSelect
+  const latestPick = useRef(onPick)
+  latestPick.current = onPick
   const tap = useMemo(() => {
     const recognizer = new TapGestureRecognizer()
     recognizer.onTap = () => latest.current(fieldKey)
+    return recognizer
+  }, [fieldKey])
+  const swatchTap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => latestPick.current(fieldKey)
     return recognizer
   }, [fieldKey])
   return (
@@ -70,6 +80,7 @@ function ColorRow({
         <View
           layout={{ width: 36, height: 36, borderWidth: active ? 3 : 1 }}
           style={{ background: value, borderColor: active ? '#ffffff' : 'rgba(255,255,255,0.35)', cornerRadius: 12 }}
+          gestureRecognizers={[swatchTap]}
         />
         <View layout={{ flex: 1 }}>
           <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
@@ -96,6 +107,7 @@ export function ThemeCustomScreen() {
   const [hexError, setHexError] = useState(false)
   // Bumped on reset so the uncontrolled hex input remounts with DEFAULT_CUSTOM.
   const [inputNonce, setInputNonce] = useState(0)
+  const pickerBusy = useRef(false)
 
   // Preview shades are derived from the draft (mobile parity) — the live app
   // palette is only mutated on apply, so invalid/in-flight edits can't break
@@ -113,6 +125,28 @@ export function ThemeCustomScreen() {
       // Invalid intermediate text stays in the field only; draft/preview keep
       // the last valid colour.
       setHexError(true)
+    }
+  }
+
+  // Opens the native picker seeded with the field's current draft colour.
+  // On a pick, updates the draft and bumps the nonce so the uncontrolled
+  // hex input remounts showing the new value (same sync reset() uses).
+  // A cancel (null) leaves draft and hex text untouched.
+  const openPicker = async (key: keyof CustomTheme) => {
+    if (pickerBusy.current) return
+    pickerBusy.current = true
+    setEditing(key)
+    setHexError(false)
+    try {
+      const picked = await pickColor(draft[key])
+      if (picked !== null) {
+        setDraft((d) => ({ ...d, [key]: picked }))
+        setInputNonce((n) => n + 1)
+      }
+    } catch (err) {
+      console.warn('Failed to pick colour', err)
+    } finally {
+      pickerBusy.current = false
     }
   }
 
@@ -192,6 +226,9 @@ export function ThemeCustomScreen() {
                     setEditing(key)
                     setHexError(false)
                   }}
+                  onPick={(key) => {
+                    void openPicker(key)
+                  }}
                 />
               ))}
             </Plate>
@@ -217,7 +254,7 @@ export function ThemeCustomScreen() {
                   Use a #RRGGBB colour, e.g. #2a9aa0
                 </Text>
               ) : (
-                <Text {...hintText()}>Six hex digits after #. A colour picker will replace this when the renderer grows one.</Text>
+                <Text {...hintText()}>Tap the swatch to pick a colour, or type six hex digits after #.</Text>
               )}
             </Plate>
           </View>

@@ -6,6 +6,8 @@ import { ScreenFrame } from '../components/silver/screen-frame'
 import { SilverButton } from '../components/silver/silver-button'
 import { categoryColor, palette } from '../constants/palette'
 import { goBack } from '../hooks/use-destination-nav'
+import { AssetSheet } from '../components/asset/asset-sheet'
+import { AllocationSheet, canMoveMoney, MoveMoneySheet } from '../components/asset/allocation-sheet'
 import type { AssetAllocation, AssetCategory, AssetInterface } from '../interface/asset'
 import {
   deleteAsset,
@@ -17,10 +19,12 @@ import {
 import { round2 } from '../local/money'
 
 // Real asset detail (mobile app/asset/[id].tsx -> components/asset):
-// account hero, allocations and value history. Edit / set-total /
-// move-money / transactions / zakat sections from mobile are NOT ported
-// yet — TODO. Delete is included (deleteAsset export exists) as a simple
-// tap-to-confirm inline state, then pops back via goBack().
+// account hero, allocations and value history. Edit account (AssetSheet),
+// per-allocation edit/add/delete (AllocationSheet) and move money between
+// lines (MoveMoneySheet) are ported; set-total / transactions / zakat
+// sections from mobile are NOT ported yet — TODO. Delete account stays a
+// simple tap-to-confirm inline state, then pops back via goBack()
+// (AssetSheet's own delete instead reloads into the not-found state).
 
 const CATEGORY_LABELS: Record<AssetCategory, string> = {
   CASH: 'Cash & Savings',
@@ -78,6 +82,21 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [editAccountOpen, setEditAccountOpen] = useState(false)
+  const [allocationSheetOpen, setAllocationSheetOpen] = useState(false)
+  const [editingAllocation, setEditingAllocation] = useState<AssetAllocation | null>(null)
+  const [moveOpen, setMoveOpen] = useState(false)
+
+  const handleSaved = () => setReloadKey((k) => k + 1)
+  const openAddAllocation = () => {
+    setEditingAllocation(null)
+    setAllocationSheetOpen(true)
+  }
+  const openEditAllocation = (alloc: AssetAllocation) => {
+    setEditingAllocation(alloc)
+    setAllocationSheetOpen(true)
+  }
 
   // Mobile parses with Number(id); empty/NaN/non-finite ids are not found.
   const rawId = route.params?.id ?? ''
@@ -115,7 +134,7 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
     return () => {
       cancelled = true
     }
-  }, [assetId, idValid])
+  }, [assetId, idValid, reloadKey])
 
   const handleDelete = () => {
     if (deleting || state.status !== 'ready') return
@@ -134,6 +153,7 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
   }
 
   return (
+    <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
     <ScreenFrame title="Account details" onBack={goBack} dock={false}>
       {state.status === 'loading' ? (
         <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
@@ -190,6 +210,9 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
                       {`Created ${isoDatePart(a.created_at)}`}
                     </Text>
                   ) : null}
+                  <View layout={{ marginTop: 12 }}>
+                    <SilverButton label="Edit account" variant="secondary" full onPress={() => setEditAccountOpen(true)} />
+                  </View>
                 </Plate>
               )
             })()}
@@ -209,29 +232,41 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
                 if (qty) tags.push(qty)
                 if (alloc.is_default) tags.push('Default')
                 if (!alloc.is_mine) tags.push('Not mine')
+                if (!alloc.is_zakatable) tags.push('Not zakatable')
                 return (
                   <View
                     key={alloc.id}
-                    layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
+                    layout={{ padding: 12, marginBottom: 8 }}
                     style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
                   >
-                    <View layout={{ flex: 1 }}>
-                      <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                        {label}
-                      </Text>
-                      <Text color={categoryColor(alloc.category)} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                        {tags.length > 0
-                          ? `${CATEGORY_LABELS[alloc.category] ?? alloc.category} · ${tags.join(' · ')}`
-                          : (CATEGORY_LABELS[alloc.category] ?? alloc.category)}
+                    <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <View layout={{ flex: 1 }}>
+                        <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                          {label}
+                        </Text>
+                        <Text color={categoryColor(alloc.category)} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                          {tags.length > 0
+                            ? `${CATEGORY_LABELS[alloc.category] ?? alloc.category} · ${tags.join(' · ')}`
+                            : (CATEGORY_LABELS[alloc.category] ?? alloc.category)}
+                        </Text>
+                      </View>
+                      <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
+                        {formatRM(alloc.amount)}
                       </Text>
                     </View>
-                    <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
-                      {formatRM(alloc.amount)}
-                    </Text>
+                    <View layout={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 4 }}>
+                      <SilverButton label="Edit" variant="text" onPress={() => openEditAllocation(alloc)} />
+                    </View>
                   </View>
                 )
               })
             )}
+            <View layout={{ gap: 8, marginBottom: 16 }}>
+              <SilverButton label="Add allocation" variant="secondary" full onPress={openAddAllocation} />
+              {canMoveMoney(state.allocations) ? (
+                <SilverButton label="Move money" variant="secondary" full onPress={() => setMoveOpen(true)} />
+              ) : null}
+            </View>
 
             <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 8, marginBottom: 8 }} numberOfLines={1} iosRenderer="core-text">
               Value history
@@ -283,5 +318,27 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
         </ScrollView>
       )}
     </ScreenFrame>
+    <AssetSheet
+      visible={editAccountOpen}
+      asset={state.status === 'ready' ? state.asset : null}
+      onClose={() => setEditAccountOpen(false)}
+      onSaved={handleSaved}
+    />
+    <AllocationSheet
+      visible={allocationSheetOpen}
+      asset={state.status === 'ready' ? { id: state.asset.id, name: state.asset.name } : { id: assetId, name: '' }}
+      allocation={editingAllocation}
+      onClose={() => setAllocationSheetOpen(false)}
+      onSaved={handleSaved}
+    />
+    <MoveMoneySheet
+      visible={moveOpen}
+      asset={state.status === 'ready' ? { id: state.asset.id, name: state.asset.name } : { id: assetId, name: '' }}
+      allocations={state.status === 'ready' ? state.allocations : []}
+      formatRM={formatRM}
+      onClose={() => setMoveOpen(false)}
+      onSaved={handleSaved}
+    />
+    </View>
   )
 }
