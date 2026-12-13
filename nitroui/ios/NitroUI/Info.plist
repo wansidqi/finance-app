@@ -18,6 +18,11 @@
 			</array>
 		</dict>
 	</array>
+	<!-- nitro-google-signin: server (web) client ID, same value as Android
+	     strings.xml default_web_client_id. GIDClientID + reversed scheme
+	     still need a registered iOS OAuth client (Mac/console step). -->
+	<key>GIDServerClientID</key>
+	<string>429470441903-0hli59j0ihunjo0qieos2rf3v0ufdcss.apps.googleusercontent.com</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Allow Finance App to use your camera to photograph receipts.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

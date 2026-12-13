@@ -15,6 +15,20 @@
       </intent-filter>
     </service>
 
+    <!-- Legacy-FQCN shim service (Phase 6 in-place upgrade): inherits the
+         Expo build's existing notification-access grant under its component
+         name. Effective declaration is duplicated in the app manifest
+         (prepare does not merge module manifests). -->
+    <service
+      android:name="expo.modules.transactioncapture.PaymentNotificationListener"
+      android:label="Transaction capture"
+      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService" />
+      </intent-filter>
+    </service>
+
     <!--
       An app update unbinds the listener and some phones (HyperOS, MIUI) never
       bind it again until the app is opened. Android delivers this to the

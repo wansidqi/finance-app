@@ -18,6 +18,7 @@ import { ErrorModal } from '../components/modal/error-modal'
 import { useErrorModal } from '../components/modal/useErrorModal'
 import { RecoveryKeySheet, type RecoveryKeySheetMode } from '../components/backup/recovery-key-sheet'
 import { RestoreKeySheet } from '../components/backup/restore-key-sheet'
+import { ServerAccountCard } from '../components/server-auth/server-account-card'
 import { Share } from 'nitro-ui-share'
 import { Directory, File, Paths } from '../platform/file-system'
 import { downloadServerData } from '../services/server-export'
@@ -44,6 +45,10 @@ import { downloadServerData } from '../services/server-export'
 // URL as plain text (type text/plain), so no file attachment leaves the app
 // there. The written file + its path are therefore always surfaced below the
 // section (mobile's "saved to …" fallback) and sharing failure is non-fatal.
+// Data server section (mobile parity): ServerAccountCard (server sign-in /
+// sign-out / delete-account) sits in its own hairline group just above the
+// Server backup section, as on mobile. The Google Drive "Disconnect" above
+// is a separate credential and is not a duplicate of the card's sign-out.
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -519,6 +524,13 @@ export function BackupScreen() {
               Keep your recovery key somewhere safe — without it, encrypted backups can&apos;t be restored on a new
               device or after reinstalling. Only the latest backup is kept; each new backup replaces the previous one.
             </Text>
+
+            <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+              Data server
+            </Text>
+            <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />
+            <ServerAccountCard />
+            <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />
 
             <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
               Server backup

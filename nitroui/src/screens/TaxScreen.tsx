@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useAtom } from 'jotai'
 import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { Share } from 'nitro-ui-share'
 import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
 import { haptic } from '../constants/motion'
 import { palette } from '../constants/palette'
+import { hideAmountsAtom } from '../state/privacy.state'
+import { Directory, File, Paths } from '../platform/file-system'
+import { IconButton } from '../components/silver/icon-button'
 import { ErrorModal } from '../components/modal/error-modal'
 import { useErrorModal } from '../components/modal/useErrorModal'
 import { MoneyInput } from '../components/silver/money-input'
@@ -30,7 +35,10 @@ import { getCapsForYear, getReliefSummary, getReliefTransactions, updateCap } fr
 // applySyncDiffs(year, keys) — mobile's selective-review modal is simplified
 // to apply-all here (diffs are listed inline above the button).
 // No navigation here: the parent (App.tsx) wires routes.
-// TODO: evidence export (mobile handleExport), hide-amounts toggle.
+// Evidence export (mobile handleExport) writes the same two-section CSV
+// to cache/tax-relief-export and hands the file URI to the share sheet
+// (the BackupScreen pattern; nitro-ui-share has no file API). Hide-amounts
+// (hideAmountsAtom, eye toggle in the header) masks claimed/cap figures.
 // Custom fonts also TODO (system font for now).
 
 type RowData = {
@@ -101,10 +109,18 @@ function groupSelected(value: number): string {
   return fraction != null ? `${grouped}.${fraction}` : grouped
 }
 
-function formatRM(value: number): string {
+/** Same mask as HomeScreen / hooks/use-format-rm, shown while amounts are hidden. */
+const MASKED_AMOUNT = 'RM****'
+
+function formatRM(value: number, hideAmounts = false): string {
+  if (hideAmounts) return MASKED_AMOUNT
   const rounded = round2(Math.abs(value))
   const body = rmFormatter ? rmFormatter.format(rounded) : groupSelected(rounded)
   return `${round2(value) < 0 ? '-' : ''}RM ${body}`
+}
+
+function csvEscape(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -121,7 +137,9 @@ function toRow(args: {
   label: string
   claimed: number
   cap: number
+  hideAmounts?: boolean
 }): RowData {
+  const hide = args.hideAmounts ?? false
   const claimed = round2(args.claimed)
   const cap = round2(args.cap)
   const overCap = claimed > cap
@@ -131,11 +149,11 @@ function toRow(args: {
     categoryKey: args.categoryKey,
     cap,
     title: args.label,
-    claimedLabel: formatRM(claimed),
+    claimedLabel: formatRM(claimed, hide),
     claimedColor: overCap ? palette.gold : palette.inkBright,
     subtitle: overCap
-      ? `Cap ${formatRM(cap)} · ${formatRM(over)} over cap`
-      : `Cap ${formatRM(cap)} · ${formatRM(remaining)} remaining`,
+      ? `Cap ${formatRM(cap, hide)} · ${formatRM(over, hide)} over cap`
+      : `Cap ${formatRM(cap, hide)} · ${formatRM(remaining, hide)} remaining`,
     subtitleColor: overCap ? palette.ember : palette.inkSoft,
   }
 }
@@ -176,9 +194,15 @@ export function TaxScreen() {
   const [capError, setCapError] = useState<string | null>(null)
   const [savingCap, setSavingCap] = useState(false)
 
+  const [hideAmounts, setHideAmounts] = useAtom(hideAmountsAtom)
+
   // LHDN check/apply.
   const [syncBusy, setSyncBusy] = useState<'check' | 'apply' | null>(null)
   const [lhdnMessage, setLhdnMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+
+  // Evidence export.
+  const [exporting, setExporting] = useState(false)
+  const [exportMessage, setExportMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   const stepYear = (delta: number) => {
     setState({ status: 'loading' })
@@ -256,6 +280,65 @@ export function TaxScreen() {
     }
   }
 
+  // Port of mobile tax-relief.tsx handleExport: two-section CSV (summary
+  // with the editable caps, then per-transaction evidence), fetched fresh
+  // so the screen itself never holds every transaction in memory.
+  const handleExport = async () => {
+    if (exporting) return
+    setExporting(true)
+    setExportMessage(null)
+    try {
+      const [summary, caps, transactions] = await Promise.all([
+        getReliefSummary(year),
+        getCapsForYear(year),
+        getReliefTransactions(year),
+      ])
+      const capByCategory = new Map<TaxReliefCategoryKey, number>(
+        caps.map((c) => [c.category_key, c.cap_amount]),
+      )
+      const lines: string[] = []
+      lines.push(`Tax Relief Evidence — YA${year}`)
+      lines.push('')
+      lines.push('Category,Claimed,Cap,Remaining')
+      for (const s of summary) {
+        const cap = round2(capByCategory.get(s.category_key) ?? s.cap)
+        const remaining = Math.max(round2(cap - s.claimed), 0)
+        lines.push([csvEscape(s.label), s.claimed, cap, remaining].join(','))
+      }
+      lines.push('')
+      lines.push('Category,Date,Description,Amount,Receipts Attached')
+      for (const t of transactions) {
+        const d = new Date(t.occurred_at)
+        const dateLabel = Number.isNaN(d.getTime()) ? t.occurred_at.slice(0, 10) : d.toLocaleDateString('en-MY')
+        lines.push(
+          [csvEscape(t.category_label), dateLabel, csvEscape(t.description ?? t.note ?? ''), t.amount, t.receipt_count].join(','),
+        )
+      }
+
+      const dir = new Directory(Paths.cache, 'tax-relief-export')
+      if (!(await dir.exists())) await dir.create({ intermediates: true })
+      const file = new File(dir, `TaxRelief-YA${year}.csv`)
+      if (await file.exists()) await file.delete()
+      await file.write(lines.join('\n'))
+
+      // nitro-ui-share has no file API: a file:// URL shares the file on
+      // iOS and as text on Android (BackupScreen pattern) — keep the saved
+      // path as the fallback either way.
+      try {
+        await Share.share({ url: file.uri, title: `TaxRelief-YA${year}.csv` })
+      } catch {
+        // Saved path below is the fallback.
+      }
+      haptic.success()
+      setExportMessage({ kind: 'ok', text: `Evidence saved: ${file.uri}` })
+    } catch (err) {
+      setExportMessage({ kind: 'error', text: `Couldn’t export evidence: ${errorMessage(err)}` })
+      showError({ message: errorMessage(err) })
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const handleCheckLhdn = async () => {
     if (syncBusy) return
     setSyncBusy('check')
@@ -327,7 +410,7 @@ export function TaxScreen() {
             return {
               type: 'relief' as const,
               key: s.category_key,
-              data: toRow({ categoryKey: s.category_key, label: s.label, claimed: s.claimed, cap }),
+              data: toRow({ categoryKey: s.category_key, label: s.label, claimed: s.claimed, cap, hideAmounts }),
               height: 62,
             }
           }),
@@ -354,9 +437,9 @@ export function TaxScreen() {
         setState({
           status: 'ready',
           categoryCount: summary.length,
-          totalClaimedLabel: formatRM(totalClaimed),
+          totalClaimedLabel: formatRM(totalClaimed, hideAmounts),
           totalLine:
-            `of ${formatRM(totalCap)} across all categories · ` +
+            `of ${formatRM(totalCap, hideAmounts)} across all categories · ` +
             `${transactions.length} relief ${transactions.length === 1 ? 'transaction' : 'transactions'}`,
           lhdnLine,
           pendingDiffs: sync?.pendingDiffs ?? [],
@@ -373,15 +456,22 @@ export function TaxScreen() {
     return () => {
       cancelled = true
     }
-  }, [dataSource, year, reloadNonce])
+  }, [dataSource, year, reloadNonce, hideAmounts])
 
   return (
     <>
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
-          Tax relief
-        </Text>
+        <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
+            Tax relief
+          </Text>
+          <IconButton
+            icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
+            label={hideAmounts ? 'Show amounts' : 'Hide amounts'}
+            onPress={() => setHideAmounts(!hideAmounts)}
+          />
+        </View>
 
         <View layout={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
           <StepperButton glyph="‹" label="Previous year" onPress={() => stepYear(-1)} />
@@ -416,6 +506,25 @@ export function TaxScreen() {
 
             <View layout={{ marginTop: 12, gap: 8 }}>
               <SilverButton
+                label={exporting ? 'Preparing export…' : 'Export evidence (CSV)'}
+                variant="secondary"
+                full
+                loading={exporting}
+                disabled={exporting}
+                accessibilityLabel="Export tax relief evidence as CSV"
+                onPress={handleExport}
+              />
+              {exportMessage ? (
+                <Text
+                  color={exportMessage.kind === 'error' ? palette.ember : palette.inkSoft}
+                  fontSize={12}
+                  numberOfLines={3}
+                  ellipsizeMode="tail"
+                >
+                  {exportMessage.text}
+                </Text>
+              ) : null}
+              <SilverButton
                 label={syncBusy === 'check' ? 'Checking LHDN…' : 'Check LHDN'}
                 variant="secondary"
                 full
@@ -431,7 +540,7 @@ export function TaxScreen() {
                   </Text>
                   {state.pendingDiffs.map((d) => (
                     <Text key={d.category_key} color={palette.inkSoft} fontSize={12} numberOfLines={1} ellipsizeMode="tail">
-                      {`• ${TAX_RELIEF_CATEGORY_LABELS[d.category_key]}: ${formatRM(d.current_cap)} → ${formatRM(d.scraped_amount)}`}
+                      {`• ${TAX_RELIEF_CATEGORY_LABELS[d.category_key]}: ${formatRM(d.current_cap, hideAmounts)} → ${formatRM(d.scraped_amount, hideAmounts)}`}
                     </Text>
                   ))}
                   <SilverButton

@@ -105,12 +105,24 @@ export function normalizeServerUrl(input: string): string {
   return `${url.protocol}//${url.host}`;
 }
 
-/** The address typed in the app, else the one baked into the build (`EXPO_PUBLIC_DATA_API_URL`), else the development (this PC) or production (NAS) default by `__DEV__`. */
+/** The address typed in the app, else the one baked into the build (`EXPO_PUBLIC_DATA_API_URL`), else the production (NAS) default.
+ *
+ *  Nitro port note (2026-12-13): the Nitro bundler only defines
+ *  `__DEV__`/`process.env.NODE_ENV` — it does NOT inline
+ *  `EXPO_PUBLIC_*` the way Metro/EAS do (verified in the served dev
+ *  bundle), so the baked-env branch is always empty on device and the
+ *  fallback alone decides. Mobile's `__DEV__ ? rog : NAS` split therefore
+ *  silently pinned dev builds to rog:3000, where no backend runs by
+ *  default (sign-in: "The server took too long to answer"). This was
+ *  already the intent of the former D:\nui-only override; it now lives
+ *  here. To develop against a locally-running backend on this PC, change
+ *  the fallback to DEFAULT_SERVER_URL (rog) — there is no runtime
+ *  server-address UI anymore (the saved URL is purged at startup). */
 export async function getServerUrl(): Promise<string | null> {
   const saved = await SecureStore.getItemAsync(URL_KEY);
   if (saved) return saved;
   const baked = process.env.EXPO_PUBLIC_DATA_API_URL;
-  return baked ? baked.replace(/\/+$/, "") : __DEV__ ? DEFAULT_SERVER_URL : PRODUCTION_SERVER_URL;
+  return baked ? baked.replace(/\/+$/, "") : PRODUCTION_SERVER_URL;
 }
 
 /** Saves a typed address (validated) and returns it; an empty string clears it back to the baked-in one. */

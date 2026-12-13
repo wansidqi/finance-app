@@ -3,10 +3,11 @@ import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRender
 import { fontDisplay } from '../theme/fonts'
 import { GoalSheet } from '../components/goals/goal-sheet'
 import { IconButton } from '../components/silver/icon-button'
+import { SilverButton } from '../components/silver/silver-button'
 import { SilverIcon } from '../components/silver/silver-icon'
 import { palette } from '../constants/palette'
 import type { GoalWithProgress } from '../interface/goal'
-import { completeGoal, getGoals, moveGoal, reopenGoal } from '../local/goal-service'
+import { completeGoal, getGoals, moveGoal, moveGoalToFolder, reopenGoal } from '../local/goal-service'
 import { round2 } from '../local/money'
 
 // Real Goals screen (read-only pilot): saved-now header + goal rows grouped
@@ -25,11 +26,16 @@ import { round2 } from '../local/money'
 // Each row carries a Complete/Reopen pill (completeGoal/reopenGoal, then a
 // list reload); the tap handler is a module variable the component
 // re-points each render — the TransactionsScreen pattern.
-// Priority ↑/↓ (moveGoal) sits beside the pill, disabled at the edges of
-// the goal's folder group; named folder headers collapse/expand locally
-// (mobile: only named folders collapse — Unfiled/Completed stay open).
-// TODO(real port): hide-amounts privacy toggle, pull-to-refresh (List
-// refreshControl), and remount/rebind on theme change.
+// Priority ↑/↓ (moveGoal) sits beside the pill. Priority is GLOBAL over
+// all active goals (mobile goal-sheet semantics: the server swaps with
+// the neighbouring active goal whatever folder it is in), so the arrows
+// disable only at the ends of the whole active list, not of the folder
+// group. The small folder label under the pill opens a picker listing
+// every folder in use plus "No folder" (moveGoalToFolder); named folder
+// headers collapse/expand locally (mobile: only named folders collapse —
+// Unfiled/Completed stay open). Pull-to-refresh uses List refreshControl.
+// TODO(real port): hide-amounts privacy toggle, and remount/rebind on
+// theme change.
 
 type GoalRowData = {
   id: number
@@ -46,6 +52,8 @@ type GoalRowData = {
   shortfallLabel: string | null
   canMoveUp: boolean
   canMoveDown: boolean
+  /** Current folder (or "Unfiled"); tapping it opens the folder picker. */
+  folderLabel: string
 }
 
 type SectionRowData = {
@@ -64,6 +72,8 @@ let onGoalAction: ((id: number, isCompleted: boolean) => void) | null = null
 let onGoalMove: ((id: number, direction: -1 | 1) => void) | null = null
 /** Re-pointed by GoalsScreen each render; folder headers call it per cell bind. */
 let onSectionToggle: ((folder: string) => void) | null = null
+/** Re-pointed by GoalsScreen each render; per-row folder labels call it per cell bind. */
+let onGoalFolder: ((id: number) => void) | null = null
 
 const renderers: ListRenderers<Rows> = {
   section: ({ item }) => {
@@ -98,6 +108,8 @@ const renderers: ListRenderers<Rows> = {
     upTap.onTap = () => onGoalMove?.(d.id, -1)
     const downTap = new TapGestureRecognizer()
     downTap.onTap = () => onGoalMove?.(d.id, 1)
+    const folderTap = new TapGestureRecognizer()
+    folderTap.onTap = () => onGoalFolder?.(d.id)
     return (
       <View
         layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
@@ -154,14 +166,24 @@ const renderers: ListRenderers<Rows> = {
             </View>
           </View>
         ) : null}
-        <View
-          layout={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, marginLeft: 10, borderWidth: 1 }}
-          style={{ borderColor: palette.verdigrisDeep, cornerRadius: 18 }}
-          gestureRecognizers={[actionTap]}
-        >
-          <Text color={palette.verdigrisLt} fontSize={12} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
-            {d.actionLabel}
-          </Text>
+        <View layout={{ marginLeft: 10, alignItems: 'center' }}>
+          <View
+            layout={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderWidth: 1 }}
+            style={{ borderColor: palette.verdigrisDeep, cornerRadius: 18 }}
+            gestureRecognizers={[actionTap]}
+          >
+            <Text color={palette.verdigrisLt} fontSize={12} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
+              {d.actionLabel}
+            </Text>
+          </View>
+          <View
+            layout={{ minHeight: 28, justifyContent: 'center', paddingHorizontal: 6, marginTop: 2 }}
+            gestureRecognizers={[folderTap]}
+          >
+            <Text color={palette.inkFaint} fontSize={11} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+              {d.folderLabel}
+            </Text>
+          </View>
         </View>
       </View>
     )
@@ -189,7 +211,8 @@ function createDataSource() {
         before.data.metaLabel === after.data.metaLabel &&
         before.data.shortfallLabel === after.data.shortfallLabel &&
         before.data.canMoveUp === after.data.canMoveUp &&
-        before.data.canMoveDown === after.data.canMoveDown,
+        before.data.canMoveDown === after.data.canMoveDown &&
+        before.data.folderLabel === after.data.folderLabel,
     },
   })
 }
@@ -256,6 +279,7 @@ function toRow(g: GoalWithProgress, canMoveUp = false, canMoveDown = false): Goa
     shortfallLabel: !done && round2(g.shortfall) > 0 ? `${formatRM(g.shortfall)} short of what you reserved` : null,
     canMoveUp,
     canMoveDown,
+    folderLabel: folderOf(g),
   }
 }
 
@@ -309,8 +333,13 @@ function toListItems(goals: GoalWithProgress[], collapsedFolders: ReadonlySet<st
       })
     }
     if (isCollapsed) continue
-    // Move edges are the ends of this folder group, not the whole list.
-    groupGoals.forEach((g, i) => pushGoal(g, i > 0, i < groupGoals.length - 1))
+    // Move edges are the ends of the GLOBAL active list (service order),
+    // not of this folder group: moveGoal swaps priority with the
+    // neighbouring active goal even when it sits in another folder.
+    groupGoals.forEach((g) => {
+      const globalIndex = active.indexOf(g)
+      pushGoal(g, globalIndex > 0, globalIndex >= 0 && globalIndex < active.length - 1)
+    })
   }
 
   if (completed.length > 0) {
@@ -338,6 +367,15 @@ export function GoalsScreen() {
   const [reloadKey, setReloadKey] = useState(0)
   const [actionError, setActionError] = useState<string | null>(null)
   const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(new Set())
+  const [refreshing, setRefreshing] = useState(false)
+  // Folder picker (opened from a row's folder label): goal + its current
+  // folder, plus every folder in use (null first = "No folder").
+  const [pickerGoalId, setPickerGoalId] = useState<number | null>(null)
+  const [pickerGoalName, setPickerGoalName] = useState('')
+  const [pickerFolders, setPickerFolders] = useState<(string | null)[]>([])
+  const [pickerCurrentFolder, setPickerCurrentFolder] = useState<string | null>(null)
+  const [pickerBusy, setPickerBusy] = useState(false)
+  const goalsRef = useRef<GoalWithProgress[]>([])
   const actingRef = useRef(false)
 
   // Row pills (module-scope renderers) call back through this module variable.
@@ -375,6 +413,44 @@ export function GoalsScreen() {
     })()
   }
 
+  // Per-row folder labels (module-scope renderers) open the folder picker
+  // for that goal, listing every folder in use plus "No folder".
+  onGoalFolder = (id) => {
+    const goal = goalsRef.current.find((g) => g.id === id)
+    if (!goal) return
+    const folders = [...new Set(goalsRef.current.map((g) => g.folder?.trim()).filter((f): f is string => !!f))].sort((a, b) =>
+      a.localeCompare(b),
+    )
+    setPickerGoalId(id)
+    setPickerGoalName(goal.name)
+    setPickerCurrentFolder(goal.folder?.trim() || null)
+    setPickerFolders([null, ...folders])
+  }
+
+  function handleSelectFolder(folder: string | null) {
+    if (pickerGoalId == null || actingRef.current) return
+    if (folder === pickerCurrentFolder) {
+      setPickerGoalId(null)
+      return
+    }
+    actingRef.current = true
+    setPickerBusy(true)
+    setActionError(null)
+    const goalId = pickerGoalId
+    ;(async () => {
+      try {
+        await moveGoalToFolder(goalId, folder)
+        setPickerGoalId(null)
+        setReloadKey((k) => k + 1)
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : String(err))
+      } finally {
+        actingRef.current = false
+        setPickerBusy(false)
+      }
+    })()
+  }
+
   // Folder headers (module-scope renderers) toggle local collapse state.
   onSectionToggle = (folder) => {
     setCollapsedFolders((prev) => {
@@ -393,6 +469,7 @@ export function GoalsScreen() {
         // amount, progress 0..1), active by priority then completed.
         const goals = await getGoals()
         if (cancelled) return
+        goalsRef.current = goals
         const active = goals.filter((g) => g.status === 'ACTIVE')
         const completedCount = goals.length - active.length
         const saved = round2(active.reduce((sum, g) => sum + g.current, 0))
@@ -411,8 +488,10 @@ export function GoalsScreen() {
               : `${completedCount} completed ${completedCount === 1 ? 'goal' : 'goals'}`,
           shortfallLabel: shortfall > 0 ? `${formatRM(shortfall)} reserved isn't in your accounts anymore.` : null,
         })
+        setRefreshing(false)
       } catch (err) {
         if (!cancelled) {
+          setRefreshing(false)
           setState({
             status: 'error',
             message: err instanceof Error ? err.message : String(err),
@@ -459,6 +538,28 @@ export function GoalsScreen() {
         ) : null}
       </View>
 
+      {pickerGoalId != null ? (
+        <View layout={{ paddingHorizontal: 20, paddingBottom: 8 }}>
+          <View layout={{ padding: 12 }} style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}>
+            <Text color={palette.inkBright} fontSize={14} fontWeight="semibold" layout={{ marginBottom: 8 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+              {`Move ${pickerGoalName} to folder`}
+            </Text>
+            {pickerFolders.map((folder) => (
+              <View key={folder ?? '__none__'} layout={{ marginBottom: 6 }}>
+                <SilverButton
+                  label={`${folder ?? 'No folder'}${folder === pickerCurrentFolder ? ' (current)' : ''}`}
+                  variant="secondary"
+                  full
+                  disabled={pickerBusy}
+                  onPress={() => handleSelectFolder(folder)}
+                />
+              </View>
+            ))}
+            <SilverButton label="Cancel" variant="text" disabled={pickerBusy} onPress={() => setPickerGoalId(null)} />
+          </View>
+        </View>
+      ) : null}
+
       {state.status === 'loading' ? (
         <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
           <Text color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">Loading goals…</Text>
@@ -479,6 +580,13 @@ export function GoalsScreen() {
           renderers={renderers}
           estimatedItemSize={GOAL_ROW_HEIGHT}
           contentPadding={{ top: 8, right: 20, bottom: 24, left: 20 }}
+          refreshControl={{
+            onRefresh: () => {
+              setRefreshing(true)
+              setReloadKey((k) => k + 1)
+            },
+            refreshing,
+          }}
           layout={{ flex: 1 }}
         />
       )}

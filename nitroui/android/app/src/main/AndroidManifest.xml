@@ -1,5 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.INTERNET" />
+  <!-- Location (GPS state for nisab) + Camera (receipt capture): mobile
+       declares these via expo-location / expo-image-picker plugins; the
+       nitro-ui-location / nitro-ui-image-picker packages ship no manifest,
+       so they are declared here (Phase 6 manifest parity, 2026-12-13). -->
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-permission android:name="android.permission.CAMERA" />
   <!-- usesCleartextTraffic: data server is plain http over Tailscale VPN
        (mobile parity: plugins/with-cleartext-traffic.js). -->
   <application android:label="@string/app_name" android:theme="@style/NitroUITheme" android:usesCleartextTraffic="true">
@@ -23,6 +30,19 @@
          module manifests, so the service/receiver are declared here. -->
     <service
       android:name="com.margelo.nitro.app.transactioncapture.PaymentNotificationListener"
+      android:label="Transaction capture"
+      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService" />
+      </intent-filter>
+    </service>
+    <!-- Legacy-FQCN shim (Phase 6 in-place upgrade): the Expo build's
+         notification-access grant is keyed to this component name, so
+         declaring the shim service under it inherits the existing grant
+         across the upgrade. See Modules/TransactionCapture shim class. -->
+    <service
+      android:name="expo.modules.transactioncapture.PaymentNotificationListener"
       android:label="Transaction capture"
       android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
       android:exported="true">

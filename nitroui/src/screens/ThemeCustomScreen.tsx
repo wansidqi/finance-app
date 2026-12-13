@@ -15,6 +15,7 @@ import {
   type CustomTheme,
 } from '../constants/themes'
 import { goBack } from '../hooks/use-destination-nav'
+import { transitionTheme } from '../constants/theme-transition'
 import { pickColor } from '../platform/color-picker'
 import { setThemeSettings } from '../local/ui-settings-service'
 import { customThemeAtom, themeIdAtom, themeReopen } from '../state/theme.state'
@@ -25,8 +26,8 @@ import { customThemeAtom, themeIdAtom, themeReopen } from '../state/theme.state'
 // Tapping a row's swatch opens the native colour picker (src/platform/
 // color-picker.ts) seeded with that field's draft value; the hex TextInput
 // below remains as a typed fallback for the selected row.
-// TODO(theme-transition): mobile wrapped the apply in transitionTheme (veil
-// fade); not ported — ThemeScreen has the same gap.
+// Apply is wrapped in transitionTheme (mobile parity): veil in at the
+// draft's ground colour, persist/palette/atom swap while opaque, veil out.
 
 const FIELDS: { key: keyof CustomTheme; label: string; hint: string }[] = [
   { key: 'background', label: 'Background', hint: 'Screens and cards are tinted from this' },
@@ -158,18 +159,20 @@ export function ThemeCustomScreen() {
 
   const apply = () => {
     haptic.success()
-    // The app-root remount on theme change resets navigation; the root
-    // reopens this screen (same flow as ThemeScreen / mobile).
-    themeReopen.pending = true
-    setCustomAtom(draft)
-    setThemeIdAtom('custom')
-    applyPalette('custom', draft)
-    syncCssVariables()
-    try {
-      setThemeSettings('custom', draft).catch((err) => console.warn('Failed to persist theme', err))
-    } catch (err) {
-      console.warn('Failed to persist theme', err)
-    }
+    transitionTheme(c.ground, () => {
+      try {
+        setThemeSettings('custom', draft).catch((err) => console.warn('Failed to persist theme', err))
+      } catch (err) {
+        console.warn('Failed to persist theme', err)
+      }
+      applyPalette('custom', draft)
+      syncCssVariables()
+      // The app-root remount on theme change resets navigation; the root
+      // reopens this screen (same flow as ThemeScreen / mobile).
+      themeReopen.pending = true
+      setCustomAtom(draft)
+      setThemeIdAtom('custom')
+    })
   }
 
   return (

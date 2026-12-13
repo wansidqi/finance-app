@@ -6,7 +6,8 @@ import { PageAddButton } from '../components/silver/page-add'
 import { SilverButton } from '../components/silver/silver-button'
 import { palette } from '../constants/palette'
 import type { ReminderInterface, ReminderRecurrence } from '../interface/reminder'
-import { getAllReminders, pauseReminder, updateReminder } from '../local/reminder-service'
+import { computeNextDueDate } from '../local/reminder-recurrence'
+import { deleteReminder, getAllReminders, pauseReminder, updateReminder } from '../local/reminder-service'
 import { syncReminderNotifications } from '../services/reminder-notifications'
 
 // Real Reminders list: name, recurrence, next due date and paused state per
@@ -16,7 +17,12 @@ import { syncReminderNotifications } from '../services/reminder-notifications'
 // there is nothing monetary to show per row — `note` is surfaced instead.
 // Create/edit/delete live in ReminderSheet (opened by the header "+"
 // button, or by tapping a row to edit it); saving there reloads this list
-// via onSaved. TODO(real port): mark-paid, pull-to-refresh, and
+// via onSaved. Mark paid (ACTIVE reminders that are due today or overdue):
+// recurring reminders advance one cycle via computeNextDueDate +
+// updateReminder(next_due_date); a one-time reminder has no next cycle, so
+// it is deleted (mobile: a one-time reminder is done by deleting it).
+// Both paths reload and resync notifications, like pause/resume below.
+// Pull-to-refresh uses List's refreshControl. TODO(real port):
 // remount/rebind on theme change. Mobile has no user-facing pause control
 // (pause is internal, e.g. a liability paid off); pause/resume here is
 // wired per the screen brief -- pauseReminder() pauses, resume goes
@@ -30,6 +36,8 @@ type RowData = {
   badgeColor: string
   actionLabel: string | null
   actionDisabled: boolean
+  /** "Mark paid" for ACTIVE reminders due today/overdue; otherwise null. */
+  markPaidLabel: string | null
 }
 
 type Rows = { reminder: RowData }
@@ -39,6 +47,7 @@ type Rows = { reminder: RowData }
 // on every render of the screen below. Recycled cells re-render with the
 // row's own id, and SilverButton keeps its own latest-props ref.
 let onTogglePause: ((id: number) => void) | null = null
+let onMarkPaid: ((id: number) => void) | null = null
 let onReminderTap: ((id: number) => void) | null = null
 
 const renderers: ListRenderers<Rows> = {
@@ -67,6 +76,14 @@ const renderers: ListRenderers<Rows> = {
             </Text>
           ) : null}
         </View>
+        {d.markPaidLabel != null ? (
+          <SilverButton
+            label={d.markPaidLabel}
+            variant="text"
+            disabled={d.actionDisabled}
+            onPress={() => onMarkPaid?.(d.id)}
+          />
+        ) : null}
         {d.actionLabel != null ? (
           <SilverButton
             label={d.actionLabel}
@@ -90,7 +107,8 @@ function createDataSource() {
         before.data.badge === after.data.badge &&
         before.data.badgeColor === after.data.badgeColor &&
         before.data.actionLabel === after.data.actionLabel &&
-        before.data.actionDisabled === after.data.actionDisabled,
+        before.data.actionDisabled === after.data.actionDisabled &&
+        before.data.markPaidLabel === after.data.markPaidLabel,
     },
   })
 }
@@ -156,6 +174,10 @@ function toRow(r: ReminderInterface, busyId: number | null): RowData {
     badgeColor,
     actionLabel: r.status === 'COMPLETED' ? null : r.status === 'PAUSED' ? 'Resume' : 'Pause',
     actionDisabled: busyId != null,
+    // Offered only when "paid now" is meaningful: ACTIVE and due today or
+    // overdue. Future recurring reminders roll on their own when overdue
+    // (advanceOverdueRecurringReminders runs inside getAllReminders).
+    markPaidLabel: r.status === 'ACTIVE' && (r.is_overdue || r.is_due_today) ? 'Mark paid' : null,
   }
 }
 
@@ -168,6 +190,7 @@ export function RemindersScreen() {
   const [dataSource] = useState(createDataSource)
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [sheetVisible, setSheetVisible] = useState(false)
   const [editingReminder, setEditingReminder] = useState<ReminderInterface | null>(null)
@@ -184,6 +207,26 @@ export function RemindersScreen() {
       activeCount: reminders.filter((r) => r.status === 'ACTIVE').length,
       pausedCount: reminders.filter((r) => r.status === 'PAUSED').length,
     })
+  }
+
+  // Rebind rows with a new busy id so every row's buttons disable/enable
+  // together while a mutation runs.
+  function rebindRows(nextBusyId: number | null) {
+    dataSource.replaceData(
+      remindersRef.current.map((r) => ({ type: 'reminder' as const, key: String(r.id), data: toRow(r, nextBusyId), height: 84 })),
+    )
+  }
+
+  // Reload after a mutation and resync scheduled notifications best-effort
+  // (a sync failure must not undo the mutation UI).
+  async function reloadAndSync() {
+    const reminders = await getAllReminders()
+    applyReminders(reminders, null)
+    try {
+      await syncReminderNotifications(reminders)
+    } catch {
+      // ignored -- notifications resync on next launch/change
+    }
   }
 
   useEffect(() => {
@@ -211,10 +254,7 @@ export function RemindersScreen() {
     if (!reminder || reminder.status === 'COMPLETED') return
     setActionError(null)
     setBusyId(id)
-    // Rebind rows so every row's button disables while the mutation runs.
-    dataSource.replaceData(
-      remindersRef.current.map((r) => ({ type: 'reminder' as const, key: String(r.id), data: toRow(r, id), height: 84 })),
-    )
+    rebindRows(id)
     try {
       if (reminder.status === 'PAUSED') {
         await updateReminder(id, { status: 'ACTIVE' })
@@ -224,25 +264,68 @@ export function RemindersScreen() {
     } catch (err) {
       setBusyId(null)
       setActionError(err instanceof Error ? err.message : String(err))
-      dataSource.replaceData(
-        remindersRef.current.map((r) => ({ type: 'reminder' as const, key: String(r.id), data: toRow(r, null), height: 84 })),
-      )
+      rebindRows(null)
       return
     }
     try {
-      const reminders = await getAllReminders()
-      applyReminders(reminders, null)
-      // Best-effort: scheduled notifications must reflect the new paused /
-      // resumed state, but a sync failure must not undo the mutation UI.
-      try {
-        await syncReminderNotifications(reminders)
-      } catch {
-        // ignored -- notifications resync on next launch/change
-      }
+      await reloadAndSync()
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusyId(null)
+    }
+  }
+
+  async function handleMarkPaid(id: number) {
+    const reminder = remindersRef.current.find((r) => r.id === id)
+    if (!reminder || reminder.status !== 'ACTIVE') return
+    if (!reminder.is_overdue && !reminder.is_due_today) return
+    setActionError(null)
+    setBusyId(id)
+    rebindRows(id)
+    try {
+      // One cycle ahead of the scheduled date. `last_paid_date` is not
+      // persisted by either update path (local updateReminderLocal and
+      // remote writableFields have no field for it), so the persisted
+      // effect of paying is purely the advanced next_due_date; any cycles
+      // still in the past are rolled by getAllReminders on the reload.
+      const next = computeNextDueDate(
+        new Date(reminder.next_due_date),
+        reminder.recurrence,
+        reminder.recurrence_interval_days,
+      )
+      if (next) {
+        await updateReminder(id, { next_due_date: next.toISOString() })
+      } else {
+        // One-time: no next cycle (computeNextDueDate returns null), and
+        // mobile considers a one-time reminder done by deleting it.
+        await deleteReminder(id)
+      }
+    } catch (err) {
+      setBusyId(null)
+      setActionError(err instanceof Error ? err.message : String(err))
+      rebindRows(null)
+      return
+    }
+    try {
+      await reloadAndSync()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleRefresh() {
+    if (refreshing) return
+    setRefreshing(true)
+    setActionError(null)
+    try {
+      await reloadAndSync()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setRefreshing(false)
     }
   }
 
@@ -272,6 +355,10 @@ export function RemindersScreen() {
 
   onTogglePause = (id) => {
     void handleTogglePause(id)
+  }
+
+  onMarkPaid = (id) => {
+    void handleMarkPaid(id)
   }
 
   onReminderTap = (id) => {
@@ -325,6 +412,7 @@ export function RemindersScreen() {
           renderers={renderers}
           estimatedItemSize={84}
           contentPadding={{ top: 8, right: 20, bottom: 24, left: 20 }}
+          refreshControl={{ onRefresh: () => void handleRefresh(), refreshing }}
           layout={{ flex: 1 }}
         />
       )}

@@ -337,7 +337,24 @@ export async function reopenGoal(id: number): Promise<GoalWithProgress> {
   return remote.reopenGoal(id);
 }
 
-/** Moves an active goal one place up (-1, funded sooner) or down (+1) in priority. */
+/**
+ * Moves an active goal one place up (-1, funded sooner) or down (+1) in
+ * priority. Priority is GLOBAL across all active goals (mobile semantics):
+ * the server swaps with the neighbouring active goal regardless of folder,
+ * so a goal at the edge of its folder group still moves — it just takes
+ * the adjacent priority slot, which may belong to a goal in another folder.
+ */
 export async function moveGoal(id: number, direction: -1 | 1): Promise<void> {
   return remote.moveGoal(id, direction);
+}
+
+/**
+ * Moves a goal to another folder (or to Unfiled when `folder` is null).
+ * Folder is a freeform grouping tag, separate from priority: this only
+ * rewrites `folder` via updateGoal and leaves priority untouched — use
+ * moveGoal for funding-order changes. Thin wrapper so screens don't need
+ * to know the updateGoal payload shape.
+ */
+export async function moveGoalToFolder(id: number, folder: string | null): Promise<GoalWithProgress> {
+  return updateGoal(id, { folder });
 }

@@ -8,7 +8,8 @@ import { IconButton } from '../components/silver/icon-button'
 import { categoryColor, palette } from '../constants/palette'
 import { navigateToAssetDetail } from '../hooks/use-destination-nav'
 import type { AssetCategory, AssetInterface } from '../interface/asset'
-import { getAllAssets } from '../local/asset-service'
+import { getAllAllocations, getAllAssets } from '../local/asset-service'
+import { getAllLiabilities } from '../local/liability-service'
 import { CURRENT_SCHEMA_VERSION, getDb } from '../local/db'
 import { round2 } from '../local/money'
 import { initServerSession } from '../local/server-session'
@@ -26,9 +27,7 @@ import { captureMode, peekQueue } from '../transaction-capture'
 // masked (`RM****`, same mask as hooks/use-format-rm) instead of
 // formatSignedRM — masked manually here because this screen's amounts are
 // precomputed signed/2-decimal labels rather than hook-format calls.
-// TODO: liabilities/net-worth split (mobile subtracts debt; asset-service
-// exposes no net-worth total, so the header sums account balances here),
-// pull-to-refresh, and custom fonts (system font for now).
+// TODO: pull-to-refresh, and custom fonts (system font for now).
 
 type RowData = {
   id: number
@@ -170,8 +169,22 @@ export function HomeScreen() {
       try {
         // getAllAssets(): ACTIVE accounts with computed balances (price =
         // total of is_mine allocations, live gold applied) and categories.
-        // No service-level net-worth total is exposed, so sum the balances.
-        const assets = await getAllAssets()
+        // getAllAllocations(): allocations of every ACTIVE account
+        // (remote-first with local fallback, live gold applied to amount),
+        // needed for the zakatable-only net-worth leg below.
+        // getAllLiabilities(): ACTIVE liabilities only (remote-first with
+        // local fallback, like getAllAssets). Mirrors mobile, where the
+        // liabilities query is independent: a liability-read failure
+        // degrades to no debt instead of blanking the accounts list.
+        const [assetsResult, allocationsResult, liabilitiesResult] = await Promise.allSettled([
+          getAllAssets(),
+          getAllAllocations(),
+          getAllLiabilities(),
+        ])
+        if (assetsResult.status === 'rejected') throw assetsResult.reason
+        const assets = assetsResult.value
+        const allocations = allocationsResult.status === 'fulfilled' ? allocationsResult.value : null
+        const liabilities = liabilitiesResult.status === 'fulfilled' ? liabilitiesResult.value : []
         if (cancelled) return
         // User order first (sort_order), then oldest first — mirrors mobile.
         const ordered = [...assets].sort(
@@ -180,7 +193,20 @@ export function HomeScreen() {
             String(x.created_at).localeCompare(String(y.created_at)) ||
             x.id - y.id,
         )
-        const netWorth = round2(ordered.reduce((sum, a) => sum + a.price, 0))
+        // Mobile (components/asset/index.tsx L199-201, L245-253): the asset
+        // leg is totalZakatable — sum of amount over allocations with
+        // is_mine && is_zakatable (amount already has live gold applied) —
+        // minus sum of total_balance over getAllLiabilities()'s ACTIVE-only
+        // result. asset.price is the is_mine-only total, so it overstates
+        // net worth by any mine-but-not-zakatable allocations.
+        // Fallback: if the allocations read failed, degrade to the previous
+        // sum(asset.price) leg instead of blanking the accounts list.
+        const totalLiabilities = liabilities.reduce((sum, l) => sum + (l.total_balance ?? 0), 0)
+        const totalZakatable =
+          allocations != null
+            ? allocations.reduce((sum, a) => sum + (a.is_mine && a.is_zakatable ? a.amount : 0), 0)
+            : ordered.reduce((sum, a) => sum + a.price, 0)
+        const netWorth = round2(totalZakatable - totalLiabilities)
         setAssets(ordered)
         setState({ status: 'ready', count: ordered.length, netWorth })
       } catch (err) {

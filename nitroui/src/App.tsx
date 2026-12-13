@@ -39,7 +39,7 @@ import { TransactionCaptureSync } from './components/syncs/capture-sync'
 import { ZakatReminderSync } from './components/syncs/zakat-reminder-sync'
 import { StateNisabSync } from './components/syncs/state-nisab-sync'
 import { ServerSignInGate } from './components/server-auth/server-sign-in-gate'
-import { consumeBackInterceptor } from './components/silver/sheet-host'
+import { consumeBackInterceptor, hasBackInterceptor } from './components/silver/sheet-host'
 import { ThemeVeil } from './components/theme-veil'
 import { registerBackupBackgroundTask } from './services/backup-background-task'
 import { registerReminderBackgroundTask } from './services/reminder-background-task'
@@ -162,7 +162,10 @@ const TAB_TWIN_BY_DESTINATION_ID: Record<string, TabTwin> = {
 }
 
 // Android tab icons: per-destination outline SVGs in assets/icons/tab-*.svg
-// (generated from Ionicons paths; resting state only — focused variants TODO).
+// (generated from Ionicons paths; resting state only). Focused variants
+// are not wireable today: no per-state assets exist in src/assets/icons,
+// and nitro-ui-navigation's TabBarIcon is a single TabBarImage |
+// TabBarSymbol with no focused/unfocused slot.
 // QueryClientProvider is wired below (mobile parity) so the ported
 // services' hooks and the startup sync components can run; most screens
 // still call the ported local services directly. Jotai: Provider below is
@@ -381,6 +384,26 @@ export function App() {
     return () => clearTimeout(timer)
   }, [])
   const ready = startupReady && splashDone
+  // Android Back pass-through at the stack root. nitro-ui-navigation's
+  // onAndroidBackPress is `() => void` (StackNavigationOptions): there is
+  // no boolean return to decline a press — while a handler is installed
+  // the native stack skips its pop/exit entirely, and clearing the option
+  // is the documented way to restore normal behaviour (root: system Back
+  // exits; pushed: native pop). So the handler below is installed only
+  // while an overlay has registered a back-interceptor. The sheet-host
+  // registry exposes no subscription, so poll its state at 250ms and
+  // re-render only when it flips; a Back press inside that window after
+  // an overlay opens/closes can still take the previous path (one press
+  // exits instead of closing, or is swallowed at root) — narrow, and the
+  // next press is correct.
+  const [hasOverlayBack, setHasOverlayBack] = useState(() => hasBackInterceptor())
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const current = hasBackInterceptor()
+      setHasOverlayBack((prev) => (prev === current ? prev : current))
+    }, 250)
+    return () => clearInterval(timer)
+  }, [])
   return (
     <Provider store={getDefaultStore()}>
       <QueryClientProvider client={queryClient}>
@@ -410,14 +433,17 @@ export function App() {
           initialRouteName="Tabs"
           screenOptions={({ navigation }) => ({
             headerShown: false,
-            // Android hardware back: overlay sheets/modals register back
-            // interceptors (sheet-host registry); consume one first, else
-            // fall through to the native pop. Root-screen caveat: goBack()
-            // at the root is a no-op, so Back at root does nothing instead
-            // of exiting (matches mobile Modal behavior closely enough).
-            onAndroidBackPress: () => {
-              if (!consumeBackInterceptor()) navigation.goBack()
-            },
+            // Android hardware back: installed only while an overlay back
+            // interceptor is registered (see hasOverlayBack above) —
+            // consume one first, else goBack(). With no handler installed
+            // nitro-ui-navigation restores the native action: pop on
+            // pushed screens, system exit at the root (Tabs) instead of
+            // the old always-installed handler swallowing Back there.
+            onAndroidBackPress: hasOverlayBack
+              ? () => {
+                  if (!consumeBackInterceptor()) navigation.goBack()
+                }
+              : undefined,
           })}
         >
           <Stack.Screen name="Tabs" component={Tabs} />

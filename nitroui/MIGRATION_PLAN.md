@@ -1,7 +1,130 @@
 # NitroUI migration plan — Finance Notifier (Zakat Tracker)
 
-Status: **migration in progress — all feature items landed; verified on emulator (debug + release); remaining: signed-in walkthrough, Phase 6 upgrade test, iOS first build.**
+Status: **migration in progress — all feature items landed; verified on emulator (debug + release) and on-device debug signed-in walkthrough (2026-12-13); identity decided: Nitro ships as independent `…zakattracker.nitro` (in-place upgrade over Expo cancelled by user decision); remaining: Phase 6 device verification on `.nitro` (migration-17 fixture test, release build/install), iOS first build.**
 Last updated: 2026-12-13.
+
+Progress log (2026-12-13, identity decision — `.nitro` permanent):
+
+- **User decided: Nitro ships as its own independent package
+  `com.lumvyr.zakattracker.nitro`** (side-by-side with Expo). The Phase 6
+  in-place install-over-Expo test is **cancelled**; no Expo Drive
+  backup/recovery-key pre-step is needed (user waiver — data safety net is
+  the server-first NAS account + on-device sign-in sync, proven above).
+  Existing users migrate by installing `.nitro` and signing in.
+- Split-config identity experiment (release = production id, applied
+  earlier today) **reverted**: Android `applicationId` back to a single
+  `.nitro` for debug+release (debug suffix removed), iOS Release bundle id
+  back to `.nitro`. Debug installs unaffected.
+- Consequences: listener shim kept (harmless under fresh `.nitro` installs;
+  dedupe-safe if both components ever granted; removable later); release
+  `.nitro` signing = EAS preview keystore via `signing.properties`
+  (signature gate still applies vs the documented SHA-1); a clean
+  interactive Google sign-in may need a `.nitro` + SHA-1 OAuth console
+  client (debug build signed in via silent token — see walkthrough log).
+- Remaining device work is all on the `.nitro` sandbox (disposable):
+  migration-17 fixture test, release build + install (uninstall debug
+  `.nitro` first — different signing), deep-link + capture-alert checks,
+  on-device parity verification of the round-3 screens.
+
+Progress log (2026-12-13, swarm rounds 2–3 — shim, split identities, parity backlog):
+
+- **Listener shim implemented** (B2 design): shared static handler extracted
+  in `Modules/TransactionCapture` (`handlePosted`/`catchUp` in companion,
+  split `nitroConnected`/`legacyConnected`, parameterised
+  `requestReconnect`, `grantedListenerComponents` accepting the legacy
+  component), Hybrid + receiver widened to either component, new
+  `expo.modules.transactioncapture.PaymentNotificationListener` shim class +
+  manifest entries in app and module manifests. Existing Expo grants thus
+  survive the in-place upgrade with zero user action. Needs native-build
+  verification (release R8 keep check) in the Phase 6 device sequence.
+- **Split-config identities:** Android `applicationId` =
+  `com.lumvyr.zakattracker` (release/production) + debug
+  `applicationIdSuffix = ".nitro"`; iOS Release bundle id =
+  `com.lumvyr.zakattracker`, Debug stays `.nitro`. Debug dev installs are
+  unchanged; release builds are now Phase-6-installable over Expo preview.
+- **iOS fixes (D2):** `DeepLinkSceneDelegate.willConnectTo` now forwards
+  `Notifications.sceneWillConnect` (cold-launch notification tap was being
+  lost — real defect); `GIDServerClientID` added to Info.plist (iOS OAuth
+  client itself still needs console registration + Mac).
+- **Zakatable parity (A2):** Home net worth = Σ(amount where
+  `is_mine && is_zakatable`) − ACTIVE liabilities; allocations failure
+  degrades to the prior `Σ(asset.price)` leg. Typecheck clean.
+- **Migration-17 fixture (C2):** v16 DB with known seeds built+verified in
+  `C:\Users\WAS\AppData\Local\Temp\opencode\migration17\` (simulated v17
+  yields 2250.50 / live-gold base / empty account). **On-device test pending**
+  (needs adb): copy into `.nitro` sandbox, cold launch, verify.
+- **Round-3 JS parity (R3-A–D):** Transactions (hide-amounts, period picker,
+  paging, PTR, capture-review over `attention` queue; swipe-delete =
+  non-parity, skipped); Reminders mark-paid + DateField, global moveGoal,
+  sheet-back-at-root exits (poll-gated handler), PTR ×2; Reports donut +
+  savings breakdown, Tax CSV evidence export, Zakat 14-state nisab list,
+  hide-amounts/PTR; AssetDetail set-total/transactions/zakat sections,
+  theme veil wired at both apply paths, ServerAccountCard in Backup,
+  Commitments hide-amounts/PTR. All typecheck-clean; on-device verification
+  pending (Back behaviour, PTR feel, donut rendering).
+- **Remaining:** device sequence (fixture test → short-path release build →
+  signing gate → `install -r` over Expo preview → Phase 6 verification incl.
+  deep link + real capture alert) blocked on user pre-steps (wireless
+  debugging on; Expo Drive backup + recovery key saved); fonts body rollout
+  (do last, touches all screens); `syncCssVariables` implement-vs-accept
+  decision; Zakat pay-amount persistence decision (no column today);
+  production upload key (user); iOS first build + OAuth client (Mac/console);
+  `D:\nui` fate (stale: lacks shim/split-config/wrapper/patch — sync one-way
+  before any build use, or delete after a `subst` build proves out);
+  Phase 8 perf comparison at cutover.
+
+Progress log (2026-12-13, signed-in walkthrough verified on device):
+
+- Debug `.nitro` build (over Tailscale dev server, wireless debugging off)
+  signed in with Google and loaded real NAS data remote-first: Home shows
+  15 accounts, net worth +RM 3,774,261.00 (liabilities subtracted per
+  Agent A's fix). Only remaining console entry is a dev-only `[List]`
+  row-bind perf warning (11.8ms vs 8.3ms 120Hz frame) — benign.
+- Empirically, sign-in succeeded **without** a newly registered `.nitro`
+  OAuth client (cf. Agent C below): the token step completed (likely via
+  silent previous sign-in; server verifies aud/iss/exp only). A clean
+  interactive picker on a fresh install may still need the `.nitro` +
+  debug SHA-1 `5E:8F:…:F6:25` client registered — unverified either way.
+- Earlier "server took too long" was the rog:3000 fallback (old bundle in
+  memory + no backend on rog); fixed by the `getServerUrl()` NAS default
+  (see Agent E bullet) and a force-close/reopen to fetch the new bundle.
+
+Progress log (2026-12-13, empty-data diagnosis — `.nitro` shows 0 accounts):
+
+Progress log (2026-12-13, empty-data diagnosis — `.nitro` shows 0 accounts):
+
+- **Root cause: separate Android application identity, not a Home/query
+  bug.** `android/app/build.gradle.kts` sets
+  `applicationId = "com.lumvyr.zakattracker.nitro"` (side-by-side with Expo),
+  so Android gives Nitro its own sandbox (`/data/user/0/…nitro/`): its own
+  `files/SQLite/finance-notifier.db`, secure-store session, capture queue and
+  documents. Expo's data lives under `com.lumvyr.zakattracker` (preview/prod)
+  and `com.lumvyr.zakattracker.dev` (dev client). Same DB filename/schema
+  does not mean same file.
+- **Verified on device (adb, read-only):** all three packages installed;
+  `.dev` DB is 8,069,120 bytes (modified 2026-12-13 02:26); `.nitro` first
+  installed 2026-12-13 18:54 and its sandbox contained no
+  `finance-notifier.db` at diagnosis time.
+- **Not a data-layer regression:** `src/local/asset-service.ts` is
+  byte-identical to mobile's, `src/local/db.ts` schema/migrations identical
+  (only the transaction-callback adaptation differs), and Home calls the
+  same `getAllAssets()` (remote-first, offline local-mirror fallback).
+  The Home footer prints the `CURRENT_SCHEMA_VERSION` constant plus the
+  first tables — on a fresh install `CREATE TABLE IF NOT EXISTS` + migrations
+  create a valid but empty v36 DB, so "db ok (schema v36)" is expected and
+  is not evidence data migrated.
+- **Why "0 accounts" instead of an error:** signed-out/unreachable reads
+  throw status-0 (`src/local/server-api.ts`) and fall back to the local
+  SQLite mirror; an empty fresh mirror reads as ready with count 0. The
+  `.nitro` package also has its own (empty) secure-store, so no Expo session
+  carries over side-by-side.
+- **Dev-server hygiene found:** a stale `nitro-ui start` rooted at the
+  `D:\nui` short-path copy held port 8081 (`EADDRINUSE`); killed and
+  restarted from this checkout. `D:\nui` and `nitroui\` are separate copies
+  — the phone only reloads from whichever server it connects to.
+- Remaining work is listed under Phase 6 ("Findings 2026-12-13" below):
+  pick side-by-side vs in-place identity, then execute that path's transfer
+  / upgrade verification. No copy-forward migration is implemented yet.
 
 Progress log (2026-12-13, do-everything round — 12 parallel agents):
 
@@ -612,7 +735,7 @@ For a replacement that reaches existing users, before cutover:
 
 - Same production identifiers (`com.lumvyr.zakattracker`), compatible signing,
   same storage. Install the NitroUI build over a real Expo install with:
-  a signed-in server session, local data at schema v33, a pending captured
+  a signed-in server session, local data at schema v36, a pending captured
   payment, theme/dock settings, notification schedule, backup settings.
 - Verify each persisted item survives (SQLite file, keychain items,
   UserDefaults capture queue, filesDir documents, MMKV if adopted for
@@ -621,6 +744,143 @@ For a replacement that reaches existing users, before cutover:
   listener permission/binding after upgrade.
 - Any one-time copy-forward (DB path, secure-store format) ships as a
   migration step guarded by a stored version flag, idempotent on re-run.
+
+**Findings 2026-12-13 (on-device: `.nitro` Home shows 0 accounts):**
+
+- [x] Root cause identified: `applicationId`
+  `com.lumvyr.zakattracker.nitro` ≠ Expo `com.lumvyr.zakattracker` /
+  `…tracker.dev` → separate sandbox, SQLite file, and secure-store session.
+  Fresh install auto-creates an empty schema-v36 DB; the Home footer
+  ("db ok (schema v36, first tables: …)") reports the version constant and
+  the just-created tables, not migrated data.
+- [x] Ruled out: query/UI regression — asset-service identical to mobile,
+  db schema/migrations identical, Home renders `getAllAssets()` count
+  faithfully; signed-out status-0 fallback to the empty local mirror
+  explains "ready, 0 accounts" rather than an error state.
+- [x] **Decided 2026-12-13: side-by-side `.nitro` permanent** (user
+  decision; in-place test cancelled, Expo backup/fallback waived). The two
+  options below are recorded for history; the first was chosen.
+  - [ ] *Side-by-side (keep `.nitro`):* register a Google OAuth console
+    client for `com.lumvyr.zakattracker.nitro` + preview SHA-1, sign in
+    with the same account/server as Expo (`__DEV__` default is the `rog`
+    dev server, release is the NAS — confirm which the Expo install uses),
+    verify remote-first reads + ServerMirrorSync populate Home; and/or
+    test the backup-export (Expo) → restore (Nitro) transfer path and
+    document it as the side-by-side migration route.
+  - [ ] *In-place upgrade (drop `.nitro`):* set `applicationId` to
+    `com.lumvyr.zakattracker`, sign with the same keystore as the Expo
+    preview build, install over the Expo preview, and verify the existing
+    `files/SQLite/finance-notifier.db` (adapter path already matches
+    expo-sqlite), the LegacySecureStore session read-through, capture
+    queue, notification-listener binding, and deep links all survive.
+    Note: side-by-side install and shared data are mutually exclusive on
+    Android — one package id gets one sandbox.
+- [ ] Execute the existing Phase 6 verification list above against a real
+  Expo install (signed-in session, schema-v36 data, pending capture,
+  theme/dock, notification schedule, backup settings) for the chosen path.
+- [ ] Parity fix spotted in the same screenshot: Nitro Home net worth sums
+  assets only; subtract liabilities like mobile (TODO in
+  `src/screens/HomeScreen.tsx`).
+- [ ] Dev-server hygiene: document that the phone must connect to a server
+  rooted at the intended checkout (`nitroui\` vs the `D:\nui` short-path
+  copy held :8081 stale on 2026-12-13), or keep the copies in sync.
+
+**Swarm execution 2026-12-13 (5 parallel agents A–E; details in log above
+and below):**
+
+- [x] *Agent A — net-worth parity:* `HomeScreen` now fetches liabilities
+  (`getAllLiabilities`, ACTIVE-only, remote-first) via `Promise.allSettled`
+  and subtracts `sum(total_balance)`; liability-read failure degrades to
+  assets-only (mobile-consistent). Typecheck passes. **Follow-up open:**
+  mobile subtracts from the *zakatable-only* mine total; Nitro still sums
+  all `is_mine` allocations (`asset.price`) — full zakatable parity is a
+  separate change.
+- [x] *Agent B — `D:\nui` divergence:* neither copy is uniformly newer.
+  Real checkout newer: `HomeScreen.tsx` (Agent A), this plan. `D:\nui`
+  newer: `data-source.ts` (intentional local-only debug override forcing
+  `PRODUCTION_SERVER_URL` — move to `EXPO_PUBLIC_DATA_API_URL` env before
+  any sync) and `bun.lock` (generated hoist noise). No sync mechanism
+  exists; `android/app`, `Modules/`, `package.json` identical (both
+  `applicationId …nitro`). Recommended: canonical = real checkout, test
+  `subst N:` build path and delete `D:\nui`, else one-way mirror
+  nitroui→nui (dry-run `/L` first, exclude `node_modules .nitro .gradle
+  build Pods signing.properties`, re-run `bun install` in the copy).
+- [x] *Agent C — side-by-side readiness:* sign-in+sync is sufficient if
+  (a) OAuth client registered and (b) variant talks to the server where
+  the account is seeded. **Blocked (user console action):** no Android
+  OAuth client covers `.nitro` — register `.nitro` + debug-keystore
+  `5E:8F:…:F6:25` for the current debug install, and `.nitro` +
+  `51:84:…:65:1B` for release preview (project `cogent-tract-427403-q8`;
+  none exists today). No email/password fallback. Server trap: debug
+  build → `rog` (matches Expo `.dev`), release → NAS (matches Expo
+  preview) — signing into the wrong/empty server auto-activates an empty
+  account. Backup restore is secondary: preview/prod (untagged) backups
+  only (`.dev` DEV-tagged backups are blocked), same Drive namespace
+  collateral risk (Nitro backup-now can prune Expo's backup), and still
+  needs the OAuth fix first.
+- [x] *Agent D — in-place runbook:* **GO with conditions.** SQLite path
+  byte-identical (`files/SQLite/finance-notifier.db`), capture prefs
+  identical, vault = DB BLOBs, LegacySecureStore read-through verified
+  in code, existing OAuth client for `…zakattracker` + preview SHA-1
+  (no console work). Blockers/risks: (1) silent debug-signing fallback
+  if `signing.properties` doesn't resolve in the build copy — gate on
+  `signingReport`/`apksigner` SHA-1 `51:84:…:65:1B` before install;
+  (2) notification-listener component renamed (`expo.modules.…` →
+  `com.margelo.nitro.app.…`) → manual re-grant in Settings after upgrade
+  (or ship a legacy-name shim pre-build); (3) iOS bundle id still
+  `.nitro` in `project.pbxproj` (Mac only). Rollback: pull Expo
+  `base.apk` first, `install -r` it back; note Nitro deletes migrated
+  legacy secure-store entries, so Expo rollback may need re-sign-in +
+  recovery key (save it in Expo UI before the test).
+- [x] *Agent E — PC-side Phase 6 verification:* typecheck PASS; schema
+  parity PASS (41 DDL names, migrations 1–36, only expected adapter
+  hunks); asset/liability/transaction/server-session services identical
+  modulo import swaps. Real diffs found: `data-source.ts` release
+  fallback now NAS — **resolved 2026-12-13:** the Nitro bundler does not
+  inline `EXPO_PUBLIC_*` (define covers only `__DEV__`/`NODE_ENV`;
+  verified in the served bundle), so dev builds silently fell back to
+  `rog:3000` where no backend runs by default (sign-in timed out:
+  "The server took too long to answer"; NAS `:3000/health` OK). The
+  former `D:\nui`-only force-NAS override is now the main-checkout
+  default in `getServerUrl()` (both modes → `PRODUCTION_SERVER_URL`),
+  typecheck + served-bundle verified. **Missing Location/Camera
+  permissions — FIXED 2026-12-13 in `android/app/src/main/AndroidManifest.xml`**
+  (nitro-ui-location/-image-picker ship no manifest), migration-17
+  transaction semantics still need an on-device pre-v17 DB test.
+- [x] *Tailscale dev-server access (verified 2026-12-13):* installed debug
+  host pointed at `http://rog.tail17f198.ts.net:8081` via one-time
+  `am start --es NitroUIDevServerURL …` (Launcher remembers it as
+  `lastServerURL` in `shared_prefs/NitroUIDev.xml`). Server binds
+  `0.0.0.0:8081` (Bun `serve()` has no hostname — no CLI bind option;
+  `NITRO_DEV_SERVER_URL` only changes advertised URL/port) and answers on
+  PC Tailscale IP `100.108.210.22`; `bun.exe` has inbound Allow rules.
+  Verified on device with wireless debugging on but **no `adb reverse`**
+  (`adb reverse --list` empty): two ESTABLISHED connections from phone
+  `100.77.201.119` to `100.108.210.22:8081` (bundle + HMR), app rendered
+  the sign-in gate — so wireless debugging can stay **off** day-to-day
+  (Tailscale app connected on phone). First cold-launch test failed with
+  a `localhost:8081` connect error because `lastServerURL` had been
+  overwritten back to localhost (any launch via the CLI's `a`/`shift+a`
+  — `adb reverse` + `--es NitroUIDevServerURL http://localhost:8081` —
+  or tapping the launcher's USB row re-remembers localhost). Rules:
+  launch from icon only, reload with `r` in the dev terminal, never tap
+  the USB row. **Defaultised 2026-12-13:** `bun run start` now runs
+  `scripts/start.ts`, which defaults
+  `NITRO_DEV_SERVER_URL=http://rog.tail17f198.ts.net:8081` (banner:
+  "waiting on http://rog.tail17f198.ts.net:8081"; `bun run start:raw`
+  keeps upstream localhost defaults), and `nitro-ui-cli` is Bun-patched
+  (`patches/nitro-ui-cli@0.6.0.patch` + `patchedDependencies` in
+  `package.json`, applied on `bun install`) so `a`/`shift+a` launches pass
+  that URL to the dev host instead of `http://localhost:<port>` and skip
+  `adb reverse` — icon launches then restore it with wireless debugging
+  off. Caveats: the patch is pinned to cli 0.6.0 (redo on SDK upgrade);
+  the `D:\nui` copy has neither wrapper nor patch until synced; an `a`
+  build/install itself still needs adb at that moment, it just no longer
+  flips the remembered URL. If it ever flips back, re-run the one-time
+  `am start` above (needs adb/USB once). Optional
+  hardening (admin PowerShell): replace broad `bun.exe` allow rules
+  with a tailnet-scoped one —
+  `New-NetFirewallRule -DisplayName "NitroUI dev 8081 (Tailscale)" -Direction Inbound -Protocol TCP -LocalPort 8081 -RemoteAddress 100.64.0.0/10 -Action Allow -Profile Any`.
 
 ### Phase 7 — Build and release (replaces EAS)
 

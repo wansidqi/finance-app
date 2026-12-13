@@ -40,9 +40,9 @@ class HybridTransactionCapture : HybridTransactionCaptureSpec() {
     override fun captureMode(): CaptureMode = CaptureMode.NOTIFICATION
 
     override fun hasNotificationAccess(): Boolean {
-      val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
-      val component = ComponentName(context, PaymentNotificationListener::class.java)
-      return enabled.split(":").any { ComponentName.unflattenFromString(it) == component }
+      // Either component counts: after an in-place upgrade over the Expo
+      // build, only the legacy-name shim may hold the grant.
+      return PaymentNotificationListener.hasNotificationAccess(context)
     }
 
     /** True while Android has the listener bound. Access can be on while this is false (it was dropped). */
@@ -53,7 +53,15 @@ class HybridTransactionCapture : HybridTransactionCaptureSpec() {
     /** Asks Android to bind the listener again (no-op if access is off). */
     override fun reconnectListener() {
       if (!PaymentNotificationListener.connected) ListenerLog.markFoundDisconnected(context)
-      PaymentNotificationListener.requestReconnect(context)
+      // Rebind whichever component actually holds the grant (the legacy
+      // shim after an in-place upgrade); fall back to the Nitro component
+      // when nothing is granted yet, preserving fresh-grant behaviour.
+      val granted = PaymentNotificationListener.grantedListenerComponents(context)
+      if (granted.isEmpty()) {
+        PaymentNotificationListener.requestReconnect(context)
+      } else {
+        granted.forEach { PaymentNotificationListener.requestReconnect(context, it) }
+      }
     }
 
     /** When the listener last connected, whether it is down now, and the last stretch it was down. */
@@ -66,7 +74,10 @@ class HybridTransactionCapture : HybridTransactionCaptureSpec() {
     }
 
     override fun openNotificationAccessSettings() {
-      val component = ComponentName(context, PaymentNotificationListener::class.java)
+      // Open the granted component's toggle (the legacy shim after an
+      // in-place upgrade) so users see it ON, not a confusing OFF Nitro row.
+      val component = PaymentNotificationListener.grantedListenerComponents(context).firstOrNull()
+        ?: ComponentName(context, PaymentNotificationListener::class.java)
       // Android 11+ can open straight to this app's toggle; older versions get the list.
       val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(

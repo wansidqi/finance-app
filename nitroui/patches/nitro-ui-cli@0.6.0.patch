@@ -1,0 +1,36 @@
+diff --git a/src/buildAndroid.ts b/src/buildAndroid.ts
+index f22befc78d9aefdddc897cbeaafd4a52b60e00ad..cd378e0ee90c78192ac5f3524acf7da3f171059a 100644
+--- a/src/buildAndroid.ts
++++ b/src/buildAndroid.ts
+@@ -110,10 +110,27 @@ export async function buildAndroid(options: {
+   const component = await launcherActivity(adb, device, app.applicationId, root)
+   const launch = [adb, '-s', device, 'shell', 'am', 'start', '-n', component]
+   if (release === false) {
+-    // Debug builds load JavaScript from the dev server, which the app reaches at localhost through this forwarded port.
+-    await run([adb, '-s', device, 'reverse', `tcp:${devServerPort}`, `tcp:${devServerPort}`], root)
+-    // The dev launcher opens this server instead of showing its list.
+-    launch.push('--es', 'NitroUIDevServerURL', `http://localhost:${devServerPort}`)
++    // Local patch (finance-notifier, via Bun patchedDependencies): when
++    // NITRO_DEV_SERVER_URL names a non-localhost host (this PC's Tailscale
++    // MagicDNS name, set by scripts/start.ts), launch the dev host straight
++    // at it — no `adb reverse` needed, and the launcher remembers that URL
++    // instead of localhost, so later icon launches work over Tailscale with
++    // wireless debugging off. Unset/localhost keeps upstream behaviour.
++    const envDevServerURL = process.env.NITRO_DEV_SERVER_URL?.replace(/\/+$/, '')
++    let envDevHost = ''
++    try {
++      envDevHost = envDevServerURL ? new URL(envDevServerURL).hostname : ''
++    } catch {
++      envDevHost = ''
++    }
++    if (envDevServerURL && envDevHost !== '' && envDevHost !== 'localhost' && envDevHost !== '127.0.0.1') {
++      launch.push('--es', 'NitroUIDevServerURL', envDevServerURL)
++    } else {
++      // Debug builds load JavaScript from the dev server, which the app reaches at localhost through this forwarded port.
++      await run([adb, '-s', device, 'reverse', `tcp:${devServerPort}`, `tcp:${devServerPort}`], root)
++      // The dev launcher opens this server instead of showing its list.
++      launch.push('--es', 'NitroUIDevServerURL', `http://localhost:${devServerPort}`)
++    }
+   }
+   await run(launch, root)
+ }

@@ -97,6 +97,10 @@ final class DeepLinkSceneDelegate: NitroUISceneDelegate {
     ), let url = userActivity.webpageURL {
       DeepLinkRouter.handleInitialUrl(url)
     }
+    // Cold-launch notification tap: this override replaces SceneDelegate
+    // (whose willConnectTo calls this), so forward it here or the tap
+    // that launched the app is lost (nitro-ui-notifications README).
+    Notifications.sceneWillConnect(options: connectionOptions)
     super.scene(scene, willConnectTo: session, options: connectionOptions)
   }
 

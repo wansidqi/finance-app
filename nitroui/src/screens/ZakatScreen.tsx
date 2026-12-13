@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
-import { fontDisplay } from '../theme/fonts'
+import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
 import { categoryColor, palette } from '../constants/palette'
-import { MALAYSIA_STATE_LABELS, type NisabSource } from '../interface/nisab-state'
+import { MALAYSIA_STATE_LABELS, MALAYSIA_STATES, type NisabSource, type StateNisabRate } from '../interface/nisab-state'
 import type { ZakatTrackerDto } from '../interface/zakat'
 import { round2 } from '../local/money'
 import { resolveNisab } from '../local/nisab-resolver'
+import { getAllStateNisabRates } from '../local/nisab-state-sync-service'
 import { getAllCategories, setHaulStart } from '../local/zakat-service'
 import { haptic } from '../constants/motion'
 import { ErrorModal } from '../components/modal/error-modal'
@@ -21,8 +22,11 @@ import { PayZakatSheet, todayIsoDate } from '../components/zakat/pay-zakat-sheet
 // is exactly the ScrollView case in docs/components/scroll-view.md; List
 // (recycled cells) is for long feeds such as Home's accounts.
 // No navigation here: the parent (App.tsx) wires routes.
-// TODO: location detection and the full state-nisab list; custom fonts
-// also TODO (system font for now).
+// The full per-state nisab list (mobile StateNisabListModal) renders as a
+// section at the foot of the page from getAllStateNisabRates() — backend
+// rates with the static snapshot filling any gaps; figures are public
+// reference rates, so they stay visible regardless of hide-amounts.
+// TODO: location detection; custom fonts also TODO (system font for now).
 
 const CATEGORY_LABELS: Record<string, string> = {
   CASH: 'Cash & Savings',
@@ -70,6 +74,81 @@ function statusLabel(c: ZakatTrackerDto): string {
   return c.haul_start_date ? 'Haul in progress' : 'Haul not started'
 }
 
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** "13 Dec 2026" from an ISO timestamp, falling back to the raw date part. */
+function formatAsOf(asOf: string): string {
+  const d = new Date(asOf)
+  if (Number.isNaN(d.getTime())) return asOf.slice(0, 10)
+  return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`
+}
+
+/** Mobile StateNisabListModal rows, as a section of this screen's ScrollView. */
+function nisabListSection(rates: StateNisabRate[]) {
+  const rateByState = new Map(rates.map((r) => [r.state, r]))
+  return (
+    <View layout={{ marginTop: 16 }}>
+      <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
+        Nisab by state
+      </Text>
+      <Text color={palette.inkSoft} fontSize={12} layout={{ marginBottom: 12 }} numberOfLines={3}>
+        Live rates scraped from each state&apos;s zakat authority, with a Gemini-estimated fallback where scraping isn&apos;t available
+      </Text>
+      {MALAYSIA_STATES.map((stateKey) => {
+        const rate = rateByState.get(stateKey)
+        return (
+          <View
+            key={stateKey}
+            layout={{ padding: 12, marginBottom: 8 }}
+            style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
+          >
+            <View layout={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+              <View layout={{ flex: 1 }}>
+                <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                  {MALAYSIA_STATE_LABELS[stateKey]}
+                </Text>
+                {rate?.zakatAgency ? (
+                  <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                    {rate.zakatAgency}
+                  </Text>
+                ) : null}
+              </View>
+              {rate ? (
+                <View layout={{ alignItems: 'flex-end', marginLeft: 12 }}>
+                  <Text color={palette.inkBright} fontSize={15} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
+                    {`RM${rate.nisabRM.toLocaleString('en-US')}`}
+                  </Text>
+                  <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+                    {rate.isScraped ? `Checked ${formatAsOf(rate.asOf)}` : `AI estimate · ${formatAsOf(rate.asOf)}`}
+                  </Text>
+                </View>
+              ) : (
+                <Text color={palette.inkSoft} fontSize={14} layout={{ marginLeft: 12 }} numberOfLines={1} iosRenderer="core-text">
+                  Unavailable
+                </Text>
+              )}
+            </View>
+            {rate?.goldUrufWornGrams != null ? (
+              <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 8 }} numberOfLines={1} iosRenderer="core-text">
+                {`Worn-jewelry (uruf) exemption: ${rate.goldUrufWornGrams}g`}
+              </Text>
+            ) : null}
+            {!rate ? (
+              <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 8 }} numberOfLines={2}>
+                Not available yet — falling back to PPZ-MAIWP&apos;s rate
+              </Text>
+            ) : !rate.isScraped ? (
+              <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 8 }} numberOfLines={3}>
+                No live scrape for this state — figure is Google Gemini&apos;s web-search-grounded estimate, refreshed monthly
+              </Text>
+            ) : null}
+          </View>
+        )
+      })}
+    </View>
+  )
+}
+
 function nisabSourceLabel(source: NisabSource | null): string {
   if (!source) return 'Nisab source unavailable'
   switch (source.kind) {
@@ -94,6 +173,7 @@ type LoadState =
       totalZakatableLabel: string
       anyNisabKnown: boolean
       nisabBannerLabel: string
+      nisabRates: StateNisabRate[]
     }
 
 export function ZakatScreen() {
@@ -131,9 +211,12 @@ export function ZakatScreen() {
         // category (value, zakat_due at 2.5% when nisab is reached, haul
         // status, next due date, per-category nisab + source). resolveNisab
         // supplies the banner figure without a network round-trip.
-        const [categories, resolved] = await Promise.all([
+        const [categories, resolved, nisabRates] = await Promise.all([
           getAllCategories(),
           resolveNisab({ allowNetwork: false }),
+          // All-states list for the section below; a failure there must not
+          // blank the categories, so it degrades to an empty list.
+          getAllStateNisabRates().catch((): StateNisabRate[] => []),
         ])
         if (cancelled) return
         // Due categories first (mirrors mobile), keeping service order otherwise.
@@ -158,6 +241,7 @@ export function ZakatScreen() {
           totalZakatableLabel: formatRM(totalZakatable),
           anyNisabKnown,
           nisabBannerLabel,
+          nisabRates,
         })
       } catch (err) {
         if (!cancelled) {
@@ -190,10 +274,18 @@ export function ZakatScreen() {
           <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={4}>{state.message}</Text>
         </View>
       ) : state.categories.length === 0 ? (
-        <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
-          <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">No zakatable assets yet</Text>
-          <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>Categories with zakatable holdings will appear here once you add accounts.</Text>
-        </View>
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ padding: 20, paddingTop: 8 }}>
+            <View
+              layout={{ padding: 16, marginBottom: 8 }}
+              style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
+            >
+              <Text color={palette.ink} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">No zakatable assets yet</Text>
+              <Text color={palette.inkSoft} layout={{ marginTop: 8 }} numberOfLines={2}>Categories with zakatable holdings will appear here once you add accounts.</Text>
+            </View>
+            {nisabListSection(state.nisabRates)}
+          </ScrollViewContent>
+        </ScrollView>
       ) : (
         <ScrollView layout={{ flex: 1 }}>
           <ScrollViewContent layout={{ padding: 20, paddingTop: 8 }}>
@@ -272,6 +364,8 @@ export function ZakatScreen() {
                 </View>
               )
             })}
+
+            {nisabListSection(state.nisabRates)}
           </ScrollViewContent>
         </ScrollView>
       )}

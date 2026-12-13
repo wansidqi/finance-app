@@ -9,6 +9,7 @@ import { CONTENT_INSET, palette } from '../constants/palette'
 import { haptic } from '../constants/motion'
 import { applyPalette, getTheme, syncCssVariables, THEMES, type Theme } from '../constants/themes'
 import { setThemeSettings } from '../local/ui-settings-service'
+import { transitionTheme } from '../constants/theme-transition'
 import { customThemeAtom, themeIdAtom, themeReopen } from '../state/theme.state'
 import { navigationRef } from '../hooks/use-destination-nav'
 
@@ -22,7 +23,9 @@ import { navigationRef } from '../hooks/use-destination-nav'
 // themeReopen flow) — this screen only applies + persists correctly.
 // The Custom row pushes ThemeCustomScreen (imperative dispatch via
 // navigationRef, same pattern as MoreScreen's DockSettings row).
-// TODO(real port): theme-transition veil animation on apply.
+// Apply is wrapped in transitionTheme (mobile parity): the veil fades in
+// over the incoming theme's ground colour, the palette/persist/atom swap
+// runs while it is opaque, then it fades out as the remount settles.
 
 function ThemeRow({ theme, selected, divider, onSelect }: { theme: Theme; selected: boolean; divider: boolean; onSelect: () => void }) {
   const latest = useRef(onSelect)
@@ -66,16 +69,18 @@ export function ThemeScreen() {
   const choose = (id: string) => {
     if (id === themeId) return
     haptic.select()
-    applyPalette(id, custom)
-    syncCssVariables()
-    // The app-root remount resets navigation; the root reopens this screen.
-    themeReopen.pending = true
-    setThemeId(id)
-    try {
-      setThemeSettings(id).catch((err) => console.warn('Failed to persist theme', err))
-    } catch (err) {
-      console.warn('Failed to persist theme', err)
-    }
+    transitionTheme(getTheme(id, custom).colors.ground, () => {
+      try {
+        setThemeSettings(id).catch((err) => console.warn('Failed to persist theme', err))
+      } catch (err) {
+        console.warn('Failed to persist theme', err)
+      }
+      applyPalette(id, custom)
+      syncCssVariables()
+      // The app-root remount resets navigation; the root reopens this screen.
+      themeReopen.pending = true
+      setThemeId(id)
+    })
   }
 
   const customTheme = getTheme('custom', custom)

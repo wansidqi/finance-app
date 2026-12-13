@@ -11,12 +11,15 @@ android {
   compileSdk = 36
   ndkVersion = "29.0.14206865"
   defaultConfig {
-    // Nitro preview package: distinct from the Expo preview's
-    // com.lumvyr.zakattracker so both install side by side for comparison.
-    // Signed with the SAME EAS keystore as Expo preview (SHA-1
-    // 51:84:6B:...:65:1B) via android/signing.properties (gitignored).
-    // NOTE: Google Sign-In needs a console client registered for THIS
-    // package id + that SHA-1 before it will work in the Nitro build.
+    // Permanent Nitro identity (decided 2026-12-13): Nitro ships as its own
+    // independent package, side-by-side with Expo — NOT an in-place upgrade
+    // over it. Existing users migrate by installing this build and signing
+    // in (server-first sync; verified on device). Signed with the SAME EAS
+    // keystore as Expo preview (SHA-1 51:84:6B:...:65:1B) via
+    // android/signing.properties (gitignored) for release.
+    // NOTE: Google Sign-In worked on the debug build via silent previous
+    // sign-in; a clean interactive sign-in may still need a console client
+    // registered for this package id + signing SHA-1 (see MIGRATION_PLAN).
     applicationId = "com.lumvyr.zakattracker.nitro"
     minSdk = 26
     targetSdk = 36

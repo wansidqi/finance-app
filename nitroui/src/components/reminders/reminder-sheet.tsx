@@ -3,6 +3,7 @@ import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-r
 import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
+import { DateField } from "../silver/date-field";
 import { Dropdown, type DropdownOption } from "../silver/dropdown";
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
 import { Sheet } from "../silver/sheet";
@@ -28,9 +29,9 @@ import { syncReminderNotifications } from "../../services/reminder-notifications
 // conventions already used by goal-sheet/liability-sheet:
 // - Recurrence and timing mode were chip rows in mobile; here they are the
 //   shared Dropdown (the brief for this sheet asked for Dropdowns).
-// - The due date is a validated YYYY-MM-DD text field instead of mobile's
-//   native DateField (brief: "DateField not needed"); on save it converts
-//   to the same UTC-midnight ISO mobile's calendarDateToIso produces.
+// - The due date uses the shared DateField (native picker, YYYY-MM-DD),
+//   like transaction/liability/vault sheets; on save it converts to the
+//   same UTC-midnight ISO mobile's calendarDateToIso produces.
 //   Mobile has no separate day-of-month field — the day-of-month is simply
 //   part of the due date — so none is added.
 // - Days-before-due was a chip picker modal in mobile; here it is a
@@ -150,7 +151,7 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
 
   const errors = {
     name: name.trim() ? null : "Name is required",
-    dueDate: isValidIsoDate(dueDate.trim()) ? null : "Enter the due date as YYYY-MM-DD",
+    dueDate: isValidIsoDate(dueDate.trim()) ? null : "Pick a due date",
   };
 
   // Best-effort resync of scheduled notifications to the post-mutation list;
@@ -301,24 +302,19 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
               ) : null}
 
               <View layout={{ marginBottom: 16 }}>
-                <Text {...fieldLabelText()}>{isEditing ? "Next Due Date (YYYY-MM-DD)" : "Due Date (YYYY-MM-DD)"}</Text>
-                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <TextInput
-                    key={`due-${seedKey}`}
-                    defaultValue={dueDate}
-                    placeholder="2026-12-31"
-                    isUserInteractionEnabled={!busy}
-                    layout={{ flex: 1 }}
-                    onTextChanged={(change) => setDueDate(change.text)}
-                  />
-                </View>
+                <DateField
+                  label={isEditing ? "Next Due Date" : "Due Date"}
+                  value={dueDate}
+                  onChange={setDueDate}
+                  placeholder="2026-12-31"
+                  hint="The next date this reminder is due."
+                  disabled={busy}
+                />
                 {attempted && errors.dueDate ? (
                   <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
                     {errors.dueDate}
                   </Text>
-                ) : (
-                  <Text {...hintText()}>The next date this reminder is due. TODO: native date picker.</Text>
-                )}
+                ) : null}
               </View>
 
               <Dropdown

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useAtom } from 'jotai'
 import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
 import { fontDisplay } from '../theme/fonts'
 import { LiabilitySheet } from '../components/liability/liability-sheet'
@@ -9,6 +10,7 @@ import { navigateToLiabilityDetail } from '../hooks/use-destination-nav'
 import type { LiabilityInterface } from '../interface/liability'
 import { getAllLiabilities } from '../local/liability-service'
 import { round2 } from '../local/money'
+import { hideAmountsAtom } from '../state/privacy.state'
 
 // Real Commitments screen (read-only pilot): monthly-commitment header +
 // liability rows via getAllLiabilities().
@@ -30,8 +32,12 @@ import { round2 } from '../local/money'
 // GoalsScreen row-pill pattern: the module-scope `onPayLiability` callback
 // below is re-pointed by CommitmentsScreen each render, since the List
 // renderers are module-scope and recycled cells rebind with a new id.
-// TODO(real port): hide-amounts privacy toggle, pull-to-refresh (List
-// refreshControl), remount/rebind on theme change, and custom fonts
+// Hide-amounts (HomeScreen pattern): the header eye toggles
+// `hideAmountsAtom`; the raw liabilities are kept in state and the row /
+// header labels are rederived masked (`RM****`) whenever it flips, so
+// masking never needs a refetch. Pull-to-refresh uses the List's native
+// refreshControl (reloadKey refetch, `refreshing` until it settles).
+// TODO(real port): remount/rebind on theme change, and custom fonts
 // (system font for now).
 
 type LiabilityRowData = {
@@ -158,6 +164,9 @@ function formatRM(value: number): string {
   return `RM ${body}`
 }
 
+/** Same mask as HomeScreen / hooks/use-format-rm, shown while amounts are hidden. */
+const MASKED_AMOUNT = 'RM****'
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 function formatDate(iso: string): string {
@@ -173,7 +182,7 @@ const isCommitmentOf = (l: LiabilityInterface): boolean =>
 const isDueDebt = (l: LiabilityInterface): boolean =>
   !isCommitmentOf(l) && (l.remaining_month ?? 0) <= 0
 
-function toRow(l: LiabilityInterface): LiabilityRowData {
+function toRow(l: LiabilityInterface, hideAmounts = false): LiabilityRowData {
   const isCommitment = isCommitmentOf(l)
   const monthly = round2(l.monthly_payment ?? 0)
   const balance = round2(l.total_balance ?? 0)
@@ -203,8 +212,20 @@ function toRow(l: LiabilityInterface): LiabilityRowData {
     subtitle: subtitleParts.join(' · '),
     // Commitments lead with the monthly figure; debts lead with the balance
     // still owed, with the monthly payment underneath either way.
-    monthlyLabel: isCommitment ? `${formatRM(monthly)}/mo` : formatRM(balance),
-    balanceLabel: isCommitment ? `Balance ${formatRM(balance)}` : `${formatRM(monthly)}/mo`,
+    monthlyLabel: hideAmounts
+      ? isCommitment
+        ? `${MASKED_AMOUNT}/mo`
+        : MASKED_AMOUNT
+      : isCommitment
+        ? `${formatRM(monthly)}/mo`
+        : formatRM(balance),
+    balanceLabel: hideAmounts
+      ? isCommitment
+        ? `Balance ${MASKED_AMOUNT}`
+        : `${MASKED_AMOUNT}/mo`
+      : isCommitment
+        ? `Balance ${formatRM(balance)}`
+        : `${formatRM(monthly)}/mo`,
     badge,
     badgeColor,
   }
@@ -218,7 +239,7 @@ const ROW_HEIGHT = 76
 const ROW_HEIGHT_WITH_BADGE = 94
 const SECTION_ROW_HEIGHT = 44
 
-function toListItems(liabilities: LiabilityInterface[]): ListItem[] {
+function toListItems(liabilities: LiabilityInterface[], hideAmounts = false): ListItem[] {
   const debts = liabilities
     .filter((l) => !isCommitmentOf(l))
     .sort(
@@ -231,7 +252,7 @@ function toListItems(liabilities: LiabilityInterface[]): ListItem[] {
 
   const items: ListItem[] = []
   const pushRow = (l: LiabilityInterface) => {
-    const data = toRow(l)
+    const data = toRow(l, hideAmounts)
     items.push({
       type: 'liability',
       key: String(l.id),
@@ -245,7 +266,7 @@ function toListItems(liabilities: LiabilityInterface[]): ListItem[] {
     items.push({
       type: 'section',
       key: 'debts',
-      data: { title: 'Debts', totalLabel: formatRM(total) },
+      data: { title: 'Debts', totalLabel: hideAmounts ? MASKED_AMOUNT : formatRM(total) },
       height: SECTION_ROW_HEIGHT,
     })
     debts.forEach(pushRow)
@@ -256,7 +277,7 @@ function toListItems(liabilities: LiabilityInterface[]): ListItem[] {
     items.push({
       type: 'section',
       key: 'commitments',
-      data: { title: 'Commitments', totalLabel: `${formatRM(total)}/month` },
+      data: { title: 'Commitments', totalLabel: hideAmounts ? `${MASKED_AMOUNT}/month` : `${formatRM(total)}/month` },
       height: SECTION_ROW_HEIGHT,
     })
     commitments.forEach(pushRow)
@@ -276,6 +297,11 @@ export function CommitmentsScreen() {
   const [showLiabilitySheet, setShowLiabilitySheet] = useState(false)
   const [payTarget, setPayTarget] = useState<LiabilityInterface | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  const [hideAmounts, setHideAmounts] = useAtom(hideAmountsAtom)
+  // Raw (unmasked) liabilities; row + header labels are (re)derived from them
+  // whenever the hide-amounts toggle flips, so masking needs no refetch.
+  const [liabilities, setLiabilities] = useState<LiabilityInterface[] | null>(null)
   // Row Pay pills resolve their liability from the last loaded list.
   const liabilitiesRef = useRef<LiabilityInterface[]>([])
   onPayLiability = (liabilityId: number) => {
@@ -289,24 +315,14 @@ export function CommitmentsScreen() {
       try {
         // getAllLiabilities(): active liabilities with total_balance,
         // monthly_payment, remaining_month and the linked reminder due date.
-        const liabilities = await getAllLiabilities()
+        const rows = await getAllLiabilities()
         if (cancelled) return
-        liabilitiesRef.current = liabilities
-        const totalMonthly = round2(liabilities.reduce((sum, l) => sum + (l.monthly_payment ?? 0), 0))
-        const totalDebt = round2(
-          liabilities.filter((l) => !isCommitmentOf(l)).reduce((sum, l) => sum + (l.total_balance ?? 0), 0),
-        )
-        dataSource.replaceData(toListItems(liabilities))
-        setState({
-          status: 'ready',
-          count: liabilities.length,
-          monthlyLabel: `${formatRM(totalMonthly)}/month`,
-          subLabel: `${formatRM(totalDebt)} total debt · ${liabilities.length} ${
-            liabilities.length === 1 ? 'liability' : 'liabilities'
-          }`,
-        })
+        liabilitiesRef.current = rows
+        setLiabilities(rows)
+        setRefreshing(false)
       } catch (err) {
         if (!cancelled) {
+          setRefreshing(false)
           setState({
             status: 'error',
             message: err instanceof Error ? err.message : String(err),
@@ -317,7 +333,27 @@ export function CommitmentsScreen() {
     return () => {
       cancelled = true
     }
-  }, [dataSource, reloadKey])
+  }, [reloadKey])
+
+  // (Re)build the list rows + header whenever the liabilities or the
+  // hide-amounts toggle change (HomeScreen pattern); keys/heights stay
+  // stable so only the labels re-render.
+  useEffect(() => {
+    if (!liabilities) return
+    const totalMonthly = round2(liabilities.reduce((sum, l) => sum + (l.monthly_payment ?? 0), 0))
+    const totalDebt = round2(
+      liabilities.filter((l) => !isCommitmentOf(l)).reduce((sum, l) => sum + (l.total_balance ?? 0), 0),
+    )
+    dataSource.replaceData(toListItems(liabilities, hideAmounts))
+    setState({
+      status: 'ready',
+      count: liabilities.length,
+      monthlyLabel: hideAmounts ? `${MASKED_AMOUNT}/month` : `${formatRM(totalMonthly)}/month`,
+      subLabel: `${hideAmounts ? MASKED_AMOUNT : formatRM(totalDebt)} total debt · ${liabilities.length} ${
+        liabilities.length === 1 ? 'liability' : 'liabilities'
+      }`,
+    })
+  }, [dataSource, liabilities, hideAmounts])
 
   return (
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
@@ -326,6 +362,11 @@ export function CommitmentsScreen() {
           <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
             Commitments
           </Text>
+          <IconButton
+            icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
+            label={hideAmounts ? 'Show amounts' : 'Hide amounts'}
+            onPress={() => setHideAmounts(!hideAmounts)}
+          />
           <IconButton icon="add" label="Add debt or commitment" onPress={() => setShowLiabilitySheet(true)} />
         </View>
         {state.status === 'ready' ? (
@@ -364,6 +405,14 @@ export function CommitmentsScreen() {
           estimatedItemSize={ROW_HEIGHT}
           contentPadding={{ top: 8, right: 20, bottom: 24, left: 20 }}
           layout={{ flex: 1 }}
+          refreshControl={{
+            refreshing,
+            tintColor: palette.verdigrisLt,
+            onRefresh: () => {
+              setRefreshing(true)
+              setReloadKey((k) => k + 1)
+            },
+          }}
         />
       )}
 

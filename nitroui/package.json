@@ -46,7 +46,8 @@
   "type": "module",
   "scripts": {
     "postinstall": "nitro-ui prepare",
-    "start": "nitro-ui start",
+    "start": "bun run scripts/start.ts",
+    "start:raw": "nitro-ui start",
     "ios": "nitro-ui ios",
     "android": "nitro-ui android",
     "typecheck": "tsc --noEmit"
@@ -55,5 +56,8 @@
     "@types/aes-js": "^3.1.4",
     "@types/react": "19.3.0",
     "typescript": "7.0.2"
+  },
+  "patchedDependencies": {
+    "nitro-ui-cli@0.6.0": "patches/nitro-ui-cli@0.6.0.patch"
   }
 }
