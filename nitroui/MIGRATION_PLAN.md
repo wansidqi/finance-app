@@ -38,10 +38,18 @@ Progress log (2026-12-13, completion round):
   App.tsx (Android), More uses tab-more.svg. Hero amounts use
   fontDisplay.
 - Verified: typecheck clean; Android debug APK builds as
-  `com.lumvyr.zakattracker` (20->22 modules). Release build first
-  attempt was killed by tool timeout at 25m (still progressing);
-  relaunched in background — result pending at time of writing.
-  Emulator: launch-to-gate re-verification pending release APK.
+  `com.lumvyr.zakattracker` (22 modules). **Release APK builds and
+  launches standalone** (bundled JS, no dev server): built from a
+  short-path copy at `D:\nui` because the real checkout path
+  (`D:\coding\finance-notifier\nitroui\...\.bun\nitro-ui-renderer@0.6.0+<hash>\...`)
+  exceeds ninja's 260-char Stat limit in RelWithDebInfo C++. CI should
+  use a short path or a Linux runner. Release cold start on the
+  Pixel_9_API_35 emulator: TotalTime 3598ms (debug was 5661ms;
+  emulator/SwiftShader numbers are indicative only). Release APK
+  (75 MB, debug-signed) at `android/app/build/outputs/apk/release/`.
+  Behind-gate screens still await a signed-in session to verify;
+  iOS still not built (needs a Mac; BackgroundTasks rename applied,
+  first-build verification pending there).
 
 Progress log (2026-12-13, parallel-completion round):
 
