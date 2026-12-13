@@ -9,7 +9,13 @@ android {
   compileSdk = 36
   ndkVersion = "29.0.14206865"
   defaultConfig {
-    applicationId = "com.lumvyr.zakattracker"
+    // Nitro preview package: distinct from the Expo preview's
+    // com.lumvyr.zakattracker so both install side by side for comparison.
+    // Signed with the SAME EAS keystore as Expo preview (SHA-1
+    // 51:84:6B:...:65:1B) via android/signing.properties (gitignored).
+    // NOTE: Google Sign-In needs a console client registered for THIS
+    // package id + that SHA-1 before it will work in the Nitro build.
+    applicationId = "com.lumvyr.zakattracker.nitro"
     minSdk = 26
     targetSdk = 36
     versionCode = 1
@@ -22,6 +28,29 @@ android {
       keyAlias = "androiddebugkey"
       keyPassword = "android"
     }
+    // Release signing from android/signing.properties (gitignored, local
+    // only): storeFile/storePassword/keyAlias/keyPassword. Falls back to
+    // the debug keystore when the file is absent (e.g. CI without secrets).
+    val signingProps = java.util.Properties()
+    val signingFile = rootProject.file("signing.properties")
+    if (signingFile.exists()) {
+      signingFile.inputStream().use { signingProps.load(it) }
+    }
+    if (signingProps.getProperty("storeFile") != null) {
+      create("release") {
+        storeFile = file(signingProps.getProperty("storeFile"))
+        storePassword = signingProps.getProperty("storePassword")
+        keyAlias = signingProps.getProperty("keyAlias")
+        keyPassword = signingProps.getProperty("keyPassword")
+      }
+    } else {
+      create("release") {
+        storeFile = file("debug.keystore")
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      }
+    }
   }
   buildTypes {
     getByName("debug") {
@@ -31,9 +60,7 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-      // Caution! In production, you need to generate your own keystore file.
-      // See https://developer.android.com/studio/publish/app-signing.
-      signingConfig = signingConfigs.getByName("debug")
+      signingConfig = signingConfigs.getByName("release")
     }
   }
 }

@@ -6,5 +6,6 @@ node_modules/
 android/.gradle/
 android/.kotlin/
 android/local.properties
+android/signing.properties
 android/**/build/
 android/**/.cxx/
