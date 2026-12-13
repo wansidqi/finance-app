@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "datepicker"
+  ],
+  "apple": {
+    "moduleName": "DatePicker"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "datepicker"
+    ],
+    "cxxLibName": "DatePicker"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

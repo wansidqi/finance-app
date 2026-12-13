@@ -19,9 +19,8 @@ import { round2 } from "../../local/money";
 // name, and source allocations. Skipped/simplified:
 // - Target date is a validated YYYY-MM-DD text field, not mobile's native
 //   date picker. TODO: native date picker.
-// - Icon is an editable text row showing the current Ionicons glyph name
-//   (mobile's GOAL_ICONS glyph picker is deferred: SilverIcon maps only a
-//   few names). TODO: glyph picker.
+// - Icon is a selectable grid of the mobile GOAL_ICONS glyphs (SilverIcon
+//   now maps the full Ionicons path set).
 // - Sources are a simple check-toggle list (mobile has a separate searchable
 //   picker plus per-source fixed/"whatever's left" amount editing). Newly
 //   ticked sources save with earmark_amount null ("whatever's left");
@@ -37,7 +36,27 @@ type Props = {
   onSaved?: () => void;
 };
 
-const DEFAULT_ICON = "wallet-outline"; // mobile goal-icons GOAL_ICONS[0]
+/** Port of mobile/components/goals/goal-icons.ts GOAL_ICONS (first is the fallback). */
+const GOAL_ICONS: { icon: string; label: string }[] = [
+  { icon: "wallet-outline", label: "Savings" },
+  { icon: "heart-outline", label: "Wedding" },
+  { icon: "shield-checkmark-outline", label: "Emergency" },
+  { icon: "car-outline", label: "Car" },
+  { icon: "home-outline", label: "Home" },
+  { icon: "airplane-outline", label: "Travel" },
+  { icon: "moon-outline", label: "Hajj or umrah" },
+  { icon: "school-outline", label: "Education" },
+  { icon: "musical-notes-outline", label: "Leisure" },
+  { icon: "gift-outline", label: "Gift" },
+  { icon: "medkit-outline", label: "Health" },
+  { icon: "phone-portrait-outline", label: "Gadget" },
+];
+
+const DEFAULT_ICON = GOAL_ICONS[0].icon;
+
+function goalGlyph(icon: string | null | undefined): string {
+  return icon && GOAL_ICONS.some((g) => g.icon === icon) ? icon : DEFAULT_ICON;
+}
 
 const toAmountText = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
@@ -86,7 +105,7 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
   useEffect(() => {
     if (!visible) return;
     setName(goal?.name ?? "");
-    setIcon(goal?.icon?.trim() ? goal.icon.trim() : DEFAULT_ICON);
+    setIcon(goalGlyph(goal?.icon?.trim() ? goal.icon.trim() : null));
     setTarget(goal ? toAmountText(goal.target_amount) : "");
     setTargetDate(goal?.target_date ? String(goal.target_date).slice(0, 10) : "");
     setFolder(goal?.folder ?? "");
@@ -226,20 +245,19 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
 
               <View layout={{ marginBottom: 16 }}>
                 <Text {...fieldLabelText()}>Icon</Text>
-                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                  <SilverIcon name={icon.trim() || DEFAULT_ICON} size={20} color={palette.verdigrisLt} />
-                  <TextInput
-                    key={`icon-${seedKey}`}
-                    defaultValue={icon}
-                    placeholder={DEFAULT_ICON}
-                    isUserInteractionEnabled={!busy}
-                    layout={{ flex: 1, marginLeft: 10 }}
-                    onTextChanged={(change) => setIcon(change.text)}
-                  />
+                <View layout={{ flexDirection: "row", flexWrap: "wrap" }}>
+                  {GOAL_ICONS.map((g) => (
+                    <IconTile
+                      key={g.icon}
+                      icon={g.icon}
+                      label={g.label}
+                      selected={icon === g.icon}
+                      disabled={busy}
+                      onSelect={() => setIcon(g.icon)}
+                    />
+                  ))}
                 </View>
-                <Text {...hintText()}>
-                  Glyph name from the mobile icon set. TODO: glyph picker (SilverIcon maps only a few names).
-                </Text>
+                <Text {...hintText()}>{GOAL_ICONS.find((g) => g.icon === icon)?.label ?? "Savings"}</Text>
               </View>
 
               <View layout={{ marginBottom: 16 }}>
@@ -372,6 +390,46 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
         isLoading={deleting}
       />
     </>
+  );
+}
+
+function IconTile({
+  icon,
+  label,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  icon: string;
+  label: string;
+  selected: boolean;
+  disabled: boolean;
+  onSelect: () => void;
+}) {
+  const latest = useRef({ onSelect, disabled, selected });
+  latest.current = { onSelect, disabled, selected };
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {
+      if (latest.current.disabled || latest.current.selected) return;
+      latest.current.onSelect();
+    };
+    return recognizer;
+  }, []);
+
+  return (
+    <View
+      layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", marginRight: 8, marginBottom: 8, borderWidth: 1 }}
+      style={{
+        background: selected ? palette.verdigrisDeep : "transparent",
+        borderColor: selected ? palette.verdigrisLt : palette.verdigrisDeep,
+        cornerRadius: 12,
+        opacity: disabled ? 0.5 : 1,
+      }}
+      gestureRecognizers={[tap]}
+    >
+      <SilverIcon name={icon} size={20} color={selected ? palette.inkBright : palette.ink} />
+    </View>
   );
 }
 

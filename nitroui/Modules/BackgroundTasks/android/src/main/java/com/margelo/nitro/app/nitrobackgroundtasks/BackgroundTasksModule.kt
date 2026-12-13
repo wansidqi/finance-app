@@ -1,4 +1,4 @@
-package com.margelo.nitro.app.backgroundtasks
+package com.margelo.nitro.app.nitrobackgroundtasks
 
 import com.margelo.nitroui.runtime.NitroActivity
 import com.margelo.nitroui.runtime.NitroActivityInitializer

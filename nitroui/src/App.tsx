@@ -4,7 +4,18 @@ import { Provider, getDefaultStore, useAtom, useAtomValue } from 'jotai'
 import { Platform } from 'nitro-ui-core'
 import { createBottomTabNavigator, createStackNavigator, NavigationContainer, type TabBarSymbol } from 'nitro-ui-navigation'
 import { TapGestureRecognizer, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer'
-import homeIcon from './assets/icons/home.svg'
+import tabHomeIcon from './assets/icons/tab-home.svg'
+import tabActivityIcon from './assets/icons/tab-activity.svg'
+import tabCommitmentIcon from './assets/icons/tab-commitment.svg'
+import tabReportsIcon from './assets/icons/tab-reports.svg'
+import tabGoalsIcon from './assets/icons/tab-goals.svg'
+import tabZakatIcon from './assets/icons/tab-zakat.svg'
+import tabRemindersIcon from './assets/icons/tab-reminders.svg'
+import tabVaultIcon from './assets/icons/tab-vault.svg'
+import tabTaxIcon from './assets/icons/tab-tax.svg'
+import tabThemeIcon from './assets/icons/tab-theme.svg'
+import tabBackupIcon from './assets/icons/tab-backup.svg'
+import tabMoreIcon from './assets/icons/tab-more.svg'
 import { palette } from './constants/palette'
 import { applyPalette, syncCssVariables } from './constants/themes'
 import { normalizeDockSlots } from './constants/destinations'
@@ -42,6 +53,8 @@ import { MoreScreen } from './screens/MoreScreen'
 import { RemindersScreen } from './screens/RemindersScreen'
 import { ReportsScreen } from './screens/ReportsScreen'
 import { TaxScreen } from './screens/TaxScreen'
+import { SplashScreen } from './components/splash-screen'
+import { ThemeCustomScreen } from './screens/ThemeCustomScreen'
 import { ThemeScreen } from './screens/ThemeScreen'
 import { TransactionsScreen } from './screens/TransactionsScreen'
 import { VaultScreen } from './screens/VaultScreen'
@@ -108,6 +121,7 @@ type RootStackRoutes = {
   VaultPushed: undefined
   TaxPushed: undefined
   ThemePushed: undefined
+  ThemeCustom: undefined
   BackupPushed: undefined
   DockSettings: undefined
   AssetDetail: { id: string }
@@ -127,27 +141,26 @@ type TabTwin = {
   route: Exclude<keyof TabRoutes, 'More'>
   component: ComponentType<any>
   sfSymbol: TabBarSymbol['sfSymbol']
+  androidIcon: typeof tabHomeIcon
   title: string
 }
 
 const TAB_TWIN_BY_DESTINATION_ID: Record<string, TabTwin> = {
-  home: { route: 'Home', component: HomeScreen, sfSymbol: 'house', title: 'Home' },
-  activity: { route: 'Activity', component: TransactionsScreen, sfSymbol: 'arrow.left.arrow.right', title: 'Activity' },
-  commitment: { route: 'Commitment', component: CommitmentsScreen, sfSymbol: 'creditcard', title: 'Commitment' },
-  reports: { route: 'Reports', component: ReportsScreen, sfSymbol: 'chart.pie', title: 'Reports' },
-  goals: { route: 'Goals', component: GoalsScreen, sfSymbol: 'flag', title: 'Goals' },
-  zakat: { route: 'Zakat', component: ZakatScreen, sfSymbol: 'moon', title: 'Zakat' },
-  reminders: { route: 'Reminders', component: RemindersScreen, sfSymbol: 'bell', title: 'Reminders' },
-  vault: { route: 'Vault', component: VaultScreen, sfSymbol: 'lock', title: 'Vault' },
-  tax: { route: 'Tax', component: TaxScreen, sfSymbol: 'receipt', title: 'Tax' },
-  theme: { route: 'Theme', component: ThemeScreen, sfSymbol: 'paintpalette', title: 'Theme' },
-  backup: { route: 'Backup', component: BackupScreen, sfSymbol: 'gearshape', title: 'Backup' },
+  home: { route: 'Home', component: HomeScreen, sfSymbol: 'house', androidIcon: tabHomeIcon, title: 'Home' },
+  activity: { route: 'Activity', component: TransactionsScreen, sfSymbol: 'arrow.left.arrow.right', androidIcon: tabActivityIcon, title: 'Activity' },
+  commitment: { route: 'Commitment', component: CommitmentsScreen, sfSymbol: 'creditcard', androidIcon: tabCommitmentIcon, title: 'Commitment' },
+  reports: { route: 'Reports', component: ReportsScreen, sfSymbol: 'chart.pie', androidIcon: tabReportsIcon, title: 'Reports' },
+  goals: { route: 'Goals', component: GoalsScreen, sfSymbol: 'flag', androidIcon: tabGoalsIcon, title: 'Goals' },
+  zakat: { route: 'Zakat', component: ZakatScreen, sfSymbol: 'moon', androidIcon: tabZakatIcon, title: 'Zakat' },
+  reminders: { route: 'Reminders', component: RemindersScreen, sfSymbol: 'bell', androidIcon: tabRemindersIcon, title: 'Reminders' },
+  vault: { route: 'Vault', component: VaultScreen, sfSymbol: 'lock', androidIcon: tabVaultIcon, title: 'Vault' },
+  tax: { route: 'Tax', component: TaxScreen, sfSymbol: 'receipt', androidIcon: tabTaxIcon, title: 'Tax' },
+  theme: { route: 'Theme', component: ThemeScreen, sfSymbol: 'paintpalette', androidIcon: tabThemeIcon, title: 'Theme' },
+  backup: { route: 'Backup', component: BackupScreen, sfSymbol: 'gearshape', androidIcon: tabBackupIcon, title: 'Backup' },
 }
 
-// TODO: Android tab icons. The starter SVGs only cover home (home.svg) and
-// a generic explore (explore.svg, formerly reused for Activity/More, which
-// read as the wrong glyph), so non-Home twins omit the Android icon rather
-// than show a wrong one; add dedicated assets + per-destination mapping.
+// Android tab icons: per-destination outline SVGs in assets/icons/tab-*.svg
+// (generated from Ionicons paths; resting state only — focused variants TODO).
 // QueryClientProvider is wired below (mobile parity) so the ported
 // services' hooks and the startup sync components can run; most screens
 // still call the ported local services directly. Jotai: Provider below is
@@ -191,12 +204,12 @@ function Tabs() {
             title: twin.title,
             tabBarIcon: Platform.select({
               ios: { sfSymbol: twin.sfSymbol },
-              android: twin.route === 'Home' ? homeIcon : undefined,
+              android: twin.androidIcon,
             }),
           }}
         />
       ))}
-      <Tab.Screen name="More" component={MoreScreen} options={{ title: 'More', tabBarIcon: Platform.select({ ios: { sfSymbol: 'ellipsis.circle' }, android: undefined }) }} />
+      <Tab.Screen name="More" component={MoreScreen} options={{ title: 'More', tabBarIcon: Platform.select({ ios: { sfSymbol: 'ellipsis.circle' }, android: tabMoreIcon }) }} />
     </Tab.Navigator>
     <View
       layout={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 56, alignItems: 'center' }}
@@ -337,8 +350,12 @@ export function App() {
         if (parsed.assetId) navigateToAssetDetail(parsed.assetId)
         else if (parsed.liabilityId) navigateToLiabilityDetail(parsed.liabilityId)
         // theme-custom has no DESTINATIONS entry (parseDeepLink passes it
-        // through verbatim) and no route yet — land on Theme instead.
-        else if (parsed.destinationId === 'theme-custom') navigateToDestination('theme')
+        // through verbatim) — push the ThemeCustom editor route directly.
+        else if (parsed.destinationId === 'theme-custom') {
+          const nav = navigationRef.current as unknown as { dispatch?: (a: unknown) => void; navigate?: (n: string) => void } | null
+          if (nav?.dispatch) nav.dispatch({ type: 'PUSH', payload: { name: 'ThemeCustom' } })
+          else nav?.navigate?.('ThemeCustom')
+        }
         else if (parsed.destinationId) navigateToDestination(parsed.destinationId)
       } catch (err) {
         console.warn('Failed to handle deep link', err)
@@ -354,6 +371,14 @@ export function App() {
     return () => subscription.remove()
   }, [])
   const startupReady = themeLoaded && sourceLoaded
+  // Branded splash shows for a minimum beat (mobile MIN_SPLASH_MS) and
+  // until startup data is loaded; then the navigator mounts.
+  const [splashDone, setSplashDone] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSplashDone(true), 1100)
+    return () => clearTimeout(timer)
+  }, [])
+  const ready = startupReady && splashDone
   return (
     <Provider store={getDefaultStore()}>
       <QueryClientProvider client={queryClient}>
@@ -362,10 +387,10 @@ export function App() {
           transitive dep. The ref object itself is typed in
           src/hooks/use-destination-nav.ts (navigationRef). */}
       <View key={themeKey} layout={{ flex: 1 }} style={{ background: palette.ground }}>
-      {/* Startup syncs (mobile _layout order), mounted once theme + server
-          session are loaded; all render null except OfflineBanner. The
-          navigator renders immediately regardless (no splash port yet). */}
-      {startupReady ? (
+      {/* Splash until startup data loaded + minimum beat elapsed (mobile
+          parity). Syncs mount with the navigator afterwards. */}
+      {!ready ? <SplashScreen /> : null}
+      {ready ? (
         <>
           <ZakatReminderSync />
           <StateNisabSync />
@@ -377,6 +402,7 @@ export function App() {
           <OfflineBanner />
         </>
       ) : null}
+      {ready ? (
       <NavigationContainer ref={navigationRef as any}>
         <Stack.Navigator initialRouteName="Tabs" screenOptions={{ headerShown: false }}>
           <Stack.Screen name="Tabs" component={Tabs} />
@@ -391,12 +417,14 @@ export function App() {
           <Stack.Screen name="VaultPushed" component={VaultScreen} />
           <Stack.Screen name="TaxPushed" component={TaxScreen} />
           <Stack.Screen name="ThemePushed" component={ThemeScreen} />
+          <Stack.Screen name="ThemeCustom" component={ThemeCustomScreen} />
           <Stack.Screen name="BackupPushed" component={BackupScreen} />
           <Stack.Screen name="AssetDetail" component={AssetDetailScreen} />
           <Stack.Screen name="LiabilityDetail" component={LiabilityDetailScreen} />
         </Stack.Navigator>
       </NavigationContainer>
-      {startupReady && needsSignIn ? <ServerSignInGate /> : null}
+      ) : null}
+      {ready && needsSignIn ? <ServerSignInGate /> : null}
       </View>
       </QueryClientProvider>
     </Provider>

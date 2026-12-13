@@ -2,17 +2,17 @@
   "environment": "bare",
   "cxxNamespace": [
     "app",
-    "backgroundtasks"
+    "nitrobackgroundtasks"
   ],
   "apple": {
-    "moduleName": "BackgroundTasks"
+    "moduleName": "NitroBackgroundTasks"
   },
   "android": {
     "namespace": [
       "app",
-      "backgroundtasks"
+      "nitrobackgroundtasks"
     ],
-    "cxxLibName": "BackgroundTasks"
+    "cxxLibName": "NitroBackgroundTasks"
   },
   "ignorePaths": [
     "**/node_modules",

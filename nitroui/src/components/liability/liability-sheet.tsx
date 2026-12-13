@@ -3,6 +3,7 @@ import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-r
 import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
+import { DateField } from "../silver/date-field";
 import { Dropdown } from "../silver/dropdown";
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
 import { MoneyInput } from "../silver/money-input";
@@ -17,9 +18,9 @@ import { createLiability, deleteLiability, updateLiability } from "../../local/l
 // Port of mobile/components/liability/add-liability.tsx, extended with edit.
 // Fields vs mobile: name, type (Debt/Commitment), total balance, monthly
 // payment, and the payment-reminder switch with its due date. Mobile has no
-// note or start-date field on this form, so none is added. The due date is a
-// YYYY-MM-DD text field (validated) instead of mobile's native date picker.
-// TODO: native date picker for the reminder due date.
+// note or start-date field on this form, so none is added. The due date
+// uses the shared DateField over the native app-datepicker module;
+// its YYYY-MM-DD validation below is unchanged.
 
 type Props = {
   visible: boolean;
@@ -252,23 +253,13 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved }: Props) 
               />
               {reminderEnabled ? (
                 <View layout={{ marginTop: 12, marginBottom: 16 }}>
-                  <Text {...fieldLabelText()}>Due date (YYYY-MM-DD)</Text>
-                  <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                    <TextInput
-                      key={`due-${seedKey}`}
-                      defaultValue={dueDate}
-                      placeholder="2026-01-15"
-                      isUserInteractionEnabled={!busy}
-                      layout={{ flex: 1 }}
-                      onTextChanged={(change) => setDueDate(change.text)}
-                    />
-                  </View>
+                  <DateField label="Due date" value={dueDate} onChange={setDueDate} placeholder="2026-01-15" disabled={busy} />
                   {attempted && errors.dueDate ? (
                     <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
                       {errors.dueDate}
                     </Text>
                   ) : (
-                    <Text {...hintText()}>TODO: native date picker.</Text>
+                    <Text {...hintText()}>Tap to choose the due date.</Text>
                   )}
                 </View>
               ) : null}

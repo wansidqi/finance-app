@@ -1,4 +1,4 @@
-import BackgroundTasks
+import NitroBackgroundTasks
 import DeepLinks
 import NitroNotificationsHost
 import NitroUIApp
@@ -21,9 +21,9 @@ final class AppDelegate: NitroUIAppDelegate {
     // drains the flags (and runs the real task bodies) on the next
     // foreground launch — NitroUI has no headless JS runtime. See
     // Modules/BackgroundTasks/ios/HybridBackgroundTasks.swift.
-    // NOTE: `import BackgroundTasks` above must resolve to the local
-    // BackgroundTasks module (for BackgroundTaskRegistration), not Apple's
-    // BackgroundTasks framework of the same name.
+    // NOTE: the local module is named NitroBackgroundTasks (nitro.json
+    // apple.moduleName) so it cannot collide with Apple's BackgroundTasks
+    // framework, which HybridBackgroundTasks.swift imports internally.
     BackgroundTaskRegistration.register()
     registerDevLoader()
     // Deep links (Modules/DeepLinks): a URL that launched the app via the

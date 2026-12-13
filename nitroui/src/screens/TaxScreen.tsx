@@ -264,7 +264,7 @@ export function TaxScreen() {
             <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} iosRenderer="core-text">
               {'Total claimed'}
             </Text>
-            <Text color={palette.gold} fontSize={26} fontWeight="bold" layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+            <Text color={palette.gold} font={fontDisplay} fontSize={26} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
               {state.totalClaimedLabel}
             </Text>
             <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 2 }} numberOfLines={2} ellipsizeMode="tail">

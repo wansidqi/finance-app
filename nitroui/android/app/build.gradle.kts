@@ -5,15 +5,15 @@ plugins {
 }
 
 android {
-  namespace = "com.example.nitoui"
+  namespace = "com.lumvyr.zakattracker"
   compileSdk = 36
   ndkVersion = "29.0.14206865"
   defaultConfig {
-    applicationId = "com.example.nitoui"
+    applicationId = "com.lumvyr.zakattracker"
     minSdk = 26
     targetSdk = 36
     versionCode = 1
-    versionName = "1.0"
+    versionName = "1.0.0"
   }
   signingConfigs {
     getByName("debug") {

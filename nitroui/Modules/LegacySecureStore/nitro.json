@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "legacysecurestore"
+  ],
+  "apple": {
+    "moduleName": "LegacySecureStore"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "legacysecurestore"
+    ],
+    "cxxLibName": "LegacySecureStore"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

@@ -3,7 +3,7 @@
 import Foundation
 import PackageDescription
 
-let name = "BackgroundTasks"
+let name = "NitroBackgroundTasks"
 let generated = "nitrogen/generated"
 let nitroDependencies: [Target.Dependency] = [
   .product(name: "NitroModules", package: "nitro-core")
@@ -14,7 +14,7 @@ let cxxSettings: [CXXSetting] = [
   .disableWarning("nullability-extension"),
 ]
 let swiftSources = ["ios", "\(generated)/apple/swift"]
-let bridgeSources = ["c++", "BackgroundTasks-Swift-Cxx-Bridge.cpp", "BackgroundTasksAutolinking.cpp"]
+let bridgeSources = ["c++", "NitroBackgroundTasks-Swift-Cxx-Bridge.cpp", "NitroBackgroundTasksAutolinking.cpp"]
 // Handwritten C++ in cpp/ is shared with Android and compiles with the generated shared C++.
 let userCxxSources = ["cpp"].filter(exists)
 let cxxSources = ["\(generated)/shared/c++"] + userCxxSources

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListItem, type ListRenderers } from 'nitro-ui-renderer'
+import { Image, List, ListDataSource, TapGestureRecognizer, Text, View, type ListItem, type ListRenderers } from 'nitro-ui-renderer'
+import { ImageLoader } from 'nitro-ui-renderer/hybrids'
+import { EditDocumentSheet } from '../components/document-vault/edit-document-sheet'
+import { ConfirmDeleteModal } from '../components/modal/confirm-delete-modal'
 import { IconButton } from '../components/silver/icon-button'
 import { Plate } from '../components/silver/plate'
 import { SilverButton } from '../components/silver/silver-button'
 import { haptic } from '../constants/motion'
 import { palette } from '../constants/palette'
 import type { VaultDocumentInterface } from '../interface/document-vault'
-import { addVaultDocument, getAllDocuments, getVaultDocumentData } from '../local/vault-service'
+import { addVaultDocument, deleteVaultDocument, getAllDocuments, getVaultDocumentData } from '../local/vault-service'
 import { getDocumentAsync } from '../platform/document-picker'
 import { Directory, File, Paths } from '../platform/file-system'
 import { PdfViewer } from '../platform/pdf-viewer'
@@ -18,13 +21,15 @@ import { fontDisplay } from '../theme/fonts'
 // an unbounded collection; ScrollView would keep every row in the tree.
 // No navigation here: the parent (App.tsx) wires routes.
 // File preview: PDFs render in the native PdfViewer (bytes are written to
-// a cache file first, below). TODO: image preview (renderer Image) and web
-// page preview (WebView module does not exist yet) — those still show the
+// a cache file first, below); images render through a renderer ImageLoader
+// fed the document bytes (the receipts-section pattern). TODO: web page
+// preview (WebView module does not exist yet) — those still show the
 // "preview unavailable" note.
 // Add: "Add document" picks a file (app-documentpicker), reads its bytes
 // and stores it via addVaultDocument — the document is named after the
-// file stem (no name/folder/note form yet). TODO: edit/delete. Bundled
-// fonts live in src/theme/fonts; only the screen title uses one so far.
+// file stem (no name/folder/note form yet). Edit/delete live in the detail
+// panel (EditDocumentSheet / ConfirmDeleteModal). Bundled fonts live in
+// src/theme/fonts; only the screen title uses one so far.
 
 type HeaderRowData = { title: string; countLabel: string }
 
@@ -215,8 +220,14 @@ export function VaultScreen() {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   // Cache-file URI of the selected PDF's bytes, for the native PdfViewer.
   const [pdfUri, setPdfUri] = useState<string | null>(null)
+  // Bytes of the selected image, for the renderer Image preview below.
+  const [imageBytes, setImageBytes] = useState<Uint8Array | null>(null)
   const [addBusy, setAddBusy] = useState(false)
   const [addError, setAddError] = useState<string | null>(null)
+  const [editVisible, setEditVisible] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   // Stable toggle: tapping the selected row again closes the detail panel.
   const handleSelect = useCallback((id: number) => {
@@ -335,6 +346,23 @@ export function VaultScreen() {
   const selected = selectedId != null ? documents.find((d) => d.id === selectedId) ?? null : null
   const expiry = selected ? expiryLabel(selected) : null
   const isPdf = selected?.mime_type === 'application/pdf'
+  const isImage = !!selected && selected.mime_type.startsWith('image/')
+
+  // Image preview, following src/components/transactions/receipts-section.tsx:
+  // the document bytes come from getVaultDocumentData and are handed to a
+  // renderer ImageLoader as an ArrayBuffer. Unlike receipts (which builds
+  // the loader lazily), the bytes are loaded into state first so the panel
+  // can show a "Loading preview…" placeholder meanwhile.
+  const imageLoader = useMemo(
+    () =>
+      imageBytes
+        ? new ImageLoader(async () => {
+            const bytes = imageBytes
+            return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+          })
+        : null,
+    [imageBytes],
+  )
 
   // PdfViewer needs a file path but vault bytes live in SQLite: write the
   // selected PDF to a cache file, then show the viewer. Best-effort — on
@@ -361,6 +389,44 @@ export function VaultScreen() {
       cancelled = true
     }
   }, [selectedPdfId])
+
+  const selectedImageId = isImage ? selected.id : null
+  useEffect(() => {
+    setImageBytes(null)
+    if (selectedImageId == null) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const data = await getVaultDocumentData(selectedImageId)
+        if (cancelled || !data) return
+        setImageBytes(data.data)
+      } catch {
+        if (!cancelled) setImageBytes(null)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedImageId])
+
+  const handleDeleteDocument = useCallback(async () => {
+    if (selectedId == null || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      await deleteVaultDocument(selectedId)
+      haptic.success()
+      setConfirmingDelete(false)
+      setSelectedId(null)
+      await loadDocuments()
+    } catch (err) {
+      haptic.error()
+      setConfirmingDelete(false)
+      setDeleteError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setDeleting(false)
+    }
+  }, [selectedId, deleting, loadDocuments])
 
   return (
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
@@ -408,15 +474,61 @@ export function VaultScreen() {
               <IconButton icon="close" label="Close details" onPress={() => setSelectedId(null)} />
             </View>
             {isPdf && pdfUri ? <PdfViewer uri={pdfUri} layout={{ height: 320, marginBottom: 8 }} /> : null}
+            {isImage && imageLoader ? (
+              <Image
+                image={imageLoader}
+                resizeMode="contain"
+                recyclingKey={String(selected.id)}
+                layout={{ width: '100%', height: 220, marginBottom: 8 }}
+              />
+            ) : null}
             <DetailRow label="Category" value={categoryLabel(selected.mime_type)} />
             <DetailRow label="Folder" value={selected.folder?.trim() ? selected.folder.trim() : 'Unfiled'} />
             <DetailRow label="File" value={selected.file_name} />
             <DetailRow label="Size" value={formatSize(selected.size_bytes)} />
             <DetailRow label="Expiry" value={expiry ?? '—'} />
             <DetailRow label="Note" value={selected.note?.trim() ? selected.note.trim() : '—'} />
-            <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 6 }} numberOfLines={2}>
-              {isPdf ? (pdfUri ? 'Tap and scroll to read the pages.' : 'Loading preview…') : 'Preview unavailable — file viewer coming soon.'}
-            </Text>
+            {!(isImage && imageLoader) ? (
+              <Text color={palette.inkFaint} fontSize={11} layout={{ marginTop: 6 }} numberOfLines={2}>
+                {isPdf
+                  ? pdfUri
+                    ? 'Tap and scroll to read the pages.'
+                    : 'Loading preview…'
+                  : isImage
+                    ? 'Loading preview…'
+                    : 'Preview unavailable — file viewer coming soon.'}
+              </Text>
+            ) : null}
+            {deleteError ? (
+              <Text color={palette.ember} fontSize={12} layout={{ marginTop: 6 }} numberOfLines={3}>
+                Couldn’t delete document: {deleteError}
+              </Text>
+            ) : null}
+            <View layout={{ gap: 8, marginTop: 12 }}>
+              <SilverButton
+                label="Edit document"
+                variant="secondary"
+                full
+                accessibilityLabel="Edit document"
+                disabled={deleting}
+                onPress={() => {
+                  setDeleteError(null)
+                  setEditVisible(true)
+                }}
+              />
+              <SilverButton
+                label="Delete document"
+                variant="danger"
+                full
+                accessibilityLabel="Delete document"
+                disabled={deleting}
+                loading={deleting}
+                onPress={() => {
+                  setDeleteError(null)
+                  setConfirmingDelete(true)
+                }}
+              />
+            </View>
           </Plate>
         </View>
       ) : null}
@@ -444,6 +556,21 @@ export function VaultScreen() {
           layout={{ flex: 1 }}
         />
       )}
+
+      <EditDocumentSheet
+        visible={editVisible}
+        document={selected}
+        onClose={() => setEditVisible(false)}
+        onSaved={() => void loadDocuments()}
+      />
+      <ConfirmDeleteModal
+        visible={confirmingDelete}
+        title="Delete this document?"
+        description={`“${selected?.name ?? ''}” will be removed. This can't be undone.`}
+        onCancel={() => setConfirmingDelete(false)}
+        onConfirm={() => void handleDeleteDocument()}
+        isLoading={deleting}
+      />
     </View>
   )
 }

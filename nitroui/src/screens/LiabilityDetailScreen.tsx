@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
-import { fontSansSemiBold } from '../theme/fonts'
+import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
 import { Plate } from '../components/silver/plate'
 import { ScreenFrame } from '../components/silver/screen-frame'
 import { SilverButton } from '../components/silver/silver-button'
@@ -216,7 +216,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                     <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
                       {heroLabel}
                     </Text>
-                    <Text color={palette.inkBright} fontSize={28} fontWeight="bold" layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
+                    <Text color={palette.inkBright} font={fontDisplay} fontSize={28} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
                       {heroAmount}
                     </Text>
                     <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 6 }} numberOfLines={2}>

@@ -172,7 +172,7 @@ export function ZakatScreen() {
               <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} iosRenderer="core-text">
                 {'Total zakat due'}
               </Text>
-              <Text color={palette.gold} fontSize={28} fontWeight="bold" layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
+              <Text color={palette.gold} font={fontDisplay} fontSize={28} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
                 {state.totalDueLabel}
               </Text>
               <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 6 }} numberOfLines={2}>

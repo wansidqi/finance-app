@@ -1,4 +1,4 @@
-package com.example.nitoui
+package com.lumvyr.zakattracker
 
 import android.content.Intent
 import com.margelo.nitro.app.deeplinks.DeepLinksModule

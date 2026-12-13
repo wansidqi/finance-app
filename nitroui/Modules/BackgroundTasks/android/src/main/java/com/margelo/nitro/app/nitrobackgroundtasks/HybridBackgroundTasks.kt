@@ -1,4 +1,4 @@
-package com.margelo.nitro.app.backgroundtasks
+package com.margelo.nitro.app.nitrobackgroundtasks
 
 import android.content.Context
 import androidx.work.ExistingPeriodicWorkPolicy

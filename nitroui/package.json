@@ -29,7 +29,9 @@
     "app-documentpicker": "workspace:*",
     "app-pdfviewer": "workspace:*",
     "app-applifecycle": "workspace:*",
-    "app-deeplinks": "workspace:*"
+    "app-deeplinks": "workspace:*",
+    "app-legacysecurestore": "workspace:*",
+    "app-datepicker": "workspace:*"
   },
   "workspaces": [
     "Modules/*"

@@ -50,6 +50,7 @@ import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
 import { AmountField } from "../silver/amount-field";
+import { DateField } from "../silver/date-field";
 import { Dropdown, type DropdownOption } from "../silver/dropdown";
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
 import { Sheet } from "../silver/sheet";
@@ -136,8 +137,8 @@ type Alloc = Awaited<ReturnType<typeof getAllAllocations>>[number];
  * Port notes / simplifications vs mobile:
  * - Category is a Dropdown of the category.ts labels instead of the icon
  *   grid (SilverIcon has no per-category glyphs yet).
- * - Date is a validated YYYY-MM-DD TextInput; there is no native date
- *   picker module yet. TODO(native-date-picker): replace with a picker.
+ * - Date is the shared DateField over the native app-datepicker module;
+ *   the YYYY-MM-DD validation below still guards the picked value.
  * - Account choices come from getAllAllocations() filtered to cash,
  *   non-live-gold lines, one (default/payment) line per account — the same
  *   rule mobile applies over getLinkableAccounts + paymentLine.
@@ -595,17 +596,7 @@ export function TransactionSheet({
                   <AmountField label="Amount" value={amount} onChangeText={setAmount} />
                 </View>
                 <View layout={{ flex: 1 }}>
-                  <Text {...fieldLabelText()}>Date (YYYY-MM-DD)</Text>
-                  <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                    <TextInput
-                      key={`date-${session}`}
-                      defaultValue={dateText}
-                      placeholder={ymdToday()}
-                      layout={{ flex: 1 }}
-                      onTextChanged={(change) => setDateText(change.text)}
-                    />
-                  </View>
-                  {/* TODO(native-date-picker): no date-picker module exists yet; validate text instead. */}
+                  <DateField label="Date" value={dateText} onChange={setDateText} placeholder={ymdToday()} />
                   {dateText.trim() && !isoDate ? (
                     <Text color={palette.ember} fontSize={12} lineHeight={16} layout={{ marginTop: 6 }}>
                       Enter a real date like 2026-12-12.

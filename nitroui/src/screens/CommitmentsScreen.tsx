@@ -303,7 +303,7 @@ export function CommitmentsScreen() {
             <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} iosRenderer="core-text">
               {'Total monthly commitment'}
             </Text>
-            <Text color={palette.inkBright} fontSize={26} fontWeight="bold" layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+            <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
               {state.monthlyLabel}
             </Text>
             <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">

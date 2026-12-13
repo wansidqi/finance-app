@@ -9,8 +9,10 @@
         "aes-js": "^3.1.2",
         "app-applifecycle": "workspace:*",
         "app-backgroundtasks": "workspace:*",
+        "app-datepicker": "workspace:*",
         "app-deeplinks": "workspace:*",
         "app-documentpicker": "workspace:*",
+        "app-legacysecurestore": "workspace:*",
         "app-pdfviewer": "workspace:*",
         "app-transactioncapture": "workspace:*",
         "jotai": "2.8.0",
@@ -56,6 +58,13 @@
         "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
       },
     },
+    "Modules/DatePicker": {
+      "name": "app-datepicker",
+      "version": "0.0.0",
+      "dependencies": {
+        "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+      },
+    },
     "Modules/DeepLinks": {
       "name": "app-deeplinks",
       "version": "0.0.0",
@@ -65,6 +74,13 @@
     },
     "Modules/DocumentPicker": {
       "name": "app-documentpicker",
+      "version": "0.0.0",
+      "dependencies": {
+        "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+      },
+    },
+    "Modules/LegacySecureStore": {
+      "name": "app-legacysecurestore",
       "version": "0.0.0",
       "dependencies": {
         "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
@@ -256,9 +272,13 @@
 
     "app-backgroundtasks": ["app-backgroundtasks@workspace:Modules/BackgroundTasks"],
 
+    "app-datepicker": ["app-datepicker@workspace:Modules/DatePicker"],
+
     "app-deeplinks": ["app-deeplinks@workspace:Modules/DeepLinks"],
 
     "app-documentpicker": ["app-documentpicker@workspace:Modules/DocumentPicker"],
+
+    "app-legacysecurestore": ["app-legacysecurestore@workspace:Modules/LegacySecureStore"],
 
     "app-pdfviewer": ["app-pdfviewer@workspace:Modules/PdfViewer"],
 

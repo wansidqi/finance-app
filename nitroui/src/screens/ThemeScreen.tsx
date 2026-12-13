@@ -10,6 +10,7 @@ import { haptic } from '../constants/motion'
 import { applyPalette, getTheme, syncCssVariables, THEMES, type Theme } from '../constants/themes'
 import { setThemeSettings } from '../local/ui-settings-service'
 import { customThemeAtom, themeIdAtom, themeReopen } from '../state/theme.state'
+import { navigationRef } from '../hooks/use-destination-nav'
 
 // Real Theme screen: pick a preset theme from THEMES. Tap applies it to the
 // live (mutable) `palette` via applyPalette, records the choice in
@@ -19,9 +20,9 @@ import { customThemeAtom, themeIdAtom, themeReopen } from '../state/theme.state'
 // recolour only appears everywhere once the app root remounts the tree on
 // themeIdAtom change (parent/App.tsx phase, mirroring mobile's
 // themeReopen flow) — this screen only applies + persists correctly.
-// No navigation here: the parent wires routes/back behaviour.
-// TODO(real port): custom-theme editor screen (the Custom row below is a
-// disabled placeholder until then); theme-transition veil animation.
+// The Custom row pushes ThemeCustomScreen (imperative dispatch via
+// navigationRef, same pattern as MoreScreen's DockSettings row).
+// TODO(real port): theme-transition veil animation on apply.
 
 function ThemeRow({ theme, selected, divider, onSelect }: { theme: Theme; selected: boolean; divider: boolean; onSelect: () => void }) {
   const latest = useRef(onSelect)
@@ -79,6 +80,23 @@ export function ThemeScreen() {
 
   const customTheme = getTheme('custom', custom)
   const customSwatches = [customTheme.colors.ground, customTheme.colors.verdigris, customTheme.colors.gold]
+  const customTap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => {
+      haptic.select()
+      const nav = navigationRef.current as unknown as {
+        isReady?: () => boolean
+        dispatch?: (action: unknown) => void
+        navigate?: (name: string) => void
+      } | null
+      if (!nav) return
+      const push = { type: 'PUSH', payload: { name: 'ThemeCustom' } }
+      if (nav.isReady && !nav.isReady()) return
+      if (nav.dispatch) nav.dispatch(push)
+      else nav.navigate?.('ThemeCustom')
+    }
+    return recognizer
+  }, [])
 
   return (
     <ScreenFrame title="Theme" dock={false}>
@@ -97,8 +115,7 @@ export function ThemeScreen() {
           <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
             Customize
           </Text>
-          {/* TODO: custom-theme editor screen — disabled until it lands. */}
-          <View isUserInteractionEnabled={false} style={{ opacity: 0.55 }}>
+          <View gestureRecognizers={[customTap]}>
             <Plate padded={false} layout={{ paddingHorizontal: 16, paddingVertical: 14 }}>
               <View layout={{ minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <View layout={{ flexDirection: 'row', width: 64, height: 36, borderWidth: 1, overflow: 'hidden' }} style={{ borderColor: palette.hairlineSoft, cornerRadius: 10 }}>
@@ -111,7 +128,7 @@ export function ThemeScreen() {
                     {themeId === 'custom' ? 'Custom colours (active)' : 'Custom colours'}
                   </Text>
                   <Text color={palette.inkSoft} fontSize={12} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                    Pick your own palette — coming soon
+                    Pick your own palette
                   </Text>
                 </View>
                 {themeId === 'custom' ? <SilverIcon name="checkmark" size={20} color={palette.verdigrisLt} /> : null}

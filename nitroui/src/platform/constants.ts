@@ -8,7 +8,7 @@
 const Constants = {
   expoConfig: {
     version: "1.0.0",
-    android: { package: "com.example.nitoui" },
+    android: { package: "com.lumvyr.zakattracker" },
     extra: { appVariant: "" },
   },
 };

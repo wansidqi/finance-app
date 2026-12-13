@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
-import { List, ListDataSource, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { useEffect, useRef, useState } from 'react'
+import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
 import { fontDisplay } from '../theme/fonts'
 import { GoalSheet } from '../components/goals/goal-sheet'
 import { IconButton } from '../components/silver/icon-button'
 import { SilverIcon } from '../components/silver/silver-icon'
 import { palette } from '../constants/palette'
 import type { GoalWithProgress } from '../interface/goal'
-import { getGoals } from '../local/goal-service'
+import { completeGoal, getGoals, reopenGoal } from '../local/goal-service'
 import { round2 } from '../local/money'
 
 // Real Goals screen (read-only pilot): saved-now header + goal rows grouped
@@ -22,12 +22,17 @@ import { round2 } from '../local/money'
 // The source icon is an Ionicons glyph name; SilverIcon currently maps only
 // a few glyphs and placeholders the rest (no icon font in the renderer).
 // The header "+" opens GoalSheet (create; its edit mode carries delete).
-// TODO(real port): complete/reopen/move actions
-// (completeGoal/reopenGoal/moveGoal), folder collapse,
+// Each row carries a Complete/Reopen pill (completeGoal/reopenGoal, then a
+// list reload); the tap handler is a module variable the component
+// re-points each render — the TransactionsScreen pattern.
+// TODO(real port): moveGoal priority actions, folder collapse,
 // hide-amounts privacy toggle, pull-to-refresh (List refreshControl),
 // remount/rebind on theme change, and custom fonts (system font for now).
 
 type GoalRowData = {
+  id: number
+  isCompleted: boolean
+  actionLabel: string
   title: string
   iconName: string
   percentLabel: string
@@ -46,6 +51,9 @@ type SectionRowData = {
 
 type Rows = { section: SectionRowData; goal: GoalRowData }
 
+/** Re-pointed by GoalsScreen each render; row pills call it per cell bind. */
+let onGoalAction: ((id: number, isCompleted: boolean) => void) | null = null
+
 const renderers: ListRenderers<Rows> = {
   section: ({ item }) => {
     const d = item.data
@@ -62,6 +70,9 @@ const renderers: ListRenderers<Rows> = {
   },
   goal: ({ item }) => {
     const d = item.data
+    // Fresh recognizer per cell bind: recycled cells rebind with a new id.
+    const actionTap = new TapGestureRecognizer()
+    actionTap.onTap = () => onGoalAction?.(d.id, d.isCompleted)
     return (
       <View
         layout={{ flexDirection: 'row', alignItems: 'center', padding: 12, marginBottom: 8 }}
@@ -102,6 +113,15 @@ const renderers: ListRenderers<Rows> = {
             </Text>
           ) : null}
         </View>
+        <View
+          layout={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, marginLeft: 10, borderWidth: 1 }}
+          style={{ borderColor: palette.verdigrisDeep, cornerRadius: 18 }}
+          gestureRecognizers={[actionTap]}
+        >
+          <Text color={palette.verdigrisLt} fontSize={12} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
+            {d.actionLabel}
+          </Text>
+        </View>
       </View>
     )
   },
@@ -113,6 +133,9 @@ function createDataSource() {
       section: (before, after) =>
         before.data.title === after.data.title && before.data.countLabel === after.data.countLabel,
       goal: (before, after) =>
+        before.data.id === after.data.id &&
+        before.data.isCompleted === after.data.isCompleted &&
+        before.data.actionLabel === after.data.actionLabel &&
         before.data.title === after.data.title &&
         before.data.iconName === after.data.iconName &&
         before.data.percentLabel === after.data.percentLabel &&
@@ -173,6 +196,9 @@ function toRow(g: GoalWithProgress): GoalRowData {
     )
   }
   return {
+    id: g.id,
+    isCompleted: done,
+    actionLabel: done ? 'Reopen' : 'Complete',
     // Fallback glyph mirrors mobile goal-icons GOAL_ICONS[0].
     title: g.name,
     iconName: g.icon?.trim() ? g.icon.trim() : 'wallet-outline',
@@ -257,6 +283,26 @@ export function GoalsScreen() {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [showGoalSheet, setShowGoalSheet] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const actingRef = useRef(false)
+
+  // Row pills (module-scope renderers) call back through this module variable.
+  onGoalAction = (id, isCompleted) => {
+    if (actingRef.current) return
+    actingRef.current = true
+    setActionError(null)
+    ;(async () => {
+      try {
+        if (isCompleted) await reopenGoal(id)
+        else await completeGoal(id)
+        setReloadKey((k) => k + 1)
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : String(err))
+      } finally {
+        actingRef.current = false
+      }
+    })()
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -312,7 +358,7 @@ export function GoalsScreen() {
             <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} iosRenderer="core-text">
               {'Saved towards goals'}
             </Text>
-            <Text color={palette.inkBright} fontSize={26} fontWeight="bold" layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+            <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
               {state.savedLabel}
             </Text>
             <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
@@ -321,6 +367,11 @@ export function GoalsScreen() {
             {state.shortfallLabel != null ? (
               <Text color={palette.ember} fontSize={13} layout={{ marginTop: 6 }} numberOfLines={2}>
                 {state.shortfallLabel}
+              </Text>
+            ) : null}
+            {actionError != null ? (
+              <Text color={palette.ember} fontSize={13} layout={{ marginTop: 6 }} numberOfLines={2}>
+                {actionError}
               </Text>
             ) : null}
           </View>

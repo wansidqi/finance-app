@@ -14,7 +14,7 @@
   },
   "nitroUI": {
     "android": {
-      "activityInitializer": "com.margelo.nitro.app.backgroundtasks.BackgroundTasksModule"
+      "activityInitializer": "com.margelo.nitro.app.nitrobackgroundtasks.BackgroundTasksModule"
     }
   }
 }
