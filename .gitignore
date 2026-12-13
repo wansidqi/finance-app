@@ -5,3 +5,4 @@ Thumbs.db
 
 # local release APKs (mobile/scripts/build-apk.ps1)
 /releases/
+scriptc-backend/.env.production
