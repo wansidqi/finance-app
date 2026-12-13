@@ -1,6 +1,7 @@
 import { useMemo, useRef, type ReactNode } from "react";
 import { TapGestureRecognizer, Text, View, useSafeAreaInsets } from "nitro-ui-renderer";
 import { palette, CONTENT_INSET } from "../../constants/palette";
+import { fontDisplay } from "../../theme/fonts";
 import { useScreenMode } from "./screen-mode";
 import { SilverIcon } from "./silver-icon";
 import { Spine } from "./spine";
@@ -97,9 +98,9 @@ export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = fa
             ) : null}
             <Text
               numberOfLines={1}
+              font={fontDisplay}
               fontSize={22}
               lineHeight={28}
-              fontWeight="semibold"
               color={palette.inkBright}
               layout={{ flex: 1 }}
             >

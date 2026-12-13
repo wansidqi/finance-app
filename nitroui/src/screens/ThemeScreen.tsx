@@ -1,5 +1,6 @@
 import { useMemo, useRef } from 'react'
 import { ScrollView, ScrollViewContent, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { fontSansSemiBold } from '../theme/fonts'
 import { useAtom } from 'jotai'
 import { Plate } from '../components/silver/plate'
 import { ScreenFrame } from '../components/silver/screen-frame'
@@ -93,7 +94,7 @@ export function ThemeScreen() {
             ))}
           </Plate>
 
-          <Text color={palette.inkBright} fontSize={17} fontWeight="semibold" layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+          <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
             Customize
           </Text>
           {/* TODO: custom-theme editor screen — disabled until it lands. */}

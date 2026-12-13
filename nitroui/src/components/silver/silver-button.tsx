@@ -9,6 +9,7 @@ import {
 } from "nitro-ui-renderer";
 import { haptic, PRESSED_OPACITY } from "../../constants/motion";
 import { palette } from "../../constants/palette";
+import { fontSansSemiBold } from "../../theme/fonts";
 import type { StyleProps } from "nitro-ui-renderer";
 
 type Variant =
@@ -97,7 +98,7 @@ export function SilverButton({ label, onPress, variant = "primary", disabled, lo
       style={{ ...box, cornerRadius: 16, opacity: inactive ? 0.4 : 1 }}
       gestureRecognizers={[tap, press]}
     >
-      <Text fontSize={15} lineHeight={20} fontWeight="bold" color={loading && variant === "primary" ? palette.ground : labelColor} numberOfLines={1}>
+      <Text font={fontSansSemiBold} fontSize={15} lineHeight={20} color={loading && variant === "primary" ? palette.ground : labelColor} numberOfLines={1}>
         {loading ? `${label}…` : label}
       </Text>
     </View>

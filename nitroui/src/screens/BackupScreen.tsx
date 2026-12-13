@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
+import { fontSansSemiBold } from '../theme/fonts'
 import { Plate } from '../components/silver/plate'
 import { ScreenFrame } from '../components/silver/screen-frame'
 import { SilverButton } from '../components/silver/silver-button'
@@ -202,7 +203,7 @@ export function BackupScreen() {
               </Text>
             ) : null}
 
-            <Text color={palette.inkBright} fontSize={17} fontWeight="semibold" layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+            <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
               Google Drive
             </Text>
             <Plate>
@@ -253,7 +254,7 @@ export function BackupScreen() {
               </Text>
             ) : null}
 
-            <Text color={palette.inkBright} fontSize={17} fontWeight="semibold" layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+            <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
               Available backups
             </Text>
             {/* TODO: restore needs a destructive confirm modal (restoreFromBackup) — rows are read-only until then. */}
@@ -287,7 +288,7 @@ export function BackupScreen() {
               )}
             </Plate>
 
-            <Text color={palette.inkBright} fontSize={17} fontWeight="semibold" layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+            <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 24, marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
               Settings
             </Text>
             <SwitchRow

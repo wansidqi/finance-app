@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { List, ListDataSource, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { fontDisplay } from '../theme/fonts'
 import { SilverButton } from '../components/silver/silver-button'
 import { palette } from '../constants/palette'
 import type { ReminderInterface, ReminderRecurrence } from '../interface/reminder'
@@ -241,7 +242,7 @@ export function RemindersScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <Text color={palette.inkBright} fontSize={26} fontWeight="bold" numberOfLines={1} iosRenderer="core-text">
+        <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
           Reminders
         </Text>
         {state.status === 'ready' ? (

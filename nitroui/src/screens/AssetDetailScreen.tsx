@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
+import { fontSansSemiBold } from '../theme/fonts'
 import { Plate } from '../components/silver/plate'
 import { ScreenFrame } from '../components/silver/screen-frame'
 import { SilverButton } from '../components/silver/silver-button'
@@ -193,7 +194,7 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
               )
             })()}
 
-            <Text color={palette.inkBright} fontSize={17} fontWeight="semibold" layout={{ marginBottom: 8 }} numberOfLines={1} iosRenderer="core-text">
+            <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginBottom: 8 }} numberOfLines={1} iosRenderer="core-text">
               Allocations
             </Text>
             {state.allocations.length === 0 ? (
@@ -232,7 +233,7 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
               })
             )}
 
-            <Text color={palette.inkBright} fontSize={17} fontWeight="semibold" layout={{ marginTop: 8, marginBottom: 8 }} numberOfLines={1} iosRenderer="core-text">
+            <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 8, marginBottom: 8 }} numberOfLines={1} iosRenderer="core-text">
               Value history
             </Text>
             {state.history.length === 0 ? (

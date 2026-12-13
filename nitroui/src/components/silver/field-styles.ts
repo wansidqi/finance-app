@@ -2,6 +2,7 @@ import type { ViewProps } from "nitro-ui-renderer";
 
 type LayoutStyleProps = NonNullable<ViewProps["layout"]>;
 import { palette } from "../../constants/palette";
+import { fontSansMedium, fontSansRegular, fontSansSemiBold } from "../../theme/fonts";
 
 /**
  * Shared field looks for form controls, so every sheet and modal reads the
@@ -18,11 +19,11 @@ import { palette } from "../../constants/palette";
  * the mobile intent but cannot be applied to it (see money-input.tsx).
  */
 export function fieldLabelText() {
-  return { fontSize: 13, lineHeight: 16, fontWeight: "semibold" as const, color: palette.inkSoft, layout: { marginBottom: 6 } };
+  return { font: fontSansMedium, fontSize: 13, lineHeight: 16, color: palette.inkSoft, layout: { marginBottom: 6 } };
 }
 
 export function hintText() {
-  return { fontSize: 12, lineHeight: 16, color: palette.inkSoft, layout: { marginTop: 6 } };
+  return { font: fontSansRegular, fontSize: 12, lineHeight: 16, color: palette.inkSoft, layout: { marginTop: 6 } };
 }
 
 export function fieldBoxLayout(): LayoutStyleProps {
@@ -48,9 +49,9 @@ export function chipStyle(selected: boolean) {
 
 export function chipText(selected: boolean) {
   return {
+    font: selected ? fontSansSemiBold : fontSansRegular,
     fontSize: 14,
     lineHeight: 20,
-    fontWeight: selected ? ("semibold" as const) : ("regular" as const),
     color: selected ? palette.inkBright : palette.ink,
     textAlign: "center" as const,
   };

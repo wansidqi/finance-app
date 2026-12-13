@@ -6,6 +6,16 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <!-- Deep links (Modules/DeepLinks): zakattracker://… production and
+           zakattrackerdev://… development builds (mobile app.config.js
+           schemes). singleTask: warm links arrive via onNewIntent. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="zakattracker" />
+        <data android:scheme="zakattrackerdev" />
+      </intent-filter>
     </activity>
     <!-- Transaction capture (Modules/TransactionCapture): prepare does not merge
          module manifests, so the service/receiver are declared here. -->

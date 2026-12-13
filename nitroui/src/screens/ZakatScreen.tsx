@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
+import { fontDisplay } from '../theme/fonts'
 import { categoryColor, palette } from '../constants/palette'
 import { MALAYSIA_STATE_LABELS, type NisabSource } from '../interface/nisab-state'
 import type { ZakatTrackerDto } from '../interface/zakat'
@@ -142,7 +143,7 @@ export function ZakatScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <Text color={palette.inkBright} fontSize={26} fontWeight="bold" numberOfLines={1} iosRenderer="core-text">
+        <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
           Zakat
         </Text>
       </View>

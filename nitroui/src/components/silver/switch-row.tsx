@@ -9,6 +9,7 @@ import {
   type ViewRef,
 } from "nitro-ui-renderer";
 import { palette } from "../../constants/palette";
+import { fontSansMedium, fontSansRegular } from "../../theme/fonts";
 
 type Props = {
   title: string;
@@ -94,10 +95,10 @@ export function SwitchRow({ title, description, value, onValueChange, disabled }
       gestureRecognizers={[tap, press]}
     >
       <View layout={{ flex: 1, paddingRight: 12 }}>
-        <Text fontSize={14} lineHeight={20} fontWeight="semibold" color={palette.ink}>
+        <Text font={fontSansMedium} fontSize={14} lineHeight={20} color={palette.ink}>
           {title}
         </Text>
-        <Text fontSize={13} lineHeight={18} color={palette.inkSoft} layout={{ marginTop: 2 }}>
+        <Text font={fontSansRegular} fontSize={13} lineHeight={18} color={palette.inkSoft} layout={{ marginTop: 2 }}>
           {description}
         </Text>
       </View>

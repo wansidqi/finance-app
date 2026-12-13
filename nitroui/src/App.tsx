@@ -1,14 +1,17 @@
-import { useEffect, useState, type ComponentType } from 'react'
+import { useEffect, useMemo, useState, type ComponentType } from 'react'
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
 import { Provider, getDefaultStore, useAtom, useAtomValue } from 'jotai'
 import { Platform } from 'nitro-ui-core'
 import { createBottomTabNavigator, createStackNavigator, NavigationContainer, type TabBarSymbol } from 'nitro-ui-navigation'
-import { Text, View } from 'nitro-ui-renderer'
+import { TapGestureRecognizer, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer'
 import homeIcon from './assets/icons/home.svg'
 import { palette } from './constants/palette'
 import { applyPalette, syncCssVariables } from './constants/themes'
 import { normalizeDockSlots } from './constants/destinations'
-import { navigationRef } from './hooks/use-destination-nav'
+import { haptic } from './constants/motion'
+import { navigateToAssetDetail, navigateToDestination, navigateToLiabilityDetail, navigationRef } from './hooks/use-destination-nav'
+import { addDeepLinkListener, getInitialDeepLink, parseDeepLink } from './platform/deep-links'
+import { QuickAddSheet } from './components/silver/quick-add'
 import { dockSlotsAtom } from './state/dock.state'
 import { getThemeSettings } from './local/ui-settings-service'
 import { customThemeAtom, themeIdAtom } from './state/theme.state'
@@ -31,6 +34,7 @@ import { registerZakatBackgroundTask } from './services/zakat-background-task'
 import { AssetDetailScreen } from './screens/AssetDetailScreen'
 import { BackupScreen } from './screens/BackupScreen'
 import { CommitmentsScreen } from './screens/CommitmentsScreen'
+import { DockSettingsScreen } from './screens/DockSettingsScreen'
 import { GoalsScreen } from './screens/GoalsScreen'
 import { HomeScreen } from './screens/HomeScreen'
 import { LiabilityDetailScreen } from './screens/LiabilityDetailScreen'
@@ -74,6 +78,7 @@ import { ZakatScreen } from './screens/ZakatScreen'
 //   TaxPushed         destination "tax"        (mobile pushed href "/tax-relief")
 //   ThemePushed       destination "theme"      (mobile pushed href "/theme")
 //   BackupPushed      destination "backup"     (mobile pushed href "/backup")
+//   DockSettings      (mobile /dock-settings, pushed from MoreScreen)
 //   AssetDetail       { id: string }           (mobile app/asset/[id].tsx)
 //   LiabilityDetail   { id: string }           (mobile app/liability/[id].tsx)
 type TabRoutes = {
@@ -104,6 +109,7 @@ type RootStackRoutes = {
   TaxPushed: undefined
   ThemePushed: undefined
   BackupPushed: undefined
+  DockSettings: undefined
   AssetDetail: { id: string }
   LiabilityDetail: { id: string }
 }
@@ -155,10 +161,26 @@ function Tabs() {
     .map((id) => TAB_TWIN_BY_DESTINATION_ID[id])
     .filter((twin): twin is TabTwin => twin !== undefined)
   const pinned = twins.length > 0 ? twins : [TAB_TWIN_BY_DESTINATION_ID.home]
+  const insets = useSafeAreaInsets()
+  const [quickAddOpen, setQuickAddOpen] = useState(false)
+  // Centre "+" above the native tab bar: QuickAddButton's floating mode is
+  // fixed bottom-right (right: 20), so compose the same gold circle here
+  // (TapGestureRecognizer + selection haptic, as in quick-add.tsx) and open
+  // the shared QuickAddSheet. Sibling of the Tab navigator, so it shows on
+  // every tab screen and never on pushed routes (which have no tab bar).
+  const quickAddTap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => {
+      haptic.select()
+      setQuickAddOpen(true)
+    }
+    return recognizer
+  }, [])
   // nitro-ui-navigation has no custom tabBar and shows every registered
   // Tab.Screen, so remount the navigator (key = slot list) registering
   // ONLY the pinned twins, in dock order, + More last.
   return (
+    <>
     <Tab.Navigator key={slots.join(',')} initialRouteName={pinned[0].route}>
       {pinned.map((twin) => (
         <Tab.Screen
@@ -176,19 +198,32 @@ function Tabs() {
       ))}
       <Tab.Screen name="More" component={MoreScreen} options={{ title: 'More', tabBarIcon: Platform.select({ ios: { sfSymbol: 'ellipsis.circle' }, android: undefined }) }} />
     </Tab.Navigator>
+    <View
+      layout={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 56, alignItems: 'center' }}
+    >
+      <View
+        layout={{ width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderWidth: 1 }}
+        style={{ background: palette.gold, borderColor: palette.gold, cornerRadius: 28 }}
+        gestureRecognizers={[quickAddTap]}
+      >
+        <Text color={palette.ground} fontSize={28} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">+</Text>
+      </View>
+    </View>
+    <QuickAddSheet visible={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
+    </>
   )
 }
 
 // (All pushed destinations and both detail routes now render real screens;
 // ThemePushed -> ThemeScreen, BackupPushed -> BackupScreen, etc.)
 
-// TODO(deep-links): mobile resolves the `zakattracker://` scheme via
-// expo-router linking. nitro-ui-navigation's NavigationContainer has no
-// `linking` prop (see docs/navigation/components/navigation-container.md:
+// Deep links: nitro-ui-navigation's NavigationContainer has no `linking`
+// prop (see docs/navigation/components/navigation-container.md:
 // children/initialState/onReady/onStateChange/onUnhandledAction/theme/
-// navigationInChildEnabled/ref only), so deep links are NOT wired yet.
-// Wire incoming URLs (e.g. via nitro-links) to navigationRef actions here
-// once a linking mechanism is available; do not invent a native module.
+// navigationInChildEnabled/ref only), so incoming `zakattracker://` URLs
+// are handled imperatively in App() below via src/platform/deep-links.ts
+// (cold-start URL + live listener) -> the imperative nav helpers in
+// src/hooks/use-destination-nav.ts.
 export function App() {
   const [queryClient] = useState(() => new QueryClient())
   const [themeLoaded, setThemeLoaded] = useState(false)
@@ -289,6 +324,35 @@ export function App() {
       cancelled = true
     }
   }, [])
+  // Deep links (mobile `zakattracker://` parity): handle the cold-start URL
+  // once, then subscribe for warm links. parseDeepLink yields at most one
+  // target kind per URL; asset/liability ids push their detail routes,
+  // destination ids go through navigateToDestination (pinned -> tab twin,
+  // otherwise pushed). Failures are logged, never fatal.
+  useEffect(() => {
+    const handleDeepLink = (url: string) => {
+      try {
+        const parsed = parseDeepLink(url)
+        if (!parsed) return
+        if (parsed.assetId) navigateToAssetDetail(parsed.assetId)
+        else if (parsed.liabilityId) navigateToLiabilityDetail(parsed.liabilityId)
+        // theme-custom has no DESTINATIONS entry (parseDeepLink passes it
+        // through verbatim) and no route yet — land on Theme instead.
+        else if (parsed.destinationId === 'theme-custom') navigateToDestination('theme')
+        else if (parsed.destinationId) navigateToDestination(parsed.destinationId)
+      } catch (err) {
+        console.warn('Failed to handle deep link', err)
+      }
+    }
+    try {
+      const initial = getInitialDeepLink()
+      if (initial) handleDeepLink(initial)
+    } catch (err) {
+      console.warn('Failed to read initial deep link', err)
+    }
+    const subscription = addDeepLinkListener(handleDeepLink)
+    return () => subscription.remove()
+  }, [])
   const startupReady = themeLoaded && sourceLoaded
   return (
     <Provider store={getDefaultStore()}>
@@ -316,6 +380,7 @@ export function App() {
       <NavigationContainer ref={navigationRef as any}>
         <Stack.Navigator initialRouteName="Tabs" screenOptions={{ headerShown: false }}>
           <Stack.Screen name="Tabs" component={Tabs} />
+          <Stack.Screen name="DockSettings" component={DockSettingsScreen} />
           <Stack.Screen name="HomePushed" component={HomeScreen} />
           <Stack.Screen name="ActivityPushed" component={TransactionsScreen} />
           <Stack.Screen name="CommitmentPushed" component={CommitmentsScreen} />

@@ -9,6 +9,7 @@
         "aes-js": "^3.1.2",
         "app-applifecycle": "workspace:*",
         "app-backgroundtasks": "workspace:*",
+        "app-deeplinks": "workspace:*",
         "app-documentpicker": "workspace:*",
         "app-pdfviewer": "workspace:*",
         "app-transactioncapture": "workspace:*",
@@ -50,6 +51,13 @@
     },
     "Modules/BackgroundTasks": {
       "name": "app-backgroundtasks",
+      "version": "0.0.0",
+      "dependencies": {
+        "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+      },
+    },
+    "Modules/DeepLinks": {
+      "name": "app-deeplinks",
       "version": "0.0.0",
       "dependencies": {
         "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
@@ -247,6 +255,8 @@
     "app-applifecycle": ["app-applifecycle@workspace:Modules/AppLifecycle"],
 
     "app-backgroundtasks": ["app-backgroundtasks@workspace:Modules/BackgroundTasks"],
+
+    "app-deeplinks": ["app-deeplinks@workspace:Modules/DeepLinks"],
 
     "app-documentpicker": ["app-documentpicker@workspace:Modules/DocumentPicker"],
 

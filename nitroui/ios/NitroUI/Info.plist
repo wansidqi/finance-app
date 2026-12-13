@@ -5,7 +5,25 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDisplayName</key>
-	<string>nitoui</string>
+	<string>Zakat Tracker</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.lumvyr.zakattracker</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>zakattracker</string>
+				<string>zakattrackerdev</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Allow Finance App to use your camera to photograph receipts.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Allow Finance App to use your location to detect your state, so Zakat nisab can use your state's official rate.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Allow Finance App to access your photos to attach receipts.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

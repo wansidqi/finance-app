@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { List, ListDataSource, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
 import { SilverButton } from '../components/silver/silver-button'
 import { palette } from '../constants/palette'
 import type { TransactionCategory, TransactionInterface } from '../interface/transaction'
@@ -77,7 +78,7 @@ const renderers: ListRenderers<Rows> = {
     )
   },
   heading: ({ item }) => (
-    <Text color={palette.inkBright} fontSize={17} fontWeight="semibold" layout={{ marginTop: 12, marginBottom: 8 }} numberOfLines={1} iosRenderer="core-text">
+    <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 12, marginBottom: 8 }} numberOfLines={1} iosRenderer="core-text">
       {item.data.title}
     </Text>
   ),
@@ -326,7 +327,7 @@ export function ReportsScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <Text color={palette.inkBright} fontSize={26} fontWeight="bold" numberOfLines={1} iosRenderer="core-text">
+        <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
           Reports
         </Text>
         <View layout={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>

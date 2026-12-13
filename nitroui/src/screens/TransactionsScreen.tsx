@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { fontDisplay } from '../theme/fonts'
 import { QuickAddButton, QuickAddSheet } from '../components/silver/quick-add'
 import { TransactionSheet } from '../components/transactions/transaction-sheet'
 import { palette } from '../constants/palette'
@@ -267,7 +268,7 @@ export function TransactionsScreen() {
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8, flexDirection: 'row', alignItems: 'flex-start' }}>
         <View layout={{ flex: 1 }}>
-          <Text color={palette.inkBright} fontSize={26} fontWeight="bold" numberOfLines={1} iosRenderer="core-text">
+          <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
             Activity
           </Text>
           {state.status === 'ready' ? (

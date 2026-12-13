@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
 import logo from '../assets/logo.svg'
 import { AssetSheet } from '../components/asset/asset-sheet'
 import { IconButton } from '../components/silver/icon-button'
@@ -208,7 +209,7 @@ export function HomeScreen() {
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Text color={palette.inkBright} fontSize={26} fontWeight="bold" layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
+          <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
             Home
           </Text>
           <IconButton icon="add" label="Add account" onPress={() => setShowAssetSheet(true)} />
@@ -218,7 +219,7 @@ export function HomeScreen() {
             <Text color={palette.inkSoft} fontSize={13} numberOfLines={1} iosRenderer="core-text">
               {'Net worth'}
             </Text>
-            <Text color={palette.inkBright} fontSize={26} fontWeight="bold" layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+            <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
               {state.netWorthLabel}
             </Text>
             <Text color={palette.inkSoft} fontSize={13} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
@@ -226,7 +227,7 @@ export function HomeScreen() {
             </Text>
           </View>
         ) : null}
-        <Text color={palette.inkBright} fontSize={17} fontWeight="semibold" layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
+        <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
           Accounts
         </Text>
       </View>

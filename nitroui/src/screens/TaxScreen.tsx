@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { fontDisplay, fontSansSemiBold } from '../theme/fonts'
 import { haptic } from '../constants/motion'
 import { palette } from '../constants/palette'
 import type { TaxReliefCategoryKey } from '../interface/tax-relief'
@@ -244,14 +245,14 @@ export function TaxScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <Text color={palette.inkBright} fontSize={26} fontWeight="bold" numberOfLines={1} iosRenderer="core-text">
+        <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">
           Tax relief
         </Text>
 
         <View layout={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
           <StepperButton glyph="‹" label="Previous year" onPress={() => stepYear(-1)} />
           <View layout={{ flex: 1, alignItems: 'center' }}>
-            <Text color={palette.inkBright} fontSize={17} fontWeight="semibold" numberOfLines={1} iosRenderer="core-text">
+            <Text color={palette.inkBright} font={fontSansSemiBold} fontSize={17} numberOfLines={1} iosRenderer="core-text">
               {`YA${year}`}
             </Text>
           </View>

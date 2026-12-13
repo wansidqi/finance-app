@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { List, ListDataSource, TapGestureRecognizer, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { fontDisplay } from '../theme/fonts'
 import { LiabilitySheet } from '../components/liability/liability-sheet'
 import { IconButton } from '../components/silver/icon-button'
 import { palette } from '../constants/palette'
@@ -292,7 +293,7 @@ export function CommitmentsScreen() {
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Text color={palette.inkBright} fontSize={26} fontWeight="bold" layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
+          <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
             Commitments
           </Text>
           <IconButton icon="add" label="Add debt or commitment" onPress={() => setShowLiabilitySheet(true)} />

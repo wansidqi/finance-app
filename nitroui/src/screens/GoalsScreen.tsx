@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { List, ListDataSource, Text, View, type ListRenderers } from 'nitro-ui-renderer'
+import { fontDisplay } from '../theme/fonts'
 import { GoalSheet } from '../components/goals/goal-sheet'
 import { IconButton } from '../components/silver/icon-button'
 import { SilverIcon } from '../components/silver/silver-icon'
@@ -301,7 +302,7 @@ export function GoalsScreen() {
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Text color={palette.inkBright} fontSize={26} fontWeight="bold" layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
+          <Text color={palette.inkBright} font={fontDisplay} fontSize={26} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
             Goals
           </Text>
           <IconButton icon="add" label="Add goal" onPress={() => setShowGoalSheet(true)} />

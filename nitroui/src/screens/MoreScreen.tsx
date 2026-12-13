@@ -1,10 +1,11 @@
 import { useMemo, useRef } from 'react'
 import { ScrollView, ScrollViewContent, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { fontDisplay } from '../theme/fonts'
 import { SilverIcon } from '../components/silver/silver-icon'
 import { DESTINATIONS, type Destination } from '../constants/destinations'
 import { haptic } from '../constants/motion'
 import { palette } from '../constants/palette'
-import { useDestinationNav } from '../hooks/use-destination-nav'
+import { navigationRef, useDestinationNav } from '../hooks/use-destination-nav'
 
 // More page behind the tab bar's fixed last tab (mobile parity:
 // components/silver/more-screen.tsx): every destination from DESTINATIONS
@@ -54,16 +55,31 @@ function DestinationRow({ destination, onOpen }: { destination: Destination; onO
   )
 }
 
-// TODO(parent): DockSettings screen ("Customize tab bar", mobile
-// /dock-settings) does not exist in the NitroUI port yet, so this row is
-// disabled (dimmed, no tap) until that screen + route land; wire it like
-// the destination rows then.
+// "Customize tab bar" (mobile /dock-settings): pushes the DockSettings
+// root-stack route. useDestinationNav exposes no generic push, so go
+// through the module-level navigationRef directly (dispatch PUSH, the
+// same structural shape use-destination-nav.ts pushRoute uses; navigate
+// fallback mirrors it too).
 function CustomizeTabBarRow() {
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => {
+      haptic.select()
+      const nav = navigationRef.current
+      if (!nav || (typeof nav.isReady === 'function' && !nav.isReady())) return
+      if (typeof nav.dispatch === 'function') {
+        nav.dispatch({ type: 'PUSH', payload: { name: 'DockSettings' } })
+      } else {
+        nav.navigate('DockSettings')
+      }
+    }
+    return recognizer
+  }, [])
   return (
     <View
       layout={{ flexDirection: 'row', alignItems: 'center', padding: 14, marginBottom: 8, gap: 12 }}
-      style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12, opacity: 0.5 }}
-      isUserInteractionEnabled={false}
+      style={{ background: palette.plate, borderColor: palette.hairlineSoft, cornerRadius: 12 }}
+      gestureRecognizers={[tap]}
     >
       <View
         layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
@@ -79,6 +95,7 @@ function CustomizeTabBarRow() {
           Choose and arrange the tab bar shortcuts
         </Text>
       </View>
+      <Text color={palette.inkSoft} fontSize={18} numberOfLines={1} iosRenderer="core-text">{'›'}</Text>
     </View>
   )
 }
@@ -88,7 +105,7 @@ export function MoreScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: palette.ground }}>
       <View layout={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <Text color={palette.inkBright} fontSize={26} fontWeight="bold" numberOfLines={1} iosRenderer="core-text">More</Text>
+        <Text color={palette.inkBright} font={fontDisplay} fontSize={26} numberOfLines={1} iosRenderer="core-text">More</Text>
       </View>
       <ScrollView layout={{ flex: 1 }}>
         <ScrollViewContent layout={{ padding: 20, paddingTop: 8 }}>

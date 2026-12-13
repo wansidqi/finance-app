@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { TapGestureRecognizer, Text, View } from "nitro-ui-renderer";
 import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
+import { fontSansRegular, fontSansSemiBold } from "../../theme/fonts";
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText } from "./field-styles";
 import { SilverIcon } from "./silver-icon";
 
@@ -52,11 +53,12 @@ export function Dropdown<T extends string | null>({ label, value, options, onCha
       {!compact && <Text {...fieldLabelText()}>{label}</Text>}
       <View layout={{ ...fieldBoxLayout(), justifyContent: "space-between" }} style={fieldBoxStyle()} gestureRecognizers={[fieldTap]}>
         {compact && (
-          <Text fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginRight: 8 }}>
+          <Text font={fontSansRegular} fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginRight: 8 }}>
             {label}
           </Text>
         )}
         <Text
+          font={fontSansRegular}
           fontSize={16}
           lineHeight={22}
           color={current || !compact ? palette.ink : palette.inkFaint}
@@ -105,9 +107,9 @@ function OptionRow({ label, selected, divider, onSelect }: { label: string; sele
         gestureRecognizers={[tap]}
       >
         <Text
+          font={selected ? fontSansSemiBold : fontSansRegular}
           fontSize={15}
           lineHeight={20}
-          fontWeight={selected ? "semibold" : "regular"}
           color={selected ? palette.inkBright : palette.ink}
           layout={{ flex: 1 }}
         >

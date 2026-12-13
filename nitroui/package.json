@@ -28,7 +28,8 @@
     "app-backgroundtasks": "workspace:*",
     "app-documentpicker": "workspace:*",
     "app-pdfviewer": "workspace:*",
-    "app-applifecycle": "workspace:*"
+    "app-applifecycle": "workspace:*",
+    "app-deeplinks": "workspace:*"
   },
   "workspaces": [
     "Modules/*"

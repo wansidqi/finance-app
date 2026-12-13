@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "deeplinks"
+  ],
+  "apple": {
+    "moduleName": "DeepLinks"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "deeplinks"
+    ],
+    "cxxLibName": "DeepLinks"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

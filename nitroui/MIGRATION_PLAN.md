@@ -1,7 +1,48 @@
 # NitroUI migration plan — Finance Notifier (Zakat Tracker)
 
-Status: **migration in progress — forms/sheets wired into screens, dock-driven tabs, AppLifecycle module; integration build green.**
+Status: **migration in progress — all remaining feature items landed; first device verification passed on emulator.**
 Last updated: 2026-12-13.
+
+Progress log (2026-12-13, parallel-completion round):
+
+- DeepLinks module + `src/platform/deep-links.ts` (initial URL + warm
+  listener; `parseDeepLink` maps mobile hrefs -> destination ids,
+  `asset/<id>`/`liability/<id>` -> detail routes). Android: VIEW
+  intent-filter (both schemes) + MainActivity `onNewIntent` forwarder
+  (NitroActivity has no SDK hook — module compensates). iOS: AppDelegate
+  + scene-delegate URL forwarding. App.tsx handles cold + warm links
+  imperatively; `theme-custom` links land on Theme (no route yet).
+- DockSettings screen (pick-order selection, exactly-3 save via
+  `setDockSlots` + atom) wired: More row enabled, `DockSettings` pushed
+  route. QuickAdd centre "+" floating button above the native tab bar
+  (shows on tab screens only).
+- TransactionSheet completed: receipts attach (library/camera/PDF file
+  picker via DocumentPicker) with mobile's draft-on-attach flow, inline
+  preview (ImageLoader bytes / PdfViewer for PDFs), delete with confirm;
+  liability "counts toward" linking via `applyLiabilityMatch` /
+  `undoLiabilityMatch`.
+- SilverIcon: full glyph set generated — 109 Ionicons names in
+  `src/components/silver/icon-paths.ts` (from ionicons@7 SVGs), rendered
+  via SvgXml `tintColor`. Fonts retrofitted onto silver primitives +
+  screen titles/headers (30 sites); body text rollout remains TODO.
+- iOS audit fixes: bundle ID -> `com.lumvyr.zakattracker`, Info.plist
+  usage strings + URL schemes + display name, `Notifications.install()`
+  + SceneDelegate launch-tap wiring (was missing entirely).
+  `BackgroundTasks` Swift module-name collision remains **blocked-on-Mac**
+  (recommended fix: rename `apple.moduleName` to `NitroBackgroundTasks`
+  in its nitro.json + prepare — see MIGRATION_PLAN Mac checklist).
+- **Device verification (Pixel_9_API_35 emulator, debug APK + dev
+  server):** app launches; sign-in gate renders (Veins + HeroCard);
+  notifications permission flow works (granted); SQLite created at
+  `files/SQLite/finance-notifier.db` with WAL sidecars (expo-compatible
+  path confirmed); WorkManager background workers ran SUCCESS at
+  startup; DeepLinks/AppLifecycle/Networking hybrids created;
+  warm `zakattracker://zakat` intent delivered to running instance
+  without crash. Only warnings: FirebaseApp init (FCM deps without
+  google-services config — expected, push unused) and signed-out
+  capture-sync `ServerApiError: Not signed in` (expected offline).
+  Behind-gate screens (Home/Transactions/etc.) not yet visually
+  verified — blocked on Google sign-in in emulator; iOS still not built.
 
 Progress log (2026-12-13, forms + lifecycle round):
 

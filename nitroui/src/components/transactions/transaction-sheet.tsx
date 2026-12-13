@@ -21,6 +21,15 @@ import {
   type TaxReliefCategoryKey,
 } from "../../interface/tax-relief";
 import { getAllAllocations } from "../../local/asset-service";
+import type { LiabilityInterface } from "../../interface/liability";
+import type { ReceiptAttachmentInterface } from "../../interface/receipt";
+import { getAllLiabilities } from "../../local/liability-service";
+import {
+  applyLiabilityMatch,
+  canUndoLiabilityMatch,
+  undoLiabilityMatch,
+} from "../../local/liability-matching";
+import { deleteReceipt } from "../../local/receipt-service";
 import {
   FREQUENCIES,
   FREQUENCY_WORDS,
@@ -48,6 +57,7 @@ import { SheetHost } from "../silver/sheet-host";
 import { SilverButton } from "../silver/silver-button";
 import { chipLayout, chipStyle, chipText } from "../silver/field-styles";
 import { SwitchRow } from "../silver/switch-row";
+import { ReceiptsSection } from "./receipts-section";
 import {
   INCOME_CATEGORIES,
   INCOME_CATEGORY_LABELS,
@@ -79,6 +89,7 @@ type Props = {
 const NO_ACCOUNT = "none";
 const NO_CATEGORY = "none";
 const NO_TAX_RELIEF = "none";
+const NO_LIABILITY = "none";
 
 /** YYYY-MM-DD for an ISO instant's UTC day (mobile isoToCalendarDate). */
 function isoToYmd(iso: string): string {
@@ -131,9 +142,14 @@ type Alloc = Awaited<ReturnType<typeof getAllAllocations>>[number];
  *   non-live-gold lines, one (default/payment) line per account — the same
  *   rule mobile applies over getLinkableAccounts + paymentLine.
  * - Note is always shown (mobile collapses it behind "Add a note").
- * - Skipped: receipts (draft-on-attach flow) and counting an expense
- *   toward a commitment/liability ("Counts toward" + unlink). TODO if/when
- *   receipts-section / liability linking land in nitroui.
+ * - Receipts (./receipts-section) replicate mobile's draft-on-attach flow:
+ *   attaching in the Add flow creates the transaction on the fly
+ *   (ensureDraftTransaction), the final save updates that draft, and
+ *   leaving the sheet without saving deletes the orphan draft.
+ * - Counting an expense toward a commitment/liability ("Counts toward"
+ *   dropdown + unlink row) matches mobile: on save it calls
+ *   applyLiabilityMatch; unlink calls undoLiabilityMatch when
+ *   canUndoLiabilityMatch allows.
  * - Repeat is included read-write via recurring-service (SwitchRow +
  *   frequency chips), matching mobile: after save, repeatTransaction()
  *   creates the repeat unless this transaction already belongs to one.
@@ -170,6 +186,23 @@ export function TransactionSheet({
   const [taxReliefCategory, setTaxReliefCategory] = useState<TaxReliefCategoryKey | null>(null);
   const [assessmentYear, setAssessmentYear] = useState("");
 
+  const [liabilities, setLiabilities] = useState<LiabilityInterface[]>([]);
+  /** An expense can count toward a commitment or debt: "none" or its id. */
+  const [payingId, setPayingId] = useState<string>(NO_LIABILITY);
+  const [canUnlink, setCanUnlink] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
+  // Set only in the "Add" flow, the moment a receipt is attached before the
+  // transaction has otherwise been saved — see ensureDraftTransaction below.
+  const [draftTransactionId, setDraftTransactionId] = useState<number | null>(null);
+  // The same draft, until it is saved. Whichever way the sheet goes away
+  // without saving (close, drag down, switching quick-add form), it is deleted.
+  const unsavedDraft = useRef<number | null>(null);
+  // Parent-owned receipt deletion: the ConfirmDeleteModal renders as a
+  // sibling after SheetHost (below) so it paints above the sheet scrim.
+  const [receiptToDelete, setReceiptToDelete] = useState<ReceiptAttachmentInterface | null>(null);
+  const [deletingReceipt, setDeletingReceipt] = useState(false);
+  const [receiptsReloadKey, setReceiptsReloadKey] = useState(0);
+
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -201,8 +234,31 @@ export function TransactionSheet({
     setTaxReliefCategory((transaction?.tax_relief_category as TaxReliefCategoryKey | null) ?? null);
     setAssessmentYear(transaction?.assessment_year ? String(transaction.assessment_year) : "");
     setConfirmDelete(false);
+    setPayingId(NO_LIABILITY);
+    setCanUnlink(false);
+    setReceiptToDelete(null);
+    setDraftTransactionId(null);
+    setReceiptsReloadKey((k) => k + 1);
+    // A previous session's unsaved draft (form swapped without a hide) goes too.
+    const orphan = unsavedDraft.current;
+    unsavedDraft.current = null;
+    if (orphan != null) deleteTransaction(orphan).catch(() => {});
 
     let cancelled = false;
+    getAllLiabilities()
+      .then((rows) => {
+        if (!cancelled) setLiabilities(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setLiabilities([]);
+      });
+    if (transaction?.liability_id != null) {
+      canUndoLiabilityMatch(transaction.id)
+        .then((ok) => {
+          if (!cancelled) setCanUnlink(ok);
+        })
+        .catch(() => {});
+    }
     getAllAllocations()
       .then((rows) => {
         if (!cancelled) setAccounts(rows);
@@ -222,6 +278,23 @@ export function TransactionSheet({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, transaction]);
+
+  // The sheet went away (parent hid it) with an unsaved receipt draft:
+  // delete it like mobile does (deleteTransaction also cleans its receipts).
+  useEffect(() => {
+    if (visible) return;
+    const orphan = unsavedDraft.current;
+    unsavedDraft.current = null;
+    if (orphan != null) deleteTransaction(orphan).catch(() => {});
+  }, [visible]);
+
+  /** Close, deleting any unsaved receipt draft first (mobile's onClose path). */
+  const closeSheet = () => {
+    const orphan = unsavedDraft.current;
+    unsavedDraft.current = null;
+    if (orphan != null) deleteTransaction(orphan).catch(() => {});
+    onClose();
+  };
 
   const isTransfer = type === "transfer";
   const isExpense = type === "expense";
@@ -278,6 +351,17 @@ export function TransactionSheet({
     ...TAX_RELIEF_CATEGORIES.map((key) => ({ value: key, label: TAX_RELIEF_CATEGORY_LABELS[key] })),
   ];
 
+  // An expense can be counted toward a commitment or debt: that pays it down.
+  // Added or edited, until it already is one.
+  const isLinkedPayment = isEditing && type === "expense" && transaction.liability_id != null;
+  const canLink = type === "expense" && !isLinkedPayment;
+  const payingOptions: DropdownOption<string>[] = [
+    { value: NO_LIABILITY, label: "None" },
+    ...liabilities
+      .filter((l) => l.status !== "INACTIVE")
+      .map((l) => ({ value: String(l.id), label: l.name || "Commitment" })),
+  ];
+
   const numericAmount = Number(amount);
   const isoDate = ymdToIso(dateText);
   const transferReady =
@@ -329,6 +413,21 @@ export function TransactionSheet({
     };
   };
 
+  // Lazily creates the transaction the first time a receipt is attached
+  // during the "Add" flow, so Receipts has a real transaction_id to attach
+  // to before the user taps "Add transaction". Subsequent attaches reuse
+  // the same draft id; the final save updates it instead of re-creating it.
+  const ensureDraftTransaction = async (): Promise<number> => {
+    if (draftTransactionId != null) return draftTransactionId;
+    if (!isoDate || !numericAmount || numericAmount <= 0 || !transferReady) {
+      throw new Error("Enter an amount and date first, then attach a receipt.");
+    }
+    const created = await createTransaction(buildData());
+    setDraftTransactionId(created.id);
+    unsavedDraft.current = created.id;
+    return created.id;
+  };
+
   const errorPayload = (err: unknown) => {
     const anyErr = err as { response?: { data?: unknown }; message?: unknown } | null;
     if (anyErr?.response?.data != null) return anyErr.response.data;
@@ -345,14 +444,30 @@ export function TransactionSheet({
         if (isEditing) {
           saved = await updateTransaction(transaction.id, data);
           if (canRepeat && repeat && saved) await repeatTransaction(saved, frequency);
+          if (canLink && payingId !== NO_LIABILITY) {
+            await applyLiabilityMatch(transaction.id, Number(payingId));
+          }
         } else {
-          saved = await createTransaction(data);
+          // A receipt already attached created the row: finalize it.
+          saved =
+            draftTransactionId != null
+              ? await updateTransaction(draftTransactionId, data)
+              : await createTransaction(data);
+          // Saved now: if counting it toward a commitment fails, a retry updates this one instead of adding another.
+          if (saved && draftTransactionId == null) {
+            setDraftTransactionId(saved.id);
+            unsavedDraft.current = null;
+          }
+          if (canLink && payingId !== NO_LIABILITY && saved) {
+            await applyLiabilityMatch(saved.id, Number(payingId));
+          }
           if (repeat && saved) await repeatTransaction(saved, frequency);
         }
+        unsavedDraft.current = null;
         haptic.success();
         setSaving(false);
         onSaved?.();
-        onClose();
+        closeSheet();
       } catch (err) {
         haptic.error();
         setSaving(false);
@@ -381,13 +496,50 @@ export function TransactionSheet({
     })();
   };
 
+  const handleUnlinkLiability = () => {
+    if (!isEditing || unlinking) return;
+    setUnlinking(true);
+    (async () => {
+      try {
+        await undoLiabilityMatch(transaction.id);
+        haptic.success();
+        setUnlinking(false);
+        onSaved?.();
+        closeSheet();
+      } catch (err) {
+        haptic.error();
+        setUnlinking(false);
+        showError(errorPayload(err));
+      }
+    })();
+  };
+
+  const handleConfirmDeleteReceipt = () => {
+    if (receiptToDelete == null || deletingReceipt) return;
+    setDeletingReceipt(true);
+    (async () => {
+      try {
+        await deleteReceipt(receiptToDelete.id);
+        haptic.success();
+        setReceiptToDelete(null);
+        setReceiptsReloadKey((k) => k + 1);
+      } catch (err) {
+        haptic.error();
+        setReceiptToDelete(null);
+        showError(errorPayload(err));
+      } finally {
+        setDeletingReceipt(false);
+      }
+    })();
+  };
+
   return (
     <>
-      <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
+      <SheetHost visible={visible} onClose={closeSheet} embedded={embedded}>
         <Sheet
           fill
           title={isEditing ? "Edit transaction" : "Add transaction"}
-          onClose={onClose}
+          onClose={closeSheet}
           header={isEditing ? undefined : switcher}
           footer={
             <View layout={{ gap: 8 }}>
@@ -501,6 +653,33 @@ export function TransactionSheet({
                 ) : null}
               </View>
 
+              {isLinkedPayment ? (
+                <View layout={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+                  <Text color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ flex: 1 }}>
+                    {`Counts toward ${liabilities.find((l) => l.id === transaction.liability_id)?.name || "a commitment"}`}
+                  </Text>
+                  {canUnlink ? (
+                    <SilverButton label={unlinking ? "Unlinking" : "Unlink"} variant="text" disabled={unlinking} loading={unlinking} onPress={handleUnlinkLiability} />
+                  ) : null}
+                </View>
+              ) : null}
+              {canLink && payingOptions.length > 1 ? (
+                <View>
+                  <Dropdown
+                    label="Counts toward (optional)"
+                    value={payingId}
+                    options={payingOptions}
+                    onChange={setPayingId}
+                    resetKey={session}
+                  />
+                  {payingId !== NO_LIABILITY ? (
+                    <Text color={palette.inkSoft} fontSize={13} lineHeight={18} layout={{ marginTop: -8, marginBottom: 16 }}>
+                      {`Saving counts ${money} toward it, and pays down its balance if it has one.`}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+
               {canRepeat ? (
                 <View layout={{ marginBottom: 16 }}>
                   <SwitchRow
@@ -595,13 +774,35 @@ export function TransactionSheet({
                 </View>
                 <Text {...hintText()}>{`Optional, saved with the transaction.`}</Text>
               </View>
-              {/* TODO(port): receipts (attach before save via a draft row) and
-                  "counts toward a commitment" liability linking from mobile. */}
+              <View layout={{ marginTop: 8, marginBottom: 8 }}>
+                {isEditing ? (
+                  <ReceiptsSection
+                    transactionId={transaction.id}
+                    onDeleteRequest={(receipt) => setReceiptToDelete(receipt)}
+                    reloadKey={receiptsReloadKey}
+                  />
+                ) : (
+                  <ReceiptsSection
+                    transactionId={draftTransactionId}
+                    onRequireTransactionId={ensureDraftTransaction}
+                    onDeleteRequest={(receipt) => setReceiptToDelete(receipt)}
+                    reloadKey={receiptsReloadKey}
+                  />
+                )}
+              </View>
             </ScrollViewContent>
           </ScrollView>
         </Sheet>
       </SheetHost>
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
+      <ConfirmDeleteModal
+        visible={receiptToDelete != null}
+        title="Delete this receipt?"
+        description="This can't be undone."
+        onCancel={() => setReceiptToDelete(null)}
+        onConfirm={handleConfirmDeleteReceipt}
+        isLoading={deletingReceipt}
+      />
       {isEditing ? (
         <ConfirmDeleteModal
           visible={confirmDelete}
