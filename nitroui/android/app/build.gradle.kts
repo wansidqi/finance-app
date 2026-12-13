@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
   id("com.android.application")
   id("org.jetbrains.kotlin.android")
@@ -31,7 +33,7 @@ android {
     // Release signing from android/signing.properties (gitignored, local
     // only): storeFile/storePassword/keyAlias/keyPassword. Falls back to
     // the debug keystore when the file is absent (e.g. CI without secrets).
-    val signingProps = java.util.Properties()
+    val signingProps = Properties()
     val signingFile = rootProject.file("signing.properties")
     if (signingFile.exists()) {
       signingFile.inputStream().use { signingProps.load(it) }
