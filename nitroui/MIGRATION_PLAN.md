@@ -48,9 +48,13 @@ Progress log (2026-12-13, do-everything round — 12 parallel agents):
   launches standalone on emulator (cold start ~2.8–3.6s), gate renders,
   no renderer errors. Google Sign-In needs a console client for the
   `.nitro` package + that SHA-1 before it works in this build.
-  Windows release builds need the short-path copy (`D:\nui`) + subst
-  `X:` config rewrite + direct gradlew invocation; CI on Linux avoids
-  all of it.
+  Windows release builds need a short-path copy (`D:\n`) with the
+  renderer hoisted to `node_modules/nitro-ui-renderer` (real dir +
+  replicated junctions) + direct gradlew invocation; CI on Linux
+  avoids all of it. The label-fixed rebuild (app name
+  "Zakat Tracker (Nitro)", `default_web_client_id` added) built and
+  was signature-verified; first wireless install on the user's phone
+  succeeded earlier (685ms cold start) for the pre-label build.
 
 Progress log (2026-12-13, completion round):
 
