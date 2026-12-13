@@ -1,0 +1,70 @@
+# Finance backend (scriptc native binary) — production stack for the QNAP NAS.
+#
+# Deploy with scripts/deploy/deploy.ps1 (builds on this PC in WSL, exports, then
+# loads the image on the NAS over SSH and runs compose there — see
+# docker-compose.host.yml for the NAS networking override).
+#
+# Configuration is .env next to this file ON THE NAS — the same file as
+# scriptc-backend/.env on the PC, uploaded as-is by deploy.ps1 (gitignored
+# everywhere; create locally from .env.example). Compose pins
+# FILE_STORAGE_DIR (see environment:) because .env doesn't set it.
+#
+# Networking: this base file uses the default bridge network with a
+# published port, for local/manual use. On the NAS, deploy-remote.sh
+# additionally loads docker-compose.host.yml, which switches to host
+# networking — matching the manual GUI setup (Advanced Settings ->
+# Network mode: Host) — so a DATABASE_URL host of localhost/127.0.0.1 in
+# .env reaches the NAS's own MySQL directly.
+#
+# Validate locally:  docker compose config
+
+services:
+  server:
+    image: finance-server:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    platform: linux/${IMAGE_ARCH:-amd64}
+    container_name: finance-server
+    # `always`, not `unless-stopped`: QNAP's daemon does not reliably honour
+    # unless-stopped after power loss (README.md "Deploy on QNAP").
+    restart: always
+    # Bridge mode only (ignored under docker-compose.host.yml): the app
+    # listens on PORT from .env (3000 in the manual setup / .env.example).
+    ports:
+      - "${HOST_PORT:-3000}:3000"
+    env_file:
+      # Not required so a fresh clone can still `docker compose config`;
+      # deploy.ps1 refuses to deploy without a PC .env to upload, and
+      # deploy-remote.sh refuses without the uploaded NAS .env. Without
+      # it the binary falls back to its built-in localhost DATABASE_URL
+      # default and fails loudly unhealthy.
+      - path: .env
+        required: false
+    environment:
+      # Absolute FILE_STORAGE_DIR so object storage never depends on the
+      # container working directory (the Dockerfile bakes the same
+      # default, and the manual GUI setup sets it explicitly). .env does
+      # not set it — without this pin, storage would default to
+      # data/files inside the container layer and be lost on recreate.
+      FILE_STORAGE_DIR: /data/files
+    volumes:
+      # Receipt/vault bytes persist on the NAS share (one folder per
+      # project under appdata), bind-mounted host -> container. The
+      # default matches the manual GUI setup's /appdata/Finance/files
+      # mapping (pool-explicit form); override FILES_HOST_DIR in the
+      # shell/.env only if your pool name differs.
+      - "${FILES_HOST_DIR:-/share/CACHEDEV1_DATA/appdata/Finance/files}:/data/files"
+    healthcheck:
+      # Mirrors the Dockerfile HEALTHCHECK. $$ escapes Compose interpolation
+      # so $PORT is expanded by the container shell, not Compose.
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${PORT:-3000}/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 3s
+      start_period: 15s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
