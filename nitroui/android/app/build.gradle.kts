@@ -63,6 +63,9 @@ android {
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
       signingConfig = signingConfigs.getByName("release")
+      // Release ships arm64 only (real devices); x86_64 stays debug-only
+      // for the emulator. Halves release C++ compile time.
+      ndk { abiFilters += listOf("arm64-v8a") }
     }
   }
 }
