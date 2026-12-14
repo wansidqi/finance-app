@@ -36,33 +36,26 @@ import { INFLOW_TRANSACTION_TYPES, type TransactionInterface } from '../interfac
 import { MALAYSIA_STATE_LABELS } from '../interface/nisab-state'
 import type { LiabilityInterface } from '../interface/liability'
 import type { ZakatTrackerDto } from '../interface/zakat'
-import {
-  getAllocations,
-  getAssetById,
-  getAssetHistory,
-  setAccountTotal,
-  type AssetHistoryEntry,
-} from '../local/asset-service'
-import { getAllLiabilities } from '../local/liability-service'
-import {
-  getCaptureRulesForAccount,
-  getLinkableAccounts,
-  type AccountCaptureRule,
-  type LinkableAccount,
-} from '../local/capture-account-service'
-import { getAllTransactions } from '../local/transaction-service'
-import { getAllCategories } from '../local/zakat-service'
+import type { AccountCaptureRule, LinkableAccount } from '../local/capture-account-service'
 import { round2 } from '../local/money'
+import { useQueryClient } from '@tanstack/react-query'
+import { useGetAllocations, useGetAssetHistory, useGetAssetsById, useSetAccountTotal } from '../services/asset'
+import { useGetLiabilities } from '../services/liability'
+import { useGetTransactions } from '../services/transaction'
+import { useAccountCaptureRules, useLinkableAccounts } from '../services/transaction-capture'
+import { useGetZakatCategories } from '../services/zakat'
 
 // Pixel-exact port of mobile/app/asset/[id].tsx + components/asset/detail-*.tsx,
 // account-{actions,activity,zakat,split,trend,links}.tsx onto nitro primitives.
 // Layout order/geometry mirror mobile: HeroCard (name, verdict, profit, trend,
 // split, held-for-others) -> Set total / Move money actions -> About plate ->
 // Allocations plate -> Zakat plate -> Transactions plate -> Linked plate.
-// Data calls stay nitro's (getAssetById/getAllocations/getAssetHistory/
-// getAllTransactions/getLinkableAccounts/getAllCategories/setAccountTotal,
-// plus getAllLiabilities/getCaptureRulesForAccount for Linked, each degrading
-// to [] on failure). Committed nitro behaviours kept: set-total is an inline
+// Data layer is mobile's too: the ported react-query hooks (services/asset,
+// services/transaction, services/zakat, services/liability,
+// services/transaction-capture) replace the old one-shot Promise.all load;
+// history/transactions/zakat/liabilities/linkable/capture each degrade to []
+// while pending or on failure, allocations stay part of the detail.
+// Committed nitro behaviours kept: set-total is an inline
 // panel in mobile sheet copy (no SetTotalSheet component exists in nitro);
 // allocation rows open AllocationSheet directly (no allocation detail sheet in
 // nitro; its editor carries delete); the header pencil opens AssetSheet's edit
@@ -183,6 +176,9 @@ type TxnRow = {
   subtitle: string
 }
 
+/** One history row, as returned by the asset-history query. */
+type AssetHistoryEntry = NonNullable<ReturnType<typeof useGetAssetHistory>['data']>[number]
+
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
@@ -214,8 +210,7 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
   const winW = useWindowWidth()
   const keyboardInset = useKeyboardInset()
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
-  const [reloadKey, setReloadKey] = useState(0)
+  const queryClient = useQueryClient()
   const [editAccountOpen, setEditAccountOpen] = useState(false)
   const [allocationSheetOpen, setAllocationSheetOpen] = useState(false)
   const [editingAllocation, setEditingAllocation] = useState<AssetAllocation | null>(null)
@@ -229,10 +224,13 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
   const [txnSheetOpen, setTxnSheetOpen] = useState(false)
   const [editingTxn, setEditingTxn] = useState<TransactionInterface | null>(null)
 
-  const handleSaved = () => setReloadKey((k) => k + 1)
+  // Sheet mutations already invalidate their queries on success; this stays
+  // as a harmless blanket refresh for the sheets' onSaved callbacks.
+  const handleSaved = () => {
+    void queryClient.invalidateQueries()
+  }
   const retry = () => {
-    setState({ status: 'loading' })
-    handleSaved()
+    void queryClient.resetQueries()
   }
   const openAddAllocation = () => {
     setEditingAllocation(null)
@@ -244,56 +242,58 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
   }
 
   // Mobile parses with Number(id); empty/NaN/non-finite ids are not found.
+  // The hooks take no enabled flag, so an invalid id queries the harmless
+  // id 0 and the state derivation below short-circuits to not-found before
+  // any of that data is used.
   const rawId = route.params?.id ?? ''
   const assetId = Number(rawId)
   const idValid = rawId.trim().length > 0 && Number.isFinite(assetId)
+  const safeId = idValid ? assetId : 0
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      if (!idValid) {
-        if (!cancelled) setState({ status: 'not-found' })
-        return
-      }
-      try {
-        const asset = await getAssetById(assetId)
-        if (cancelled) return
-        if (!asset) {
-          setState({ status: 'not-found' })
-          return
+  const assetQuery = useGetAssetsById(safeId)
+  const allocationsQuery = useGetAllocations(safeId)
+  const historyQuery = useGetAssetHistory(safeId)
+  const transactionsQuery = useGetTransactions()
+  const linkableQuery = useLinkableAccounts()
+  const zakatQuery = useGetZakatCategories()
+  const liabilitiesQuery = useGetLiabilities()
+  const captureRulesQuery = useAccountCaptureRules(safeId)
+  const { mutateAsync: setAccountTotal } = useSetAccountTotal()
+
+  // Same gating as the old sequential load: the asset resolves first (data
+  // null is not-found, a query error is the error screen), then allocations
+  // as part of the detail; history / transactions / zakat / liabilities /
+  // linkable / capture degrade to [] while pending or on failure.
+  const state: LoadState = !idValid
+    ? { status: 'not-found' }
+    : assetQuery.isError
+      ? {
+          status: 'error',
+          message: assetQuery.error instanceof Error ? assetQuery.error.message : String(assetQuery.error),
         }
-        // Allocations are part of the detail; history / transactions / zakat /
-        // liabilities / capture failures must not sink the whole screen.
-        const [allocations, history, transactions, linkable, zakatCategories, liabilities, captureRules] =
-          await Promise.all([
-            getAllocations(assetId),
-            getAssetHistory(assetId).catch(() => [] as AssetHistoryEntry[]),
-            getAllTransactions().catch(() => [] as TransactionInterface[]),
-            getLinkableAccounts().catch(() => [] as LinkableAccount[]),
-            getAllCategories().catch(() => [] as ZakatTrackerDto[]),
-            getAllLiabilities().catch(() => [] as LiabilityInterface[]),
-            getCaptureRulesForAccount(assetId).catch(() => [] as AccountCaptureRule[]),
-          ])
-        if (cancelled) return
-        setState({
-          status: 'ready',
-          asset,
-          allocations,
-          history,
-          transactions,
-          linkable,
-          zakatCategories,
-          liabilities,
-          captureRules,
-        })
-      } catch (err) {
-        if (!cancelled) setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [assetId, idValid, reloadKey])
+      : assetQuery.data === null
+        ? { status: 'not-found' }
+        : allocationsQuery.isError && assetQuery.data
+          ? {
+              status: 'error',
+              message:
+                allocationsQuery.error instanceof Error
+                  ? allocationsQuery.error.message
+                  : String(allocationsQuery.error),
+            }
+          : !assetQuery.data || !allocationsQuery.data
+            ? { status: 'loading' }
+            : {
+                status: 'ready',
+                asset: assetQuery.data,
+                allocations: allocationsQuery.data,
+                history: historyQuery.data ?? [],
+                transactions: transactionsQuery.data ?? [],
+                linkable: linkableQuery.data ?? [],
+                zakatCategories: zakatQuery.data ?? [],
+                liabilities: liabilitiesQuery.data ?? [],
+                captureRules: captureRulesQuery.data ?? [],
+              }
 
   const ready = state.status === 'ready' ? state : null
   const setTotalTargets = ready ? ready.allocations.filter(canTakeDifference) : []
@@ -325,10 +325,9 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
     setSetTotalError(null)
     ;(async () => {
       try {
-        await setAccountTotal(ready.asset.id, round2(parsed), setTotalTargetId)
+        await setAccountTotal({ assetId: ready.asset.id, total: round2(parsed), allocationId: setTotalTargetId })
         setSetTotalBusy(false)
         setSetTotalOpen(false)
-        handleSaved()
       } catch (err) {
         setSetTotalBusy(false)
         setSetTotalError(err instanceof Error ? err.message : String(err))

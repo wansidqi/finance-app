@@ -7,11 +7,11 @@ import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
 import type { ReceiptAttachmentInterface } from "../../interface/receipt";
 import {
-  addReceipt,
-  deleteReceipt,
   getReceiptData,
-  getReceiptsByTransaction,
-} from "../../local/receipt-service";
+  useAddReceipt,
+  useDeleteReceipt,
+  useGetReceiptsByTransaction,
+} from "../../services/receipt";
 import { getDocumentAsync } from "../../platform/document-picker";
 import { Directory, File, Paths } from "../../platform/file-system";
 import { PdfViewer } from "../../platform/pdf-viewer";
@@ -45,9 +45,12 @@ import { SilverIcon } from "../silver/silver-icon";
  *   offered via `Share.share({ url, title })` (the BackupScreen pattern).
  * - Delete confirmation: when the parent passes `onDeleteRequest` (the
  *   transaction sheet does), it owns the ConfirmDeleteModal as a sibling
- *   AFTER SheetHost so the overlay paints above the sheet scrim, and bumps
- *   `reloadKey` after deleting. Standalone use falls back to an internal
- *   ConfirmDeleteModal.
+ *   AFTER SheetHost so the overlay paints above the sheet scrim; its delete
+ *   mutation invalidates this list's query. Standalone use falls back to an
+ *   internal ConfirmDeleteModal.
+ * - Data is react-query (mobile parity): useGetReceiptsByTransaction reads,
+ *   useAddReceipt/useDeleteReceipt write and invalidate; getReceiptData
+ *   (binary fetch for preview/share) stays a direct call from services/receipt.
  * - Attach/download/delete errors are non-fatal: they render inline under
  *   the header row (mobile used Alert) and never touch the surrounding
  *   save flow.
@@ -64,8 +67,6 @@ type Props = {
   onRequireTransactionId?: () => Promise<number>;
   /** Parent-owned delete confirmation (see header note). */
   onDeleteRequest?: (receipt: ReceiptAttachmentInterface) => void;
-  /** Bump to reload the list (e.g. after the parent deletes a receipt). */
-  reloadKey?: number;
 };
 
 type Picked = { uri: string; fileName: string; mimeType: string };
@@ -80,39 +81,26 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function ReceiptsSection({ transactionId, onRequireTransactionId, onDeleteRequest, reloadKey }: Props) {
-  const [receipts, setReceipts] = useState<ReceiptAttachmentInterface[]>([]);
-  const [loading, setLoading] = useState(false);
+export function ReceiptsSection({ transactionId, onRequireTransactionId, onDeleteRequest }: Props) {
+  const { data: receipts = [], isLoading: loading, isError, error: queryError } = useGetReceiptsByTransaction(transactionId);
+  const { mutateAsync: addReceipt } = useAddReceipt();
+  const { mutateAsync: deleteReceipt } = useDeleteReceipt(transactionId ?? 0);
   const [attaching, setAttaching] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
-  const [viewing, setViewing] = useState<ReceiptAttachmentInterface | null>(null);
+  const [viewingId, setViewingId] = useState<number | null>(null);
+  // Derived from the (query-backed) list, so a delete — ours or the parent's,
+  // via invalidation — closes a preview of the removed receipt by itself.
+  const viewing = receipts.find((r) => r.id === viewingId) ?? null;
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // A new transaction context starts clean: no stale preview or action error.
+  // (The query is disabled for a null transactionId, so `receipts` is [].)
   useEffect(() => {
-    setViewing(null);
+    setViewingId(null);
     setAttachError(null);
-    if (transactionId == null) {
-      setReceipts([]);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    getReceiptsByTransaction(transactionId)
-      .then((rows) => {
-        if (!cancelled) setReceipts(rows);
-      })
-      .catch((err) => {
-        if (!cancelled) setAttachError(errorMessage(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [transactionId, reloadKey]);
+  }, [transactionId]);
 
   const resolveTransactionId = async (): Promise<number> => {
     if (transactionId != null) return transactionId;
@@ -126,16 +114,14 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId, onDelet
     // the picker never leaves a draft behind (mobile's order too).
     const id = await resolveTransactionId();
     for (const asset of picked) {
-      const bytes = await new File(asset.uri).bytes();
+      // The mutation reads the file's bytes itself and invalidates the list.
       await addReceipt({
         transaction_id: id,
+        uri: asset.uri,
         file_name: asset.fileName,
         mime_type: asset.mimeType,
-        bytes,
       });
     }
-    const rows = await getReceiptsByTransaction(id);
-    setReceipts(rows);
     haptic.success();
   };
 
@@ -235,8 +221,7 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId, onDelet
       try {
         await deleteReceipt(deletingId);
         haptic.success();
-        setReceipts((rows) => rows.filter((r) => r.id !== deletingId));
-        if (viewing?.id === deletingId) setViewing(null);
+        if (viewingId === deletingId) setViewingId(null);
         setDeletingId(null);
       } catch (err) {
         haptic.error();
@@ -247,6 +232,10 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId, onDelet
       }
     })();
   };
+
+  // Load failures surface where the old effect-load put them: inline, as an
+  // attach error. Action errors (attach/download/delete) take precedence.
+  const shownAttachError = attachError ?? (isError && !attaching ? errorMessage(queryError) : null);
 
   // Mobile's status line: blank (a space) while the list loads.
   const statusText = attaching
@@ -274,7 +263,7 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId, onDelet
         <AttachButton icon="document-attach-outline" onPress={handleChooseDocument} disabled={attaching} />
       </View>
 
-      {attachError ? <AppText {...errorText()}>{attachError}</AppText> : null}
+      {shownAttachError ? <AppText {...errorText()}>{shownAttachError}</AppText> : null}
 
       {loading || receipts.length === 0 ? null : (
         <View>
@@ -283,7 +272,7 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId, onDelet
               key={receipt.id}
               receipt={receipt}
               busy={downloadingId === receipt.id}
-              onOpen={() => setViewing(receipt)}
+              onOpen={() => setViewingId(receipt.id)}
               onDownload={() => handleDownload(receipt)}
               onDelete={() => requestDelete(receipt)}
             />
@@ -291,7 +280,7 @@ export function ReceiptsSection({ transactionId, onRequireTransactionId, onDelet
         </View>
       )}
 
-      {viewing ? <ReceiptPreview receipt={viewing} onClose={() => setViewing(null)} /> : null}
+      {viewing ? <ReceiptPreview receipt={viewing} onClose={() => setViewingId(null)} /> : null}
 
       {onDeleteRequest ? null : (
         <ConfirmDeleteModal

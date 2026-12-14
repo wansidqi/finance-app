@@ -3,10 +3,10 @@ import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
 import type { LiabilityInterface } from "../../interface/liability";
-import { getAllAllocations } from "../../local/asset-service";
-import { payLiability } from "../../local/commitment-payment";
 import { round2 } from "../../local/money";
 import { today } from "../../local/recurring-service";
+import { useGetAllAllocations } from "../../services/asset";
+import { usePayLiability } from "../../services/liability";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
 import { AppText } from "../silver/app-text";
@@ -27,14 +27,15 @@ import { SilverButton } from "../silver/silver-button";
 // inline "Pay Now" button becomes the footer action.
 //
 // Differences from mobile, per the nitro port conventions:
-// - Account choices come from getAllAllocations() filtered to cash,
+// - Account choices come from useGetAllAllocations() filtered to cash,
 //   non-live-gold lines, one (default/payment) line per account — the same
 //   rule transaction-sheet.tsx applies — instead of useLinkableAccounts().
 //   The dropdown value is the account id (asset_id), which is what
 //   payLiability's `assetId` takes; the service resolves the payment line.
-// - Mobile's inline form has no date (payLiability stamps now); here the
-//   shared DateField (default today) supplies `paidAt` as UTC-midnight ISO,
-//   the same ymdToIso conversion transaction-sheet.tsx uses.
+// - The shared DateField (default today) and its YYYY-MM-DD validation are
+//   kept, and the chosen day is forwarded as paidAt (usePayLiability accepts
+//   the optional paidAt the local service already supports; mobile's pay
+//   form has no date field, so this is a nitro-retained behaviour).
 // - The amount box follows mobile's inline input look (min-height 48,
 //   radius 12, ink-soft border on ground, padding 12/8) rather than the
 //   raised sheet field, mirroring the mobile pay form exactly.
@@ -50,7 +51,7 @@ type Props = {
   onSaved?: () => void;
 };
 
-type Alloc = Awaited<ReturnType<typeof getAllAllocations>>[number];
+type Alloc = NonNullable<ReturnType<typeof useGetAllAllocations>["data"]>[number];
 
 /** Dropdown value for "no account": the payment is recorded without moving any balance. */
 const NO_ACCOUNT = "none";
@@ -75,8 +76,8 @@ function ymdToIso(ymd: string): string | null {
 
 export function PayNowSheet({ visible, liability, onClose, onSaved }: Props) {
   const { error, isVisible, hideError, showError } = useErrorModal();
-
-  const [accounts, setAccounts] = useState<Alloc[]>([]);
+  const allocationsQuery = useGetAllAllocations();
+  const payMutation = usePayLiability(liability?.id ?? 0);
   const [amount, setAmount] = useState("");
   /** "" = nothing chosen yet (mirrors mobile's undefined); NO_ACCOUNT = deliberately none. */
   const [payFrom, setPayFrom] = useState("");
@@ -96,19 +97,11 @@ export function PayNowSheet({ visible, liability, onClose, onSaved }: Props) {
     setAttempted(false);
     setTouched({ amount: false, payFrom: false, date: false });
     setSeedKey((k) => k + 1);
-
-    let cancelled = false;
-    getAllAllocations()
-      .then((rows) => {
-        if (!cancelled) setAccounts(rows);
-      })
-      .catch(() => {
-        if (!cancelled) setAccounts([]);
-      });
-    return () => {
-      cancelled = true;
-    };
   }, [visible, liability]);
+
+  // Same choice set as the direct getAllAllocations() load: a failed fetch
+  // degrades to no accounts (only the "No account" option), as before.
+  const accounts = useMemo<Alloc[]>(() => allocationsQuery.data ?? [], [allocationsQuery.data]);
 
   // Cash, non-live-gold lines only: gold/stock/crypto are valued by quantity
   // and price, not moved by payments (transaction-sheet's cashLines rule).
@@ -147,18 +140,18 @@ export function PayNowSheet({ visible, liability, onClose, onSaved }: Props) {
     if (!liability) return;
     setAttempted(true);
     if (!isComplete) return;
-    const paidAt = ymdToIso(dateText);
-    if (paidAt == null || amountNum == null) return;
+    if (amountNum == null) return;
     setBusy(true);
     try {
-      // commitment-payment.payLiability records the expense from the chosen
-      // account's payment line (or none), logs the payment, and pays a
-      // debt's balance down (liability-settlement.settleLiabilityLocal).
-      // Mobile's usePayLiability hook wraps this same fn without paidAt.
-      await payLiability(liability.id, {
+      // usePayLiability records the expense from the chosen account's
+      // payment line (or none), logs the payment, and pays a debt's balance
+      // down; its onSuccess invalidates the liabilities/transactions queries.
+      await payMutation.mutateAsync({
         amount: round2(amountNum),
         assetId: payFrom === NO_ACCOUNT ? null : Number(payFrom),
-        paidAt,
+        // Forward the DateField's chosen day (validated above) as the
+        // payment date; the service stamps now only when omitted.
+        paidAt: ymdToIso(dateText) ?? undefined,
       });
       haptic.success();
       onSaved?.();

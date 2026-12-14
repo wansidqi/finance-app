@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { List, ListDataSource, ScrollView, ScrollViewContent, TapGestureRecognizer, View, type ListRenderers } from 'nitro-ui-renderer'
 import { AppText } from '../components/silver/app-text'
 import { ErrorState, LoadingRows } from '../components/silver/screen-state'
@@ -19,7 +19,7 @@ import { formatFriendlyDate } from '../constants/format'
 import { goBack } from '../hooks/use-destination-nav'
 import type { ReminderInterface } from '../interface/reminder'
 import { computeNextDueDate } from '../local/reminder-recurrence'
-import { deleteReminder, getAllReminders, pauseReminder, updateReminder } from '../local/reminder-service'
+import { useDeleteReminder, useGetReminders, useUpdateReminder } from '../services/reminder'
 import { syncReminderNotifications } from '../services/reminder-notifications'
 
 // Pixel-exact port of mobile/components/reminders/index.tsx: HeroCard naming
@@ -431,8 +431,6 @@ type LoadState =
 export function RemindersScreen() {
   const { error, isVisible, hideError, showError } = useErrorModal()
   const [dataSource] = useState(createDataSource)
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
-  const [reminders, setReminders] = useState<ReminderInterface[] | null>(null)
   const [tab, setTab] = useState<Tab>('upcoming')
   const [busyId, setBusyId] = useState<number | null>(null)
   const [refreshing, setRefreshing] = useState(false)
@@ -440,46 +438,41 @@ export function RemindersScreen() {
   const [sheetVisible, setSheetVisible] = useState(false)
   const [editingReminder, setEditingReminder] = useState<ReminderInterface | null>(null)
   const [deletingId, setDeletingId] = useState<number | null>(null)
-  const [deleting, setDeleting] = useState(false)
-  const [reloadKey, setReloadKey] = useState(0)
-  const remindersRef = useRef<ReminderInterface[]>([])
 
-  function applyReminders(list: ReminderInterface[]) {
-    remindersRef.current = list
-    setReminders(list)
-  }
+  // Mobile parity (mobile/components/reminders/index.tsx): the list is the
+  // useGetReminders query and mutations invalidate ["reminders"]. The
+  // loading/error plates show only when there is no cached list yet, so a
+  // failed post-action refetch keeps the list up with the inline action
+  // error, as before.
+  const remindersQuery = useGetReminders()
+  const { mutateAsync: updateReminder } = useUpdateReminder()
+  const { mutateAsync: deleteReminder, isPending: deleting } = useDeleteReminder()
+  const reminders = remindersQuery.data ?? null
+  const state: LoadState =
+    remindersQuery.isError && reminders == null
+      ? {
+          status: 'error',
+          message: remindersQuery.error instanceof Error ? remindersQuery.error.message : String(remindersQuery.error),
+        }
+      : reminders == null
+        ? { status: 'loading' }
+        : { status: 'ready' }
 
+  // Refetch (the query fn is getAllReminders) so the manual notification
+  // sync below always runs against the post-mutation list, as the old
+  // reloadAndSync did. Throws on a failed refetch so callers surface it in
+  // the inline action error rather than the error plate.
   async function reloadAndSync() {
-    const list = await getAllReminders()
-    applyReminders(list)
+    const result = await remindersQuery.refetch()
+    if (result.error) throw result.error
+    const list = result.data
+    if (!list) return
     try {
       await syncReminderNotifications(list)
     } catch {
       // ignored -- notifications resync on next launch/change
     }
   }
-
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const list = await getAllReminders()
-        if (cancelled) return
-        applyReminders(list)
-        setState({ status: 'ready' })
-        setRefreshing(false)
-      } catch (err) {
-        if (!cancelled) {
-          setRefreshing(false)
-          setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reloadKey])
 
   // Rebuild all cells whenever anything they render changes.
   useEffect(() => {
@@ -533,15 +526,19 @@ export function RemindersScreen() {
   }, [dataSource, reminders, tab, busyId, state.status])
 
   async function handleTogglePause(id: number) {
-    const reminder = remindersRef.current.find((r) => r.id === id)
+    const reminder = reminders?.find((r) => r.id === id)
     if (!reminder || reminder.status === 'COMPLETED') return
     setActionError(null)
     setBusyId(id)
     try {
+      // No pause hook exists (and mobile has no pause control — this footer
+      // action is a nitro addition): the local pauseReminder was exactly
+      // updateReminder(id, { status: 'PAUSED' }), so toggling the status
+      // through useUpdateReminder keeps identical semantics.
       if (reminder.status === 'PAUSED') {
-        await updateReminder(id, { status: 'ACTIVE' })
+        await updateReminder({ id, data: { status: 'ACTIVE' } })
       } else {
-        await pauseReminder(id)
+        await updateReminder({ id, data: { status: 'PAUSED' } })
       }
     } catch (err) {
       setBusyId(null)
@@ -558,7 +555,7 @@ export function RemindersScreen() {
   }
 
   async function handleMarkPaid(id: number) {
-    const reminder = remindersRef.current.find((r) => r.id === id)
+    const reminder = reminders?.find((r) => r.id === id)
     if (!reminder || reminder.status !== 'ACTIVE') return
     if (!reminder.is_overdue && !reminder.is_due_today) return
     setActionError(null)
@@ -570,7 +567,7 @@ export function RemindersScreen() {
         reminder.recurrence_interval_days,
       )
       if (next) {
-        await updateReminder(id, { next_due_date: next.toISOString() })
+        await updateReminder({ id, data: { next_due_date: next.toISOString() } })
       } else {
         // One-time: no next cycle, and mobile considers it done by deleting.
         await deleteReminder(id)
@@ -590,7 +587,6 @@ export function RemindersScreen() {
   }
 
   async function handleDelete(id: number) {
-    setDeleting(true)
     try {
       await deleteReminder(id)
       setDeletingId(null)
@@ -598,8 +594,6 @@ export function RemindersScreen() {
     } catch (err) {
       setDeletingId(null)
       showError({ message: err instanceof Error ? err.message : 'Failed to delete reminder' })
-    } finally {
-      setDeleting(false)
     }
   }
 
@@ -622,17 +616,20 @@ export function RemindersScreen() {
   }
 
   function openEditSheet(id: number) {
-    const reminder = remindersRef.current.find((r) => r.id === id)
+    const reminder = reminders?.find((r) => r.id === id)
     if (!reminder) return
     setEditingReminder(reminder)
     setSheetVisible(true)
   }
 
+  // The sheet's mutations already invalidate ["reminders"], so this explicit
+  // refetch is redundant but harmless — kept (with the onSaved signature) as
+  // the sheet's saved signal, refreshing the list exactly as before.
   async function handleSheetSaved() {
     setActionError(null)
     try {
-      const list = await getAllReminders()
-      applyReminders(list)
+      const result = await remindersQuery.refetch()
+      if (result.error) throw result.error
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
     }
@@ -651,7 +648,9 @@ export function RemindersScreen() {
   onDeleteRequest = (id) => setDeletingId(id)
   onTabSelect = (next) => setTab(next)
 
-  const reload = () => setReloadKey((k) => k + 1)
+  const reload = () => {
+    void remindersQuery.refetch()
+  }
 
   return (
     <ScreenFrame

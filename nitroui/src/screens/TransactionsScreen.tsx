@@ -39,19 +39,21 @@ import {
   TRANSACTION_TYPE_LABELS,
 } from '../components/transactions/category'
 import { INFLOW_TRANSACTION_TYPES, type TransactionInterface } from '../interface/transaction'
-import { acknowledgeTransaction, deleteTransaction, getAllTransactions } from '../local/transaction-service'
-import { getLinkableAccounts } from '../local/capture-account-service'
 import {
-  FREQUENCY_WORDS,
-  formatDue,
-  getDueRepeats,
-  getRepeats,
-  missedCount,
-  recordRepeat,
-  skipRepeat,
-  stopRepeat,
-  type Repeat,
-} from '../local/recurring-service'
+  useAcknowledgeTransaction,
+  useDeleteTransaction,
+  useGetTransactions,
+} from '../services/transaction'
+import { useLinkableAccounts } from '../services/transaction-capture'
+import {
+  useDueRepeats,
+  useRecordRepeat,
+  useRepeats,
+  useSkipRepeat,
+  useStopRepeat,
+} from '../services/recurring'
+import { useQueryClient } from '@tanstack/react-query'
+import { FREQUENCY_WORDS, formatDue, missedCount, type Repeat } from '../local/recurring-service'
 import { useFormatRM } from '../hooks/use-format-rm'
 import {
   captureHealth,
@@ -1003,19 +1005,36 @@ function SetupLink({ label, onPress }: { label: string; onPress: () => void }) {
 // Screen
 // ---------------------------------------------------------------------------
 
-type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready' }
-
 export function TransactionsScreen() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
+  const queryClient = useQueryClient()
   const [dataSource] = useState(createDataSource)
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
+  // React-query reads (mobile index.tsx parity): the ledger gates the
+  // skeleton/error state; accounts/repeats are supporting data (subtitles,
+  // Repeating tab) and degrade to [] like mobile's independent queries.
+  // Mutations invalidate these queries, so no manual reload is needed.
+  const transactionsQuery = useGetTransactions()
+  const accountsQuery = useLinkableAccounts()
+  const repeatsQuery = useRepeats()
+  const dueQuery = useDueRepeats()
+  const { mutateAsync: recordRepeat } = useRecordRepeat()
+  const { mutateAsync: skipRepeat } = useSkipRepeat()
+  const { mutateAsync: stopRepeat } = useStopRepeat()
+  const { mutateAsync: acknowledgeTransaction } = useAcknowledgeTransaction()
+  const { mutateAsync: deleteTransaction } = useDeleteTransaction()
   // Raw (unmasked) rows; every label is (re)derived from them whenever the period,
   // paging, list tab or hide-amounts toggle changes, so none of those refetch.
-  const [transactions, setTransactions] = useState<TransactionInterface[]>([])
-  const [repeats, setRepeats] = useState<Repeat[]>([])
-  const [dueRepeats, setDueRepeats] = useState<Repeat[]>([])
-  const [accountNames, setAccountNames] = useState<Map<number, string>>(new Map())
-  const [repeatNames, setRepeatNames] = useState<Map<number, string>>(new Map())
+  const transactions = transactionsQuery.data ?? []
+  const repeats = repeatsQuery.data ?? []
+  const dueRepeats = dueQuery.data ?? []
+  const accountNames = useMemo(
+    () => new Map((accountsQuery.data ?? []).map((a) => [a.allocation_id, a.display_name])),
+    [accountsQuery.data],
+  )
+  const repeatNames = useMemo(
+    () => new Map((accountsQuery.data ?? []).map((a) => [a.allocation_id, a.account_name])),
+    [accountsQuery.data],
+  )
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editingTxn, setEditingTxn] = useState<TransactionInterface | null>(null)
   const [refreshing, setRefreshing] = useState(false)
@@ -1035,47 +1054,23 @@ export function TransactionsScreen() {
   const canCapture = captureMode() != null
   const captureIssue = useCaptureIssue(canCapture && !setupOpen)
 
-  const load = useCallback(async (opts?: { refreshing?: boolean }) => {
-    const isRefresh = opts?.refreshing === true
-    if (isRefresh) setRefreshing(true)
-    try {
-      const [txRes, accountsRes, repeatsRes, dueRes] = await Promise.allSettled([
-        getAllTransactions(),
-        getLinkableAccounts(),
-        getRepeats(),
-        getDueRepeats(),
-      ])
-      if (txRes.status === 'rejected') throw txRes.reason
-      setTransactions(txRes.value)
-      // Accounts/repeats are supporting data (subtitles, Repeating tab): a failure
-      // there leaves the ledger usable, unlike mobile's independent hooks.
-      if (accountsRes.status === 'fulfilled') {
-        setAccountNames(new Map(accountsRes.value.map((a) => [a.allocation_id, a.display_name])))
-        setRepeatNames(new Map(accountsRes.value.map((a) => [a.allocation_id, a.account_name])))
-      }
-      if (repeatsRes.status === 'fulfilled') setRepeats(repeatsRes.value)
-      if (dueRes.status === 'fulfilled') setDueRepeats(dueRes.value)
-      setState({ status: 'ready' })
-    } catch (err) {
-      // A failed pull-to-refresh keeps the list already on screen.
-      if (!isRefresh) {
-        setState({
-          status: 'error',
-          message: err instanceof Error ? err.message : String(err),
-        })
-      }
-    } finally {
-      if (isRefresh) setRefreshing(false)
-    }
-  }, [])
-
+  // Pull-to-refresh refetches every read; a failed refresh keeps the list
+  // already on screen (react-query retains the previous data on refetch error).
   const onRefresh = useCallback(() => {
-    void load({ refreshing: true })
-  }, [load])
+    setRefreshing(true)
+    void Promise.allSettled([
+      transactionsQuery.refetch(),
+      accountsQuery.refetch(),
+      repeatsQuery.refetch(),
+      dueQuery.refetch(),
+    ]).finally(() => setRefreshing(false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transactionsQuery.refetch, accountsQuery.refetch, repeatsQuery.refetch, dueQuery.refetch])
 
-  useEffect(() => {
-    void load()
-  }, [load])
+  // Retry from the error state: reset the ledger query so it refetches cleanly.
+  const retryLoad = useCallback(() => {
+    void queryClient.resetQueries({ queryKey: ['transactions'] })
+  }, [queryClient])
 
   const inView = useMemo(() => transactions.filter((t) => inPeriod(period, t.occurred_at)), [transactions, period])
   const bounds = useMemo(
@@ -1139,8 +1134,13 @@ export function TransactionsScreen() {
   // A group cut by "Show more" would show a partial total, so only full groups carry one.
   const lastGroupComplete = visible.length === inView.length
 
-  const loading = state.status === 'loading'
-  const hasData = !loading && state.status === 'ready' && transactions.length > 0
+  const loading = transactionsQuery.isPending
+  const loadErrorMessage = transactionsQuery.isError
+    ? transactionsQuery.error instanceof Error
+      ? transactionsQuery.error.message
+      : String(transactionsQuery.error)
+    : null
+  const hasData = !loading && !transactionsQuery.isError && transactions.length > 0
 
   // Sign sits between the "RM" mark and the digits; the hidden mask is left as is (mobile).
   const netAmount = hideAmounts
@@ -1334,9 +1334,10 @@ export function TransactionsScreen() {
     setEditingTxn(null)
   }
 
+  // The save/delete/repeat mutations invalidate the queries above, so
+  // closing the sheet is all that is left to do here.
   const handleSaved = () => {
     closeSheet()
-    void load()
   }
 
   const errorPayload = (err: unknown) => {
@@ -1351,9 +1352,8 @@ export function TransactionsScreen() {
     setDueBusyId(id)
     try {
       if (action === 'record') await recordRepeat(id)
-      else await skipRepeat(id, action === 'skipAll')
+      else await skipRepeat({ id, all: action === 'skipAll' })
       haptic.success()
-      await load()
     } catch (err) {
       haptic.error()
       showError(errorPayload(err))
@@ -1373,7 +1373,6 @@ export function TransactionsScreen() {
     try {
       await stopRepeat(id)
       haptic.success()
-      await load()
     } catch (err) {
       haptic.error()
       showError(errorPayload(err))
@@ -1389,7 +1388,6 @@ export function TransactionsScreen() {
       await acknowledgeTransaction(duplicateTxn.id)
       haptic.success()
       setDuplicateTxn(null)
-      await load()
     } catch (err) {
       haptic.error()
       showError(errorPayload(err))
@@ -1406,7 +1404,6 @@ export function TransactionsScreen() {
       haptic.success()
       setDeletingTxn(null)
       setDuplicateTxn(null)
-      await load()
     } catch (err) {
       haptic.error()
       setDeletingTxn(null)
@@ -1470,9 +1467,9 @@ export function TransactionsScreen() {
         <View layout={{ flex: 1, paddingHorizontal: CONTENT_INSET, paddingTop: 8 }}>
           <LoadingRows />
         </View>
-      ) : state.status === 'error' ? (
+      ) : transactionsQuery.isError ? (
         <View layout={{ flex: 1, paddingHorizontal: CONTENT_INSET, paddingTop: 8 }}>
-          <ErrorState message={state.message} onRetry={() => void load()} />
+          <ErrorState message={loadErrorMessage ?? ''} onRetry={retryLoad} />
         </View>
       ) : !hasData ? (
         <View layout={{ flex: 1, paddingHorizontal: CONTENT_INSET, paddingTop: 8 }}>

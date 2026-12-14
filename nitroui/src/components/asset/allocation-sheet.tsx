@@ -17,12 +17,12 @@ import { palette } from "../../constants/palette";
 import { hideAmountsAtom } from "../../state/privacy.state";
 import type { AssetAllocation, AssetCategory } from "../../interface/asset";
 import {
-  addAllocation,
-  deleteAllocation,
-  moveBetweenAllocations,
-  setDefaultAllocation,
-  updateAllocation,
-} from "../../local/asset-service";
+  useAddAllocation,
+  useDeleteAllocation,
+  useMoveBetweenAllocations,
+  useSetDefaultAllocation,
+  useUpdateAllocation,
+} from "../../services/asset";
 import { round2 } from "../../local/money";
 
 // Pixel port of mobile/components/asset/allocation-sheet.tsx (create + edit
@@ -58,6 +58,10 @@ const toAmountText = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed
 export function AllocationSheet({ visible, onClose, asset, allocation, onSaved }: Props) {
   const isEditing = !!allocation;
   const { error, isVisible, hideError, showError } = useErrorModal();
+  const { mutateAsync: addAllocation } = useAddAllocation();
+  const { mutateAsync: updateAllocation } = useUpdateAllocation();
+  const { mutateAsync: deleteAllocation } = useDeleteAllocation();
+  const { mutateAsync: setDefaultAllocation } = useSetDefaultAllocation();
 
   const [label, setLabel] = useState("");
   const [category, setCategory] = useState<AssetCategory>("CASH");
@@ -166,7 +170,7 @@ export function AllocationSheet({ visible, onClose, asset, allocation, onSaved }
         use_live_gold_price: useLive,
       };
       const saved = allocation
-        ? await updateAllocation(allocation.id, payload)
+        ? await updateAllocation({ id: allocation.id, ...payload })
         : await addAllocation({ asset_id: asset.id, ...payload });
       if (isDefault && !saved.is_default) await setDefaultAllocation(saved.id);
       haptic.success();
@@ -434,6 +438,7 @@ type MoveMoneyProps = {
 
 export function MoveMoneySheet({ visible, onClose, asset, allocations, formatRM, onSaved }: MoveMoneyProps) {
   const { error, isVisible, hideError, showError } = useErrorModal();
+  const { mutateAsync: moveBetweenAllocations } = useMoveBetweenAllocations();
   const [hideAmounts] = useAtom(hideAmountsAtom);
   const [value, setValue] = useState("");
   const [fromId, setFromId] = useState<number | null>(null);
@@ -478,7 +483,7 @@ export function MoveMoneySheet({ visible, onClose, asset, allocations, formatRM,
     if (!from || !to) return;
     setBusy(true);
     try {
-      await moveBetweenAllocations(from.id, to.id, parsed);
+      await moveBetweenAllocations({ fromId: from.id, toId: to.id, amount: parsed });
       haptic.success();
       onSaved?.();
       onClose();

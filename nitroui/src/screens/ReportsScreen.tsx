@@ -31,9 +31,9 @@ import { haptic } from '../constants/motion'
 import { CONTENT_INSET, palette } from '../constants/palette'
 import { useDestinationNav } from '../hooks/use-destination-nav'
 import { useFormatRM } from '../hooks/use-format-rm'
-import type { TransactionInterface } from '../interface/transaction'
-import type { ZakatTrackerDto } from '../interface/zakat'
-import type { TaxReliefCategorySummary } from '../interface/tax-relief'
+import { useGetReliefSummary } from '../services/tax-relief'
+import { useGetTransactions } from '../services/transaction'
+import { useGetZakatCategories } from '../services/zakat'
 import {
   buildPeriodHistory,
   buildPeriodReport,
@@ -44,9 +44,6 @@ import {
   type IncomeSliceKey,
   type Slice,
 } from '../local/report'
-import { getReliefSummary } from '../local/tax-relief-service'
-import { getAllTransactions } from '../local/transaction-service'
-import { getAllCategories } from '../local/zakat-service'
 
 // Pixel-exact port of mobile/components/reports/index.tsx (+ donut.tsx,
 // history-chart.tsx, skeleton-loader.tsx): ScreenFrame, period pill +
@@ -528,62 +525,31 @@ function LinkRow({
   )
 }
 
-type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready' }
-
 export function ReportsScreen() {
   const nav = useDestinationNav()
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
-  const [status, setStatus] = useState<LoadState>({ status: 'loading' })
-  const [transactions, setTransactions] = useState<TransactionInterface[]>([])
-  const [zakatCats, setZakatCats] = useState<ZakatTrackerDto[]>([])
-  const [relief, setRelief] = useState<TaxReliefCategorySummary[]>([])
-  const [reloadNonce, setReloadNonce] = useState(0)
+  const transactionsQuery = useGetTransactions()
+  const zakatCatsQuery = useGetZakatCategories()
   const [period, setPeriod] = useState<Period>(() => periodContaining('month', new Date()))
+  const year = period.start.getFullYear()
+  // Zakat categories and the relief summary fail soft to empty (as the
+  // previous direct loads did); only a transactions failure is an error.
+  const reliefQuery = useGetReliefSummary(year)
+  const transactions = transactionsQuery.data ?? []
+  const zakatCats = zakatCatsQuery.data ?? []
+  const relief = reliefQuery.data ?? []
   const [tab, setTab] = useState<Tab>('expenses')
   const [selectedSlice, setSelectedSlice] = useState<string | null>(null)
 
   const kindInfo = REPORT_KINDS.find((k) => k.key === period.kind) ?? REPORT_KINDS[2]
-  const year = period.start.getFullYear()
   const phrase = periodPhrase(period, new Date())
   const money = (n: number) => formatRM(n, { decimals: true })
   const colors = seriesColors()
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const [txns, cats] = await Promise.all([
-          getAllTransactions(),
-          getAllCategories().catch((): ZakatTrackerDto[] => []),
-        ])
-        if (cancelled) return
-        setTransactions(txns)
-        setZakatCats(cats)
-        setStatus({ status: 'ready' })
-      } catch (err) {
-        if (!cancelled) setStatus({ status: 'error', message: err instanceof Error ? err.message : String(err) })
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [reloadNonce])
-
-  useEffect(() => {
-    let cancelled = false
-    getReliefSummary(year)
-      .then((rows) => {
-        if (!cancelled) setRelief(rows)
-      })
-      .catch(() => {
-        if (!cancelled) setRelief([])
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [year])
-
-  const reload = () => setReloadNonce((n) => n + 1)
+  const reload = () => {
+    void transactionsQuery.refetch()
+    void zakatCatsQuery.refetch()
+  }
 
   const changePeriod = (next: Period) => {
     setPeriod(next)
@@ -662,7 +628,12 @@ export function ReportsScreen() {
   const selected = chart.slices.find((s) => s.key === selectedSlice) ?? null
   const centerLabel = selected ? chart.labels[selected.key] : chart.totalLabel
   const centerValue = selected ? money(selected.amount) : money(Math.abs(chart.total))
-  const loading = status.status === 'loading'
+  const loadError = transactionsQuery.isError
+    ? transactionsQuery.error instanceof Error
+      ? transactionsQuery.error.message
+      : String(transactionsQuery.error)
+    : null
+  const loading = !loadError && (transactionsQuery.isLoading || zakatCatsQuery.isLoading)
   const hasAny = transactions.length > 0
   const net = report.savings.net
   // Sign-less while hidden (mobile renders "-RM****" for a negative net).
@@ -699,7 +670,7 @@ export function ReportsScreen() {
     >
       <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
         <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}>
-          {status.status === 'ready' && !hasAny ? (
+          {!loading && !loadError && !hasAny ? (
             <Plate>
               <AppText color={palette.inkSoft} fontSize={14} lineHeight={20}>
                 Reports are built from your transactions. Record some income and expenses in Activity and they will show up here by day, week and month.
@@ -771,9 +742,9 @@ export function ReportsScreen() {
 
               {loading ? (
                 <ReportsSkeleton />
-              ) : status.status === 'error' ? (
+              ) : loadError ? (
                 <View layout={{ marginTop: 16 }}>
-                  <ErrorState message={`Couldn't load your reports. ${status.message}`} onRetry={reload} />
+                  <ErrorState message={`Couldn't load your reports. ${loadError}`} onRetry={reload} />
                 </View>
               ) : (
                 <>

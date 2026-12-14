@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { List, ListDataSource, ScrollView, ScrollViewContent, TapGestureRecognizer, View, type ListRenderers } from 'nitro-ui-renderer'
 import { AppText } from '../components/silver/app-text'
 import { EmptyState, ErrorState, LoadingRows } from '../components/silver/screen-state'
@@ -16,7 +16,8 @@ import { CONTENT_INSET, palette } from '../constants/palette'
 import { useFormatRM } from '../hooks/use-format-rm'
 import { goBack, navigateToLiabilityDetail } from '../hooks/use-destination-nav'
 import type { LiabilityInterface } from '../interface/liability'
-import { getAllLiabilities } from '../local/liability-service'
+import { useQueryClient } from '@tanstack/react-query'
+import { useGetLiabilities } from '../services/liability'
 
 // Pixel-exact port of mobile/components/liability/index.tsx ("My Liabilities"):
 // ScreenFrame + HeroCard, then Debts / Commitments sections, each ONE plate
@@ -362,55 +363,45 @@ type LoadState =
 
 export function CommitmentsScreen() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
+  const queryClient = useQueryClient()
+  const liabilitiesQuery = useGetLiabilities()
   const [dataSource] = useState(createDataSource)
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [showLiabilitySheet, setShowLiabilitySheet] = useState(false)
   const [payTarget, setPayTarget] = useState<LiabilityInterface | null>(null)
-  const [reloadKey, setReloadKey] = useState(0)
-  const [refreshing, setRefreshing] = useState(false)
-  // Raw (unmasked) liabilities; row + hero labels are (re)derived through
-  // formatRM whenever the hide-amounts toggle flips, so masking needs no
-  // refetch (mobile useFormatRM semantics).
-  const [liabilities, setLiabilities] = useState<LiabilityInterface[] | null>(null)
-  const liabilitiesRef = useRef<LiabilityInterface[]>([])
+  // Raw (unmasked) liabilities from the query; row + hero labels are
+  // (re)derived through formatRM whenever the hide-amounts toggle flips, so
+  // masking needs no refetch (mobile useFormatRM semantics).
+  const liabilities = liabilitiesQuery.data ?? null
   onPayLiability = (liabilityId: number) => {
-    const liability = liabilitiesRef.current.find((l) => l.id === liabilityId)
+    const liability = (liabilitiesQuery.data ?? []).find((l) => l.id === liabilityId)
     if (liability) setPayTarget(liability)
   }
 
   useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const rows = await getAllLiabilities()
-        if (cancelled) return
-        liabilitiesRef.current = rows
-        setLiabilities(rows)
-        setRefreshing(false)
-      } catch (err) {
-        if (!cancelled) {
-          setRefreshing(false)
-          setState({
-            status: 'error',
-            message: err instanceof Error ? err.message : String(err),
-          })
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [reloadKey])
-
-  useEffect(() => {
     if (!liabilities) return
     dataSource.replaceData(toListItems(liabilities, formatRM))
-    setState({ status: 'ready', count: liabilities.length })
     // formatRM reads hideAmounts from the hook, so a flip rebuilds the rows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataSource, liabilities, hideAmounts])
 
-  const reload = () => setReloadKey((k) => k + 1)
+  // Mutations already invalidate ["liabilities"] on success (mobile parity);
+  // the sheets' onSaved callbacks call this harmlessly, as before.
+  const reload = () => {
+    void queryClient.invalidateQueries({ queryKey: ['liabilities'] })
+  }
+  const retry = () => {
+    void queryClient.resetQueries()
+  }
+
+  const state: LoadState = liabilitiesQuery.isError
+    ? {
+        status: 'error',
+        message:
+          liabilitiesQuery.error instanceof Error ? liabilitiesQuery.error.message : String(liabilitiesQuery.error),
+      }
+    : liabilitiesQuery.isPending || !liabilities
+      ? { status: 'loading' }
+      : { status: 'ready', count: liabilities.length }
 
   return (
     <ScreenFrame
@@ -436,7 +427,7 @@ export function CommitmentsScreen() {
       ) : state.status === 'error' ? (
         <ScrollView layout={{ flex: 1 }}>
           <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-            <ErrorState message={state.message} onRetry={reload} />
+            <ErrorState message={state.message} onRetry={retry} />
           </ScrollViewContent>
         </ScrollView>
       ) : state.count === 0 ? (
@@ -458,11 +449,10 @@ export function CommitmentsScreen() {
           contentPadding={{ top: 8, right: CONTENT_INSET, bottom: 8, left: CONTENT_INSET }}
           layout={{ flex: 1 }}
           refreshControl={{
-            refreshing,
+            refreshing: liabilitiesQuery.isFetching,
             tintColor: palette.verdigrisLt,
             onRefresh: () => {
-              setRefreshing(true)
-              setReloadKey((k) => k + 1)
+              void liabilitiesQuery.refetch()
             },
           }}
         />

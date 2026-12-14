@@ -21,32 +21,30 @@ import {
   TAX_RELIEF_CATEGORY_LABELS,
   type TaxReliefCategoryKey,
 } from "../../interface/tax-relief";
-import { getAllAllocations } from "../../local/asset-service";
-import type { LiabilityInterface } from "../../interface/liability";
 import type { ReceiptAttachmentInterface } from "../../interface/receipt";
-import { getAllLiabilities } from "../../local/liability-service";
+import { paymentLine, type LinkableAccount } from "../../local/capture-account-service";
 import {
-  applyLiabilityMatch,
-  canUndoLiabilityMatch,
-  undoLiabilityMatch,
-} from "../../local/liability-matching";
-import { deleteReceipt } from "../../local/receipt-service";
+  useCreateTransaction,
+  useDeleteTransaction,
+  useUpdateTransaction,
+} from "../../services/transaction";
+import { useLinkableAccounts } from "../../services/transaction-capture";
+import {
+  useCanUnlinkLiability,
+  useGetLiabilities,
+  useLiabilityMatch,
+} from "../../services/liability";
+import { useRepeats, useRepeatTransaction } from "../../services/recurring";
+import { useDeleteReceipt } from "../../services/receipt";
 import {
   FREQUENCIES,
   FREQUENCY_WORDS,
   formatDue,
-  getRepeats,
   nextDue,
-  repeatTransaction,
   today as ymdToday,
   type Frequency,
 } from "../../local/recurring-service";
-import {
-  createTransaction,
-  deleteTransaction,
-  updateTransaction,
-  type CreateTransactionInput,
-} from "../../local/transaction-service";
+import type { CreateTransactionInput } from "../../local/transaction-service";
 import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
@@ -155,7 +153,7 @@ function formatMoney(value: number): string {
   })}`;
 }
 
-type Alloc = Awaited<ReturnType<typeof getAllAllocations>>[number];
+type Alloc = LinkableAccount;
 
 /**
  * Add/edit transaction form, ported from mobile add-transaction-modal.tsx.
@@ -176,18 +174,18 @@ type Alloc = Awaited<ReturnType<typeof getAllAllocations>>[number];
  *   (mobile repeat-sheet's wording) instead of "hold an icon…".
  * - Date is the shared DateField over the native app-datepicker module;
  *   the YYYY-MM-DD validation below still guards the picked value.
- * - Account choices come from getAllAllocations() filtered to cash,
- *   non-live-gold lines, one (default/payment) line per account — the same
- *   rule mobile applies over getLinkableAccounts + paymentLine.
+ * - Account choices come from useLinkableAccounts(): cash, non-live-gold
+ *   lines, one (default/payment) line per account via paymentLine — as
+ *   mobile's add-transaction-modal does.
  * - Receipts (./receipts-section) replicate mobile's draft-on-attach flow:
  *   attaching in the Add flow creates the transaction on the fly
  *   (ensureDraftTransaction), the final save updates that draft, and
  *   leaving the sheet without saving deletes the orphan draft.
  * - Counting an expense toward a commitment/liability ("Counts toward"
- *   dropdown + unlink row) matches mobile: on save it calls
- *   applyLiabilityMatch; unlink calls undoLiabilityMatch when
- *   canUndoLiabilityMatch allows.
- * - Repeat is included read-write via recurring-service (SwitchRow +
+ *   dropdown + unlink row) matches mobile: on save it calls the
+ *   useLiabilityMatch pick mutation; unlink calls its undo mutation when
+ *   useCanUnlinkLiability allows.
+ * - Repeat is included read-write via the recurring hooks (SwitchRow +
  *   frequency chips), matching mobile: after save, repeatTransaction()
  *   creates the repeat unless this transaction already belongs to one.
  * - The nitro TextInput is uncontrolled (defaultValue only), so plain
@@ -214,8 +212,20 @@ export function TransactionSheet({
 }: Props) {
   const isEditing = !!transaction;
   const [hideAmounts] = useAtom(hideAmountsAtom);
-  const [accounts, setAccounts] = useState<Alloc[]>([]);
-  const [repeats, setRepeats] = useState<Awaited<ReturnType<typeof getRepeats>>>([]);
+  // React-query reads/writes (mobile add-transaction-modal parity). The
+  // mutations invalidate the lists they touch, so `onSaved` below is kept
+  // only for signature compatibility with the callers.
+  const { data: accounts = [] } = useLinkableAccounts();
+  const { data: repeats = [] } = useRepeats();
+  const { data: liabilities = [] } = useGetLiabilities();
+  const { pick: linkLiability, undo: unlinkLiability } = useLiabilityMatch();
+  const { data: canUnlink = false } = useCanUnlinkLiability(
+    transaction?.liability_id != null ? transaction.id : null,
+  );
+  const { mutateAsync: createTransaction } = useCreateTransaction();
+  const { mutateAsync: updateTransaction } = useUpdateTransaction();
+  const { mutateAsync: deleteTransaction } = useDeleteTransaction();
+  const { mutateAsync: repeatTransaction } = useRepeatTransaction();
 
   const [type, setType] = useState<TransactionType>("expense");
   const [category, setCategory] = useState<TransactionCategory | null>(null);
@@ -231,14 +241,15 @@ export function TransactionSheet({
   const [taxReliefCategory, setTaxReliefCategory] = useState<TaxReliefCategoryKey | null>(null);
   const [assessmentYear, setAssessmentYear] = useState("");
 
-  const [liabilities, setLiabilities] = useState<LiabilityInterface[]>([]);
   /** An expense can count toward a commitment or debt: "none" or its id. */
   const [payingId, setPayingId] = useState<string>(NO_LIABILITY);
-  const [canUnlink, setCanUnlink] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
   // Set only in the "Add" flow, the moment a receipt is attached before the
   // transaction has otherwise been saved — see ensureDraftTransaction below.
   const [draftTransactionId, setDraftTransactionId] = useState<number | null>(null);
+  // Parent-owned receipt deletion (below): bound to the transaction being
+  // edited, or to the receipt draft once one exists in the Add flow.
+  const { mutateAsync: deleteReceipt } = useDeleteReceipt(transaction?.id ?? draftTransactionId ?? 0);
   // The same draft, until it is saved. Whichever way the sheet goes away
   // without saving (close, drag down, switching quick-add form), it is deleted.
   const unsavedDraft = useRef<number | null>(null);
@@ -246,7 +257,6 @@ export function TransactionSheet({
   // sibling after SheetHost (below) so it paints above the sheet scrim.
   const [receiptToDelete, setReceiptToDelete] = useState<ReceiptAttachmentInterface | null>(null);
   const [deletingReceipt, setDeletingReceipt] = useState(false);
-  const [receiptsReloadKey, setReceiptsReloadKey] = useState(0);
 
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -281,47 +291,12 @@ export function TransactionSheet({
     setAssessmentYear(transaction?.assessment_year ? String(transaction.assessment_year) : "");
     setConfirmDelete(false);
     setPayingId(NO_LIABILITY);
-    setCanUnlink(false);
     setReceiptToDelete(null);
     setDraftTransactionId(null);
-    setReceiptsReloadKey((k) => k + 1);
     // A previous session's unsaved draft (form swapped without a hide) goes too.
     const orphan = unsavedDraft.current;
     unsavedDraft.current = null;
     if (orphan != null) deleteTransaction(orphan).catch(() => {});
-
-    let cancelled = false;
-    getAllLiabilities()
-      .then((rows) => {
-        if (!cancelled) setLiabilities(rows);
-      })
-      .catch(() => {
-        if (!cancelled) setLiabilities([]);
-      });
-    if (transaction?.liability_id != null) {
-      canUndoLiabilityMatch(transaction.id)
-        .then((ok) => {
-          if (!cancelled) setCanUnlink(ok);
-        })
-        .catch(() => {});
-    }
-    getAllAllocations()
-      .then((rows) => {
-        if (!cancelled) setAccounts(rows);
-      })
-      .catch(() => {
-        if (!cancelled) setAccounts([]);
-      });
-    if (transaction?.recurring_id != null) {
-      getRepeats()
-        .then((rows) => {
-          if (!cancelled) setRepeats(rows);
-        })
-        .catch(() => {});
-    }
-    return () => {
-      cancelled = true;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, transaction]);
 
@@ -345,17 +320,11 @@ export function TransactionSheet({
   const isTransfer = type === "transfer";
   const isExpense = type === "expense";
 
-  // Cash, non-live-gold lines only: gold/stock/crypto are valued by quantity
-  // and price, not moved by payments.
-  const cashLines = useMemo(
-    () => accounts.filter((a) => a.category === "CASH" && !a.use_live_gold_price),
-    [accounts],
-  );
-  const lineOf = (id: string) => cashLines.find((a) => String(a.id) === id);
-  const paymentLineFor = (assetId: number): Alloc | null => {
-    const lines = cashLines.filter((a) => a.asset_id === assetId);
-    return lines.find((a) => a.is_default) ?? lines[0] ?? null;
-  };
+  // Linkable accounts are already cash, non-live-gold lines only:
+  // gold/stock/crypto are valued by quantity and price, not moved by payments.
+  const cashLines = accounts;
+  const lineOf = (id: string) => cashLines.find((a) => String(a.allocation_id) === id);
+  const paymentLineFor = (assetId: number): Alloc | null => paymentLine(cashLines, assetId);
   const lineLabel = (line: Alloc): string => {
     if (line.is_default) return line.account_name;
     const label = (line.label ?? "").trim();
@@ -368,7 +337,7 @@ export function TransactionSheet({
     const assets = [...new Set(cashLines.map((a) => a.asset_id))].filter((id) => id !== exceptAsset);
     return assets.flatMap((assetId) => {
       const line = held?.asset_id === assetId ? held : paymentLineFor(assetId);
-      return line ? [{ value: String(line.id), label: lineLabel(line) }] : [];
+      return line ? [{ value: String(line.allocation_id), label: lineLabel(line) }] : [];
     });
   };
   const accountOptions: DropdownOption<string>[] = [
@@ -485,16 +454,16 @@ export function TransactionSheet({
       try {
         let saved: TransactionInterface | null;
         if (isEditing) {
-          saved = await updateTransaction(transaction.id, data);
-          if (canRepeat && repeat && saved) await repeatTransaction(saved, frequency);
+          saved = await updateTransaction({ id: transaction.id, data });
+          if (canRepeat && repeat && saved) await repeatTransaction({ txn: saved, frequency });
           if (canLink && payingId !== NO_LIABILITY) {
-            await applyLiabilityMatch(transaction.id, Number(payingId));
+            await linkLiability.mutateAsync({ transactionId: transaction.id, liabilityId: Number(payingId) });
           }
         } else {
           // A receipt already attached created the row: finalize it.
           saved =
             draftTransactionId != null
-              ? await updateTransaction(draftTransactionId, data)
+              ? await updateTransaction({ id: draftTransactionId, data })
               : await createTransaction(data);
           // Saved now: if counting it toward a commitment fails, a retry updates this one instead of adding another.
           if (saved && draftTransactionId == null) {
@@ -502,9 +471,9 @@ export function TransactionSheet({
             unsavedDraft.current = null;
           }
           if (canLink && payingId !== NO_LIABILITY && saved) {
-            await applyLiabilityMatch(saved.id, Number(payingId));
+            await linkLiability.mutateAsync({ transactionId: saved.id, liabilityId: Number(payingId) });
           }
-          if (repeat && saved) await repeatTransaction(saved, frequency);
+          if (repeat && saved) await repeatTransaction({ txn: saved, frequency });
         }
         unsavedDraft.current = null;
         haptic.success();
@@ -544,7 +513,7 @@ export function TransactionSheet({
     setUnlinking(true);
     (async () => {
       try {
-        await undoLiabilityMatch(transaction.id);
+        await unlinkLiability.mutateAsync(transaction.id);
         haptic.success();
         setUnlinking(false);
         onSaved?.();
@@ -565,7 +534,6 @@ export function TransactionSheet({
         await deleteReceipt(receiptToDelete.id);
         haptic.success();
         setReceiptToDelete(null);
-        setReceiptsReloadKey((k) => k + 1);
       } catch (err) {
         haptic.error();
         setReceiptToDelete(null);
@@ -839,14 +807,12 @@ export function TransactionSheet({
                 <ReceiptsSection
                   transactionId={transaction.id}
                   onDeleteRequest={(receipt) => setReceiptToDelete(receipt)}
-                  reloadKey={receiptsReloadKey}
                 />
               ) : (
                 <ReceiptsSection
                   transactionId={draftTransactionId}
                   onRequireTransactionId={ensureDraftTransaction}
                   onDeleteRequest={(receipt) => setReceiptToDelete(receipt)}
-                  reloadKey={receiptsReloadKey}
                 />
               )}
 

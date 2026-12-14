@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ScrollView, ScrollViewContent, TextInput, View } from "nitro-ui-renderer";
 import { launchCameraAsync, launchImageLibraryAsync } from "nitro-ui-image-picker";
 import { Share } from "nitro-ui-share";
 import { haptic } from "../../constants/motion";
-import { addVaultDocument, getAllDocuments } from "../../local/vault-service";
 import { getDocumentAsync } from "../../platform/document-picker";
-import { File } from "../../platform/file-system";
+import { useAddVaultDocument, useGetVaultDocuments } from "../../services/vault";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
 import { AppText } from "../silver/app-text";
@@ -42,6 +41,8 @@ type Props = {
 
 export function AddDocumentSheet({ visible, onClose, onSaved }: Props) {
   const { error, isVisible, hideError, showError } = useErrorModal();
+  const { mutateAsync: addDocument } = useAddVaultDocument();
+  const { data: existingDocuments = [] } = useGetVaultDocuments();
 
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
@@ -51,7 +52,6 @@ export function AddDocumentSheet({ visible, onClose, onSaved }: Props) {
   const [pickedAsset, setPickedAsset] = useState<PickedAsset | null>(null);
   const [isPreviewVisible, setIsPreviewVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [existingFolders, setExistingFolders] = useState<string[]>([]);
   // The renderer's TextInput is uncontrolled: seedKey/folderSeed remounts
   // push the seeded values in (same pattern as edit-document-sheet).
   const [seedKey, setSeedKey] = useState(0);
@@ -70,23 +70,10 @@ export function AddDocumentSheet({ visible, onClose, onSaved }: Props) {
   }, [visible]);
 
   // Distinct folders already in the vault, for the suggestion chips.
-  useEffect(() => {
-    if (!visible) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const docs = await getAllDocuments();
-        if (cancelled) return;
-        const names = docs.map((d) => d.folder?.trim()).filter((f): f is string => !!f);
-        setExistingFolders(Array.from(new Set(names)).sort());
-      } catch {
-        if (!cancelled) setExistingFolders([]);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [visible]);
+  const existingFolders = useMemo(() => {
+    const names = existingDocuments.map((d) => d.folder?.trim()).filter((f): f is string => !!f);
+    return Array.from(new Set(names)).sort();
+  }, [existingDocuments]);
 
   const isComplete = name.trim().length > 0 && pickedAsset != null;
 
@@ -99,12 +86,11 @@ export function AddDocumentSheet({ visible, onClose, onSaved }: Props) {
     if (!pickedAsset || isSaving) return;
     setIsSaving(true);
     try {
-      const bytes = await new File(pickedAsset.uri).bytes();
-      await addVaultDocument({
+      await addDocument({
         name: name.trim(),
+        uri: pickedAsset.uri,
         file_name: pickedAsset.fileName,
         mime_type: pickedAsset.mimeType,
-        bytes,
         expiry_date: hasExpiry && expiryDate ? expiryDate : null,
         note: note.trim() || null,
         folder: folder.trim() || null,

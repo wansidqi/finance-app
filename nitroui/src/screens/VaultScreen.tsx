@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { ScrollView, ScrollViewContent, TapGestureRecognizer, TextInput, View } from 'nitro-ui-renderer'
 import { Share } from 'nitro-ui-share'
 import { AppText } from '../components/silver/app-text'
@@ -21,7 +21,7 @@ import { ErrorState } from '../components/silver/screen-state'
 import { CONTENT_INSET, palette } from '../constants/palette'
 import { haptic } from '../constants/motion'
 import type { VaultDocumentInterface } from '../interface/document-vault'
-import { deleteVaultDocument, getAllDocuments, getVaultDocumentData } from '../local/vault-service'
+import { getVaultDocumentData, useDeleteVaultDocument, useGetVaultDocuments } from '../services/vault'
 import { Directory, File, Paths } from '../platform/file-system'
 import { goBack } from '../hooks/use-destination-nav'
 
@@ -78,8 +78,9 @@ type LoadState = { status: 'loading' } | { status: 'error'; message: string } | 
 type Viewing = { uri: string | null; mimeType: string | null } | null
 
 export function VaultScreen() {
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
-  const [documents, setDocuments] = useState<VaultDocumentInterface[]>([])
+  const { data: documents = [], isLoading, isError, error: loadError, refetch } = useGetVaultDocuments()
+  const { mutateAsync: deleteDocument, isPending: isDeleting } = useDeleteVaultDocument()
+
   const [query, setQuery] = useState('')
   const [searchNonce, setSearchNonce] = useState(0)
   const [modalVisible, setModalVisible] = useState(false)
@@ -88,32 +89,19 @@ export function VaultScreen() {
   const [viewing, setViewing] = useState<Viewing>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set())
-  const [deleting, setDeleting] = useState(false)
   const { error, isVisible, hideError, showError } = useErrorModal()
 
-  const loadDocuments = useCallback(async (isCancelled: () => boolean = () => false) => {
-    try {
-      const docs = await getAllDocuments()
-      if (isCancelled()) return
-      setDocuments(docs)
-      setState({ status: 'ready' })
-    } catch (err) {
-      if (!isCancelled()) setState({ status: 'error', message: errorMessage(err, 'Couldn’t load documents') })
-    }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    void loadDocuments(() => cancelled)
-    return () => {
-      cancelled = true
-    }
-  }, [loadDocuments])
+  // The query's pending/error flags drive the same LoadState the manual
+  // load used to set (skeletons while pending, ErrorState on error).
+  const state: LoadState = isError
+    ? { status: 'error', message: errorMessage(loadError, 'Couldn’t load documents') }
+    : isLoading
+      ? { status: 'loading' }
+      : { status: 'ready' }
 
   const retry = useCallback(() => {
-    setState({ status: 'loading' })
-    void loadDocuments()
-  }, [loadDocuments])
+    void refetch()
+  }, [refetch])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -190,21 +178,17 @@ export function VaultScreen() {
   )
 
   const handleDelete = useCallback(async () => {
-    if (deletingId == null || deleting) return
-    setDeleting(true)
+    if (deletingId == null || isDeleting) return
     try {
-      await deleteVaultDocument(deletingId)
+      await deleteDocument(deletingId)
       haptic.success()
       setDeletingId(null)
-      await loadDocuments()
     } catch (err) {
       haptic.error()
       setDeletingId(null)
       showError({ message: errorMessage(err, 'Couldn’t delete document') })
-    } finally {
-      setDeleting(false)
     }
-  }, [deleting, deletingId, loadDocuments, showError])
+  }, [deleteDocument, deletingId, isDeleting, showError])
 
   const toggleFolder = (folder: string) => {
     haptic.select()
@@ -378,12 +362,12 @@ export function VaultScreen() {
         </ScrollView>
       </ScreenFrame>
 
-      <AddDocumentSheet visible={modalVisible} onClose={() => setModalVisible(false)} onSaved={() => void loadDocuments()} />
+      <AddDocumentSheet visible={modalVisible} onClose={() => setModalVisible(false)} onSaved={() => void refetch()} />
       <EditDocumentSheet
         visible={editingDoc != null}
         document={editingDoc}
         onClose={() => setEditingDoc(null)}
-        onSaved={() => void loadDocuments()}
+        onSaved={() => void refetch()}
       />
       <ConfirmDeleteModal
         visible={deletingId != null}
@@ -391,7 +375,7 @@ export function VaultScreen() {
         description="This can't be undone."
         onCancel={() => setDeletingId(null)}
         onConfirm={() => void handleDelete()}
-        isLoading={deleting}
+        isLoading={isDeleting}
       />
       <DocumentPreviewModal
         visible={viewing != null}

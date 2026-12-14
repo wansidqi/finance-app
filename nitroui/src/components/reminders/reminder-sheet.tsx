@@ -19,7 +19,7 @@ import {
   DEFAULT_REMINDER_OFFSETS_DAYS,
   sanitizeOffsets,
 } from "../../local/reminder-notification-settings-service";
-import { createReminder, getAllReminders, updateReminder } from "../../local/reminder-service";
+import { useCreateReminder, useGetReminders, useUpdateReminder } from "../../services/reminder";
 import { syncReminderNotifications } from "../../services/reminder-notifications";
 import { DaysBeforeDueField, withDueDayIncluded } from "./days-before-due-picker";
 
@@ -93,6 +93,14 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
   const isEditing = !!reminder;
   const { error, isVisible, hideError, showError } = useErrorModal();
 
+  // Mobile parity (add-reminder-modal.tsx): writes go through the react-query
+  // mutations, which invalidate ["reminders"]; the refetch below only feeds
+  // the manual notification sync the nitro sheet keeps.
+  const { mutateAsync: createReminder, isPending: isCreating } = useCreateReminder();
+  const { mutateAsync: updateReminder, isPending: isUpdating } = useUpdateReminder();
+  const { refetch: refetchReminders } = useGetReminders();
+  const busy = isCreating || isUpdating;
+
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   const [recurrence, setRecurrence] = useState<ReminderRecurrence>("monthly");
@@ -106,7 +114,6 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
 
   const [seedKey, setSeedKey] = useState(0);
   const [attempted, setAttempted] = useState(false);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -133,8 +140,8 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
   // pause/resume path).
   async function syncNotificationsBestEffort() {
     try {
-      const all = await getAllReminders();
-      await syncReminderNotifications(all);
+      const result = await refetchReminders();
+      if (result.data) await syncReminderNotifications(result.data);
     } catch {
       // ignored -- notifications resync on next launch/change
     }
@@ -143,7 +150,6 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
   const handleSave = async () => {
     setAttempted(true);
     if (errors.name || errors.dueDate) return;
-    setBusy(true);
 
     const hourNum = Number.parseInt(hourText.trim(), 10);
     const minuteNum = Number.parseInt(minuteText.trim(), 10);
@@ -165,7 +171,7 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
 
     try {
       if (reminder) {
-        await updateReminder(reminder.id, data);
+        await updateReminder({ id: reminder.id, data });
       } else {
         await createReminder(data);
       }
@@ -174,8 +180,6 @@ export function ReminderSheet({ visible, onClose, reminder, onSaved }: Props) {
       onClose();
     } catch (err) {
       showError({ message: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setBusy(false);
     }
   };
 

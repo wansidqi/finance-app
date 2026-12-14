@@ -12,15 +12,15 @@ import { palette } from "../../constants/palette";
 import { useFormatRM } from "../../hooks/use-format-rm";
 import type { GoalSourceInput, GoalSourceOption, GoalWithProgress } from "../../interface/goal";
 import {
-  completeGoal,
-  createGoal,
-  deleteGoal,
-  getGoalSourceOptions,
-  getGoals,
-  moveGoal,
-  reopenGoal,
-  updateGoal,
-} from "../../local/goal-service";
+  useCompleteGoal,
+  useCreateGoal,
+  useDeleteGoal,
+  useGetGoalSourceOptions,
+  useGetGoals,
+  useMoveGoal,
+  useReopenGoal,
+  useUpdateGoal,
+} from "../../services/goal";
 import { round2 } from "../../local/money";
 import { isValidIsoDate, pickDate } from "../../platform/date-picker";
 import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
@@ -44,7 +44,7 @@ import { SilverIcon } from "../silver/silver-icon";
 // Nitro adaptations (prop signature unchanged from the existing nitro
 // sheet: visible / onClose / goal / onSaved):
 // - Mobile's activeIndex/activeCount props are derived here from
-//   getGoals() (active goals in priority order); delete is confirmed
+//   useGetGoals() (active goals in priority order); delete is confirmed
 //   in-sheet via ConfirmDeleteModal instead of the parent's
 //   onRequestDelete; the quick-add switcher/embedded props have no nitro
 //   call site and are not carried over.
@@ -123,8 +123,14 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
   // Open when editing; a new goal's first source opens it via addSource.
   const [sourcesOpen, setSourcesOpen] = useState(false);
 
-  const [options, setOptions] = useState<GoalSourceOption[]>([]);
-  const [allGoals, setAllGoals] = useState<GoalWithProgress[]>([]);
+  const { data: options = [] } = useGetGoalSourceOptions(goal?.id, visible && !isCompleted);
+  const { data: allGoals = [] } = useGetGoals(visible);
+  const { mutateAsync: createGoal } = useCreateGoal();
+  const { mutateAsync: updateGoal } = useUpdateGoal();
+  const { mutateAsync: completeGoal } = useCompleteGoal();
+  const { mutateAsync: reopenGoal } = useReopenGoal();
+  const { mutateAsync: moveGoal } = useMoveGoal();
+  const { mutateAsync: deleteGoal } = useDeleteGoal();
   const [seedKey, setSeedKey] = useState(0);
   const [attempted, setAttempted] = useState(false);
   const [touched, setTouched] = useState({ name: false, target: false, targetDate: false });
@@ -164,30 +170,6 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
     setConfirmingDelete(false);
     setSeedKey((k) => k + 1);
   }, [visible, goal]);
-
-  useEffect(() => {
-    if (!visible) return;
-    let cancelled = false;
-    getGoals()
-      .then((goals) => {
-        if (!cancelled) setAllGoals(goals);
-      })
-      .catch(() => {
-        if (!cancelled) setAllGoals([]);
-      });
-    if (!isCompleted) {
-      getGoalSourceOptions(goal?.id)
-        .then((opts) => {
-          if (!cancelled) setOptions(opts);
-        })
-        .catch(() => {
-          if (!cancelled) setOptions([]);
-        });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [visible, goal?.id, isCompleted]);
 
   const optionById = useMemo(() => new Map(options.map((o) => [o.allocation_id, o])), [options]);
   const existingFolders = useMemo(
@@ -258,14 +240,6 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
     showError({ message: err instanceof Error ? err.message : String(err) });
   };
 
-  const refreshLists = async () => {
-    try {
-      setAllGoals(await getGoals());
-    } catch {
-      // Keep the lists we have; the move itself already succeeded.
-    }
-  };
-
   const run = async (fn: () => Promise<unknown>, close = true) => {
     try {
       await fn();
@@ -295,7 +269,7 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
           folder: folder.trim() || null,
         };
         if (goal) {
-          await updateGoal(goal.id, isCompleted ? fields : { ...fields, sources });
+          await updateGoal({ id: goal.id, data: isCompleted ? fields : { ...fields, sources } });
         } else {
           await createGoal({ ...fields, sources });
         }
@@ -324,8 +298,7 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
     if (!goal) return;
     setMoving(true);
     await run(async () => {
-      await moveGoal(goal.id, direction);
-      await refreshLists();
+      await moveGoal({ id: goal.id, direction });
       onSaved?.();
     }, false);
     setMoving(false);

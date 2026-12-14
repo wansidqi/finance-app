@@ -35,7 +35,7 @@ import type { DetectedLocation, StateNisabRate } from '../interface/nisab-state'
 import type { ZakatTrackerDto } from '../interface/zakat'
 import { getAllStateNisabRates } from '../local/nisab-state-sync-service'
 import { detectAndStoreLocation, getStoredLocation } from '../local/state-location-service'
-import { getAllCategories, setHaulStart } from '../local/zakat-service'
+import { useGetZakatCategories, useSetHaulStart } from '../services/zakat'
 
 // Pixel-exact port of mobile/components/zakat/index.tsx (+ nisab-source-
 // banner, state-nisab-list-modal, edit-paid-date-modal): ScreenFrame with
@@ -192,16 +192,18 @@ function DetailRow({
   )
 }
 
-type LoadState =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; categories: ZakatTrackerDto[]; detectedLocation: DetectedLocation | null; nisabRates: StateNisabRate[] }
-
 export function ZakatScreen() {
   const nav = useDestinationNav()
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
-  const [reloadKey, setReloadKey] = useState(0)
+  const categoriesQuery = useGetZakatCategories()
+  const { mutateAsync: setHaulStart } = useSetHaulStart()
+  // Location/nisab rates stay direct loads (with their soft-failure
+  // catches), combined with the categories query below for the
+  // loading/error gate.
+  const [detectedLocation, setDetectedLocation] = useState<DetectedLocation | null>(null)
+  const [nisabRates, setNisabRates] = useState<StateNisabRate[]>([])
+  const [auxLoading, setAuxLoading] = useState(true)
+  const [auxReloadKey, setAuxReloadKey] = useState(0)
   const [page, setPage] = useState(0)
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null)
   const [editingHaul, setEditingHaul] = useState<ZakatTrackerDto | null>(null)
@@ -211,19 +213,18 @@ export function ZakatScreen() {
   const [showStateList, setShowStateList] = useState(false)
   const [detecting, setDetecting] = useState(false)
   const { error: errorModalError, isVisible: errorModalVisible, hideError, showError } = useErrorModal()
-  const stateRef = useRef(state)
-  stateRef.current = state
 
-  const reload = () => setReloadKey((k) => k + 1)
+  const reload = () => {
+    void categoriesQuery.refetch()
+    setAuxReloadKey((k) => k + 1)
+  }
 
   const handleDetect = async () => {
     if (detecting) return
     setDetecting(true)
     try {
       const location = await detectAndStoreLocation()
-      if (stateRef.current.status === 'ready') {
-        setState({ ...stateRef.current, detectedLocation: location })
-      }
+      setDetectedLocation(location)
       reload()
     } catch {
       // detectAndStoreLocation records its own failure in the stored
@@ -238,10 +239,9 @@ export function ZakatScreen() {
     if (!editingHaul || haulSaving) return
     setHaulSaving(true)
     try {
-      await setHaulStart(editingHaul.category, isoDate)
+      await setHaulStart({ category: editingHaul.category, isoDate })
       haptic.success()
       setEditingHaul(null)
-      reload()
     } catch (err) {
       haptic.error()
       showError({ message: err instanceof Error ? err.message : String(err) })
@@ -261,31 +261,30 @@ export function ZakatScreen() {
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      try {
-        const [categories, detectedLocation, nisabRates] = await Promise.all([
-          getAllCategories(),
-          getStoredLocation().catch((): DetectedLocation | null => null),
-          getAllStateNisabRates().catch((): StateNisabRate[] => []),
-        ])
-        if (cancelled) return
-        setState({ status: 'ready', categories, detectedLocation, nisabRates })
-      } catch (err) {
-        if (!cancelled) {
-          setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
-        }
-      }
+      const [location, rates] = await Promise.all([
+        getStoredLocation().catch((): DetectedLocation | null => null),
+        getAllStateNisabRates().catch((): StateNisabRate[] => []),
+      ])
+      if (cancelled) return
+      setDetectedLocation(location)
+      setNisabRates(rates)
+      setAuxLoading(false)
     })()
     return () => {
       cancelled = true
     }
-  }, [reloadKey])
+  }, [auxReloadKey])
 
-  const ready = state.status === 'ready' ? state : null
-  const categories = ready?.categories ?? []
+  const categories = categoriesQuery.data ?? []
+  const loadError = categoriesQuery.isError
+    ? categoriesQuery.error instanceof Error
+      ? categoriesQuery.error.message
+      : String(categoriesQuery.error)
+    : null
+  const loading = !loadError && (categoriesQuery.isLoading || auxLoading)
   const ordered = useMemo(
     () => [...categories].sort((a, b) => Number(isDueCat(b)) - Number(isDueCat(a))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready?.categories],
+    [categories],
   )
   const dueCats = categories.filter(isDueCat)
   const totalDue = dueCats.reduce((sum, c) => sum + c.zakat_due, 0)
@@ -426,10 +425,10 @@ export function ZakatScreen() {
       >
         <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
           <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-            {state.status === 'loading' ? (
+            {loading ? (
               <LoadingRows count={4} />
-            ) : state.status === 'error' ? (
-              <ErrorState message={`Couldn't load your zakat categories. ${state.message}`} onRetry={reload} />
+            ) : loadError ? (
+              <ErrorState message={`Couldn't load your zakat categories. ${loadError}`} onRetry={reload} />
             ) : categories.length === 0 ? (
               <EmptyState
                 title="No zakatable assets yet"
@@ -506,7 +505,7 @@ export function ZakatScreen() {
                 <View layout={{ marginTop: 16 }}>
                   <NisabSourceBanner
                     source={categories[0]?.nisab_source}
-                    detectedLocation={ready?.detectedLocation ?? null}
+                    detectedLocation={detectedLocation}
                     onDetect={handleDetect}
                     isDetecting={detecting}
                     onShowStateList={() => setShowStateList(true)}
@@ -543,8 +542,8 @@ export function ZakatScreen() {
       <StateNisabListModal
         visible={showStateList}
         onClose={() => setShowStateList(false)}
-        rates={ready?.nisabRates}
-        isLoading={state.status === 'loading'}
+        rates={nisabRates}
+        isLoading={auxLoading}
       />
 
       <EditPaidDateModal

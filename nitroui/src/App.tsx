@@ -393,6 +393,13 @@ export function App() {
         if (nav && firstRoute && !(typeof nav.isReady === 'function' && !nav.isReady())) {
           nav.navigate?.('Tabs', { screen: firstRoute })
         }
+      }
+      if (s !== null) {
+        // Drop results cached for the signed-out/previous account (mobile
+        // _layout parity): resetQueries returns every query to pending AND
+        // refetches the active ones, so first paint is the loading state
+        // until fresh data lands — not the empty mirror fallback. Runs on
+        // every sign-in, incl. an account switch while already signed in.
         void queryClient.resetQueries().catch(() => {})
       }
       refreshGate()

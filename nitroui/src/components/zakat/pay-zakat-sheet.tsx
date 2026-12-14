@@ -5,7 +5,7 @@ import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
 import type { ZakatTrackerDto } from "../../interface/zakat";
 import { round2 } from "../../local/money";
-import { upsertTracker } from "../../local/zakat-service";
+import { useUpdateZakatTracker } from "../../services/zakat";
 import { hideAmountsAtom } from "../../state/privacy.state";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
@@ -49,6 +49,7 @@ type Props = {
 };
 
 export function PayZakatSheet({ visible, category, categoryLabel, onClose, onPaid }: Props) {
+  const { mutateAsync: updateTracker } = useUpdateZakatTracker();
   const hideAmounts = useAtomValue(hideAmountsAtom);
   const { error, isVisible, hideError, showError } = useErrorModal();
   const [amount, setAmount] = useState("");
@@ -88,7 +89,7 @@ export function PayZakatSheet({ visible, category, categoryLabel, onClose, onPai
       // Exact service signature: { category, last_paid_date?, status }.
       // Amount/note are not part of UpdateZakatTrackerRequest, so only the
       // paid date is sent (see file header).
-      await upsertTracker({
+      await updateTracker({
         category: category.category,
         status: "ACTIVE",
         last_paid_date: paidDate.trim(),

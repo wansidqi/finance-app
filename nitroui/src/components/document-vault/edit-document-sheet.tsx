@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ScrollView, ScrollViewContent, TextInput, View } from "nitro-ui-renderer";
 import { launchCameraAsync, launchImageLibraryAsync } from "nitro-ui-image-picker";
 import { haptic } from "../../constants/motion";
 import type { VaultDocumentInterface } from "../../interface/document-vault";
-import { getAllDocuments, updateVaultDocument } from "../../local/vault-service";
 import { getDocumentAsync } from "../../platform/document-picker";
-import { File } from "../../platform/file-system";
+import { useGetVaultDocuments, useUpdateVaultDocument } from "../../services/vault";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
 import { AppText } from "../silver/app-text";
@@ -22,8 +21,9 @@ import { FolderChips } from "./folder-chips";
 // of the window height, Save Changes inside the scroll, the file section
 // (current file plate + optional replacement via the same capture row as
 // Add). Unlike the previous nitro cut, replacement is now wired:
-// updateVaultDocument receives the picked file's bytes when one is staged
-// and leaves the stored file untouched otherwise. Save failures and
+// updateDocument receives the picked file's uri/name/mime (the hook
+// resolves its bytes) when one is staged and leaves the stored file
+// untouched otherwise. Save failures and
 // picker failures surface through ErrorModal (mobile parity).
 
 type Props = {
@@ -35,6 +35,8 @@ type Props = {
 
 export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props) {
   const { error, isVisible, hideError, showError } = useErrorModal();
+  const { mutateAsync: updateDocument } = useUpdateVaultDocument();
+  const { data: existingDocuments = [] } = useGetVaultDocuments();
 
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
@@ -43,7 +45,6 @@ export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props
   const [expiryDate, setExpiryDate] = useState("");
   const [replacementAsset, setReplacementAsset] = useState<PickedAsset | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [existingFolders, setExistingFolders] = useState<string[]>([]);
   // The renderer's TextInput is uncontrolled: seedKey/folderSeed remounts
   // push the seeded values in (same pattern as asset-sheet.tsx).
   const [seedKey, setSeedKey] = useState(0);
@@ -62,23 +63,10 @@ export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props
   }, [visible, document]);
 
   // Distinct folders already in the vault, for the suggestion chips.
-  useEffect(() => {
-    if (!visible) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const docs = await getAllDocuments();
-        if (cancelled) return;
-        const names = docs.map((d) => d.folder?.trim()).filter((f): f is string => !!f);
-        setExistingFolders(Array.from(new Set(names)).sort());
-      } catch {
-        if (!cancelled) setExistingFolders([]);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [visible]);
+  const existingFolders = useMemo(() => {
+    const names = existingDocuments.map((d) => d.folder?.trim()).filter((f): f is string => !!f);
+    return Array.from(new Set(names)).sort();
+  }, [existingDocuments]);
 
   const isComplete = name.trim().length > 0;
 
@@ -91,19 +79,15 @@ export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props
     if (!document || isSaving) return;
     setIsSaving(true);
     try {
-      const file = replacementAsset
-        ? {
-            file_name: replacementAsset.fileName,
-            mime_type: replacementAsset.mimeType,
-            bytes: await new File(replacementAsset.uri).bytes(),
-          }
-        : null;
-      await updateVaultDocument(document.id, {
+      await updateDocument({
+        id: document.id,
         name: name.trim(),
         expiry_date: hasExpiry && expiryDate ? expiryDate : null,
         note: note.trim() || null,
         folder: folder.trim() || null,
-        file,
+        file: replacementAsset
+          ? { uri: replacementAsset.uri, file_name: replacementAsset.fileName, mime_type: replacementAsset.mimeType }
+          : null,
       });
       haptic.success();
       onSaved();

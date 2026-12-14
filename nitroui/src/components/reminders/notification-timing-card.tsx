@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { TapGestureRecognizer, View } from "nitro-ui-renderer";
 import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
-import type { ReminderNotificationMode, ReminderNotificationSettingsInterface } from "../../interface/reminder";
+import type { ReminderNotificationMode } from "../../interface/reminder";
 import {
-  getReminderNotificationSettings,
-  setReminderNotificationSettings,
-} from "../../local/reminder-notification-settings-service";
-import { getAllReminders } from "../../local/reminder-service";
+  useGetReminders,
+  useReminderNotificationSettings,
+  useSetReminderNotificationSettings,
+} from "../../services/reminder";
 import { syncReminderNotifications } from "../../services/reminder-notifications";
 import { AppText } from "../silver/app-text";
 import { chipLayout, chipStyle, chipText, errorText, fieldBoxLayout, fieldBoxStyle } from "../silver/field-styles";
@@ -23,10 +23,12 @@ import { DaysBeforeDueField, withDueDayIncluded } from "./days-before-due-picker
 // — while editing — the Default/Custom chip row, the days-before-due field
 // and the time field (each labelled at 14/20 ink-soft with marginBottom 8
 // and marginBottom 12 wrappers), over full-width Save/Cancel actions 12
-// apart. Settings load/save go through the nitro local services the mobile
-// hooks wrap; after a save the scheduled notifications are rebuilt
-// best-effort (same rule as reminder-sheet.tsx), matching mobile's
-// REMINDERS_KEY invalidation forcing a resync.
+// apart. Settings load/save go through useReminderNotificationSettings /
+// useSetReminderNotificationSettings exactly as in mobile (the mutation
+// invalidates both the settings and ["reminders"] keys); after a save the
+// scheduled notifications are additionally rebuilt best-effort from a
+// useGetReminders refetch (same rule as reminder-sheet.tsx), matching
+// mobile's REMINDERS_KEY invalidation forcing a resync.
 //
 // Nitro adaptations:
 // - Mobile's TimeField opens the native time picker (Android dialog / iOS
@@ -65,28 +67,18 @@ type Draft = {
 
 /** Settings card controlling the app-wide default for when reminder notifications fire (7/3/1/0 days at 9:00 AM, or a custom offsets/time schedule) — individual reminders can still override this with their own timing. */
 export function NotificationTimingCard() {
-  const [settings, setSettings] = useState<ReminderNotificationSettingsInterface | null>(null);
+  // Mobile parity: settings come from the query (undefined while pending or
+  // failed, so the card renders nothing below, as in mobile) and saving is
+  // the set-settings mutation, whose invalidation refreshes the summary.
+  const { data: settings } = useReminderNotificationSettings();
+  const { mutateAsync: saveSettings, isPending: saving } = useSetReminderNotificationSettings();
+  const { refetch: refetchReminders } = useGetReminders();
+
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [timeOpen, setTimeOpen] = useState(false);
   const [timeHour, setTimeHour] = useState(9);
   const [timeMinute, setTimeMinute] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    getReminderNotificationSettings()
-      .then((loaded) => {
-        if (!cancelled) setSettings(loaded);
-      })
-      .catch(() => {
-        // No settings to show: the card renders nothing, as in mobile
-        // while its settings query is pending/failed.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const startEditing = () => {
     if (!settings || saving) return;
@@ -103,18 +95,17 @@ export function NotificationTimingCard() {
   const handleSave = async () => {
     if (!draft || saving) return;
     setSaveError(null);
-    setSaving(true);
     try {
-      const saved =
-        draft.mode === "default"
-          ? await setReminderNotificationSettings("default", [], 0, 0)
-          : await setReminderNotificationSettings("custom", draft.offsets, draft.hour, draft.minute);
-      setSettings(saved);
+      if (draft.mode === "default") {
+        await saveSettings({ mode: "default", offsetsDays: [], hour: 0, minute: 0 });
+      } else {
+        await saveSettings({ mode: "custom", offsetsDays: draft.offsets, hour: draft.hour, minute: draft.minute });
+      }
       // Best-effort resync of scheduled notifications to the new timing;
       // a sync failure must not undo the saved settings UI.
       try {
-        const all = await getAllReminders();
-        await syncReminderNotifications(all);
+        const result = await refetchReminders();
+        if (result.data) await syncReminderNotifications(result.data);
       } catch {
         // ignored -- notifications resync on next launch/change
       }
@@ -124,8 +115,6 @@ export function NotificationTimingCard() {
     } catch (err) {
       haptic.error();
       setSaveError(err instanceof Error ? err.message : "Couldn't save the timing. Try again.");
-    } finally {
-      setSaving(false);
     }
   };
 

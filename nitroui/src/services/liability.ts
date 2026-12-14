@@ -82,7 +82,7 @@ export const useUpdateLiabilityById = (id: any) => {
 export const usePayLiability = (id: number) => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payment: { amount: number; assetId: number | null }) => payLiability(id, payment),
+    mutationFn: (payment: { amount: number; assetId: number | null; paidAt?: string }) => payLiability(id, payment),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["liabilities"] });
       queryClient.invalidateQueries({ queryKey: [`liabilities/${id}`] });

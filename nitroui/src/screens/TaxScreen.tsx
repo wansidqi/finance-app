@@ -23,16 +23,17 @@ import { formatFriendlyDate } from '../constants/format'
 import { useDestinationNav } from '../hooks/use-destination-nav'
 import { useFormatRM } from '../hooks/use-format-rm'
 import { TAX_RELIEF_CATEGORY_LABELS, type TaxReliefCategoryKey } from '../interface/tax-relief'
-import {
-  applySyncDiffs,
-  dismissPendingDiffs,
-  getSyncState,
-  runAndRecordSyncCheck,
-  shouldRunScheduledCheck,
-  type LhdnReliefDiff,
-} from '../local/lhdn-relief-sync-service'
+import { shouldRunScheduledCheck } from '../local/lhdn-relief-sync-service'
 import { round2 } from '../local/money'
-import { getCapsForYear, getReliefSummary, getReliefTransactions, updateCap } from '../local/tax-relief-service'
+import {
+  useApplyLhdnSyncDiffs,
+  useDismissLhdnSyncDiffs,
+  useGetReliefSummary,
+  useGetReliefTransactions,
+  useLhdnSyncState,
+  useRunLhdnSync,
+  useUpdateCap,
+} from '../services/tax-relief'
 import { Directory, File, Paths } from '../platform/file-system'
 
 // Pixel-exact port of mobile/app/tax-relief.tsx: ScreenFrame, HeroCard +
@@ -66,18 +67,6 @@ type ReadyItem = {
   remaining: number
   overCap: boolean
 }
-
-type SyncState = {
-  lastCheckedAt: string | null
-  pendingDiffs: LhdnReliefDiff[]
-  unmatched: TaxReliefCategoryKey[]
-  lastError: string | null
-}
-
-type LoadState =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; items: ReadyItem[]; sync: SyncState | null }
 
 type EditingCap = { categoryKey: TaxReliefCategoryKey; label: string }
 
@@ -117,9 +106,18 @@ export function TaxScreen() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
   const currentYear = new Date().getFullYear()
   const [year, setYear] = useState(currentYear)
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
-  const [reloadNonce, setReloadNonce] = useState(0)
   const { error, isVisible, hideError, showError } = useErrorModal()
+
+  // Caps ride on the summary rows (s.cap — the same capped/seeded figures
+  // getReliefSummary derives from the caps table, and what mobile renders
+  // directly), so no separate caps fetch/overlay is needed here.
+  const summaryQuery = useGetReliefSummary(year)
+  const syncQuery = useLhdnSyncState()
+  const { refetch: fetchTransactions } = useGetReliefTransactions(year)
+  const { mutateAsync: updateCap } = useUpdateCap(year)
+  const { mutateAsync: runLhdnSync } = useRunLhdnSync(year)
+  const { mutateAsync: applyLhdnDiffs } = useApplyLhdnSyncDiffs(year)
+  const { mutateAsync: dismissLhdnDiffs } = useDismissLhdnSyncDiffs()
 
   const [editing, setEditing] = useState<EditingCap | null>(null)
   const [capInput, setCapInput] = useState('')
@@ -134,11 +132,13 @@ export function TaxScreen() {
   const [exporting, setExporting] = useState(false)
   const [exportMessage, setExportMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
-  const reload = () => setReloadNonce((n) => n + 1)
+  const reload = () => {
+    void summaryQuery.refetch()
+    void syncQuery.refetch()
+  }
 
   const stepYear = (delta: number) => {
     haptic.select()
-    setState({ status: 'loading' })
     setYear((y) => Math.max(MIN_YEAR, Math.min(currentYear, y + delta)))
   }
 
@@ -149,50 +149,32 @@ export function TaxScreen() {
     if (ranScheduledCheck.current) return
     ranScheduledCheck.current = true
     shouldRunScheduledCheck()
-      .then((due) => (due ? runAndRecordSyncCheck(currentYear) : null))
-      .then(() => reload())
+      .then((due) => {
+        if (due) runLhdnSync().catch(() => {})
+      })
       .catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const [summary, caps, sync] = await Promise.all([
-          getReliefSummary(year),
-          getCapsForYear(year),
-          getSyncState().catch((): SyncState | null => null),
-        ])
-        if (cancelled) return
-        const capByCategory = new Map<TaxReliefCategoryKey, number>(caps.map((c) => [c.category_key, c.cap_amount]))
-        const items: ReadyItem[] = summary.map((s) => {
-          const cap = round2(capByCategory.get(s.category_key) ?? s.cap)
-          const claimed = round2(s.claimed)
-          return {
-            categoryKey: s.category_key,
-            label: s.label,
-            claimed,
-            cap,
-            remaining: Math.max(round2(cap - claimed), 0),
-            overCap: claimed > cap,
-          }
-        })
-        setState({ status: 'ready', items, sync })
-      } catch (err) {
-        if (!cancelled) {
-          setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
+  const items: ReadyItem[] = (summaryQuery.data ?? []).map((s) => {
+    const cap = round2(s.cap)
+    const claimed = round2(s.claimed)
+    return {
+      categoryKey: s.category_key,
+      label: s.label,
+      claimed,
+      cap,
+      remaining: Math.max(round2(cap - claimed), 0),
+      overCap: claimed > cap,
     }
-  }, [year, reloadNonce])
-
-  const ready = state.status === 'ready' ? state : null
-  const items = ready?.items ?? []
-  const sync = ready?.sync ?? null
+  })
+  const sync = syncQuery.data ?? null
+  const loadError = summaryQuery.isError
+    ? summaryQuery.error instanceof Error
+      ? summaryQuery.error.message
+      : String(summaryQuery.error)
+    : null
+  const loading = !loadError && (summaryQuery.isLoading || syncQuery.isLoading)
   const pendingDiffs = sync?.pendingDiffs ?? []
   const unmatched = sync?.unmatched ?? []
   const lastError = sync?.lastError ?? null
@@ -215,10 +197,9 @@ export function TaxScreen() {
     setSavingCap(true)
     setCapError(null)
     try {
-      await updateCap(year, editing.categoryKey, amount)
+      await updateCap({ categoryKey: editing.categoryKey, capAmount: amount })
       haptic.success()
       setEditing(null)
-      reload()
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       setCapError(message)
@@ -233,7 +214,9 @@ export function TaxScreen() {
     setExporting(true)
     setExportMessage(null)
     try {
-      const transactions = await getReliefTransactions(year)
+      const result = await fetchTransactions()
+      if (result.error) throw result.error
+      const transactions = result.data ?? []
       const lines: string[] = []
       lines.push(`Tax Relief Evidence — YA${year}`)
       lines.push('')
@@ -276,7 +259,7 @@ export function TaxScreen() {
     setSyncBusy('check')
     setLhdnMessage(null)
     try {
-      const result = await runAndRecordSyncCheck(year)
+      const result = await runLhdnSync()
       haptic.success()
       setLhdnMessage({
         kind: 'ok',
@@ -291,7 +274,6 @@ export function TaxScreen() {
       showError({ message })
     } finally {
       setSyncBusy(null)
-      reload()
     }
   }
 
@@ -314,10 +296,9 @@ export function TaxScreen() {
     if (syncBusy || selectedDiffs.size === 0) return
     setSyncBusy('apply')
     try {
-      await applySyncDiffs(year, Array.from(selectedDiffs))
+      await applyLhdnDiffs(Array.from(selectedDiffs))
       haptic.success()
       setShowSyncModal(false)
-      reload()
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       setLhdnMessage({ kind: 'error', text: `Couldn’t apply LHDN updates: ${message}` })
@@ -331,9 +312,8 @@ export function TaxScreen() {
     if (syncBusy) return
     setSyncBusy('dismiss')
     try {
-      await dismissPendingDiffs()
+      await dismissLhdnDiffs()
       setShowSyncModal(false)
-      reload()
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       showError({ message })
@@ -360,10 +340,10 @@ export function TaxScreen() {
       >
         <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
           <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-            {state.status === 'loading' ? (
+            {loading ? (
               <LoadingRows count={4} />
-            ) : state.status === 'error' ? (
-              <ErrorState message={`Couldn't load tax relief. ${state.message}`} onRetry={reload} />
+            ) : loadError ? (
+              <ErrorState message={`Couldn't load tax relief. ${loadError}`} onRetry={reload} />
             ) : (
               <>
                 <HeroCard>

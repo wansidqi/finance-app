@@ -16,7 +16,8 @@ import { CONTENT_INSET, palette } from '../constants/palette'
 import { useFormatRM } from '../hooks/use-format-rm'
 import { goBack } from '../hooks/use-destination-nav'
 import type { GoalWithProgress } from '../interface/goal'
-import { completeGoal, getGoals, moveGoal, moveGoalToFolder, reopenGoal } from '../local/goal-service'
+import { useQueryClient } from '@tanstack/react-query'
+import { useCompleteGoal, useGetGoals, useMoveGoal, useMoveGoalToFolder, useReopenGoal } from '../services/goal'
 
 // Pixel-exact port of mobile/components/goals/index.tsx ("My savings"):
 // HeroCard, "Your goals" header + description, one plate per folder
@@ -544,11 +545,21 @@ type LoadState =
 
 export function GoalsScreen() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
+  const queryClient = useQueryClient()
+  const goalsQuery = useGetGoals()
+  const goals = goalsQuery.data ?? null
+  const { mutateAsync: completeGoal } = useCompleteGoal()
+  const { mutateAsync: reopenGoal } = useReopenGoal()
+  const { mutateAsync: moveGoal } = useMoveGoal()
+  const { mutateAsync: moveGoalToFolder } = useMoveGoalToFolder()
+  const state: LoadState = goalsQuery.isError
+    ? { status: 'error', message: goalsQuery.error instanceof Error ? goalsQuery.error.message : String(goalsQuery.error) }
+    : goalsQuery.isPending || !goals
+      ? { status: 'loading' }
+      : { status: 'ready', count: goals.length }
   const [dataSource] = useState(createDataSource)
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [showGoalSheet, setShowGoalSheet] = useState(false)
   const [editingGoal, setEditingGoal] = useState<GoalWithProgress | null>(null)
-  const [reloadKey, setReloadKey] = useState(0)
   const [actionError, setActionError] = useState<string | null>(null)
   const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(new Set())
   const [refreshing, setRefreshing] = useState(false)
@@ -557,7 +568,6 @@ export function GoalsScreen() {
   const [pickerFolders, setPickerFolders] = useState<(string | null)[]>([])
   const [pickerCurrentFolder, setPickerCurrentFolder] = useState<string | null>(null)
   const [pickerBusy, setPickerBusy] = useState(false)
-  const [goals, setGoals] = useState<GoalWithProgress[] | null>(null)
   const goalsRef = useRef<GoalWithProgress[]>([])
   const actingRef = useRef(false)
 
@@ -583,7 +593,6 @@ export function GoalsScreen() {
       try {
         if (isCompleted) await reopenGoal(id)
         else await completeGoal(id)
-        setReloadKey((k) => k + 1)
       } catch (err) {
         setActionError(err instanceof Error ? err.message : String(err))
       } finally {
@@ -598,8 +607,7 @@ export function GoalsScreen() {
     setActionError(null)
     ;(async () => {
       try {
-        await moveGoal(id, direction)
-        setReloadKey((k) => k + 1)
+        await moveGoal({ id, direction })
       } catch (err) {
         setActionError(err instanceof Error ? err.message : String(err))
       } finally {
@@ -632,9 +640,8 @@ export function GoalsScreen() {
     const goalId = pickerGoalId
     ;(async () => {
       try {
-        await moveGoalToFolder(goalId, folder)
+        await moveGoalToFolder({ id: goalId, folder })
         setPickerGoalId(null)
-        setReloadKey((k) => k + 1)
       } catch (err) {
         setActionError(err instanceof Error ? err.message : String(err))
       } finally {
@@ -661,38 +668,19 @@ export function GoalsScreen() {
   }
 
   useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const fetched = await getGoals()
-        if (cancelled) return
-        goalsRef.current = fetched
-        setGoals(fetched)
-        setRefreshing(false)
-      } catch (err) {
-        if (!cancelled) {
-          setRefreshing(false)
-          setState({
-            status: 'error',
-            message: err instanceof Error ? err.message : String(err),
-          })
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [reloadKey])
-
-  useEffect(() => {
     if (!goals) return
+    goalsRef.current = goals
     dataSource.replaceData(toListItems(goals, formatRM, collapsedFolders))
-    setState({ status: 'ready', count: goals.length })
     // formatRM reads hideAmounts from the hook; a flip rebuilds the labels.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataSource, goals, collapsedFolders, hideAmounts])
 
-  const reload = () => setReloadKey((k) => k + 1)
+  const reload = () => {
+    void queryClient.invalidateQueries({ queryKey: ['goals'] })
+  }
+  const retry = () => {
+    void queryClient.resetQueries({ queryKey: ['goals'] })
+  }
 
   return (
     <ScreenFrame
@@ -749,7 +737,7 @@ export function GoalsScreen() {
       ) : state.status === 'error' ? (
         <ScrollView layout={{ flex: 1 }}>
           <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-            <ErrorState message={state.message} onRetry={reload} />
+            <ErrorState message={state.message} onRetry={retry} />
           </ScrollViewContent>
         </ScrollView>
       ) : (
@@ -761,7 +749,7 @@ export function GoalsScreen() {
           refreshControl={{
             onRefresh: () => {
               setRefreshing(true)
-              setReloadKey((k) => k + 1)
+              void goalsQuery.refetch().finally(() => setRefreshing(false))
             },
             refreshing,
           }}

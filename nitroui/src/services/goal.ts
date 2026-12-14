@@ -6,6 +6,7 @@ import {
   getGoals,
   getGoalSourceOptions,
   moveGoal,
+  moveGoalToFolder,
   reopenGoal,
   updateGoal,
 } from "@/local/goal-service";
@@ -60,6 +61,14 @@ export const useMoveGoal = () => {
   const invalidate = useInvalidateGoals();
   return useMutation({
     mutationFn: ({ id, direction }: { id: number; direction: -1 | 1 }) => moveGoal(id, direction),
+    onSuccess: invalidate,
+  });
+};
+
+export const useMoveGoalToFolder = () => {
+  const invalidate = useInvalidateGoals();
+  return useMutation({
+    mutationFn: ({ id, folder }: { id: number; folder: string | null }) => moveGoalToFolder(id, folder),
     onSuccess: invalidate,
   });
 };

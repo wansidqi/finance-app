@@ -15,7 +15,7 @@ import {
   type ViewRef,
 } from 'nitro-ui-renderer'
 import { SvgXml } from 'nitro-ui-svg'
-import { useMotionValue, useMotionValueEvent, useTransform } from 'nitro-motion/react'
+import { useMotionValue, useMotionValueEvent } from 'nitro-motion/react'
 import { interpolate, clamp, type MotionValue } from 'nitro-motion'
 import { AppText } from '../components/silver/app-text'
 import { AssetSheet } from '../components/asset/asset-sheet'
@@ -42,32 +42,36 @@ import { navigateToAssetDetail, useDestinationNav } from '../hooks/use-destinati
 import { useFormatRM } from '../hooks/use-format-rm'
 import type { AssetAllocation, AssetCategory, AssetInterface } from '../interface/asset'
 import { INFLOW_TRANSACTION_TYPES, type TransactionInterface } from '../interface/transaction'
-import {
-  getAllAllocations,
-  getAllAssets,
-  reorderAssets,
-  setAccountTotal,
-} from '../local/asset-service'
-import { getAllLiabilities } from '../local/liability-service'
-import { getAllTransactions } from '../local/transaction-service'
-import { getLinkableAccounts, type LinkableAccount } from '../local/capture-account-service'
+import type { LinkableAccount } from '../local/capture-account-service'
 import {
   FREQUENCY_WORDS,
   formatDue,
-  getDueRepeats,
   missedCount,
-  recordRepeat,
-  skipRepeat,
   type Repeat,
 } from '../local/recurring-service'
 import { round2 } from '../local/money'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  useGetAllAllocations,
+  useGetAssets,
+  useReorderAssets,
+  useSetAccountTotal,
+} from '../services/asset'
+import { useGetLiabilities } from '../services/liability'
+import { useGetTransactions } from '../services/transaction'
+import { useLinkableAccounts } from '../services/transaction-capture'
+import { useDueRepeats, useRecordRepeat, useSkipRepeat } from '../services/recurring'
 
 // Pixel-exact port of mobile/components/asset/index.tsx (+ account-carousel.tsx,
 // account-list.tsx, account-activity.tsx, repeats.tsx DueRepeats, edit-amount.tsx,
 // reorder-accounts-sheet.tsx, set-total-sheet.tsx) onto nitro primitives.
-// Data calls stay nitro's (getAllAssets/getAllAllocations/getAllLiabilities, plus
-// getAllTransactions/getLinkableAccounts/getDueRepeats for the activity + due
-// sections, each degrading to [] on failure like mobile's independent queries).
+// Data layer is mobile's too: the ported react-query hooks (services/asset,
+// services/liability, services/transaction, services/transaction-capture,
+// services/recurring) replace the old one-shot Promise.allSettled load, so a
+// sign-in's queryClient.resetQueries in App.tsx drops the signed-out empty
+// mirror results and refetches — first paint is the loading state, not an
+// empty Home. Each hook degrades to [] on failure like mobile's independent
+// queries; only the assets read gates the error state.
 // Committed nitro behaviours kept: net worth = zakatable-only leg minus ACTIVE
 // liabilities (with the sum(asset.price) fallback if the allocations read
 // fails), hide-amounts labels are sign-less RM**** masks precomputed here in
@@ -635,8 +639,7 @@ export function HomeScreen() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
   const nav = useDestinationNav()
   const winW = useWindowWidth()
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
-  const [reloadKey, setReloadKey] = useState(0)
+  const queryClient = useQueryClient()
   const [heroPage, setHeroPage] = useState(0)
   const [frontIndex, setFrontIndex] = useState(0)
   const [dragIndex, setDragIndex] = useState<number | null>(null)
@@ -648,48 +651,51 @@ export function HomeScreen() {
   const [editTxnVisible, setEditTxnVisible] = useState(false)
   const [dueBusyId, setDueBusyId] = useState<number | null>(null)
 
-  const reload = () => setReloadKey((k) => k + 1)
+  // Mobile parity (components/asset/index.tsx + account-activity.tsx +
+  // repeats.tsx): every read is a react-query hook, so a sign-in
+  // (queryClient.resetQueries in App.tsx) drops the signed-out empty results
+  // and refetches. Assets/allocations gate the skeleton; the rest degrade to
+  // [] exactly like mobile's independent queries.
+  const assetsQuery = useGetAssets()
+  const allocationsQuery = useGetAllAllocations()
+  const liabilitiesQuery = useGetLiabilities()
+  const transactionsQuery = useGetTransactions()
+  const linkableQuery = useLinkableAccounts()
+  const dueQuery = useDueRepeats()
+  const { mutateAsync: recordRepeat } = useRecordRepeat()
+  const { mutateAsync: skipRepeat } = useSkipRepeat()
+
+  const reload = () => {
+    void queryClient.invalidateQueries()
+  }
   const retry = () => {
-    setState({ status: 'loading' })
-    reload()
+    void queryClient.resetQueries()
   }
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const [assetsResult, allocationsResult, liabilitiesResult, transactionsResult, linkableResult, dueResult] =
-          await Promise.allSettled([
-            getAllAssets(),
-            getAllAllocations(),
-            getAllLiabilities(),
-            getAllTransactions(),
-            getLinkableAccounts(),
-            getDueRepeats(),
-          ])
-        if (assetsResult.status === 'rejected') throw assetsResult.reason
-        if (cancelled) return
-        setState({
-          status: 'ready',
-          data: {
-            assets: assetsResult.value,
-            allocations: allocationsResult.status === 'fulfilled' ? allocationsResult.value : null,
-            liabilities: liabilitiesResult.status === 'fulfilled' ? liabilitiesResult.value : [],
-            transactions: transactionsResult.status === 'fulfilled' ? transactionsResult.value : [],
-            linkable: linkableResult.status === 'fulfilled' ? linkableResult.value : [],
-            due: dueResult.status === 'fulfilled' ? dueResult.value : [],
-          },
-        })
-      } catch (err) {
-        if (!cancelled) setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
-      }
-    })()
-    return () => {
-      cancelled = true
+  const readyData = useMemo<RawData | null>(() => {
+    if (!assetsQuery.data) return null
+    return {
+      assets: assetsQuery.data,
+      allocations: allocationsQuery.data ?? null,
+      liabilities: liabilitiesQuery.data ?? [],
+      transactions: transactionsQuery.data ?? [],
+      linkable: linkableQuery.data ?? [],
+      due: dueQuery.data ?? [],
     }
-  }, [reloadKey])
+  }, [
+    assetsQuery.data,
+    allocationsQuery.data,
+    liabilitiesQuery.data,
+    transactionsQuery.data,
+    linkableQuery.data,
+    dueQuery.data,
+  ])
 
-  const readyData = state.status === 'ready' ? state.data : null
+  const state: LoadState = assetsQuery.isError
+    ? { status: 'error', message: assetsQuery.error instanceof Error ? assetsQuery.error.message : String(assetsQuery.error) }
+    : assetsQuery.isPending || allocationsQuery.isPending || !readyData
+      ? { status: 'loading' }
+      : { status: 'ready', data: readyData }
 
   // All display derivation (mobile index.tsx sections/cards/totals), with every
   // amount preformatted here through useFormatRM so masking needs no refetch.
@@ -1322,7 +1328,7 @@ export function HomeScreen() {
                                 </AppText>
                               </TapBox>
                               <TapBox
-                                onPress={() => actDue(d.id, () => skipRepeat(d.id))}
+                                onPress={() => actDue(d.id, () => skipRepeat({ id: d.id }))}
                                 layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
                               >
                                 <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
@@ -1331,7 +1337,7 @@ export function HomeScreen() {
                               </TapBox>
                               {d.waiting > 1 ? (
                                 <TapBox
-                                  onPress={() => actDue(d.id, () => skipRepeat(d.id, true))}
+                                  onPress={() => actDue(d.id, () => skipRepeat({ id: d.id, all: true }))}
                                   layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
                                 >
                                   <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
@@ -1810,6 +1816,7 @@ function SetTotalSheetLocal({
 }) {
   const { formatRM } = useFormatRM()
   const { error, isVisible, hideError, showError } = useErrorModal()
+  const { mutateAsync: setAccountTotal } = useSetAccountTotal()
   const [value, setValue] = useState('')
   const [targetId, setTargetId] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
@@ -1843,7 +1850,7 @@ function SetTotalSheetLocal({
     setSaving(true)
     ;(async () => {
       try {
-        await setAccountTotal(asset.id, round2(parsed), targetId)
+        await setAccountTotal({ assetId: asset.id, total: round2(parsed), allocationId: targetId })
         haptic.success()
         onSaved()
         onClose()
@@ -1939,6 +1946,7 @@ function ReorderAccountsSheet({
   onSaved: () => void
 }) {
   const { error, isVisible, hideError, showError } = useErrorModal()
+  const { mutateAsync: reorderAssets } = useReorderAssets()
   const [order, setOrder] = useState<number[]>([])
   const [saving, setSaving] = useState(false)
 

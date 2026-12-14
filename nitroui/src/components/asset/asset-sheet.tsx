@@ -15,13 +15,13 @@ import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
 import type { AssetCategory, AssetInterface } from "../../interface/asset";
 import {
-  addAllocation,
-  createAsset,
-  deleteAsset,
-  getAllocations,
-  updateAllocation,
-  updateAsset,
-} from "../../local/asset-service";
+  useAddAllocation,
+  useCreateAsset,
+  useDeleteAsset,
+  useGetAllocations,
+  useUpdateAllocation,
+  useUpdateAsset,
+} from "../../services/asset";
 
 // Pixel port of mobile/components/asset/add-asset.tsx (create form), extended
 // with the edit mode the mobile app drives from the account detail / options
@@ -115,6 +115,16 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
   const isEditing = !!asset;
   const { error, isVisible, hideError, showError } = useErrorModal();
 
+  // Mobile parity: reads/writes go through the ported react-query services so
+  // a mutation invalidates ["assets"]/["assets/allocations"], and a sign-in's
+  // resetQueries in App.tsx refetches them (no stale signed-out data).
+  const { data: allocations } = useGetAllocations(asset?.id ?? 0);
+  const { mutateAsync: createAsset } = useCreateAsset();
+  const { mutateAsync: updateAsset } = useUpdateAsset();
+  const { mutateAsync: deleteAsset } = useDeleteAsset(asset?.id);
+  const { mutateAsync: addAllocation } = useAddAllocation();
+  const { mutateAsync: updateAllocation } = useUpdateAllocation();
+
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState("");
   const [category, setCategory] = useState<AssetCategory>("CASH");
@@ -158,29 +168,26 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
   // edit (AssetInterface aggregates them away). Applying it bumps seedKey so
   // the uncontrolled label/quantity/unit inputs remount with the fetched
   // values. The one Zakatable? switch seeds from both flags (mobile).
+  const seededAllocationForRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!visible || !asset) return;
-    let cancelled = false;
-    getAllocations(asset.id)
-      .then((allocations) => {
-        if (cancelled || allocations.length === 0) return;
-        const a = allocations[0];
-        setCategory(a.category);
-        setLabel(a.label ?? "");
-        setQuantity(a.quantity != null ? String(a.quantity) : "");
-        setUnit(a.unit ?? "");
-        setCostBasis(a.cost_basis != null ? toAmountText(a.cost_basis) : "");
-        setIsZakatable(a.is_zakatable && a.is_mine);
-        setUseLiveGoldPrice(a.use_live_gold_price);
-        setSeedKey((k) => k + 1);
-      })
-      .catch(() => {
-        // Seeding is best-effort: defaults stay, saving still works.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [visible, asset]);
+    if (!visible) {
+      seededAllocationForRef.current = null;
+      return;
+    }
+    if (!asset || !allocations || allocations.length === 0) return;
+    // Seed once per open/account: a cache refetch must not wipe edits.
+    if (seededAllocationForRef.current === asset.id) return;
+    seededAllocationForRef.current = asset.id;
+    const a = allocations[0];
+    setCategory(a.category);
+    setLabel(a.label ?? "");
+    setQuantity(a.quantity != null ? String(a.quantity) : "");
+    setUnit(a.unit ?? "");
+    setCostBasis(a.cost_basis != null ? toAmountText(a.cost_basis) : "");
+    setIsZakatable(a.is_zakatable && a.is_mine);
+    setUseLiveGoldPrice(a.use_live_gold_price);
+    setSeedKey((k) => k + 1);
+  }, [visible, asset, allocations]);
 
   // Live gold pricing only applies to GOLD — drop it if the category changes.
   useEffect(() => {
@@ -224,7 +231,8 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
     setBusy(true);
     try {
       if (asset) {
-        await updateAsset(asset.id, {
+        await updateAsset({
+          id: asset.id,
           name: name.trim(),
           platform: platform.trim() || null,
           note: note.trim() || null,
@@ -232,8 +240,8 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
         // Balance/category/label/quantity/cost/switch live on allocations:
         // sync the single-allocation case, seed the first allocation when
         // the account has none (needs an amount, or a live-gold quantity).
-        const allocations = await getAllocations(asset.id);
-        if (allocations.length === 0) {
+        const rows = allocations ?? [];
+        if (rows.length === 0) {
           if ((amountNum != null && amountNum !== 0) || useLiveGoldPrice) {
             await addAllocation({
               asset_id: asset.id,
@@ -248,8 +256,8 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
               use_live_gold_price: useLiveGoldPrice,
             });
           }
-        } else if (allocations.length === 1) {
-          const a = allocations[0];
+        } else if (rows.length === 1) {
+          const a = rows[0];
           // An empty/0 amount keeps the stored value (existing behaviour),
           // except when switching live pricing off, where the derived value
           // the user saw must become the stored amount.
@@ -282,7 +290,7 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
             if (useLiveGoldPrice && patch.amount === undefined) patch.amount = a.amount;
           }
           if (Object.keys(patch).length > 0) {
-            await updateAllocation(a.id, patch);
+            await updateAllocation({ id: a.id, ...patch });
           }
         }
       } else {
@@ -317,7 +325,7 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
     if (!asset) return;
     setDeleting(true);
     try {
-      await deleteAsset(asset.id);
+      await deleteAsset();
       setConfirmingDelete(false);
       haptic.success();
       onSaved?.();

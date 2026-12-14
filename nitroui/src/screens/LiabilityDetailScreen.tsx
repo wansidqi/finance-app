@@ -22,8 +22,9 @@ import { formatFriendlyDate } from '../constants/format'
 import { useFormatRM } from '../hooks/use-format-rm'
 import { goBack } from '../hooks/use-destination-nav'
 import type { LiabilityInterface } from '../interface/liability'
-import { deleteLiability, getLiabilityById, updateLiability } from '../local/liability-service'
 import { round2 } from '../local/money'
+import { useQueryClient } from '@tanstack/react-query'
+import { useDeleteLiability, useGetLiabilitiesById, useUpdateLiabilityById } from '../services/liability'
 
 // Pixel-exact port of mobile app/liability/[id].tsx: HeroCard (total balance
 // or monthly commitment), then ONE plate — category + gold pencil / ember
@@ -35,8 +36,9 @@ import { round2 } from '../local/money'
 //   total-balance field); the pencil opens LiabilitySheet instead of
 //   mobile's in-plate edit mode, the pay button opens PayNowSheet instead
 //   of mobile's inline pay form.
-// - After a successful delete nitro pops back (mobile's router.back() is
-//   commented out); loading/error/not-found use the shared screen-state.
+// - Delete goes through useDeleteLiability, whose onSuccess pops back
+//   (mobile's manual router.back() is commented out there too); loading/
+//   error/not-found use the shared screen-state.
 // - The years sublabel replicates mobile's Math.round(months / 12) exactly.
 // - Reminder date uses shared formatFriendlyDate ("5 Jan 2026"); mobile's
 //   en-GB format at [id]:557 pads the day to two digits ("05 Jan 2026").
@@ -79,7 +81,7 @@ type LoadState =
 export function LiabilityDetailScreen({ route }: { route: { params: { id: string } } }) {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
   const { error, isVisible, hideError, showError } = useErrorModal()
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
+  const queryClient = useQueryClient()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [showPaySheet, setShowPaySheet] = useState(false)
@@ -90,9 +92,41 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
   const [setTotalError, setSetTotalError] = useState<string | null>(null)
   // Mobile's transient settled line ("Payment recorded in Activity" etc.).
   const [settledMsg, setSettledMsg] = useState<string | null>(null)
-  const [reloadKey, setReloadKey] = useState(0)
 
-  const reload = () => setReloadKey((k) => k + 1)
+  // Mobile parses with Number(id); empty/NaN/non-finite ids are not found.
+  const rawId = route.params?.id ?? ''
+  const liabilityId = Number(rawId)
+  const idValid = rawId.trim().length > 0 && Number.isFinite(liabilityId)
+
+  // Invalid ids query id 0 (never a real liability) and are forced to
+  // not-found below, so the hook still runs unconditionally.
+  const liabilityQuery = useGetLiabilitiesById(idValid ? liabilityId : 0)
+  const deleteMutation = useDeleteLiability(liabilityId)
+  const updateMutation = useUpdateLiabilityById(liabilityId)
+
+  const state: LoadState = !idValid
+    ? { status: 'not-found' }
+    : liabilityQuery.isError
+      ? {
+          status: 'error',
+          message:
+            liabilityQuery.error instanceof Error ? liabilityQuery.error.message : String(liabilityQuery.error),
+        }
+      : liabilityQuery.isPending || liabilityQuery.data === undefined
+        ? { status: 'loading' }
+        : liabilityQuery.data == null
+          ? { status: 'not-found' }
+          : { status: 'ready', liability: liabilityQuery.data }
+
+  // Mutations already invalidate the liability queries on success (mobile
+  // parity); the sheets' onSaved callbacks call this harmlessly, as before.
+  const reload = () => {
+    void queryClient.invalidateQueries({ queryKey: ['liabilities'] })
+    void queryClient.invalidateQueries({ queryKey: [`liabilities/${liabilityId}`] })
+  }
+  const retry = () => {
+    void queryClient.resetQueries({ queryKey: [`liabilities/${liabilityId}`] })
+  }
   const settledOnce = (msg: string) => setSettledMsg(msg)
 
   useEffect(() => {
@@ -101,44 +135,14 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
     return () => clearTimeout(t)
   }, [settledMsg])
 
-  // Mobile parses with Number(id); empty/NaN/non-finite ids are not found.
-  const rawId = route.params?.id ?? ''
-  const liabilityId = Number(rawId)
-  const idValid = rawId.trim().length > 0 && Number.isFinite(liabilityId)
-
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      if (!idValid) {
-        if (!cancelled) setState({ status: 'not-found' })
-        return
-      }
-      try {
-        const liability = await getLiabilityById(liabilityId)
-        if (cancelled) return
-        if (!liability) {
-          setState({ status: 'not-found' })
-          return
-        }
-        setState({ status: 'ready', liability })
-      } catch (err) {
-        if (!cancelled) {
-          setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [liabilityId, idValid, reloadKey])
-
   const handleDelete = async () => {
     if (deleting || state.status !== 'ready') return
     setDeleting(true)
     try {
-      await deleteLiability(state.liability.id)
+      // useDeleteLiability's onSuccess invalidates the liability queries and
+      // pops back (nav.back(), mobile parity) — no manual goBack here.
+      await deleteMutation.mutateAsync()
       setConfirmDelete(false)
-      goBack()
     } catch (err) {
       setConfirmDelete(false)
       showError({ message: err instanceof Error ? err.message : 'Delete failed' })
@@ -167,11 +171,12 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
     setSetTotalError(null)
     ;(async () => {
       try {
-        await updateLiability(state.liability.id, { total_balance: round2(value) })
+        // The mutation's onSuccess invalidates the liability queries, so the
+        // screen refetches on its own (mobile parity) — no manual reload.
+        await updateMutation.mutateAsync({ id: state.liability.id, data: { total_balance: round2(value) } })
         setSavingTotal(false)
         setShowSetTotal(false)
         settledOnce('Changes saved')
-        reload()
       } catch (err) {
         setSavingTotal(false)
         setSetTotalError(err instanceof Error ? err.message : String(err))
@@ -202,7 +207,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
       ) : state.status === 'error' ? (
         <ScrollView layout={{ flex: 1 }}>
           <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-            <ErrorState message={state.message} onRetry={reload} />
+            <ErrorState message={state.message} onRetry={retry} />
           </ScrollViewContent>
         </ScrollView>
       ) : state.status === 'not-found' ? (

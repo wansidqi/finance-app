@@ -3,7 +3,7 @@ import { ScrollView, ScrollViewContent, TapGestureRecognizer, TextInput, View } 
 import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
 import type { LiabilityInterface } from "../../interface/liability";
-import { createLiability, deleteLiability, updateLiability } from "../../local/liability-service";
+import { useCreateLiability, useDeleteLiability, useUpdateLiabilityById } from "../../services/liability";
 import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
 import { ErrorModal } from "../modal/error-modal";
 import { useErrorModal } from "../modal/useErrorModal";
@@ -62,6 +62,9 @@ function isValidIsoDate(s: string): boolean {
 export function LiabilitySheet({ visible, onClose, liability, onSaved }: Props) {
   const isEditing = !!liability;
   const { error, isVisible, hideError, showError: showErrorModal } = useErrorModal();
+  const createMutation = useCreateLiability();
+  const updateMutation = useUpdateLiabilityById(liability?.id ?? 0);
+  const deleteMutation = useDeleteLiability(liability?.id ?? 0);
 
   const [name, setName] = useState("");
   const [category, setCategory] = useState<Kind>("debt");
@@ -143,9 +146,9 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved }: Props) 
     };
     try {
       if (liability) {
-        await updateLiability(liability.id, data);
+        await updateMutation.mutateAsync({ id: liability.id, data });
       } else {
-        await createLiability(data);
+        await createMutation.mutateAsync(data);
       }
       haptic.success();
       onSaved?.();
@@ -161,7 +164,10 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved }: Props) 
     if (!liability) return;
     setDeleting(true);
     try {
-      await deleteLiability(liability.id);
+      // useDeleteLiability's onSuccess invalidates the liability queries and
+      // pops back (nav.back(), mobile parity); this sheet's delete is only
+      // reachable from the detail screen, so the pop lands on the list.
+      await deleteMutation.mutateAsync();
       haptic.success();
       setConfirmingDelete(false);
       onSaved?.();
