@@ -261,20 +261,28 @@ function FlowSummary({ data }: { data: HeroData }) {
   )
 }
 
-/** Conservative per-char advances (em) for the FlowTotal shrink estimate (VerdictFigure's factors). */
+/** Per-glyph advances (em) of bundled PlusJakartaSans SemiBold (AppText's semibold face), for the FlowTotal shrink estimate. Digits are proportional, not tabular ('1' 0.392em, '0' 0.716em). */
+const FLOW_ADVANCE_EM: Record<string, number> = {
+  '0': 0.716,
+  '1': 0.392,
+  '2': 0.598,
+  '3': 0.611,
+  '4': 0.646,
+  '5': 0.615,
+  '6': 0.601,
+  '7': 0.554,
+  '8': 0.631,
+  '9': 0.601,
+  ',': 0.328,
+  '.': 0.347,
+  R: 0.654,
+  M: 0.874,
+  '-': 0.566,
+  '+': 0.642,
+}
+
 function flowCharWidthEm(c: string): number {
-  if (/\d/.test(c)) return 0.62
-  switch (c) {
-    case ',':
-    case '.':
-      return 0.4
-    case 'R':
-      return 0.66
-    case 'M':
-      return 0.92
-    default:
-      return 0.62
-  }
+  return FLOW_ADVANCE_EM[c] ?? 0.62
 }
 
 /** Scale an 18px flow total down to its half of the hero (0.94 safety, like VerdictFigure). */

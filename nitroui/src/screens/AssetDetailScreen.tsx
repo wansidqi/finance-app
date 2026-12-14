@@ -913,6 +913,10 @@ function AccountTrend({
                   color={active ? '#FFFFFF' : SOFT_ON_HERO}
                   numberOfLines={1}
                   iosRenderer="core-text"
+                  // Fixed label width (measured advances at 12px + slack):
+                  // an unconstrained Text gets squeezed/ellipsized when the
+                  // change string beside the tabs is wide ('6m' → '6…').
+                  layout={{ flexShrink: 0, width: r.key === 'all' ? 20 : r.key === '30d' ? 30 : 24 }}
                 >
                   {r.key === 'all' ? 'All' : r.key === '30d' ? '30d' : '6m'}
                 </AppText>
