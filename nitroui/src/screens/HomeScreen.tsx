@@ -520,6 +520,20 @@ type CardDisplay = {
   categories: { label: string; color: string }[]
 }
 
+/** Per-glyph advances (em) of bundled PlusJakartaSans Regular (AppText's regular face), for precise row fitting (distribution legend). */
+const REGULAR_ADVANCE_EM: Record<string, number> = {
+  A: 0.652, B: 0.693, C: 0.781, D: 0.742, E: 0.612, F: 0.581, G: 0.821, H: 0.736, I: 0.256, J: 0.383, K: 0.654, L: 0.531, M: 0.836, N: 0.736, O: 0.878, P: 0.643, Q: 0.878, R: 0.641, S: 0.646, T: 0.512, U: 0.7, V: 0.652, W: 0.984, X: 0.597, Y: 0.623, Z: 0.584,
+  a: 0.572, b: 0.667, c: 0.6, d: 0.667, e: 0.615, f: 0.393, g: 0.662, h: 0.573, i: 0.229, j: 0.229, k: 0.548, l: 0.229, m: 0.908, n: 0.573, o: 0.655, p: 0.667, q: 0.667, r: 0.338, s: 0.509, t: 0.388, u: 0.573, v: 0.517, w: 0.797, x: 0.487, y: 0.536, z: 0.449,
+  '0': 0.732, '1': 0.371, '2': 0.6, '3': 0.609, '4': 0.63, '5': 0.616, '6': 0.597, '7': 0.543, '8': 0.628, '9': 0.597,
+  ' ': 0.17, '&': 0.734, ',': 0.27, '(': 0.295, ')': 0.295, '.': 0.286, '*': 0.479, '-': 0.498, '+': 0.606, '%': 0.974,
+}
+
+function estimateRegularWidth(text: string, fontSize: number): number {
+  let w = 0
+  for (const c of text) w += (REGULAR_ADVANCE_EM[c] ?? 0.55) * fontSize
+  return w
+}
+
 /** Shrink-to-fit estimate for card amounts: mobile's plain figure never
  * shrinks, so absurd test amounts (RM10,000,000,000.00) overflowed the
  * card and collided with the edit pencil. Estimate with per-char advance
@@ -1287,36 +1301,49 @@ export function HomeScreen() {
                           percents={derived.distribution.map((d) => ({ label: d.label, color: d.color, percent: d.percent }))}
                         />
                         <View layout={{ marginTop: 8 }}>
-                          {derived.distribution.map((d, i) => (
-                            <View key={d.category}>
-                              <View layout={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
-                                <View
-                                  layout={{ width: 12, height: 12, borderWidth: 1, marginRight: 12 }}
-                                  style={{ background: d.color, borderColor: palette.hairline, cornerRadius: 6 }}
-                                />
-                                <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                                  {`${d.label} (${d.count})`}
-                                </AppText>
-                                <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ flexShrink: 1, maxWidth: Math.max(heroW - 170, 80) }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                                  {d.amountLabel}
-                                </AppText>
-                                <AppText
-                                  fontSize={12}
-                                  lineHeight={16}
-                                  color={palette.inkSoft}
-                                  textAlign="end"
-                                  layout={{ width: 56 }}
-                                  numberOfLines={1}
-                                  iosRenderer="core-text"
-                                >
-                                  {`${d.percent.toFixed(1)}%`}
-                                </AppText>
+                          {derived.distribution.map((d, i) => {
+                            // Absurd test amounts (e.g. RM10,003,648,066.00) overflow
+                            // the row beside the label/percent: shrink the amount to
+                            // its reserved width (dot 24 + label + gap 12 + percent 56
+                            // fixed, mobile geometry) instead of ellipsizing the label
+                            // into the digits or clipping the percent — the same
+                            // shrink-to-fit precedent as the account-card amounts.
+                            const labelText = `${d.label} (${d.count})`
+                            const labelW = estimateRegularWidth(labelText, 14)
+                            const amountW = estimateRegularWidth(d.amountLabel, 14)
+                            const amountAvail = heroW - 24 - labelW - 12 - 56
+                            const amountSize = amountW > amountAvail && amountAvail > 0 ? Math.max(14 * (amountAvail / amountW), 9) : 14
+                            return (
+                              <View key={d.category}>
+                                <View layout={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
+                                  <View
+                                    layout={{ width: 12, height: 12, borderWidth: 1, marginRight: 12 }}
+                                    style={{ background: d.color, borderColor: palette.hairline, cornerRadius: 6 }}
+                                  />
+                                  <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                                    {labelText}
+                                  </AppText>
+                                  <AppText fontSize={amountSize} lineHeight={20} color={palette.ink} layout={{ marginLeft: 12 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                                    {d.amountLabel}
+                                  </AppText>
+                                  <AppText
+                                    fontSize={12}
+                                    lineHeight={16}
+                                    color={palette.inkSoft}
+                                    textAlign="end"
+                                    layout={{ width: 56 }}
+                                    numberOfLines={1}
+                                    iosRenderer="core-text"
+                                  >
+                                    {`${d.percent.toFixed(1)}%`}
+                                  </AppText>
+                                </View>
+                                {i < derived.distribution.length - 1 ? (
+                                  <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />
+                                ) : null}
                               </View>
-                              {i < derived.distribution.length - 1 ? (
-                                <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />
-                              ) : null}
-                            </View>
-                          ))}
+                            )
+                          })}
                         </View>
                       </View>
                     </View>
