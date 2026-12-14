@@ -1,42 +1,58 @@
 import { useMemo, useRef, useState } from 'react'
-import { ScrollViewContent, TapGestureRecognizer, View } from 'nitro-ui-renderer'
+import { ScrollViewContent, TapGestureRecognizer, View, useKeyboardInset } from 'nitro-ui-renderer'
+import { AnimatePresence, MotionView } from 'nitro-motion/react'
 import { AppText } from '../components/silver/app-text'
-import { EmptyState, ErrorState, LoadingRows } from '../components/silver/screen-state'
+import { ErrorState } from '../components/silver/screen-state'
 import { EngravedBar } from '../components/silver/engraved-bar'
 import { HeroCard } from '../components/silver/hero-card'
 import { IconButton } from '../components/silver/icon-button'
+import { MoneyInput } from '../components/silver/money-input'
 import { PageAddButton } from '../components/silver/page-add'
 import { Plate } from '../components/silver/plate'
 import { PullRefreshScroll } from '../components/silver/pull-refresh'
 import { ScreenFrame, DOCK_CLEARANCE } from '../components/silver/screen-frame'
 import { Seal } from '../components/silver/seal'
+import { SilverButton } from '../components/silver/silver-button'
 import { SilverIcon } from '../components/silver/silver-icon'
 import { VerdictFigure } from '../components/silver/verdict-figure'
+import { DismissKeyboard } from '../components/silver/dismiss-keyboard'
+import { ErrorModal } from '../components/modal/error-modal'
+import { useErrorModal } from '../components/modal/useErrorModal'
 import { LiabilitySheet } from '../components/liability/liability-sheet'
-import { PayNowSheet } from '../components/liability/pay-now-sheet'
+import { PayFromDropdown } from '../components/liability/pay-from'
+import { LiabilitySkeletonLoader } from '../components/liability/skeleton-loader'
 import { CONTENT_INSET, palette } from '../constants/palette'
+import { duration, easeOut, haptic } from '../constants/motion'
 import { useFormatRM } from '../hooks/use-format-rm'
 import { goBack, navigateToLiabilityDetail } from '../hooks/use-destination-nav'
 import type { LiabilityInterface } from '../interface/liability'
 import { useQueryClient } from '@tanstack/react-query'
-import { useGetLiabilities } from '../services/liability'
+import { useGetLiabilities, usePayLiability } from '../services/liability'
 
-// Pixel-exact port of mobile/components/liability/index.tsx ("My Liabilities"):
+// Pixel port of mobile/components/liability/index.tsx ("My Liabilities"):
 // ScreenFrame + HeroCard, then Debts / Commitments sections, each ONE plate
 // (16px vertical padding) of MeasureRows — name/amount line, status/distance
 // line, 10px bar on a plateHi track over a shared section scale (max x 1.15) —
-// with the gold "Make payment" link under each payable row.
+// with the gold "Make payment" link under each payable row expanding the
+// inline pay form (Pay from + amount + Pay Now, collapses after paying;
+// only one form open at a time). Loading uses the shaped
+// LiabilitySkeletonLoader, as mobile.
 //
-// Rendered as a ScrollView of real Plates (as mobile) rather than List-cell
-// plate segments: the segment version showed seams/gaps between rows and
-// its 8pt bottom padding left the last rows trapped under the dock in tab
-// mode (mobile pads with DOCK_CLEARANCE, as here).
-// Divergence kept from the List version: the gold link opens nitro's
-// PayNowSheet instead of mobile's inline pay form (MoneyInput + dropdown);
-// the link itself is mobile's (semibold 15/20 gold, 44px hit area; the
-// renderer has no underline, so the underline is dropped). Pull-to-refresh
-// uses the shared custom wrapper (mobile has none; List's native PTR is
-// gone with the List).
+// Divergences:
+// - The screen-level error state (ErrorState + retry) is a nitro addition;
+//   mobile has none (a failed load falls through to its empty plate).
+// - Row entrance animations (FadeIn stagger) have no renderer equivalent
+//   and are dropped; the gold link has no underline for the same reason
+//   (no renderer underline prop). The pay-form expand/collapse animates as
+//   a fade/slide via AnimatePresence (mobile's LinearTransition height
+//   tween has no equivalent — the container height snaps when the exit
+//   fade completes).
+// - The amount box is fixed at 48pt tall (no vertical padding): the native
+//   input's intrinsic 44pt height plus py-8 inflated it to 62pt next to
+//   the 48pt Pay Now button.
+// - Keyboard: useKeyboardInset bottom padding stands in for mobile's
+//   KeyboardAvoidingView; DismissKeyboard covers tap-empty dismiss (drag
+//   dismiss has no renderer ScrollView equivalent).
 
 const isCommitmentOf = (l: LiabilityInterface): boolean =>
   l.category?.toString().toUpperCase() === 'COMMITMENT'
@@ -46,6 +62,16 @@ const isDueDebt = (l: LiabilityInterface): boolean =>
   !isCommitmentOf(l) && (l.remaining_month ?? 0) <= 0
 
 const PAY_LINK_H = 44 // mobile min-h-11
+
+/** Mobile inline-pay amount box look: 48pt tall (matching Pay Now), radius 12, ink-soft border on ground, px 12. Fixed height with no vertical padding — the native input is 44pt intrinsic, so py-8 would inflate the box to 62pt beside the 48pt button. */
+const INPUT_BOX_LAYOUT = {
+  height: 48,
+  flexDirection: 'row',
+  alignItems: 'center',
+  borderWidth: 1,
+  paddingHorizontal: 12,
+} as const
+const INPUT_BOX_STYLE = { background: palette.ground, borderColor: palette.inkSoft, cornerRadius: 12 } as const
 
 type LiabilityData = {
   id: number
@@ -86,32 +112,70 @@ function toRow(l: LiabilityInterface, formatRM: FormatRM, barPercent: number): L
   }
 }
 
-/** One liability row inside a section plate (mobile MeasureRow + pay link). */
+/** One liability row inside a section plate (mobile LiabilityListItem). */
 function LiabilityRow({
   data: d,
+  liability,
   isLast,
+  payOpen,
+  onTogglePay,
+  onError,
   onOpen,
-  onPay,
 }: {
   data: LiabilityData
+  liability: LiabilityInterface
   isLast: boolean
+  payOpen: boolean
+  onTogglePay: () => void
+  onError: (error: unknown) => void
   onOpen: () => void
-  onPay: () => void
 }) {
   const openRef = useRef(onOpen)
   openRef.current = onOpen
-  const payRef = useRef(onPay)
-  payRef.current = onPay
   const tap = useMemo(() => {
     const recognizer = new TapGestureRecognizer()
     recognizer.onTap = () => openRef.current()
     return recognizer
   }, [])
-  const payTap = useMemo(() => {
+
+  // Inline pay form state (mobile LiabilityListItem, seeded at mount).
+  const [paymentAmount, setPaymentAmount] = useState(liability.monthly_payment?.toString() || '')
+  const [isPaying, setIsPaying] = useState(false)
+  const [payFrom, setPayFrom] = useState<number | null | undefined>(liability.pay_from_asset_id ?? undefined)
+  const payMutation = usePayLiability(liability.id)
+
+  const toggleRef = useRef(onTogglePay)
+  toggleRef.current = onTogglePay
+  const payingRef = useRef(isPaying)
+  payingRef.current = isPaying
+  const payLinkTap = useMemo(() => {
     const recognizer = new TapGestureRecognizer()
-    recognizer.onTap = () => payRef.current()
+    recognizer.onTap = () => {
+      if (!payingRef.current) toggleRef.current()
+    }
     return recognizer
   }, [])
+
+  const handlePay = async () => {
+    const amount = Number(paymentAmount)
+    if (!amount || amount <= 0) return
+
+    try {
+      setIsPaying(true)
+      if (payFrom === undefined) return
+      await payMutation.mutateAsync({ amount, assetId: payFrom })
+      setPaymentAmount(liability.monthly_payment?.toString() || '')
+      haptic.success()
+      if (payOpen) onTogglePay()
+    } catch (err) {
+      haptic.error()
+      onError({ message: err instanceof Error ? err.message : 'Payment failed' })
+    } finally {
+      setIsPaying(false)
+    }
+  }
+
+  const payDisabled = isPaying || !Number(paymentAmount) || payFrom === undefined
 
   return (
     <View>
@@ -158,12 +222,43 @@ function LiabilityRow({
         ) : null}
       </View>
       {d.showPayLink ? (
-        <View layout={{ minHeight: PAY_LINK_H, alignItems: 'flex-start', justifyContent: 'center' }} gestureRecognizers={[payTap]}>
+        <View layout={{ minHeight: PAY_LINK_H, alignItems: 'flex-start', justifyContent: 'center' }} gestureRecognizers={[payLinkTap]}>
           <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.gold} numberOfLines={1} iosRenderer="core-text">
-            Make payment
+            {payOpen ? 'Hide' : 'Make payment'}
           </AppText>
         </View>
       ) : null}
+      <AnimatePresence>
+        {d.showPayLink && payOpen ? (
+          <MotionView
+            key="pay-form"
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ type: 'timing', durationMs: duration.base, easing: easeOut }}
+            layout={{ marginBottom: 8, gap: 8 }}
+          >
+            <PayFromDropdown value={payFrom} onChange={setPayFrom} />
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View layout={{ ...INPUT_BOX_LAYOUT, flex: 1 }} style={INPUT_BOX_STYLE}>
+                <MoneyInput
+                  placeholder="Amount (RM)"
+                  value={paymentAmount}
+                  onChangeText={setPaymentAmount}
+                  editable={!isPaying}
+                  layout={{ flex: 1 }}
+                />
+              </View>
+              <SilverButton
+                label={isPaying ? 'Paying...' : 'Pay Now'}
+                variant="primary"
+                disabled={payDisabled}
+                onPress={() => handlePay()}
+              />
+            </View>
+          </MotionView>
+        ) : null}
+      </AnimatePresence>
       {!isLast ? <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} /> : null}
     </View>
   )
@@ -176,10 +271,13 @@ type LoadState =
 
 export function CommitmentsScreen() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
+  const { error, isVisible, hideError, showError } = useErrorModal()
   const queryClient = useQueryClient()
+  const keyboardInset = useKeyboardInset()
   const liabilitiesQuery = useGetLiabilities()
   const [showLiabilitySheet, setShowLiabilitySheet] = useState(false)
-  const [payTarget, setPayTarget] = useState<LiabilityInterface | null>(null)
+  // Only one pay form is open at a time (mobile).
+  const [payOpenId, setPayOpenId] = useState<number | null>(null)
   // Raw (unmasked) liabilities from the query; row + hero labels are
   // (re)derived through formatRM whenever the hide-amounts toggle flips, so
   // masking needs no refetch (mobile useFormatRM semantics).
@@ -215,9 +313,12 @@ export function CommitmentsScreen() {
             <LiabilityRow
               key={l.id}
               data={toRow(l, formatRM, (valueOf(l) / max) * 100)}
+              liability={l}
               isLast={i === rows.length - 1}
+              payOpen={payOpenId === l.id}
+              onTogglePay={() => setPayOpenId(payOpenId === l.id ? null : l.id)}
+              onError={showError}
               onOpen={() => navigateToLiabilityDetail(l.id)}
-              onPay={() => setPayTarget(l)}
             />
           ))}
         </Plate>
@@ -225,13 +326,13 @@ export function CommitmentsScreen() {
     )
   }
 
-  // Mutations already invalidate ["liabilities"] on success (mobile parity);
-  // the sheets' onSaved callbacks call this harmlessly, as before.
+  // Mutations already invalidate ["liabilities"] on success (mobile parity); the
+  // sheet's onSaved callback calls this harmlessly, as before.
   const reload = () => {
     void queryClient.invalidateQueries({ queryKey: ['liabilities'] })
   }
   const retry = () => {
-    void queryClient.resetQueries()
+    void queryClient.resetQueries({ queryKey: ['liabilities'] })
   }
 
   const state: LoadState = liabilitiesQuery.isError
@@ -259,57 +360,57 @@ export function CommitmentsScreen() {
         </>
       }
     >
-      <PullRefreshScroll onRefresh={() => liabilitiesQuery.refetch()}>
-        <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}>
-          {state.status === 'loading' ? (
-            <LoadingRows count={4} />
-          ) : state.status === 'error' ? (
-            <ErrorState message={state.message} onRetry={retry} />
-          ) : state.count === 0 ? (
-            <EmptyState
-              title="No liabilities yet"
-              body="Debts and monthly commitments you add will appear here."
-              actionLabel="Add a liability"
-              onAction={() => setShowLiabilitySheet(true)}
-            />
-          ) : (
-            <>
-              <HeroCard>
-                <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
-                  Total debt
+      <DismissKeyboard layout={{ flex: 1 }}>
+        <PullRefreshScroll onRefresh={() => liabilitiesQuery.refetch()}>
+          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE + keyboardInset }}>
+            {state.status === 'loading' ? (
+              <LiabilitySkeletonLoader />
+            ) : state.status === 'error' ? (
+              <ErrorState message={state.message} onRetry={retry} />
+            ) : state.count === 0 ? (
+              <Plate>
+                <AppText fontSize={15} lineHeight={22} color={palette.inkSoft}>
+                  No liabilities yet. Debts and monthly commitments you add will appear here.
                 </AppText>
-                <View layout={{ marginTop: 4 }}>
-                  <VerdictFigure amount={formatRM(totalDebt, { decimals: true })} />
+                <View layout={{ marginTop: 12 }}>
+                  <SilverButton label="Add a liability" variant="secondary" onPress={() => setShowLiabilitySheet(true)} />
                 </View>
-                <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
-                  {`${formatRM(totalMonthly, { decimals: true })} a month across ${liabilities.length} ${
-                    liabilities.length === 1 ? 'liability' : 'liabilities'
-                  }`}
-                </AppText>
-              </HeroCard>
-              {renderSection('Debts', formatRM(debts.reduce((s, l) => s + (l.total_balance ?? 0), 0), { decimals: true }), debts, (l) => l.total_balance ?? 0)}
-              {renderSection(
-                'Commitments',
-                `${formatRM(commitments.reduce((s, l) => s + (l.monthly_payment ?? 0), 0), { decimals: true })}/month`,
-                commitments,
-                (l) => l.monthly_payment ?? 0,
-              )}
-            </>
-          )}
-        </ScrollViewContent>
-      </PullRefreshScroll>
+              </Plate>
+            ) : (
+              <>
+                <HeroCard>
+                  <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                    Total debt
+                  </AppText>
+                  <View layout={{ marginTop: 4 }}>
+                    <VerdictFigure amount={formatRM(totalDebt, { decimals: true })} />
+                  </View>
+                  <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
+                    {`${formatRM(totalMonthly, { decimals: true })} a month across ${liabilities.length} ${
+                      liabilities.length === 1 ? 'liability' : 'liabilities'
+                    }`}
+                  </AppText>
+                </HeroCard>
+                {renderSection('Debts', formatRM(debts.reduce((s, l) => s + (l.total_balance ?? 0), 0), { decimals: true }), debts, (l) => l.total_balance ?? 0)}
+                {renderSection(
+                  'Commitments',
+                  `${formatRM(commitments.reduce((s, l) => s + (l.monthly_payment ?? 0), 0), { decimals: true })}/month`,
+                  commitments,
+                  (l) => l.monthly_payment ?? 0,
+                )}
+              </>
+            )}
+          </ScrollViewContent>
+        </PullRefreshScroll>
+      </DismissKeyboard>
 
       <LiabilitySheet
         visible={showLiabilitySheet}
         onClose={() => setShowLiabilitySheet(false)}
         onSaved={reload}
       />
-      <PayNowSheet
-        visible={payTarget != null}
-        liability={payTarget}
-        onClose={() => setPayTarget(null)}
-        onSaved={reload}
-      />
+      {/* After the scroll content: sibling order paints the overlay above it. */}
+      <ErrorModal visible={isVisible} error={error} onClose={hideError} />
     </ScreenFrame>
   )
 }

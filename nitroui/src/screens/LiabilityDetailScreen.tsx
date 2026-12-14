@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ScrollView, ScrollViewContent, TapGestureRecognizer, View } from 'nitro-ui-renderer'
+import { ScrollView, ScrollViewContent, TapGestureRecognizer, TextInput, View, useKeyboardInset } from 'nitro-ui-renderer'
+import { AnimatePresence, MotionView } from 'nitro-motion/react'
 import { AppText } from '../components/silver/app-text'
-import { EmptyState, ErrorState, LoadingRows } from '../components/silver/screen-state'
+import { ErrorState } from '../components/silver/screen-state'
 import { EngravedBar } from '../components/silver/engraved-bar'
-import { fieldBoxLayout, fieldBoxStyle, fieldLabelText } from '../components/silver/field-styles'
 import { HeroCard } from '../components/silver/hero-card'
 import { IconButton } from '../components/silver/icon-button'
 import { MoneyInput } from '../components/silver/money-input'
@@ -12,54 +12,120 @@ import { ScreenFrame } from '../components/silver/screen-frame'
 import { SilverButton } from '../components/silver/silver-button'
 import { SilverIcon } from '../components/silver/silver-icon'
 import { VerdictFigure } from '../components/silver/verdict-figure'
+import { DateField } from '../components/silver/date-field'
+import { DismissKeyboard } from '../components/silver/dismiss-keyboard'
 import { ConfirmDeleteModal } from '../components/modal/confirm-delete-modal'
 import { ErrorModal } from '../components/modal/error-modal'
 import { useErrorModal } from '../components/modal/useErrorModal'
-import { LiabilitySheet } from '../components/liability/liability-sheet'
-import { PayNowSheet } from '../components/liability/pay-now-sheet'
+import { PayFromDropdown } from '../components/liability/pay-from'
+import { LiabilityDetailSkeletonLoader } from '../components/liability/detail-skeleton-loader'
 import { CONTENT_INSET, palette } from '../constants/palette'
-import { formatFriendlyDate } from '../constants/format'
+import { duration, easeOut, haptic } from '../constants/motion'
 import { useFormatRM } from '../hooks/use-format-rm'
 import { goBack } from '../hooks/use-destination-nav'
 import type { LiabilityInterface } from '../interface/liability'
-import { round2 } from '../local/money'
+import { today } from '../local/recurring-service'
 import { useQueryClient } from '@tanstack/react-query'
-import { useDeleteLiability, useGetLiabilitiesById, useUpdateLiabilityById } from '../services/liability'
+import { useDeleteLiability, useGetLiabilitiesById, usePayLiability, useUpdateLiabilityById } from '../services/liability'
 
-// Pixel-exact port of mobile app/liability/[id].tsx: HeroCard (total balance
-// or monthly commitment), then ONE plate — category + gold pencil / ember
-// trash header, name, repayment MeasureRow (debts), monthly-payment |
-// payment-commitment columns, reminder line, make-payment block. Trash opens
-// the shared ConfirmDeleteModal with mobile's copy.
-// Divergences (nitro additions kept, mobile has no equivalent):
-// - "Set total balance" inline block (debts only, as mobile's edit-only
-//   total-balance field); the pencil opens LiabilitySheet instead of
-//   mobile's in-plate edit mode, the pay button opens PayNowSheet instead
-//   of mobile's inline pay form.
-// - Delete goes through useDeleteLiability, whose onSuccess pops back
-//   (mobile's manual router.back() is commented out there too); loading/
-//   error/not-found use the shared screen-state.
-// - The years sublabel replicates mobile's Math.round(months / 12) exactly.
-// - Reminder date uses shared formatFriendlyDate ("5 Jan 2026"); mobile's
-//   en-GB format at [id]:557 pads the day to two digits ("05 Jan 2026").
-// - Text that wraps in mobile wraps here too (hero sublabels, name, settled
-//   line, column labels/values, reminder), capped at 2 lines on the default
-//   renderer (the core-text variant only allows numberOfLines={1}; cf.
-//   BackupScreen/VaultScreen wrapping texts); numberOfLines={1} + core-text
-//   stays only where mobile ellipsizes (the repayment label). The repayment
-//   amount/distance carry flexShrink: 0 like mobile MeasureRow's shrink-0
-//   texts, so large amounts squeeze the label, never the digits.
-// - The hero figure's wrapper stretches/clips (AssetDetailScreen pattern)
-//   so VerdictFigure gets the full HeroCard content box its shrink
-//   estimate assumes; the card is a direct scroll-content child, as mobile.
+// Pixel port of mobile app/liability/[id].tsx (page + LiabilityCard),
+// including the Dec 8 inline flows: in-plate edit mode (category chips,
+// name / total-balance / monthly-payment inputs, reminder chips + date
+// field, Cancel/Save), and the inline make-payment form (Pay from required
+// and remembered, amount + Pay Now two-row layout, collapses to "Make
+// another payment" after paying, works on commitments too). Loading uses
+// the shaped LiabilityDetailSkeletonLoader, as mobile.
+//
+// Divergences:
+// - Edit fields are (re)seeded when entering edit mode; mobile seeds them
+//   once at mount, which can resurrect pre-payment balances and stale
+//   drafts. Payment amount / pay-from keep mobile's seed-once semantics
+//   (amount resets to the monthly payment after a successful pay).
+// - Category is saved lowercase ("debt"/"commitment", the nitro sheet
+//   convention) instead of mobile's chip values ("DEBT"/"COMMITMENT");
+//   every reader compares case-insensitively. Save has no validation,
+//   as mobile (blank name / null balance / 0 monthly save as-is).
+// - Reminder dates are stored as YYYY-MM-DD (the nitro LiabilitySheet
+//   convention) instead of mobile's UTC-midnight ISO timestamp; the
+//   displayed day is formatted en-GB 2-digit in UTC, matching mobile's
+//   shown day ("05 Jan 2026").
+// - Error state (ErrorState + retry) is a nitro addition; mobile has none
+//   (a failed load reads as "Liability not found" there). Not-found keeps
+//   mobile's centred plain line and drops the eye toggle, as mobile.
+// - Keyboard: useKeyboardInset bottom padding stands in for mobile's
+//   KeyboardAvoidingView, and DismissKeyboard covers tap-empty dismiss;
+//   drag-to-dismiss has no renderer ScrollView equivalent.
+// - Animations dropped: mobile's edit opacity tween (a 1→1 no-op), the
+//   settled-line FadeIn, and the repayment bar's animate-on-mount. The
+//   pay-form collapse/expand animates as a fade/slide (AnimatePresence):
+//   on collapse the form fades out, then "Make another payment" takes its
+//   place (no height tween exists in the renderer, so the plate height
+//   snaps when the exit completes — nothing sits below it here).
+// - Amount/input boxes are fixed at 48pt tall with no vertical padding:
+//   the native input's intrinsic 44pt height plus py-8 inflated them to
+//   62pt next to the 48pt Pay Now button.
+// - TextInput/MoneyInput font and placeholder styling use renderer
+//   defaults (no font/color props exist), as in the other nitro forms.
+// - Delete pops back via useDeleteLiability's onSuccess, exactly as
+//   mobile's identical service hook does (its in-component router.back()
+//   is commented out there too).
 
-const toAmountText = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
+const CATEGORIES = ['DEBT', 'COMMITMENT'] as const
+type CategoryChip = (typeof CATEGORIES)[number]
+
+const isCommitmentOf = (l: LiabilityInterface): boolean =>
+  l.category?.toString().toUpperCase() === 'COMMITMENT'
+
+/** Mobile detail inputClass box: 48pt tall, radius 12, ink-soft border on ground, px 12. Fixed height with no vertical padding — the native input is 44pt intrinsic, so py-8 would inflate the box to 62pt beside the 48pt button. */
+const INPUT_BOX_LAYOUT = {
+  height: 48,
+  flexDirection: 'row',
+  alignItems: 'center',
+  borderWidth: 1,
+  paddingHorizontal: 12,
+} as const
+const INPUT_BOX_STYLE = { background: palette.ground, borderColor: palette.inkSoft, cornerRadius: 12 } as const
 
 function Rule() {
   return <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />
 }
 
-/** 44x44 icon pressable (mobile's pencil/trash header buttons). */
+/** "2026-01-05…" -> "05 Jan 2026" (mobile's en-GB reminder display, by stored UTC day). */
+function formatReminderDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.slice(0, 10))
+  if (!m) return iso
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
+/** Mobile detail chip: 44px pill, verdigris-lt border + verdigris-deep fill when selected. */
+function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const latest = useRef(onPress)
+  latest.current = onPress
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer()
+    recognizer.onTap = () => latest.current()
+    return recognizer
+  }, [])
+  return (
+    <View
+      layout={{ minHeight: 44, flex: 1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, paddingHorizontal: 16 }}
+      style={{
+        borderColor: selected ? palette.verdigrisLt : palette.inkSoft,
+        background: selected ? palette.verdigrisDeep : 'transparent',
+        cornerRadius: 999,
+      }}
+      gestureRecognizers={[tap]}
+    >
+      <AppText fontWeight={selected ? 'semibold' : 'regular'} fontSize={14} lineHeight={20} color={selected ? palette.inkBright : palette.ink} textAlign="center" numberOfLines={1} iosRenderer="core-text">
+        {label}
+      </AppText>
+    </View>
+  )
+}
+
+/** 44x44 icon pressable (mobile's pencil/checkmark/trash header buttons). */
 function IconTap({ name, size, color, label, disabled, onPress }: { name: string; size: number; color: string; label: string; disabled?: boolean; onPress: () => void }) {
   void label
   const latest = useRef({ onPress, disabled })
@@ -92,16 +158,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
   const { error, isVisible, hideError, showError } = useErrorModal()
   const queryClient = useQueryClient()
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [deleting, setDeleting] = useState(false)
-  const [showPaySheet, setShowPaySheet] = useState(false)
-  const [showEditSheet, setShowEditSheet] = useState(false)
-  const [showSetTotal, setShowSetTotal] = useState(false)
-  const [setTotalText, setSetTotalText] = useState('')
-  const [savingTotal, setSavingTotal] = useState(false)
-  const [setTotalError, setSetTotalError] = useState<string | null>(null)
-  // Mobile's transient settled line ("Payment recorded in Activity" etc.).
-  const [settledMsg, setSettledMsg] = useState<string | null>(null)
+  const keyboardInset = useKeyboardInset()
 
   // Mobile parses with Number(id); empty/NaN/non-finite ids are not found.
   const rawId = route.params?.id ?? ''
@@ -113,6 +170,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
   const liabilityQuery = useGetLiabilitiesById(idValid ? liabilityId : 0)
   const deleteMutation = useDeleteLiability(liabilityId)
   const updateMutation = useUpdateLiabilityById(liabilityId)
+  const payMutation = usePayLiability(liabilityId)
 
   const state: LoadState = !idValid
     ? { status: 'not-found' }
@@ -128,16 +186,49 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
           ? { status: 'not-found' }
           : { status: 'ready', liability: liabilityQuery.data }
 
-  // Mutations already invalidate the liability queries on success (mobile
-  // parity); the sheets' onSaved callbacks call this harmlessly, as before.
-  const reload = () => {
-    void queryClient.invalidateQueries({ queryKey: ['liabilities'] })
-    void queryClient.invalidateQueries({ queryKey: [`liabilities/${liabilityId}`] })
+  const readyLiability = state.status === 'ready' ? state.liability : null
+
+  // Card state (mobile LiabilityCard): seeded once when the liability first
+  // loads; edit fields additionally reseed on entering edit mode (above).
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [settledMsg, setSettledMsg] = useState<string | null>(null)
+  const [isEdit, setIsEdit] = useState(false)
+  const [editCategory, setEditCategory] = useState<CategoryChip>('DEBT')
+  const [editName, setEditName] = useState('')
+  const [editSeedKey, setEditSeedKey] = useState(0)
+  const [totalBalanceText, setTotalBalanceText] = useState('')
+  const [monthlyPaymentText, setMonthlyPaymentText] = useState('')
+  const [reminderEnabled, setReminderEnabled] = useState(false)
+  const [reminderDate, setReminderDate] = useState(today())
+  const [paymentAmount, setPaymentAmount] = useState('')
+  const [isPaying, setIsPaying] = useState(false)
+  const [showPay, setShowPay] = useState(true)
+  // "Make another payment" appears only once the pay form's exit fade has
+  // completed (AnimatePresence onExitComplete), so the two never stack.
+  const [showPayAgain, setShowPayAgain] = useState(false)
+  const [payFrom, setPayFrom] = useState<number | null | undefined>(undefined)
+  const seededRef = useRef(false)
+
+  const seedEditFields = (l: LiabilityInterface) => {
+    setEditCategory(isCommitmentOf(l) ? 'COMMITMENT' : 'DEBT')
+    setEditName(l.name)
+    setTotalBalanceText(l.total_balance?.toString() ?? '')
+    setMonthlyPaymentText(l.monthly_payment?.toString() ?? '')
+    setReminderEnabled(!!l.reminder_due_date)
+    setReminderDate(l.reminder_due_date ? String(l.reminder_due_date).slice(0, 10) : today())
+    setEditSeedKey((k) => k + 1)
   }
-  const retry = () => {
-    void queryClient.resetQueries({ queryKey: [`liabilities/${liabilityId}`] })
-  }
-  const settledOnce = (msg: string) => setSettledMsg(msg)
+
+  useEffect(() => {
+    if (!readyLiability || seededRef.current) return
+    seededRef.current = true
+    setPaymentAmount(readyLiability.monthly_payment?.toString() || '')
+    setPayFrom(readyLiability.pay_from_asset_id ?? undefined)
+    seedEditFields(readyLiability)
+    // seedEditFields reads only its argument; run once per first load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readyLiability])
 
   useEffect(() => {
     if (!settledMsg) return
@@ -145,54 +236,76 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
     return () => clearTimeout(t)
   }, [settledMsg])
 
+  const settledOnce = (msg: string) => {
+    haptic.success()
+    setSettledMsg(msg)
+  }
+
+  const retry = () => {
+    void queryClient.resetQueries({ queryKey: [`liabilities/${liabilityId}`] })
+  }
+
+  const toggleEdit = () => {
+    if (!isEdit && readyLiability) seedEditFields(readyLiability)
+    setIsEdit(!isEdit)
+  }
+
+  const handlePay = async (amount: number) => {
+    if (!amount || amount <= 0) return
+
+    try {
+      setIsPaying(true)
+      if (payFrom === undefined) return
+      await payMutation.mutateAsync({ amount, assetId: payFrom })
+      setPaymentAmount(readyLiability?.monthly_payment?.toString() || '')
+      setShowPay(false)
+      settledOnce('Payment recorded in Activity')
+    } catch (err) {
+      haptic.error()
+      showError({ message: err instanceof Error ? err.message : 'Payment failed' })
+    } finally {
+      setIsPaying(false)
+    }
+  }
+
+  const handleSave = async () => {
+    try {
+      await updateMutation.mutateAsync({
+        id: liabilityId,
+        data: {
+          category: editCategory === 'COMMITMENT' ? 'commitment' : 'debt',
+          name: editName,
+          total_balance: totalBalanceText.trim() ? Number(totalBalanceText) : null,
+          monthly_payment: monthlyPaymentText.trim() ? Number(monthlyPaymentText) : 0,
+          reminder_due_date: reminderEnabled ? reminderDate : null,
+        },
+      })
+      setIsEdit(false)
+      settledOnce('Changes saved')
+    } catch (err) {
+      haptic.error()
+      showError({ message: err instanceof Error ? err.message : 'Unknown error' })
+    }
+  }
+
   const handleDelete = async () => {
     if (deleting || state.status !== 'ready') return
-    setDeleting(true)
     try {
+      setDeleting(true)
       // useDeleteLiability's onSuccess invalidates the liability queries and
-      // pops back (nav.back(), mobile parity) — no manual goBack here.
+      // pops back (nav.back(), identical in mobile's service hook).
       await deleteMutation.mutateAsync()
+      haptic.success()
       setConfirmDelete(false)
     } catch (err) {
-      setConfirmDelete(false)
+      haptic.error()
       showError({ message: err instanceof Error ? err.message : 'Delete failed' })
     } finally {
       setDeleting(false)
     }
   }
 
-  const openSetTotal = () => {
-    if (state.status !== 'ready') return
-    setSetTotalText(
-      state.liability.total_balance != null ? toAmountText(round2(state.liability.total_balance)) : '',
-    )
-    setSetTotalError(null)
-    setShowSetTotal(true)
-  }
-
-  const handleSetTotal = () => {
-    if (savingTotal || state.status !== 'ready') return
-    const value = setTotalText.trim() === '' ? null : Number(setTotalText)
-    if (value == null || !Number.isFinite(value) || value < 0) {
-      setSetTotalError('Enter a valid amount')
-      return
-    }
-    setSavingTotal(true)
-    setSetTotalError(null)
-    ;(async () => {
-      try {
-        // The mutation's onSuccess invalidates the liability queries, so the
-        // screen refetches on its own (mobile parity) — no manual reload.
-        await updateMutation.mutateAsync({ id: state.liability.id, data: { total_balance: round2(value) } })
-        setSavingTotal(false)
-        setShowSetTotal(false)
-        settledOnce('Changes saved')
-      } catch (err) {
-        setSavingTotal(false)
-        setSetTotalError(err instanceof Error ? err.message : String(err))
-      }
-    })()
-  }
+  const payDisabled = isPaying || !Number(paymentAmount) || payFrom === undefined
 
   return (
     <ScreenFrame
@@ -200,18 +313,19 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
       onBack={goBack}
       dock={false}
       right={
-        <IconButton
-          icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
-          label={hideAmounts ? 'Show amounts' : 'Hide amounts'}
-          onPress={() => setHideAmounts(!hideAmounts)}
-        />
+        state.status === 'not-found' ? undefined : (
+          <IconButton
+            icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
+            label={hideAmounts ? 'Show amounts' : 'Hide amounts'}
+            onPress={() => setHideAmounts(!hideAmounts)}
+          />
+        )
       }
     >
-      <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       {state.status === 'loading' ? (
         <ScrollView layout={{ flex: 1 }}>
           <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-            <LoadingRows count={3} />
+            <LiabilityDetailSkeletonLoader />
           </ScrollViewContent>
         </ScrollView>
       ) : state.status === 'error' ? (
@@ -221,230 +335,350 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
           </ScrollViewContent>
         </ScrollView>
       ) : state.status === 'not-found' ? (
-        <ScrollView layout={{ flex: 1 }}>
-          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-            <EmptyState title="Liability not found" />
-          </ScrollViewContent>
-        </ScrollView>
+        <View layout={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 }}>
+          <AppText fontSize={15} lineHeight={22} color={palette.inkSoft}>
+            Liability not found
+          </AppText>
+        </View>
       ) : (
-        <ScrollView layout={{ flex: 1 }}>
-          <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-            {(() => {
-              const l = state.liability
-              const isCommitment = String(l.category ?? '').toUpperCase() === 'COMMITMENT'
-              const balance = l.total_balance ?? 0
-              const payment = l.monthly_payment ?? 0
-              const monthsLeft = l.remaining_month
-              // Mobile's repayment ratio: one monthly payment as a share of balance.
-              const ratio = balance > 0 ? Math.min(1, Math.max(0, payment / balance)) : 0
-              const pct = Math.round(ratio * 100)
+        <DismissKeyboard layout={{ flex: 1 }}>
+          <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+            <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 + keyboardInset }}>
+              {(() => {
+                const l = state.liability
+                const isCommitment = isCommitmentOf(l)
+                const balance = l.total_balance ?? 0
+                const payment = l.monthly_payment ?? 0
+                const monthsLeft = l.remaining_month
+                // Mobile's repayment ratio: one monthly payment as a share of balance.
+                const ratio = balance > 0 ? Math.min(1, Math.max(0, payment / balance)) : 0
+                const pct = Math.round(ratio * 100)
+                const yearsLabel = `${Math.round((monthsLeft ?? 0) / 12)} yr${(monthsLeft ?? 0) > 12 ? 's' : ''}`
 
-              return (
-                <>
-                  <HeroCard>
-                    <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
-                      {isCommitment ? 'Monthly commitment' : 'Total balance'}
-                    </AppText>
-                    {/* Stretch + clip so VerdictFigure always gets the full HeroCard content box its shrink estimate assumes. */}
-                    <View layout={{ marginTop: 4, alignSelf: 'stretch', overflow: 'hidden' }}>
-                      <VerdictFigure amount={formatRM(isCommitment ? payment : balance)} />
-                    </View>
-                    {isCommitment ? (
-                      <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={2}>
-                        {`${l.name}, a commitment of ${formatRM(payment)} a month`}
+                return (
+                  <>
+                    <HeroCard>
+                      <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                        {isCommitment ? 'Monthly commitment' : 'Total balance'}
                       </AppText>
-                    ) : monthsLeft != null ? (
-                      <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={2}>
-                        {`${l.name}, ${monthsLeft} ${monthsLeft === 1 ? 'month' : 'months'} left`}
-                      </AppText>
-                    ) : null}
-                  </HeroCard>
-
-                  <View layout={{ paddingTop: 24 }}>
-                    {settledMsg ? (
-                      <AppText fontSize={14} lineHeight={20} color={palette.verdigrisLt} layout={{ marginBottom: 12 }} numberOfLines={2}>
-                        {settledMsg}
-                      </AppText>
-                    ) : null}
-                    <Plate>
-                      {/* Category + edit/delete */}
-                      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
-                          {isCommitment ? 'Commitment' : 'Debt'}
+                      {/* Stretch + clip so VerdictFigure always gets the full HeroCard content box its shrink estimate assumes. */}
+                      <View layout={{ marginTop: 4, alignSelf: 'stretch', overflow: 'hidden' }}>
+                        <VerdictFigure amount={formatRM(isCommitment ? payment : balance)} />
+                      </View>
+                      {isCommitment ? (
+                        <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={2}>
+                          {`${l.name}, a commitment of ${formatRM(payment)} a month`}
                         </AppText>
-                        <View layout={{ flexDirection: 'row' }}>
-                          <IconTap name="pencil" size={20} color={palette.gold} label="Edit liability" onPress={() => setShowEditSheet(true)} />
-                          <IconTap name="trash-outline" size={20} color={palette.ember} label="Delete liability" onPress={() => setConfirmDelete(true)} />
-                        </View>
-                      </View>
-
-                      {/* Name */}
-                      <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ marginTop: 4, marginBottom: 16 }} numberOfLines={2}>
-                        {l.name}
-                      </AppText>
-
-                      {/* Repayment progress (debts only) */}
-                      {!isCommitment ? (
-                        <View>
-                          <Rule />
-                          <View layout={{ paddingTop: 16, paddingBottom: 8 }}>
-                            <View layout={{ paddingVertical: 8 }}>
-                              <View layout={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
-                                <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                                  Monthly payment
-                                </AppText>
-                                <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text" layout={{ flexShrink: 0 }}>
-                                  {formatRM(payment, { decimals: true })}
-                                </AppText>
-                              </View>
-                              <View layout={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 2, marginBottom: 8 }}>
-                                <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ flex: 1 }} numberOfLines={2}>
-                                  {`${pct}% of balance`}
-                                </AppText>
-                                <AppText fontWeight="semibold" fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text" layout={{ flexShrink: 0 }}>
-                                  {`${pct}%`}
-                                </AppText>
-                              </View>
-                              <View layout={{ height: 10, justifyContent: 'center' }}>
-                                <View layout={{ position: 'absolute', left: 0, right: 0, height: 10 }} style={{ background: palette.plateHi, cornerRadius: 5 }} />
-                                <EngravedBar widthPercent={ratio * 100} height={10} tone="plain" />
-                              </View>
-                            </View>
-                          </View>
-                        </View>
+                      ) : monthsLeft != null ? (
+                        <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={2}>
+                          {`${l.name}, ${monthsLeft} ${monthsLeft === 1 ? 'month' : 'months'} left`}
+                        </AppText>
                       ) : null}
+                    </HeroCard>
 
-                      {/* Monthly payment | payment commitment */}
-                      <Rule />
-                      <View layout={{ flexDirection: 'row', paddingTop: 16, paddingBottom: 16 }}>
-                        <View layout={{ flex: 1 }}>
-                          <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={2}>
-                            Monthly payment
-                          </AppText>
-                          <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={2}>
-                            {formatRM(payment)}
-                          </AppText>
-                        </View>
-                        {!isCommitment && monthsLeft != null ? (
-                          <>
-                            <View layout={{ width: 1, marginVertical: 2 }} style={{ background: palette.hairlineSoft }} />
-                            <View layout={{ flex: 1, paddingLeft: 16 }}>
-                              <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={2}>
-                                Payment commitment
-                              </AppText>
-                              <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={2}>
-                                {`${monthsLeft} ${monthsLeft === 1 ? 'month left' : 'months left'}`}
-                              </AppText>
-                              <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={2}>
-                                {`${Math.round(monthsLeft / 12)} yr${monthsLeft > 12 ? 's' : ''}`}
-                              </AppText>
+                    <View layout={{ paddingTop: 24 }}>
+                      {settledMsg ? (
+                        <AppText fontSize={14} lineHeight={20} color={palette.verdigrisLt} layout={{ marginBottom: 12 }} numberOfLines={2}>
+                          {settledMsg}
+                        </AppText>
+                      ) : null}
+                      <Plate>
+                        {/* Category + edit/delete */}
+                        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                          {isEdit ? (
+                            <View layout={{ flex: 1, flexDirection: 'row', gap: 8 }}>
+                              {CATEGORIES.map((item) => (
+                                <Chip
+                                  key={item}
+                                  label={item === 'DEBT' ? 'Debt' : 'Commitment'}
+                                  selected={editCategory === item}
+                                  onPress={() => {
+                                    haptic.select()
+                                    setEditCategory(item)
+                                  }}
+                                />
+                              ))}
                             </View>
-                          </>
-                        ) : null}
-                      </View>
-
-                      {/* Payment reminder */}
-                      {l.reminder_due_date ? (
-                        <View>
-                          <Rule />
-                          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 16, paddingBottom: 16 }}>
-                            <SilverIcon name="notifications-outline" size={16} color={palette.gold} />
-                            <AppText fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={2}>
-                              {`Reminder due ${formatFriendlyDate(String(l.reminder_due_date))}${
-                                l.reminder_status === 'PAUSED' ? ' (paused)' : ''
-                              }`}
+                          ) : (
+                            <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
+                              {isCommitment ? 'Commitment' : 'Debt'}
                             </AppText>
+                          )}
+                          <View layout={{ flexDirection: 'row' }}>
+                            <IconTap name={isEdit ? 'checkmark' : 'pencil'} size={20} color={palette.gold} label={isEdit ? 'Finish editing' : 'Edit liability'} onPress={toggleEdit} />
+                            <IconTap name="trash-outline" size={20} color={palette.ember} label="Delete liability" onPress={() => setConfirmDelete(true)} />
                           </View>
                         </View>
-                      ) : null}
 
-                      {/* Set total balance (nitro addition, debts only) */}
-                      {!isCommitment ? (
-                        <View>
-                          <Rule />
-                          <View layout={{ paddingTop: 16 }}>
-                            {showSetTotal ? (
-                              <View>
-                                <AppText {...fieldLabelText()}>Total balance (RM)</AppText>
-                                <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
-                                  <AppText color={palette.inkSoft} fontSize={16} lineHeight={22} layout={{ marginRight: 8 }}>
-                                    RM
+                        {/* Name */}
+                        <View layout={{ marginBottom: 16, marginTop: 4 }}>
+                          {isEdit ? (
+                            <View>
+                              <AppText fontWeight="semibold" fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
+                                Name
+                              </AppText>
+                              <View layout={INPUT_BOX_LAYOUT} style={INPUT_BOX_STYLE}>
+                                <TextInput
+                                  key={`name-${editSeedKey}`}
+                                  defaultValue={editName}
+                                  layout={{ flex: 1 }}
+                                  onTextChanged={(change) => setEditName(change.text)}
+                                />
+                              </View>
+                            </View>
+                          ) : (
+                            <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={2}>
+                              {l.name}
+                            </AppText>
+                          )}
+                        </View>
+
+                        {/* Repayment progress (debt, viewing) */}
+                        {!isCommitment && !isEdit ? (
+                          <View>
+                            <Rule />
+                            <View layout={{ paddingTop: 16, paddingBottom: 8 }}>
+                              <View layout={{ paddingVertical: 8 }}>
+                                <View layout={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
+                                  <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                                    Monthly payment
                                   </AppText>
-                                  <MoneyInput
-                                    placeholder="0.00"
-                                    value={setTotalText}
-                                    onChangeText={setSetTotalText}
-                                    editable={!savingTotal}
-                                    layout={{ flex: 1 }}
-                                  />
-                                </View>
-                                {setTotalError ? (
-                                  <AppText color={palette.ember} fontSize={13} lineHeight={18} layout={{ marginTop: 8 }} numberOfLines={4}>
-                                    {`Couldn’t set total balance: ${setTotalError}`}
+                                  <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text" layout={{ flexShrink: 0 }}>
+                                    {formatRM(payment, { decimals: true })}
                                   </AppText>
-                                ) : null}
-                                <View layout={{ flexDirection: 'row', gap: 12, marginTop: 8 }}>
-                                  <View layout={{ flex: 1 }}>
-                                    <SilverButton label="Cancel" variant="secondary" full disabled={savingTotal} onPress={() => setShowSetTotal(false)} />
-                                  </View>
-                                  <View layout={{ flex: 1 }}>
-                                    <SilverButton label="Save" variant="primary" full loading={savingTotal} disabled={savingTotal} onPress={handleSetTotal} />
-                                  </View>
                                 </View>
+                                <View layout={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 2, marginBottom: 8 }}>
+                                  <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ flex: 1 }} numberOfLines={2}>
+                                    {`${pct}% of balance`}
+                                  </AppText>
+                                  <AppText fontWeight="semibold" fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text" layout={{ flexShrink: 0 }}>
+                                    {`${pct}%`}
+                                  </AppText>
+                                </View>
+                                <View layout={{ height: 10, justifyContent: 'center' }}>
+                                  <View layout={{ position: 'absolute', left: 0, right: 0, height: 10 }} style={{ background: palette.plateHi, cornerRadius: 5 }} />
+                                  <EngravedBar widthPercent={ratio * 100} height={10} tone="plain" />
+                                </View>
+                              </View>
+                            </View>
+                          </View>
+                        ) : null}
+
+                        {/* Total balance (edit only, debts) */}
+                        {!isCommitment && isEdit ? (
+                          <View layout={{ marginBottom: 16 }}>
+                            <AppText fontWeight="semibold" fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
+                              Total balance (RM)
+                            </AppText>
+                            <View layout={INPUT_BOX_LAYOUT} style={INPUT_BOX_STYLE}>
+                              <MoneyInput value={totalBalanceText} onChangeText={setTotalBalanceText} layout={{ flex: 1 }} />
+                            </View>
+                          </View>
+                        ) : null}
+
+                        {/* Monthly payment | payment commitment (viewing columns) */}
+                        <Rule />
+                        <View layout={{ flexDirection: 'row', paddingTop: 16, paddingBottom: 16 }}>
+                          <View layout={{ flex: 1 }}>
+                            <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
+                              Monthly payment
+                            </AppText>
+                            {isEdit ? (
+                              <View layout={INPUT_BOX_LAYOUT} style={INPUT_BOX_STYLE}>
+                                <MoneyInput value={monthlyPaymentText} onChangeText={setMonthlyPaymentText} layout={{ flex: 1 }} />
                               </View>
                             ) : (
-                              <SilverButton label="Set total balance" variant="secondary" full onPress={openSetTotal} />
+                              <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={2}>
+                                {formatRM(payment)}
+                              </AppText>
                             )}
                           </View>
+                          {!isCommitment && !isEdit && monthsLeft != null ? (
+                            <>
+                              <View layout={{ width: 1, marginVertical: 2 }} style={{ background: palette.hairlineSoft }} />
+                              <View layout={{ flex: 1, paddingLeft: 16 }}>
+                                <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
+                                  Payment commitment
+                                </AppText>
+                                <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={2}>
+                                  {`${monthsLeft} ${monthsLeft === 1 ? 'month left' : 'months left'}`}
+                                </AppText>
+                                <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={2}>
+                                  {yearsLabel}
+                                </AppText>
+                              </View>
+                            </>
+                          ) : null}
                         </View>
-                      ) : null}
 
-                      {/* Make payment */}
-                      <Rule />
-                      <View layout={{ paddingTop: 16 }}>
-                        <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
-                          Make payment
-                        </AppText>
-                        <SilverButton label="Pay Now" variant="primary" full onPress={() => setShowPaySheet(true)} />
-                      </View>
-                    </Plate>
-                  </View>
-                </>
-              )
-            })()}
-          </ScrollViewContent>
-        </ScrollView>
+                        {/* Payment commitment (editing debts keep it as its own row) */}
+                        {!isCommitment && isEdit && monthsLeft != null ? (
+                          <View>
+                            <Rule />
+                            <View layout={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingTop: 16, paddingBottom: 16 }}>
+                              <View>
+                                <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
+                                  Payment commitment
+                                </AppText>
+                                <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
+                                  {`${monthsLeft} ${monthsLeft === 1 ? 'month left' : 'months left'}`}
+                                </AppText>
+                              </View>
+                              <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
+                                {yearsLabel}
+                              </AppText>
+                            </View>
+                          </View>
+                        ) : null}
+
+                        {/* Payment reminder */}
+                        {isEdit || l.reminder_due_date ? (
+                          <View>
+                            <Rule />
+                            <View layout={{ paddingTop: 16, paddingBottom: 16 }}>
+                              {isEdit ? (
+                                <View>
+                                  <AppText fontWeight="semibold" fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ marginBottom: 8 }} numberOfLines={1} iosRenderer="core-text">
+                                    Payment reminder
+                                  </AppText>
+                                  <View layout={{ flexDirection: 'row', gap: 8 }}>
+                                    <Chip
+                                      label="No Reminder"
+                                      selected={!reminderEnabled}
+                                      onPress={() => {
+                                        haptic.select()
+                                        setReminderEnabled(false)
+                                      }}
+                                    />
+                                    <Chip
+                                      label="Remind Me"
+                                      selected={reminderEnabled}
+                                      onPress={() => {
+                                        haptic.select()
+                                        setReminderEnabled(true)
+                                      }}
+                                    />
+                                  </View>
+                                  {reminderEnabled ? (
+                                    <View layout={{ marginTop: 8 }}>
+                                      <DateField value={reminderDate} onChange={setReminderDate} />
+                                    </View>
+                                  ) : null}
+                                </View>
+                              ) : l.reminder_due_date ? (
+                                <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                  <SilverIcon name="notifications-outline" size={16} color={palette.gold} />
+                                  <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ flex: 1 }} numberOfLines={2}>
+                                    {`Reminder due ${formatReminderDate(String(l.reminder_due_date))}${
+                                      l.reminder_status === 'PAUSED' ? ' (paused)' : ''
+                                    }`}
+                                  </AppText>
+                                </View>
+                              ) : null}
+                            </View>
+                          </View>
+                        ) : null}
+
+                        {/* Make payment (viewing): form collapses after a successful
+                            pay (fade/slide out), then "Make another payment" takes
+                            its place. */}
+                        {!isEdit ? (
+                          <>
+                            <AnimatePresence
+                              initial={false}
+                              onExitComplete={() => {
+                                if (!showPay) setShowPayAgain(true)
+                              }}
+                            >
+                              {showPay ? (
+                                <MotionView
+                                  key="pay-form"
+                                  initial={{ opacity: 0, y: -8 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  exit={{ opacity: 0, y: -8 }}
+                                  transition={{ type: 'timing', durationMs: duration.base, easing: easeOut }}
+                                >
+                                  <Rule />
+                                  <View layout={{ paddingTop: 16 }}>
+                                    <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+                                      Make payment
+                                    </AppText>
+                                    <View layout={{ gap: 8 }}>
+                                      <PayFromDropdown value={payFrom} onChange={setPayFrom} />
+                                      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                        <View layout={{ ...INPUT_BOX_LAYOUT, flex: 1 }} style={INPUT_BOX_STYLE}>
+                                          <MoneyInput
+                                            placeholder="Amount (RM)"
+                                            value={paymentAmount}
+                                            onChangeText={setPaymentAmount}
+                                            editable={!isPaying}
+                                            layout={{ flex: 1 }}
+                                          />
+                                        </View>
+                                        <SilverButton
+                                          label={isPaying ? 'Paying...' : 'Pay Now'}
+                                          variant="primary"
+                                          disabled={payDisabled}
+                                          onPress={() => handlePay(Number(paymentAmount))}
+                                        />
+                                      </View>
+                                    </View>
+                                  </View>
+                                </MotionView>
+                              ) : null}
+                            </AnimatePresence>
+                            {showPayAgain ? (
+                              <View>
+                                <Rule />
+                                <View layout={{ paddingTop: 16 }}>
+                                  <SilverButton
+                                    label="Make another payment"
+                                    variant="secondary"
+                                    full
+                                    onPress={() => {
+                                      setShowPayAgain(false)
+                                      setShowPay(true)
+                                    }}
+                                  />
+                                </View>
+                              </View>
+                            ) : null}
+                          </>
+                        ) : null}
+
+                        {/* Edit footer */}
+                        {isEdit ? (
+                          <View>
+                            <Rule />
+                            <View layout={{ flexDirection: 'row', gap: 12, paddingTop: 16 }}>
+                              <View layout={{ flex: 1 }}>
+                                <SilverButton label="Cancel" variant="secondary" full onPress={() => setIsEdit(false)} />
+                              </View>
+                              <View layout={{ flex: 1 }}>
+                                <SilverButton label="Save" variant="primary" full onPress={() => handleSave()} />
+                              </View>
+                            </View>
+                          </View>
+                        ) : null}
+                      </Plate>
+                    </View>
+                  </>
+                )
+              })()}
+            </ScrollViewContent>
+          </ScrollView>
+        </DismissKeyboard>
       )}
+      {/* After the scroll content: sibling order paints the overlays above it. */}
+      <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       <ConfirmDeleteModal
         visible={confirmDelete && state.status === 'ready'}
         title="Delete Liability"
         description="Are you sure you want to delete this liability? This action cannot be undone."
         onCancel={() => setConfirmDelete(false)}
-        onConfirm={handleDelete}
+        onConfirm={() => handleDelete()}
         isLoading={deleting}
       />
-      {state.status === 'ready' ? (
-        <>
-          <PayNowSheet
-            visible={showPaySheet}
-            liability={state.liability}
-            onClose={() => setShowPaySheet(false)}
-            onSaved={() => {
-              settledOnce('Payment recorded in Activity')
-              reload()
-            }}
-          />
-          <LiabilitySheet
-            visible={showEditSheet}
-            liability={state.liability}
-            onClose={() => setShowEditSheet(false)}
-            onSaved={() => {
-              settledOnce('Changes saved')
-              reload()
-            }}
-          />
-        </>
-      ) : null}
     </ScreenFrame>
   )
 }

@@ -8,7 +8,8 @@ import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "./field
 import { SilverIcon } from "./silver-icon";
 
 type Props = {
-  label: string;
+  /** Optional: mobile's DateField has no label (the liability detail reminder edit uses the bare field). */
+  label?: string;
   /** Current date as YYYY-MM-DD ("" when unset). */
   value: string;
   onChange: (iso: string) => void;
@@ -75,7 +76,7 @@ export function DateField({ label, value, onChange, placeholder = "Select date",
 
   return (
     <View>
-      <Text {...fieldLabelText()}>{label}</Text>
+      {label ? <Text {...fieldLabelText()}>{label}</Text> : null}
       <View
         layout={{ ...fieldBoxLayout(), justifyContent: "space-between" }}
         style={{ ...fieldBoxStyle(), opacity: inactive ? 0.5 : 1 }}
