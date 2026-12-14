@@ -968,8 +968,8 @@ const CATEGORY_STEP = 52;
 const BUBBLE_FRAME = 200;
 /** Bubble pill height: text line 18 + vertical padding 12 + border 2 (minHeight matches). */
 const BUBBLE_H = 32;
-/** Gap between the bubble's bottom and the tile tops — raised from mobile's 6pt so the holding finger doesn't block the name. */
-const BUBBLE_GAP = 44;
+/** Gap between the bubble's bottom and the tile tops (mobile's 6pt; top-anchored so it lands exactly). */
+const BUBBLE_GAP = 6;
 
 /**
  * Categories as one row of icons that scrolls sideways, like mobile's

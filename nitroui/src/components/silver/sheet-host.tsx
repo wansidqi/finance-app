@@ -236,8 +236,9 @@ type Props = {
  *   `onAndroidBackPress` to `consumeBackInterceptor` — see there.
  * - Keyboard avoidance is `paddingBottom: useKeyboardInset()` on the scrim,
  *   per docs/keyboard/use-keyboard-inset.md, replacing KeyboardAvoidingView.
- * - The scrim extends to the window top (negative `top` offset, seeded from
- *   the ScreenFrame header geometry and corrected by measurement), so the
+ * - The scrim background extends to the window top (its own layer with
+ *   explicit full-window height and a negative `top`, seeded from the
+ *   ScreenFrame header geometry and corrected by measurement), so the
  *   screen header dims behind the sheet exactly as under mobile's Modal —
  *   absolute-fill of the screen's content area alone would leave it bright.
  */
@@ -252,14 +253,15 @@ export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: 
   // header geometry (safe-area top + 4pt padding + 48pt row), then corrected
   // by measuring the scrim's actual window-top offset once visible.
   const insets = useSafeAreaInsets();
+  const windowHeight = useWindowHeight();
   const [topExtend, setTopExtend] = useState(insets.top + 52);
   const scrimRef = useRef<ViewRef>(null);
   useEffect(() => {
     if (!visible || embedded) return;
+    // The container itself always spans its parent (below the header), so
+    // its window-top offset is exactly the extension the background needs.
     const frame = scrimRef.current?.getFrameInWindow();
-    // frame.y is the REMAINING distance to the window top after the current
-    // extension, so accumulate it onto the guess.
-    if (frame && frame.y > 0) setTopExtend((prev) => prev + frame.y);
+    if (frame && frame.y > 0) setTopExtend(frame.y);
   }, [visible, embedded]);
   const setSheetOpenCount = useSetAtom(sheetOpenCountAtom);
   useEffect(() => {
@@ -303,15 +305,20 @@ export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: 
         left: 0,
         right: 0,
         bottom: 0,
-        // Negative margin-top extends the box above the parent's top edge
-        // while bottom stays anchored (a negative `top` with `bottom` set
-        // did not take effect on device — the header stayed undimmed).
-        marginTop: -topExtend,
         justifyContent: "flex-end",
         paddingBottom: keyboardInset,
       }}
-      style={{ background: palette.scrim, ...scrimStyle }}
     >
+      {/* Background layer extended to the window top: explicit full-window
+          height with a negative `top` (and no `bottom`, the combination that
+          renders on device — negative top/margin with bottom set did not),
+          so the screen header dims behind the sheet like mobile's Modal. It
+          overflows below the screen harmlessly (clipped by the window). */}
+      <View
+        isUserInteractionEnabled={false}
+        layout={{ position: "absolute", top: -topExtend, left: 0, right: 0, height: windowHeight }}
+        style={{ background: palette.scrim, ...scrimStyle }}
+      />
       <SheetDragContext.Provider value={drag.gesture}>
         <View ref={drag.sheetRef} layout={{ flexShrink: 1, minHeight: 0 }}>
           {children}
