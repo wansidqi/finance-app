@@ -48,6 +48,7 @@
     "postinstall": "nitro-ui prepare",
     "start": "bun run scripts/start.ts",
     "start:raw": "nitro-ui start",
+    "dev:advertise": "node scripts/mdns-dev-advertiser.mjs",
     "ios": "nitro-ui ios",
     "android": "nitro-ui android",
     "apk:nitro": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1 -Env nitro",

@@ -20,6 +20,82 @@ that `.dev` package too; `--release` targets the `.nitro` package.
 
 ---
 
+## Connecting the dev client (Nearby / USB / tailnet)
+
+The `dev` APK ships no JavaScript — it is a dev client that loads the bundle from
+`bun run start` and remembers whichever server you pick in **Dev Servers**
+(`shared_prefs/NitroUIDev.xml` → `lastServerURL`). Three ways to point it at this
+machine, in order of convenience.
+
+### Nearby (recommended — same Wi-Fi, no adb)
+
+`bun run start` now also publishes the dev server over mDNS, so the phone lists it
+under **Nearby** and one tap is enough. On macOS the NitroUI CLI already does this
+(`dns-sd`); everywhere else `scripts/mdns-dev-advertiser.mjs` does it:
+
+```powershell
+bun run start          # bundler + advertiser in one process tree
+```
+
+Tap the row named after your machine (e.g. `huawei-laptop`) → the phone connects to
+`http://<lan-ip>:8081`. That URL is saved, so later launches from the app icon skip
+the list entirely.
+
+Requirements:
+
+- Phone and PC on the **same Wi-Fi/subnet**. mDNS does not cross subnets, VPN exit
+  nodes, or the tailnet — this route never uses `*.ts.net` names.
+- Router must not isolate clients (guest networks and some mesh APs block multicast).
+- Windows: inbound **TCP 8081** for the bundler and **UDP 5353** for the advertiser,
+  allowed on the **Private** profile. The firewall usually auto-creates a
+  Public-only rule for `bun.exe`, which silently blocks the phone (symptom: the
+  phone resolves the server, then times out after 8 s). Fix once, in an elevated
+  PowerShell:
+
+  ```powershell
+  New-NetFirewallRule -DisplayName "NitroUI dev server 8081" -Direction Inbound -Protocol TCP -LocalPort 8081 -Action Allow -Profile Private
+  New-NetFirewallRule -DisplayName "NitroUI mDNS 5353" -Direction Inbound -Protocol UDP -LocalPort 5353 -Action Allow -Profile Private
+  ```
+
+Run the advertiser on its own (e.g. against a bundler started elsewhere):
+
+```powershell
+bun run dev:advertise                                   # defaults: port 8081, this machine's name
+bun run dev:advertise -- --port 8082 --verbose          # options: --instance, --address, --host
+node scripts/mdns-dev-advertiser.mjs --query            # self-test: query the advertised records
+```
+
+### USB (adb reverse)
+
+With the phone plugged in (or wireless adb on):
+
+```powershell
+adb reverse tcp:8081 tcp:8081
+```
+
+then tap **This computer** (`http://localhost:8081`) in **Dev Servers**. Note that
+any launch through the CLI's `a`/`shift+a` re-remembers `localhost`, which breaks
+the Nearby/tailnet URL until it is tapped again.
+
+### Tailnet (works from any network)
+
+Needs Tailscale connected on the phone. The launcher has no URL field, so inject
+the URL once — it is remembered like a tapped server:
+
+```powershell
+adb shell am start -n com.lumvyr.zakattracker.nitro.dev/com.lumvyr.zakattracker.MainActivity --es NitroUIDevServerURL http://huawei-laptop.tail17f198.ts.net:8081
+```
+
+`bun run start` advertises this MagicDNS name automatically (resolved per machine
+via `tailscale status --json`; override with `NITRO_DEV_SERVER_URL`). After the
+one-time injection, launch from the icon — never tap the USB row, which forgets it.
+
+> **Tailscale is still required for data**, whichever route loads the JS: the API
+> address is `nas-nazri-arch.tail17f198.ts.net`, a tailnet name. Without Tailscale
+> the UI loads and then fails every request.
+
+---
+
 ## Prerequisites (before the first build)
 
 Everything below is Windows-specific — the build script is PowerShell and the

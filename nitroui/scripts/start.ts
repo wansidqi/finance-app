@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import os from 'node:os'
 
 // Default the NitroUI dev server to this PC's Tailscale MagicDNS name so
 // the phone loads JS/HMR over the tailnet and wireless debugging (adb)
@@ -11,15 +12,50 @@ import { spawn } from 'node:child_process'
 // The dev host remembers the URL (lastServerURL), so plain icon launches
 // restore it. Override by setting NITRO_DEV_SERVER_URL in your shell, or
 // use `bun run start:raw` for upstream localhost defaults.
-// NOTE: this name is this PC's tailnet node — if the PC is renamed in
-// Tailscale, update it here (the 100.108.210.22 address also works).
-process.env.NITRO_DEV_SERVER_URL ??= 'http://rog.tail17f198.ts.net:8081'
+// The name is resolved per machine instead of hardcoded: the tailnet has
+// several PCs (rog, huawei-laptop), and a hardcoded one is wrong on all
+// the others.
+function magicDnsUrl(): string | undefined {
+  try {
+    const status = execFileSync('tailscale', ['status', '--json'], { encoding: 'utf8', timeout: 2000, windowsHide: true })
+    const name = JSON.parse(status)?.Self?.DNSName
+    if (typeof name === 'string' && name.length > 0) return `http://${name.replace(/\.$/, '')}:8081`
+  } catch {
+    // Tailscale missing or stopped: fall through to the hostname.
+  }
+  const host = os.hostname()
+  return host.length > 0 ? `http://${host}:8081` : undefined
+}
+
+process.env.NITRO_DEV_SERVER_URL ??= magicDnsUrl() ?? 'http://localhost:8081'
 
 // Data server (port 3000) is NOT set here: the Nitro bundler does not
 // inline EXPO_PUBLIC_* env vars into the device bundle (verified — its
 // define only covers __DEV__/NODE_ENV), so baking via env has no effect
 // on device. The NAS-vs-rog default lives in src/local/data-source.ts
 // (getServerUrl fallback). See the note there.
+
+const devServerUrl = new URL(process.env.NITRO_DEV_SERVER_URL)
+const devServerPort = devServerUrl.port.length > 0 ? devServerUrl.port : '8081'
+
+// The Android dev host lists servers under "Nearby" by browsing mDNS for
+// `_nitroui._tcp` (nitro-ui-dev DevServerBrowser.kt). The CLI only advertises
+// that on macOS (`process.platform === 'darwin'` in nitro-ui-bundler dev.ts),
+// so every other platform shows an empty Nearby list and needs adb/USB or a
+// one-time intent URL instead. scripts/mdns-dev-advertiser.mjs fills the gap;
+// it runs on the same port and exits with the bundler.
+const advertise = process.platform !== 'darwin'
+const advertiser = advertise
+  ? spawn(process.execPath, ['scripts/mdns-dev-advertiser.mjs', '--port', devServerPort], {
+      stdio: 'inherit',
+      env: process.env,
+    })
+  : undefined
+
+advertiser?.on('error', (err) => {
+  // Discovery is a convenience: a bundler that still serves is better than none.
+  console.warn(`mDNS advertiser unavailable: ${err.message}`)
+})
 
 const child = spawn('nitro-ui', ['start'], {
   stdio: 'inherit',
@@ -33,6 +69,7 @@ child.on('error', (err) => {
 })
 
 child.on('exit', (code, signal) => {
+  advertiser?.kill()
   if (signal) {
     process.kill(process.pid, signal)
     return
