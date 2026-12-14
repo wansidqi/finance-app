@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { atom, useSetAtom } from "jotai";
 import {
   AnimationCurve,
@@ -6,6 +6,7 @@ import {
   PanGestureRecognizer,
   View,
   useKeyboardInset,
+  useSafeAreaInsets,
   type StyleProps,
   type ViewRef,
 } from "nitro-ui-renderer";
@@ -235,11 +236,31 @@ type Props = {
  *   `onAndroidBackPress` to `consumeBackInterceptor` — see there.
  * - Keyboard avoidance is `paddingBottom: useKeyboardInset()` on the scrim,
  *   per docs/keyboard/use-keyboard-inset.md, replacing KeyboardAvoidingView.
+ * - The scrim extends to the window top (negative `top` offset, seeded from
+ *   the ScreenFrame header geometry and corrected by measurement), so the
+ *   screen header dims behind the sheet exactly as under mobile's Modal —
+ *   absolute-fill of the screen's content area alone would leave it bright.
  */
 export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: Props) {
   // Hardware Back closes the sheet (mobile Modal onRequestClose) when the
   // hosting screen forwards its onAndroidBackPress to the registry.
   useBackInterceptor(visible, onClose);
+  // The scrim must cover the whole screen like mobile's native Modal, but
+  // it is absolute-fill of its parent — inside ScreenFrame that is the
+  // content area below the header, leaving the title bar undimmed. Extend
+  // the top edge up to the window top instead: seeded from the ScreenFrame
+  // header geometry (safe-area top + 4pt padding + 48pt row), then corrected
+  // by measuring the scrim's actual window-top offset once visible.
+  const insets = useSafeAreaInsets();
+  const [topExtend, setTopExtend] = useState(insets.top + 52);
+  const scrimRef = useRef<ViewRef>(null);
+  useEffect(() => {
+    if (!visible || embedded) return;
+    const frame = scrimRef.current?.getFrameInWindow();
+    // frame.y is the REMAINING distance to the window top after the current
+    // extension, so accumulate it onto the guess.
+    if (frame && frame.y > 0) setTopExtend((prev) => prev + frame.y);
+  }, [visible, embedded]);
   const setSheetOpenCount = useSetAtom(sheetOpenCountAtom);
   useEffect(() => {
     if (!visible) return undefined;
@@ -275,12 +296,17 @@ export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: 
   }
   return (
     <View
+      ref={scrimRef}
       layout={{
         position: "absolute",
         top: 0,
         left: 0,
         right: 0,
         bottom: 0,
+        // Negative margin-top extends the box above the parent's top edge
+        // while bottom stays anchored (a negative `top` with `bottom` set
+        // did not take effect on device — the header stayed undimmed).
+        marginTop: -topExtend,
         justifyContent: "flex-end",
         paddingBottom: keyboardInset,
       }}

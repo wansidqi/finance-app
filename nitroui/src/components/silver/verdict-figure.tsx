@@ -1,7 +1,9 @@
+import { useEffect, useRef } from "react";
 import { Text, View } from "nitro-ui-renderer";
 import { CONTENT_INSET, palette } from "../../constants/palette";
 import { fontDisplay } from "../../theme/fonts";
 import { useWindowWidth } from "../../hooks/use-window-width";
+import { useAnimatedNumber } from "../../hooks/use-animated-number";
 
 type Props = {
   /** Already-formatted amount from useFormatRM (e.g. "RM797.50", or the mask "RM****"), or a plain count. */
@@ -13,6 +15,14 @@ type Props = {
   /** Override the figure / unit colours (e.g. white on a coloured card). Plain-text size only. */
   color?: string;
   unitColor?: string;
+  /**
+   * Opt-in roll motion at verdict size: the raw value behind `amount`, tweened
+   * with useAnimatedNumber and formatted by `animatedFormat` (full amount incl.
+   * unit, e.g. "RM-1,234.00"). Ignored for masked/placeholder amounts and at
+   * secondary size, matching mobile's plain secondary figures.
+   */
+  animatedValue?: number;
+  animatedFormat?: (n: number) => string;
 };
 
 /**
@@ -28,9 +38,12 @@ type Props = {
  * did not hold on device, e.g. RM389,047.00 / RM2,112,800.00 heroes), and
  * Sora is not tabular ('0' advances 0.756em, wider than the old 0.62em
  * column, so wide glyphs clipped too). A single plain Text node renders
- * reliably at verdict size, so the roll is dropped here (the ≥40 path
- * keeps mobile's hardcoded inkBright; color prop is plain-size only, as
- * in mobile). No allowFontScaling opt-out — the renderer sizes text in
+ * reliably at verdict size, so the per-digit roll is dropped here (the
+ * ≥40 path keeps mobile's hardcoded inkBright; color prop is plain-size
+ * only, as in mobile). Callers may opt back into motion with
+ * animatedValue/animatedFormat: a value tween (useAnimatedNumber) easing
+ * the number itself, which cannot crush like the columns. No
+ * allowFontScaling opt-out — the renderer sizes text in
  * points. The accessibilityRole/Label wrapper from mobile is dropped
  * (no renderer a11y props); the value is plain visible text.
  *
@@ -79,9 +92,31 @@ function estimateWidth(text: string, fontSize: number): number {
   return w;
 }
 
-export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor }: Props) {
+export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor, animatedValue, animatedFormat }: Props) {
   const windowW = useWindowWidth();
   const numeric = unit ? amount.replace(new RegExp(`^${unit}\\s?`), "") : amount;
+  // Opt-in roll motion (verdict size only; masked/placeholder amounts stay static).
+  const animatedEnabled =
+    size >= 40 && animatedValue != null && Number.isFinite(animatedValue) && animatedFormat != null && /\d/.test(numeric);
+  const animatedNumeric = useAnimatedNumber(
+    animatedValue ?? 0,
+    (n) => {
+      const full = animatedFormat ? animatedFormat(n) : amount;
+      return unit ? full.replace(new RegExp(`^${unit}\\s?`), "") : full;
+    },
+    animatedEnabled,
+  );
+  // While tweening, shrink-estimate against the widest numeric since the
+  // last settle (animated text == final text), held constant for the whole
+  // tween: intermediate values can be wider than the final (e.g. counting
+  // down from RM7,466.00 to RM546.56), and re-estimating per frame would
+  // ellipsize them mid-animation ("549…").
+  const basisRef = useRef(numeric);
+  useEffect(() => {
+    if (animatedNumeric === numeric) basisRef.current = numeric;
+  }, [animatedNumeric, numeric]);
+  const shrinkNumeric =
+    animatedEnabled && estimateWidth(basisRef.current, size) > estimateWidth(numeric, size) ? basisRef.current : numeric;
   // Auto-shrink (≥40 only; plain path matches mobile, which never shrinks):
   // scale the whole figure so its estimated width fits the hero content box.
   let effSize = size;
@@ -93,7 +128,7 @@ export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor
     const available = winW - CONTENT_INSET * 2 - 44; // screen insets + HeroCard 22px paddings
     // Rendered unit slot: fixed width (estimate × 1.18 slack + 6) + marginRight 6.
     const unitW = unit ? estimateWidth(unit, size * 0.4) * 1.18 + 12 : 0;
-    const contentW = estimateWidth(numeric, size) + unitW;
+    const contentW = estimateWidth(shrinkNumeric, size) + unitW;
     if (available > 0 && contentW > available * 0.9) {
       // 0.9 safety: advances are exact for Sora, but platform text
       // rounding/hinting can measure a few percent wider; a figure that
@@ -148,9 +183,9 @@ export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor
           color={palette.inkBright}
           numberOfLines={1}
           iosRenderer="core-text"
-          layout={{ flexShrink: 0, width: Math.ceil(estimateWidth(numeric, effSize) * 1.06) + 2 }}
+          layout={{ flexShrink: 0, width: Math.ceil(estimateWidth(shrinkNumeric, effSize) * 1.06) + 2 }}
         >
-          {numeric}
+          {animatedEnabled ? animatedNumeric : numeric}
         </Text>
       </View>
     </View>

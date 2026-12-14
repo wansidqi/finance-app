@@ -1,14 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  GestureRecognizerState,
+  LongPressGestureRecognizer,
+  PanGestureRecognizer,
   ScrollView,
   ScrollViewContent,
   TapGestureRecognizer,
   TextInput,
   View,
+  type ViewRef,
 } from "nitro-ui-renderer";
+import { useMotionValue, useMotionValueEvent } from "nitro-motion/react";
+import { clamp } from "nitro-motion";
 import { useAtom } from "jotai";
 import { palette } from "../../constants/palette";
 import { haptic } from "../../constants/motion";
+import { useWindowWidth } from "../../hooks/use-window-width";
 import { hideAmountsAtom } from "../../state/privacy.state";
 import {
   balanceDelta,
@@ -165,13 +172,12 @@ type Alloc = LinkableAccount;
  * relief (expense only), Receipts, then the collapsed "Add a note".
  *
  * Port notes / simplifications vs mobile:
- * - Category is a wrapping row of the same 44pt icon cells (mobile scrolls
- *   one row sideways; the nitro ScrollView has no horizontal mode, and a
- *   clipped row would strand categories). Tap again to clear, like mobile.
- *   Mobile's long-press name bubble is not ported (no onLayout in the
- *   renderer to position it); tapping selects and the label names it, as
- *   mobile's tap does too — so the empty-label suffix reads "· optional"
- *   (mobile repeat-sheet's wording) instead of "hold an icon…".
+ * - Category is one sideways row of 44pt icon cells, drag-scrolled by a
+ *   pan recognizer (nested ScrollViews collapse in the form scroller;
+ *   Home pager pattern), with mobile's long-press name bubble above the
+ *   held icon (positioned from the fixed 52pt tile step + scroll offset —
+ *   no onLayout needed). Tap again to clear, like mobile; releasing a
+ *   peek does not select (the tap is suppressed after a long-press).
  * - Date is the shared DateField over the native app-datepicker module;
  *   the YYYY-MM-DD validation below still guards the picked value.
  * - Account choices come from useLinkableAccounts(): cash, non-live-gold
@@ -626,7 +632,7 @@ export function TransactionSheet({
                       Category
                     </AppText>
                     <AppText fontSize={13} lineHeight={16} color={palette.inkSoft}>
-                      {category ? ` · ${categoryLabel(type, category)}` : " · optional"}
+                      {category ? ` · ${categoryLabel(type, category)}` : " · hold an icon to see its name"}
                     </AppText>
                   </View>
                   <CategoryIconPicker
@@ -955,10 +961,25 @@ function TypeSegment({
   );
 }
 
+/** Icon cell size (matches mobile's h-11 w-11) and the tile step with the 8pt gap. */
+const CATEGORY_ICON = 44;
+const CATEGORY_STEP = 52;
+/** Widest a name bubble can be (mobile's BUBBLE_FRAME). */
+const BUBBLE_FRAME = 200;
+/** Bubble pill height: text line 18 + vertical padding 12 + border 2 (minHeight matches). */
+const BUBBLE_H = 32;
+/** Gap between the bubble's bottom and the tile tops — raised from mobile's 6pt so the holding finger doesn't block the name. */
+const BUBBLE_GAP = 44;
+
 /**
- * Categories as 44pt icon cells (mobile's CategoryIconPicker). Mobile lays
- * them in one sideways-scrolling row; here they wrap (see the sheet header
- * note). The chosen name is spelled out by the field label above.
+ * Categories as one row of icons that scrolls sideways, like mobile's
+ * CategoryIconPicker: tap to choose; hold one to see its name in a bubble
+ * above it (gone when you let go). The row is drag-scrolled by a pan
+ * recognizer translating it (nested ScrollViews collapse in the form
+ * scroller; Home pager pattern). The bubble hangs from the held icon's
+ * near edge at the sides and is centered in the middle third, positioned
+ * from the fixed tile step + scroll offset (no onLayout in the renderer).
+ * The chosen category's name is spelled out by the field label above.
  */
 function CategoryIconPicker({
   options,
@@ -969,16 +990,120 @@ function CategoryIconPicker({
   value: TransactionCategory | null;
   onChange: (value: TransactionCategory) => void;
 }) {
+  const winW = useWindowWidth();
+  // Sheet content width (Sheet pads 22pt each side).
+  const viewportW = winW > 0 ? winW - 44 : 320;
+  const rowW = options.length * CATEGORY_ICON + Math.max(options.length - 1, 0) * 8;
+  const maxOffset = Math.max(rowW - viewportW, 0);
+  const scrollX = useMotionValue(0);
+  const rowRef = useRef<ViewRef>(null);
+  const baseRef = useRef(0);
+  const maxRef = useRef(maxOffset);
+  maxRef.current = maxOffset;
+  const [peek, setPeek] = useState<{ option: IconOption; iconX: number } | null>(null);
+
+  useMotionValueEvent(scrollX, 'change', () => {
+    rowRef.current?.setTranslation(-scrollX.get(), 0, 0);
+  });
+
+  // Keep the offset valid if the viewport grows (rotation, late size).
+  useEffect(() => {
+    if (scrollX.get() > maxOffset) scrollX.set(maxOffset);
+  }, [maxOffset, scrollX]);
+
+  const pan = useMemo(() => {
+    const r = new PanGestureRecognizer();
+    r.gestureRecognizerShouldBegin = (rec, view) => {
+      const { x, y } = rec.translation(view);
+      return Math.abs(x) > Math.abs(y) && Math.abs(x) > 4;
+    };
+    r.onPan = (rec, view) => {
+      if (rec.state === GestureRecognizerState.Began) {
+        scrollX.stop();
+        baseRef.current = scrollX.get();
+        return;
+      }
+      if (rec.state === GestureRecognizerState.Changed) {
+        const { x: txRaw } = rec.translation(view);
+        const tx = Number.isFinite(txRaw) ? txRaw : 0;
+        scrollX.set(clamp(baseRef.current - tx, 0, maxRef.current));
+        return;
+      }
+      if (rec.state === GestureRecognizerState.Ended) {
+        const { x: vxRaw } = rec.velocity(view);
+        const vx = Number.isFinite(vxRaw) ? vxRaw : 0;
+        const target = clamp(scrollX.get() - vx * 0.15, 0, maxRef.current);
+        if (Math.abs(target - scrollX.get()) > 0.5) {
+          void scrollX.animateSpringTo(target, { stiffness: 380, damping: 40, initialVelocity: 0 }).finished;
+        }
+      }
+    };
+    return r;
+  }, [scrollX]);
+
+  const bubbleAlign = !peek
+    ? null
+    : peek.iconX < viewportW / 3
+      ? "left"
+      : peek.iconX > (viewportW * 2) / 3
+        ? "right"
+        : "center";
+  const bubbleLeft = !peek
+    ? 0
+    : Math.min(Math.max(peek.iconX, 0), Math.max(viewportW - CATEGORY_ICON, 0));
+
   return (
-    <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {options.map((o) => (
-        <CategoryCell
-          key={o.value}
-          icon={o.icon}
-          selected={o.value === value}
-          onPress={() => onChange(o.value)}
-        />
-      ))}
+    <View layout={{ height: CATEGORY_ICON }}>
+      <View layout={{ height: 46, overflow: "hidden" }} gestureRecognizers={[pan]}>
+        <View ref={rowRef} layout={{ flexDirection: "row", gap: 8, width: rowW }}>
+          {options.map((o, i) => (
+            <CategoryCell
+              key={o.value}
+              icon={o.icon}
+              selected={o.value === value}
+              onPress={() => onChange(o.value)}
+              onPeekStart={() => {
+                haptic.select();
+                setPeek({ option: o, iconX: i * CATEGORY_STEP - scrollX.get() });
+              }}
+              onPeekEnd={() => setPeek(null)}
+            />
+          ))}
+        </View>
+      </View>
+
+      {/* Outside the clipped viewport so it is never clipped, and it follows
+          the held icon's place in the visible row (mobile's bubble). */}
+      {peek && bubbleAlign ? (
+        <View
+          isUserInteractionEnabled={false}
+          layout={{
+            position: "absolute",
+            // Top-anchored (bubble bottom BUBBLE_GAP above the tile tops):
+            // bottom-anchoring placed it ~18pt low on device.
+            top: -(BUBBLE_GAP + BUBBLE_H),
+            width: BUBBLE_FRAME,
+            left:
+              bubbleAlign === "left"
+                ? bubbleLeft
+                : bubbleAlign === "right"
+                  ? bubbleLeft + CATEGORY_ICON - BUBBLE_FRAME
+                  : bubbleLeft + CATEGORY_ICON / 2 - BUBBLE_FRAME / 2,
+            alignItems: bubbleAlign === "left" ? "flex-start" : bubbleAlign === "right" ? "flex-end" : "center",
+          }}
+        >
+          <View
+            layout={{ minHeight: BUBBLE_H, justifyContent: "center", paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1 }}
+            style={{ background: palette.plateHi, borderColor: palette.verdigrisLt, cornerRadius: 8 }}
+          >
+            {/* Explicit height: in this shrink-wrap pill the text's intrinsic
+                height measured 0 on device (empty bubble), width was fine. */}
+            <AppText fontWeight="semibold" fontSize={13} lineHeight={18} color={palette.inkBright} numberOfLines={1} layout={{ height: 18 }}>
+              {peek.option.label}
+            </AppText>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -987,30 +1112,63 @@ function CategoryCell({
   icon,
   selected,
   onPress,
+  onPeekStart,
+  onPeekEnd,
 }: {
   icon: string;
   selected: boolean;
   onPress: () => void;
+  onPeekStart: () => void;
+  onPeekEnd: () => void;
 }) {
-  const latest = useRef(onPress);
-  latest.current = onPress;
+  const latest = useRef({ onPress, onPeekStart, onPeekEnd });
+  latest.current = { onPress, onPeekStart, onPeekEnd };
+  // A peek that just ended suppresses the tap that follows it (releasing a
+  // hold only reveals the name; it does not also select). The timestamp
+  // guards against a cancelled peek (drag-scroll took over) sticking.
+  const peekActiveRef = useRef(false);
+  const peekEndedAtRef = useRef(0);
   const tap = useMemo(() => {
     const recognizer = new TapGestureRecognizer();
     recognizer.onTap = () => {
+      if (peekActiveRef.current || Date.now() - peekEndedAtRef.current < 500) {
+        peekActiveRef.current = false;
+        peekEndedAtRef.current = 0;
+        return;
+      }
       haptic.select();
-      latest.current();
+      latest.current.onPress();
+    };
+    return recognizer;
+  }, []);
+  const longPress = useMemo(() => {
+    const recognizer = new LongPressGestureRecognizer();
+    recognizer.minimumPressDuration = 0.3;
+    recognizer.onLongPress = (gesture) => {
+      if (gesture.state === GestureRecognizerState.Began) {
+        peekActiveRef.current = true;
+        latest.current.onPeekStart();
+      } else if (
+        gesture.state === GestureRecognizerState.Ended ||
+        gesture.state === GestureRecognizerState.Cancelled ||
+        gesture.state === GestureRecognizerState.Failed
+      ) {
+        peekActiveRef.current = false;
+        peekEndedAtRef.current = Date.now();
+        latest.current.onPeekEnd();
+      }
     };
     return recognizer;
   }, []);
   return (
     <View
-      layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderWidth: 1 }}
+      layout={{ width: CATEGORY_ICON, height: CATEGORY_ICON, flexShrink: 0, alignItems: "center", justifyContent: "center", borderWidth: 1 }}
       style={{
         borderColor: selected ? palette.verdigrisLt : palette.verdigrisDeep,
         background: selected ? palette.verdigrisDeep : "transparent",
         cornerRadius: 12,
       }}
-      gestureRecognizers={[tap]}
+      gestureRecognizers={[tap, longPress]}
     >
       <SilverIcon name={icon} size={20} color={selected ? palette.inkBright : palette.ink} />
     </View>

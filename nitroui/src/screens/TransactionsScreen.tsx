@@ -55,6 +55,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query'
 import { FREQUENCY_WORDS, formatDue, missedCount, type Repeat } from '../local/recurring-service'
 import { useFormatRM } from '../hooks/use-format-rm'
+import { useAnimatedNumber } from '../hooks/use-animated-number'
 import { useWindowWidth } from '../hooks/use-window-width'
 import {
   captureHealth,
@@ -154,7 +155,7 @@ function describeRepeat(r: Repeat, names: Map<number, string>) {
 // List cell payloads (all labels precomputed in the component via useFormatRM)
 // ---------------------------------------------------------------------------
 
-type HeroData = { netAmount: string; netFlow: number; totalIn: number; totalOut: number; inLabel: string; outLabel: string }
+type HeroData = { netAmount: string; netFlow: number; totalIn: number; totalOut: number }
 
 type DueRowData = {
   id: number
@@ -228,12 +229,18 @@ function tapFor(fn: () => void) {
   return tap
 }
 
-/** What the period came to: the net figure, how in and out split, and both totals (mobile FlowSummary). */
+/** What the period came to: the net figure, how in and out split, and both totals (mobile FlowSummary). Figures tween on period switch (mobile rolls the verdict digits; the flow totals tween too here). */
 function FlowSummary({ data }: { data: HeroData }) {
+  const { formatRM, hideAmounts } = useFormatRM()
   const total = data.totalIn + data.totalOut
   const empty = total === 0
   // Each side keeps a sliver so a tiny amount is still visible against a large one.
   const inShare = empty ? 0.5 : Math.min(0.97, Math.max(0.03, data.totalIn / total))
+  // Mirrors the netAmount derivation in the screen component (sign after RM).
+  const formatNet = (n: number) =>
+    hideAmounts
+      ? formatRM(Math.abs(n), { decimals: true })
+      : `RM${n < 0 ? '-' : ''}${formatRM(Math.abs(n), { decimals: true }).replace(/^RM\s?/, '')}`
 
   return (
     <HeroCard>
@@ -241,7 +248,7 @@ function FlowSummary({ data }: { data: HeroData }) {
         Net flow
       </AppText>
       <View layout={{ marginTop: 4 }}>
-        <VerdictFigure amount={data.netAmount} />
+        <VerdictFigure amount={data.netAmount} animatedValue={data.netFlow} animatedFormat={formatNet} />
       </View>
 
       <View
@@ -253,9 +260,9 @@ function FlowSummary({ data }: { data: HeroData }) {
       </View>
 
       <View layout={{ marginTop: 16, flexDirection: 'row' }}>
-        <FlowTotal label="Came in" amount={data.inLabel} swatch={palette.verdigrisLt} />
+        <FlowTotal label="Came in" value={data.totalIn} swatch={palette.verdigrisLt} />
         <View layout={{ marginHorizontal: 16, width: 1 }} style={{ background: palette.hairlineSoft }} />
-        <FlowTotal label="Went out" amount={data.outLabel} swatch={palette.trackOff} />
+        <FlowTotal label="Went out" value={data.totalOut} swatch={palette.trackOff} />
       </View>
     </HeroCard>
   )
@@ -294,15 +301,18 @@ function flowAmountFontSize(amount: string, available: number): number {
   return Math.max(base * ((available * 0.94) / width), 9)
 }
 
-function FlowTotal({ label, amount, swatch }: { label: string; amount: string; swatch: string }) {
+function FlowTotal({ label, value, swatch }: { label: string; value: number; swatch: string }) {
   const windowW = useWindowWidth()
+  const { formatRM, hideAmounts } = useFormatRM()
+  const finalLabel = formatRM(value, { decimals: true })
+  const shown = useAnimatedNumber(value, (n) => formatRM(n, { decimals: true }), !hideAmounts)
   // Half the hero content box: screen insets + HeroCard padding, less the 1px
   // divider and its 16px margins (33). Mobile shrinks this amount with
   // adjustsFontSizeToFit; the renderer has no equivalent, so estimate instead
   // against the same hero geometry VerdictFigure's shrink assumes — at 18px
   // unscaled, RM10,003,257,066.00 ellipsizes inside its half.
   const halfW = windowW > 0 ? (windowW - CONTENT_INSET * 2 - 44 - 33) / 2 : 0
-  const fontSize = flowAmountFontSize(amount, halfW)
+  const fontSize = flowAmountFontSize(finalLabel, halfW)
   return (
     <View layout={{ flex: 1 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -312,7 +322,7 @@ function FlowTotal({ label, amount, swatch }: { label: string; amount: string; s
         </AppText>
       </View>
       <AppText fontWeight="semibold" fontSize={fontSize} lineHeight={Math.round(fontSize * (24 / 18))} color={palette.inkBright} layout={{ marginTop: 4 }} numberOfLines={1}>
-        {amount}
+        {shown}
       </AppText>
     </View>
   )
@@ -1248,8 +1258,6 @@ export function TransactionsScreen() {
           netFlow,
           totalIn,
           totalOut,
-          inLabel: formatRM(totalIn, { decimals: true }),
-          outLabel: formatRM(totalOut, { decimals: true }),
         },
       },
     ]
