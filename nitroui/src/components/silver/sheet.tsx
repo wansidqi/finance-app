@@ -4,6 +4,7 @@ import {
   TapGestureRecognizer,
   Text,
   View,
+  useKeyboardInset,
   useRootContext,
   useSafeAreaInsets,
 } from "nitro-ui-renderer";
@@ -19,9 +20,18 @@ export const SheetDragContext = createContext<PanGestureRecognizer | null>(null)
  * Root-view height in points. nitro-ui-renderer has no useWindowDimensions, so
  * this reads the hosting view controller's root view frame and subscribes to
  * its size changes (ViewController.addOnSizeChangedListener).
+ *
+ * The returned height is keyboard-independent, like RN's window dimensions:
+ * Android's adjustResize shrinks the root frame by the keyboard height, which
+ * would double-shrink form sheets (their height is derived from this value,
+ * and the sheet container already shrinks via flexShrink + keyboard padding,
+ * as mobile's does). The last height seen with the keyboard hidden is
+ * remembered and returned while it is up; it refreshes whenever the keyboard
+ * closes (a rotation with the keyboard open corrects itself then too).
  */
 export function useWindowHeight(): number {
   const controller = useRootContext();
+  const keyboardInset = useKeyboardInset();
   const [height, setHeight] = useState(() => {
     try {
       return controller.view.getFrame().height;
@@ -29,13 +39,17 @@ export function useWindowHeight(): number {
       return 0;
     }
   });
+  const fullHeightRef = useRef(0);
   useEffect(() => {
     const initial = controller.view.getFrame().height;
     if (initial > 0) setHeight(initial);
     const subscription = controller.addOnSizeChangedListener((size) => setHeight(size.height));
     return () => subscription.remove();
   }, [controller]);
-  return height;
+  useEffect(() => {
+    if (keyboardInset === 0 && height > 0) fullHeightRef.current = height;
+  }, [height, keyboardInset]);
+  return keyboardInset > 0 && fullHeightRef.current > 0 ? fullHeightRef.current : height;
 }
 
 type Props = {
@@ -53,6 +67,8 @@ type Props = {
    * the body ScrollView `flex: 1` so it fills the space between header and footer.
    */
   fill?: boolean;
+  /** Fill mode only: replaces the shared form height for this sheet (e.g. the goal sheet runs a bit taller). */
+  heightOverride?: number;
 };
 
 /**
@@ -78,7 +94,7 @@ export function useFormSheetHeight() {
  * equivalents and are dropped; the close control is a TapGestureRecognizer,
  * matching the other silver primitives.
  */
-export function Sheet({ title, subtitle, onClose, children, header, footer, fill }: Props) {
+export function Sheet({ title, subtitle, onClose, children, header, footer, fill, heightOverride }: Props) {
   const insets = useSafeAreaInsets();
   const drag = useContext(SheetDragContext);
   const formHeight = useFormSheetHeight();
@@ -96,7 +112,7 @@ export function Sheet({ title, subtitle, onClose, children, header, footer, fill
       layout={{
         borderWidth: 1,
         overflow: "hidden",
-        ...(fill ? { height: formHeight, flexShrink: 1, minHeight: 0 } : {}),
+        ...(fill ? { height: heightOverride ?? formHeight, flexShrink: 1, minHeight: 0 } : {}),
       }}
       style={{
         background: {

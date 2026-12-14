@@ -1,15 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  GestureRecognizerState,
+  PanGestureRecognizer,
   ScrollView,
   ScrollViewContent,
   TapGestureRecognizer,
   TextInput,
   View,
+  type TextInputRef,
+  type ViewRef,
+  useSafeAreaInsets,
 } from "nitro-ui-renderer";
-import { formatFriendlyDate } from "../../constants/format";
-import { haptic } from "../../constants/motion";
+import { AnimatePresence, MotionView, useMotionValue, useMotionValueEvent } from "nitro-motion/react";
+import { clamp } from "nitro-motion";
+import { duration, easeOut, haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
 import { useFormatRM } from "../../hooks/use-format-rm";
+import { useWindowWidth } from "../../hooks/use-window-width";
 import type { GoalSourceInput, GoalSourceOption, GoalWithProgress } from "../../interface/goal";
 import {
   useCompleteGoal,
@@ -30,11 +37,15 @@ import { AppText } from "../silver/app-text";
 import { errorText, fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from "../silver/field-styles";
 import { IconButton } from "../silver/icon-button";
 import { MoneyInput } from "../silver/money-input";
-import { Sheet } from "../silver/sheet";
+import { Sheet, useWindowHeight } from "../silver/sheet";
 import { SheetHost } from "../silver/sheet-host";
 import { SilverButton } from "../silver/silver-button";
 import { SilverIcon } from "../silver/silver-icon";
 
+// The sheet runs a bit taller than the shared mobile form height
+// (3/4 of the window instead of 2/3, same 24pt status-bar cap) at the
+// user's request; every other form sheet keeps the shared height.
+//
 // Pixel port of mobile/components/goals/goal-sheet.tsx. Two views inside
 // one fill sheet:
 // - form: the goal itself plus only the sources already picked (two short
@@ -48,9 +59,11 @@ import { SilverIcon } from "../silver/silver-icon";
 //   in-sheet via ConfirmDeleteModal instead of the parent's
 //   onRequestDelete; the quick-add switcher/embedded props have no nitro
 //   call site and are not carried over.
-// - The icon row wraps instead of scrolling horizontally (the nitro
-//   ScrollView has no horizontal mode); each 44px tile keeps mobile's
-//   geometry exactly.
+// - The icon row scrolls horizontally like mobile, but drag-scrolled by
+//   a pan recognizer translating the row (Home pager pattern): nested
+//   ScrollViews collapse inside the form's vertical scroller in this
+//   renderer. Each 44px tile keeps mobile's geometry exactly; the
+//   viewport is 46pt tall so tiles never clip under either box model.
 // - The target date is the shared field-box look with a native picker
 //   (platform/date-picker) and a Clear action in the label row, matching
 //   mobile's DateField + Clear; the shared silver DateField always renders
@@ -58,7 +71,15 @@ import { SilverIcon } from "../silver/silver-icon";
 // - Displayed source amounts go through useFormatRM, so hide-amounts masks
 //   them (RM****) exactly as in mobile; the editable amount inputs stay
 //   visible. Reanimated entering animations are dropped, as in the other
-//   nitro sheets.
+//   nitro sheets, except the sources fold/unfold, which fades/slides via
+//   AnimatePresence (mobile's FadeIn; container height snaps after the
+//   exit, no height tween in the renderer).
+// - The note field focuses on open when the goal has no note yet (mobile's
+//   autoFocus={!goal?.note}), via the native input ref.
+// - Picked-source amount boxes and the Fixed/What's-left toggle are fixed
+//   at 44pt content height (46pt with borders, both) so they align: the
+//   native input's intrinsic 44pt height fills the amount box, and the
+//   toggle's segments are 40pt inside its 44pt container.
 // - Inline errors + a footer save that stays disabled while invalid
 //   (mobile disables the save; nitro sheets also show the reason).
 
@@ -79,6 +100,9 @@ export const GOAL_ICONS: { icon: string; label: string }[] = [
 ];
 
 const DEFAULT_ICON = GOAL_ICONS[0].icon;
+
+/** Intrinsic width of the horizontal icon row: 44pt tiles + 8pt gaps (mobile's row). */
+const ICON_ROW_W = GOAL_ICONS.length * 44 + (GOAL_ICONS.length - 1) * 8;
 
 export function goalGlyph(icon: string | null | undefined): string {
   return icon && GOAL_ICONS.some((g) => g.icon === icon) ? icon : DEFAULT_ICON;
@@ -107,6 +131,12 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
   const isEditing = !!goal;
   const isCompleted = goal?.status === "COMPLETED";
   const { formatRM } = useFormatRM();
+  const windowHeight = useWindowHeight();
+  const insets = useSafeAreaInsets();
+  // A bit taller than the shared 2/3 form height (see header note), with
+  // the same never-closer-than-24pt-to-the-status-bar cap as mobile.
+  const goalSheetHeight =
+    windowHeight > 0 ? Math.round(Math.min(windowHeight * 0.75, Math.max(0, windowHeight - insets.top - 24))) : undefined;
   const { error, isVisible, hideError, showError } = useErrorModal();
 
   const [view, setView] = useState<"form" | "picker">("form");
@@ -140,6 +170,7 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
   const [moving, setMoving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const noteRef = useRef<TextInputRef>(null);
 
   const acting = completing || reopening || moving;
 
@@ -170,6 +201,12 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
     setConfirmingDelete(false);
     setSeedKey((k) => k + 1);
   }, [visible, goal]);
+
+  // Mobile's autoFocus={!goal?.note}: focus the note field when it opens
+  // for a goal that has no note yet.
+  useEffect(() => {
+    if (noteOpen && !goal?.note) noteRef.current?.focus();
+  }, [noteOpen, goal]);
 
   const optionById = useMemo(() => new Map(options.map((o) => [o.allocation_id, o])), [options]);
   const existingFolders = useMemo(
@@ -327,6 +364,7 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
         <SheetHost visible={visible} onClose={onClose}>
           <Sheet
             fill
+            heightOverride={goalSheetHeight}
             title="Add a source"
             // A sub-step of the goal form: closing it returns to the form, not out of the sheet.
             onClose={() => setView("form")}
@@ -349,15 +387,15 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
       <SheetHost visible={visible} onClose={onClose}>
         <Sheet
           fill
+          heightOverride={goalSheetHeight}
           title={isEditing ? "Edit goal" : "New goal"}
           subtitle={isCompleted ? "Completed goal" : "Reserve money for it from your accounts"}
           onClose={onClose}
           footer={
             <SilverButton
-              label={isEditing ? "Save changes" : "Add goal"}
+              label={busy ? "Saving..." : isEditing ? "Save changes" : "Add goal"}
               variant="primary"
               full
-              loading={busy}
               disabled={!isComplete || busy}
               onPress={handleSave}
             />
@@ -385,18 +423,7 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
                 ) : null
               ) : null}
 
-              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
-                {GOAL_ICONS.map((g) => (
-                  <IconTile
-                    key={g.icon}
-                    icon={g.icon}
-                    label={g.label}
-                    selected={icon === g.icon}
-                    disabled={busy}
-                    onSelect={() => setIcon(g.icon)}
-                  />
-                ))}
-              </View>
+              <IconRowScroll icon={icon} busy={busy} onSelect={setIcon} />
 
               <View layout={{ flexDirection: "row", gap: 12, marginTop: 16 }}>
                 <View layout={{ flex: 1 }}>
@@ -509,35 +536,43 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
                     />
                   )}
 
-                  {sourcesOpen || picks.size === 0 ? (
-                    <View>
-                      {[...picks.entries()].map(([id, p]) => (
-                        <PickedSource
-                          key={id}
-                          option={optionById.get(id)}
-                          pick={p}
-                          onChange={(patch) => setPick(id, patch)}
-                          onRemove={() => removeSource(id)}
-                          formatRM={formatRM}
-                          disabled={busy}
-                        />
-                      ))}
+                  <AnimatePresence initial={false}>
+                    {sourcesOpen || picks.size === 0 ? (
+                      <MotionView
+                        key="sources"
+                        initial={{ opacity: 0, y: -8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -8 }}
+                        transition={{ type: 'timing', durationMs: duration.base, easing: easeOut }}
+                      >
+                        {[...picks.entries()].map(([id, p]) => (
+                          <PickedSource
+                            key={id}
+                            option={optionById.get(id)}
+                            pick={p}
+                            onChange={(patch) => setPick(id, patch)}
+                            onRemove={() => removeSource(id)}
+                            formatRM={formatRM}
+                            disabled={busy}
+                          />
+                        ))}
 
-                      <AddSourceLink
-                        label={picks.size === 0 ? "Choose where the money sits" : "Add another source"}
-                        disabled={busy}
-                        onPress={() => {
-                          haptic.select();
-                          setView("picker");
-                        }}
-                      />
-                      {picks.size === 0 ? (
-                        <AppText fontSize={13} lineHeight={18} color={palette.inkSoft}>
-                          Without a source the goal stays at RM0. You can add one later.
-                        </AppText>
-                      ) : null}
-                    </View>
-                  ) : null}
+                        <AddSourceLink
+                          label={picks.size === 0 ? "Choose where the money sits" : "Add another source"}
+                          disabled={busy}
+                          onPress={() => {
+                            haptic.select();
+                            setView("picker");
+                          }}
+                        />
+                        {picks.size === 0 ? (
+                          <AppText fontSize={13} lineHeight={18} color={palette.inkSoft}>
+                            Without a source the goal stays at RM0. You can add one later.
+                          </AppText>
+                        ) : null}
+                      </MotionView>
+                    ) : null}
+                  </AnimatePresence>
                 </View>
               ) : null}
 
@@ -548,6 +583,7 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
                     <AppText {...fieldLabelText()}>Note</AppText>
                     <View layout={fieldBoxLayout()} style={fieldBoxStyle()}>
                       <TextInput
+                        ref={noteRef}
                         key={`note-${seedKey}`}
                         defaultValue={note}
                         placeholder="Anything to remember about this goal"
@@ -607,19 +643,17 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
                       <View layout={{ flex: 1 }}>
                         {isCompleted ? (
                           <SilverButton
-                            label={reopening ? "Reopening" : "Reopen"}
+                            label={reopening ? "Reopening..." : "Reopen"}
                             variant="secondary"
                             full
-                            loading={reopening}
                             disabled={reopening || acting}
                             onPress={handleReopen}
                           />
                         ) : (
                           <SilverButton
-                            label={completing ? "Completing" : "Mark complete"}
+                            label={completing ? "Completing..." : "Mark complete"}
                             variant="secondary"
                             full
-                            loading={completing}
                             disabled={completing || acting}
                             onPress={handleComplete}
                           />
@@ -651,12 +685,95 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
       <ConfirmDeleteModal
         visible={confirmingDelete}
         title="Delete this goal?"
-        description={`“${goal?.name ?? ""}” and its source reservations will be removed. This cannot be undone.`}
+        description="Its reservations are released. Your account balances don't change."
         onCancel={() => setConfirmingDelete(false)}
         onConfirm={handleDelete}
         isLoading={deleting}
       />
     </>
+  );
+}
+
+/**
+ * Horizontal drag-scroller for the icon tiles (mobile's horizontal icon
+ * ScrollView). Nested ScrollViews collapse inside the form's vertical
+ * scroller in this renderer, so the row is translated imperatively from
+ * a pan recognizer instead (Home hero-pager pattern): horizontal-dominant
+ * drags only, so vertical form scrolling still wins elsewhere.
+ */
+function IconRowScroll({
+  icon,
+  busy,
+  onSelect,
+}: {
+  icon: string;
+  busy: boolean;
+  onSelect: (icon: string) => void;
+}) {
+  const winW = useWindowWidth();
+  // Sheet content width (Sheet pads 22pt each side).
+  const viewportW = winW > 0 ? winW - 44 : 320;
+  const maxOffset = Math.max(ICON_ROW_W - viewportW, 0);
+  const scrollX = useMotionValue(0);
+  const rowRef = useRef<ViewRef>(null);
+  const baseRef = useRef(0);
+  const maxRef = useRef(maxOffset);
+  maxRef.current = maxOffset;
+
+  useMotionValueEvent(scrollX, 'change', () => {
+    rowRef.current?.setTranslation(-scrollX.get(), 0, 0);
+  });
+
+  // Keep the offset valid if the viewport grows (rotation, late size).
+  useEffect(() => {
+    if (scrollX.get() > maxOffset) scrollX.set(maxOffset);
+  }, [maxOffset, scrollX]);
+
+  const pan = useMemo(() => {
+    const r = new PanGestureRecognizer();
+    r.gestureRecognizerShouldBegin = (rec, view) => {
+      const { x, y } = rec.translation(view);
+      return Math.abs(x) > Math.abs(y) && Math.abs(x) > 4;
+    };
+    r.onPan = (rec, view) => {
+      if (rec.state === GestureRecognizerState.Began) {
+        scrollX.stop();
+        baseRef.current = scrollX.get();
+        return;
+      }
+      if (rec.state === GestureRecognizerState.Changed) {
+        const { x: txRaw } = rec.translation(view);
+        const tx = Number.isFinite(txRaw) ? txRaw : 0;
+        scrollX.set(clamp(baseRef.current - tx, 0, maxRef.current));
+        return;
+      }
+      if (rec.state === GestureRecognizerState.Ended) {
+        const { x: vxRaw } = rec.velocity(view);
+        const vx = Number.isFinite(vxRaw) ? vxRaw : 0;
+        const target = clamp(scrollX.get() - vx * 0.15, 0, maxRef.current);
+        if (Math.abs(target - scrollX.get()) > 0.5) {
+          void scrollX.animateSpringTo(target, { stiffness: 380, damping: 40, initialVelocity: 0 }).finished;
+        }
+      }
+    };
+    return r;
+  }, [scrollX]);
+
+  return (
+    <View layout={{ height: 46, overflow: 'hidden', marginTop: 12 }} gestureRecognizers={[pan]}>
+      <View ref={rowRef} layout={{ flexDirection: 'row', gap: 8, width: ICON_ROW_W }}>
+        {GOAL_ICONS.map((g) => (
+          <IconTile
+            key={g.icon}
+            icon={g.icon}
+            label={g.label}
+            selected={icon === g.icon}
+            disabled={busy}
+            onSelect={() => onSelect(g.icon)}
+          />
+        ))}
+      </View>
+    </View>
   );
 }
 
@@ -688,7 +805,7 @@ function IconTile({
 
   return (
     <View
-      layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderWidth: 1 }}
+      layout={{ width: 44, height: 44, flexShrink: 0, alignItems: "center", justifyContent: "center", borderWidth: 1 }}
       style={{
         background: selected ? palette.verdigrisDeep : "transparent",
         borderColor: selected ? palette.verdigrisLt : palette.verdigrisDeep,
@@ -700,6 +817,15 @@ function IconTile({
       <SilverIcon name={icon} size={20} color={selected ? palette.inkBright : palette.ink} />
     </View>
   );
+}
+
+/** "2026-01-05" -> "05 Jan 2026" (mobile DateField's en-GB 2-digit display, by stored UTC day). */
+function formatGoalDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.slice(0, 10));
+  if (!m) return iso;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
 /** Label-less date box (mobile's DateField as used here): calendar icon, friendly date, chevron. */
@@ -741,7 +867,7 @@ function GoalDateField({
   }, []);
 
   const valid = isValidIsoDate(value.trim());
-  const display = valid ? formatFriendlyDate(value.trim()) : value.trim() || "Select date";
+  const display = valid ? formatGoalDate(value.trim()) : value.trim() || "Select date";
   const inactive = disabled || picking;
 
   return (
@@ -981,7 +1107,7 @@ function PickedSource({
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
           {isRest ? (
             <View
-              layout={{ minHeight: 44, flex: 1, flexDirection: "row", alignItems: "center", borderWidth: 1, paddingHorizontal: 12 }}
+              layout={{ height: 44, flex: 1, flexDirection: "row", alignItems: "center", borderWidth: 1, paddingHorizontal: 12 }}
               style={{ background: palette.groundHi, borderColor: palette.verdigrisDeep, cornerRadius: 12 }}
             >
               <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={1}>
@@ -990,7 +1116,7 @@ function PickedSource({
             </View>
           ) : (
             <View
-              layout={{ minHeight: 44, flex: 1, flexDirection: "row", alignItems: "center", borderWidth: 1, paddingHorizontal: 12 }}
+              layout={{ height: 44, flex: 1, flexDirection: "row", alignItems: "center", borderWidth: 1, paddingHorizontal: 12 }}
               style={{
                 background: palette.groundHi,
                 borderColor: overFree ? palette.ember : palette.verdigrisDeep,
@@ -1064,7 +1190,7 @@ function ModeToggle({
 }) {
   return (
     <View
-      layout={{ flexDirection: "row", borderWidth: 1, padding: 2 }}
+      layout={{ height: 44, flexDirection: "row", borderWidth: 1, padding: 2 }}
       style={{ borderColor: palette.verdigrisDeep, cornerRadius: 12 }}
     >
       {(["amount", "rest"] as const).map((m) => (
@@ -1106,7 +1232,7 @@ function ModeSegment({
   return (
     <View
       layout={{
-        minHeight: 44,
+        height: 40,
         alignItems: "center",
         justifyContent: "center",
         paddingHorizontal: 10,
