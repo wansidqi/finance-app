@@ -42,11 +42,13 @@ type Props = {
  * values ("RM****") have no digits and render as plain static text.
  *
  * Renderer divergences from mobile: no onLayout measuring, so mobile's
- * auto-shrink for over-wide figures is omitted (long figures may overflow
- * their container instead of shrinking); no tabular-nums fontVariant, so
- * each column is sized by an invisible widest-digit ("8") copy rather
- * than the target digit; no reduced-motion hook in the renderer, so the
- * roll always runs; a11y props dropped (no renderer equivalents).
+ * measured auto-shrink is approximated by estimation in VerdictFigure
+ * (fixed 0.68em digit columns make the estimate near-exact for digits;
+ * punctuation widths are conservative factors); no tabular-nums
+ * fontVariant, so each column is sized by an invisible widest-digit
+ * ("8") copy rather than the target digit; no reduced-motion hook in
+ * the renderer, so the roll always runs; a11y props dropped (no
+ * renderer equivalents).
  */
 export function RollingFigure({ text, fontFamily, fontSize, lineHeight, color }: Props) {
   const face = faceForFamily[fontFamily] ?? fontDisplay;

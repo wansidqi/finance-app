@@ -1,6 +1,7 @@
 import { Text, View } from "nitro-ui-renderer";
-import { fonts, palette } from "../../constants/palette";
+import { CONTENT_INSET, fonts, palette } from "../../constants/palette";
 import { fontDisplay } from "../../theme/fonts";
+import { useWindowWidth } from "../../hooks/use-window-width";
 import { RollingFigure } from "./rolling-figure";
 
 type Props = {
@@ -29,17 +30,65 @@ type Props = {
  * mobile). No allowFontScaling opt-out — the renderer sizes text in
  * points. The accessibilityRole/Label wrapper from mobile is dropped
  * (no renderer a11y props); the value is plain visible text.
+ *
+ * Auto-shrink: mobile measures container/content onLayout and scales the
+ * figure down (`transform: scale`) so long amounts stay on one line
+ * inside the hero. The renderer has no onLayout, so the width is
+ * estimated instead: digit columns are a fixed 0.68em in RollingFigure
+ * (exact), punctuation/unit glyphs get conservative per-char factors,
+ * and the available width is the standard hero geometry (window width
+ * − screen insets − HeroCard's 22px paddings — every ≥40 caller sits
+ * in a full-width HeroCard). The whole figure (unit included) scales
+ * by one factor, like mobile's transform.
  */
+/** Conservative per-char advance widths (em) for the shrink estimate. */
+function charWidthEm(c: string): number {
+  if (/\d/.test(c)) return 0.68; // RollingFigure digit columns are fixed at 0.68em
+  switch (c) {
+    case ",":
+    case ".":
+      return 0.4;
+    case "-":
+      return 0.55;
+    case "*":
+      return 0.62;
+    case "R":
+      return 0.66;
+    case "M":
+      return 0.92;
+    default:
+      return 0.62;
+  }
+}
+
+function estimateWidth(text: string, fontSize: number): number {
+  let w = 0;
+  for (const c of text) w += charWidthEm(c) * fontSize;
+  return w;
+}
+
 export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor }: Props) {
+  const windowW = useWindowWidth();
   const numeric = unit ? amount.replace(new RegExp(`^${unit}\\s?`), "") : amount;
-  const lineHeight = Math.round(size * 1.12);
+  // Auto-shrink (≥40 only; plain path matches mobile, which never shrinks):
+  // scale the whole figure so its estimated width fits the hero content box.
+  let effSize = size;
+  if (size >= 40 && windowW > 0) {
+    const available = windowW - CONTENT_INSET * 2 - 44; // screen insets + HeroCard 22px paddings
+    const unitW = unit ? estimateWidth(unit, size * 0.4) + 6 : 0;
+    const contentW = estimateWidth(numeric, size) + unitW;
+    if (available > 0 && contentW > available) {
+      effSize = Math.max(size * (available / contentW), size * 0.35);
+    }
+  }
+  const lineHeight = Math.round(effSize * 1.12);
   const unitEl = unit ? (
     <Text
       font={fontDisplay}
-      fontSize={Math.round(size * 0.4)}
-      lineHeight={Math.round(size * 0.5)}
+      fontSize={Math.round(effSize * 0.4)}
+      lineHeight={Math.round(effSize * 0.5)}
       color={palette.inkSoft}
-      layout={{ marginRight: 6, marginTop: Math.round(size * 0.14) }}
+      layout={{ marginRight: 6, marginTop: Math.round(effSize * 0.14) }}
     >
       {unit}
     </Text>
@@ -64,7 +113,7 @@ export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor
     <View layout={{ flexDirection: "row" }}>
       {unitEl}
       <View layout={{ flex: 1 }}>
-        <RollingFigure text={numeric} fontFamily={fonts.display} fontSize={size} lineHeight={lineHeight} color={palette.inkBright} />
+        <RollingFigure text={numeric} fontFamily={fonts.display} fontSize={effSize} lineHeight={lineHeight} color={palette.inkBright} />
       </View>
     </View>
   );
