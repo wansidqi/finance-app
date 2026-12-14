@@ -17,9 +17,12 @@ android {
     // in (server-first sync; verified on device). Signed with the SAME EAS
     // keystore as Expo preview (SHA-1 51:84:6B:...:65:1B) via
     // android/signing.properties (gitignored) for release.
-    // NOTE: Google Sign-In worked on the debug build via silent previous
-    // sign-in; a clean interactive sign-in may still need a console client
-    // registered for this package id + signing SHA-1 (see MIGRATION_PLAN).
+    // NOTE: Google Sign-In needs a console client for this package id +
+    // signing SHA-1; the `.nitro` one was registered 2026-12-14 (see
+    // MIGRATION_PLAN's top progress log and README "Prerequisites" §6).
+    // Without it, Credential Manager reports a cancellation and the app shows
+    // "Google sign-in was cancelled." — not a real user cancel.
+    // Debug builds only appeared to work by restoring a stored session.
     applicationId = "com.lumvyr.zakattracker.nitro"
     minSdk = 26
     targetSdk = 36

@@ -122,17 +122,35 @@ only for throwaway APKs, since it can never be updated in place by the real key.
 
 ### 6. Google Sign-In (one-time console work per package)
 
-Google Sign-In only works when Google Cloud Console has an **Android OAuth
-client for the exact package id + signing SHA-1**:
+Google Sign-In only works when Google Cloud Console (project `429470441903`,
+the one behind the "Finance Web" web client `429470441903-0hli59j0…` that
+`default_web_client_id` holds) has an **Android OAuth client for the exact
+package id + signing SHA-1**:
 
-| Build | Package | SHA-1 |
-| ----- | ------- | ----- |
-| `-Env nitro` | `com.lumvyr.zakattracker.nitro` | `51:84:6B:…:65:1B` (EAS preview key) |
-| `-Env dev` | `com.lumvyr.zakattracker.nitro.dev` | debug keystore: `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25` |
+| Build | Package | SHA-1 | Console client |
+| ----- | ------- | ----- | -------------- |
+| `-Env nitro` | `com.lumvyr.zakattracker.nitro` | `51:84:6B:…:65:1B` (EAS preview key) | Created 2026-12-14 |
+| `-Env dev` | `com.lumvyr.zakattracker.nitro.dev` | debug keystore: `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25` | **Not created** — interactive sign-in on the dev client still fails |
 
-Until a client exists, the app shows `UnregisteredOnApiConsole` when signing in.
-The script prints the SHA-1 of the APK it produced, which is the value to
-register.
+Existing clients for other packages (`com.lumvyr.zakattracker`,
+`com.lumvyr.zakattracker.dev`) do **not** cover these builds even when the
+SHA-1 matches: the package name is part of the client's identity.
+
+A missing/mismatched client usually does not surface as
+`UnregisteredOnApiConsole`. Credential Manager reports it as a cancellation,
+nitro-google-signin resolves `{ type: "cancelled" }`, and the sign-in card
+shows **"Google sign-in was cancelled."** (`src/services/server-auth.ts`) even
+though nobody cancelled. Confirm on a device with:
+
+```powershell
+adb logcat -s NitroGoogleSignIn
+# Sign-in was cancelled. If it happens right after picking an account,
+# check the SHA-1 fingerprints of the Android OAuth client.
+```
+
+Registering the client needs no rebuild — Google checks it server-side at
+sign-in time. The script prints the SHA-1 of the APK it produced, which is the
+value to register.
 
 ### 7. Misc
 
@@ -266,5 +284,6 @@ The `nitro` release APK is standalone — no dev server needed.
 | `Run nitro-ui prepare to configure Android dependencies` | `bun install` in `nitroui` (or `bun run nitro-ui prepare`). |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The installed app has the same package id but a different key. Uninstall `com.lumvyr.zakattracker.nitro[.dev]` first, or rebuild with the right keystore. |
 | `UnregisteredOnApiConsole` / `DEVELOPER_ERROR` on Google sign-in | Register the package id + APK SHA-1 (printed at the end of the build) as an Android OAuth client. |
+| **"Google sign-in was cancelled."** right after tapping the button (nobody cancelled) | Same OAuth mismatch reported as a cancellation, not `DEVELOPER_ERROR` — check `adb logcat -s NitroGoogleSignIn`, then register the package + SHA-1 (Prerequisites §6). |
 | ninja/CMake fails with long path errors | Move the checkout to a shorter path (e.g. `C:\nui`) and re-run `bun install`. |
 | Release aborts with "Missing release signing config" | Add `android/signing.properties` (see above) or pass `-AllowDebugSigning`. |

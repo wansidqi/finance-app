@@ -1,7 +1,43 @@
 # NitroUI migration plan — Finance Notifier (Zakat Tracker)
 
-Status: **migration in progress — all feature items landed; verified on emulator (debug + release) and on-device debug signed-in walkthrough (2026-12-13); identity decided: Nitro ships as independent `…zakattracker.nitro` (in-place upgrade over Expo cancelled by user decision); remaining: Phase 6 device verification on `.nitro` (migration-17 fixture test, release build/install), iOS first build.**
-Last updated: 2026-12-13.
+Status: **migration in progress — all feature items landed; verified on emulator (debug + release) and on-device debug signed-in walkthrough (2026-12-13); identity decided: Nitro ships as independent `…zakattracker.nitro` (in-place upgrade over Expo cancelled by user decision); Google Sign-In console client for `.nitro` registered 2026-12-14; remaining: Phase 6 device verification on `.nitro` (signed-in walkthrough on the release APK, migration-17 fixture test, release build/install), iOS first build.**
+Last updated: 2026-12-14.
+
+Progress log (2026-12-14, `.nitro` preview "Google sign-in was cancelled." — root-caused and fixed):
+
+- Symptom: fresh install of the preview release APK
+  (`com.lumvyr.zakattracker.nitro`, EAS preview key) showed
+  **"Google sign-in was cancelled."** on the sign-in gate, with no picker.
+- Root cause: the Google Cloud project had **no Android OAuth client for the
+  `.nitro` package**. Registered clients covered `com.lumvyr.zakattracker` and
+  `com.lumvyr.zakattracker.dev` only; the package name is part of a client's
+  identity, so the shared SHA-1 does not cover `.nitro`. Credential Manager
+  reports an OAuth client that doesn't match the calling app as
+  `GetCredentialCancellationException`, which nitro-google-signin resolves as
+  `{ type: "cancelled" }` (its own log says "check the SHA-1 fingerprints of the
+  Android OAuth client"), and `src/services/server-auth.ts` maps any non-success
+  response to "Google sign-in was cancelled." — misleading copy, not a real
+  user cancel.
+- Not a build/packaging problem — verified against
+  `releases/nitro-preview/nitro-preview_v1.0.0.apk`: `aapt2 dump badging` →
+  `package com.lumvyr.zakattracker.nitro`; `apksigner verify --print-certs` →
+  `51:84:6B:9B:9B:15:7A:CC:AF:4E:62:41:08:CF:C2:E3:CD:F4:65:1B` (expected
+  preview key); `aapt2 dump resources` → `default_web_client_id`
+  (`429470441903-0hli59j0…`, "Finance Web") survives R8/resource shrinking, so
+  the ID-token audience was already configured.
+- Why the debug build looked fine: `signInSilently()` restores the
+  Keystore-backed `SessionStore` without calling Google, so it never needed a
+  console client. A fresh `.nitro` install has no stored session and hits the
+  interactive flow (`presentExplicitSignIn`).
+- Fix (user, 2026-12-14): Android OAuth client registered in project
+  `429470441903` for `com.lumvyr.zakattracker.nitro` + preview SHA-1
+  `51:84:6B:…:65:1B`. No rebuild needed — Google checks it server-side at
+  sign-in time. `…nitro.dev` + the debug-keystore SHA-1 is still unregistered,
+  so interactive sign-in on the dev client will fail the same way until added.
+- Diagnose future occurrences with `adb logcat -s NitroGoogleSignIn`. Optional
+  follow-up (not done): distinguish `cancelled` from `noSavedCredential` and say
+  "check the OAuth client for this package" when sign-in cancels immediately —
+  the card currently always reads "was cancelled."
 
 Progress log (2026-12-13, pixel-exact mobile alignment landed):
 
@@ -809,8 +845,11 @@ For a replacement that reaches existing users, before cutover:
 - [x] **Decided 2026-12-13: side-by-side `.nitro` permanent** (user
   decision; in-place test cancelled, Expo backup/fallback waived). The two
   options below are recorded for history; the first was chosen.
-  - [ ] *Side-by-side (keep `.nitro`):* register a Google OAuth console
-    client for `com.lumvyr.zakattracker.nitro` + preview SHA-1, sign in
+  - [x] *Side-by-side (keep `.nitro`):* register a Google OAuth console
+    client for `com.lumvyr.zakattracker.nitro` + preview SHA-1 — **created
+    2026-12-14** (see the top progress log; client's package name is part of
+    its identity, so the existing `…zakattracker` client never covered it).
+  - [ ] *Side-by-side (keep `.nitro`), remaining:* sign in
     with the same account/server as Expo (`__DEV__` default is the `rog`
     dev server, release is the NAS — confirm which the Expo install uses),
     verify remote-first reads + ServerMirrorSync populate Home; and/or
