@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { ScrollView, ScrollViewContent, TapGestureRecognizer, View } from 'nitro-ui-renderer'
+import { ScrollViewContent, TapGestureRecognizer, View } from 'nitro-ui-renderer'
 import { AppText } from '../components/silver/app-text'
 import { ErrorState, LoadingRows } from '../components/silver/screen-state'
 import { EngravedBar } from '../components/silver/engraved-bar'
@@ -7,6 +7,7 @@ import { HeroCard } from '../components/silver/hero-card'
 import { IconButton } from '../components/silver/icon-button'
 import { PageAddButton } from '../components/silver/page-add'
 import { Plate } from '../components/silver/plate'
+import { PullRefreshScroll } from '../components/silver/pull-refresh'
 import { ScreenFrame } from '../components/silver/screen-frame'
 import { SilverButton } from '../components/silver/silver-button'
 import { SilverIcon } from '../components/silver/silver-icon'
@@ -267,7 +268,7 @@ export function GoalsScreen() {
         </>
       }
     >
-      <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+      <PullRefreshScroll onRefresh={() => goalsQuery.refetch()}>
         <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
           {state.status === 'loading' ? (
             <LoadingRows count={3} />
@@ -375,7 +376,7 @@ export function GoalsScreen() {
             </>
           )}
         </ScrollViewContent>
-      </ScrollView>
+      </PullRefreshScroll>
 
       <GoalSheet
         visible={showGoalSheet}

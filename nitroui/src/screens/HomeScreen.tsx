@@ -28,6 +28,7 @@ import { useErrorModal } from '../components/modal/useErrorModal'
 import { IconButton } from '../components/silver/icon-button'
 import { PageAddButton } from '../components/silver/page-add'
 import { Plate } from '../components/silver/plate'
+import { PullRefreshScroll } from '../components/silver/pull-refresh'
 import { ScreenFrame, DOCK_CLEARANCE } from '../components/silver/screen-frame'
 import { Sheet } from '../components/silver/sheet'
 import { SheetHost } from '../components/silver/sheet-host'
@@ -671,6 +672,17 @@ export function HomeScreen() {
   const retry = () => {
     void queryClient.resetQueries()
   }
+  // Pull-to-refresh: refetch every Home read (allSettled, like the initial load).
+  const refreshHome = async () => {
+    await Promise.allSettled([
+      assetsQuery.refetch(),
+      allocationsQuery.refetch(),
+      liabilitiesQuery.refetch(),
+      transactionsQuery.refetch(),
+      linkableQuery.refetch(),
+      dueQuery.refetch(),
+    ])
+  }
 
   const readyData = useMemo<RawData | null>(() => {
     if (!assetsQuery.data) return null
@@ -1191,7 +1203,7 @@ export function HomeScreen() {
 
   return (
     <ScreenFrame title="Home" right={headerRight} bottomPadding={DOCK_CLEARANCE}>
-      <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
+      <PullRefreshScroll contentInsetAdjustmentBehavior="never" onRefresh={refreshHome}>
         <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8 }}>
           {state.status === 'loading' ? (
             <LoadingRows />
@@ -1562,7 +1574,7 @@ export function HomeScreen() {
             </Plate>
           ) : null}
         </ScrollViewContent>
-      </ScrollView>
+      </PullRefreshScroll>
 
       <AssetSheet visible={showAssetSheet} onClose={() => setShowAssetSheet(false)} onSaved={reload} />
 
