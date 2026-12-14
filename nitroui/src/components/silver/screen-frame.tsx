@@ -3,6 +3,7 @@ import { TapGestureRecognizer, Text, View, useSafeAreaInsets } from "nitro-ui-re
 import { palette, CONTENT_INSET } from "../../constants/palette";
 import { fontSansSemiBold } from "../../theme/fonts";
 import { useScreenMode } from "./screen-mode";
+import { goBack } from "../../hooks/use-destination-nav";
 import { SilverIcon } from "./silver-icon";
 import { Spine } from "./spine";
 import { Veins } from "./veins";
@@ -42,9 +43,11 @@ type Props = {
  *
  * Port adaptations (API unchanged from mobile):
  * - Safe-area insets come from nitro-ui-renderer's useSafeAreaInsets.
- * - No useDestinationNav fallback: the back control only appears when the
- *   caller passes `onBack` (tab mode still suppresses it, as in mobile).
- *   Navigation wiring belongs to the screen/nav port.
+ * - Pushed-mode back fallback restored to mobile parity (an earlier port
+ *   dropped it, which silently removed the back control from every screen
+ *   relying on it — Home, Transactions, Reports): in pushed mode the back
+ *   control defaults to goBack (mobile: nav.back) unless the caller passes
+ *   onBack; tab mode still suppresses it, null mode keeps only explicit.
  * - Otherwise verbatim from mobile, including the tab-mode barReserve:
  *   screens built as pushed pages pad their lists for no bar, so in tab mode
  *   with dock={false} the content area reserves DOCK_BAR_HEIGHT + bottom
@@ -59,7 +62,7 @@ export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = fa
   const mode = useScreenMode();
   // A configurable destination follows how it is shown, not how it was written:
   // as a tab it has no back control and sits above the bar; pushed, it gets a back control.
-  const onBack = mode === "tab" ? undefined : onBackProp;
+  const onBack = mode === "tab" ? undefined : (onBackProp ?? (mode === "pushed" ? goBack : undefined));
   const dock = mode === "tab" ? true : mode === "pushed" ? false : dockProp;
   // Screens built as pushed pages pad their lists for no bar; keep their ends clear of it.
   const barReserve = bottomPadding ?? (mode === "tab" && !dockProp ? DOCK_BAR_HEIGHT + insets.bottom : 0);
