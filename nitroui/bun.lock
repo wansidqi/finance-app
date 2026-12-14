@@ -121,6 +121,7 @@
   },
   "patchedDependencies": {
     "nitro-ui-cli@0.6.0": "patches/nitro-ui-cli@0.6.0.patch",
+    "nitro-ui-renderer@0.6.0": "patches/nitro-ui-renderer@0.6.0.patch",
   },
   "overrides": {
     "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",

@@ -229,6 +229,29 @@ function tapFor(fn: () => void) {
   return tap
 }
 
+// Cached recognizers for list rows: creating a native recognizer per row per
+// bind is measurable bind cost, so rows reuse one recognizer per id+slot
+// (ids are unique in the list, so no recognizer ever serves two live views).
+const tapCache = new Map<string, { tap: TapGestureRecognizer; fn: () => void }>()
+function tapCached(key: string, fn: () => void) {
+  let entry = tapCache.get(key)
+  if (!entry) {
+    const tap = new TapGestureRecognizer()
+    entry = { tap, fn }
+    tap.onTap = () => entry!.fn()
+    tapCache.set(key, entry)
+  }
+  entry.fn = fn
+  return entry.tap
+}
+
+// Module-scope so the emptyPlate cell's bind creates no recognizers at all
+// (its first bind tripped the renderer's dev perf warning at 24.6ms).
+const emptyPlateTap = tapFor(() => {
+  haptic.select()
+  onAddTap?.()
+})
+
 /** What the period came to: the net figure, how in and out split, and both totals (mobile FlowSummary). Figures tween on period switch (mobile rolls the verdict digits; the flow totals tween too here). */
 function FlowSummary({ data }: { data: HeroData }) {
   const { formatRM, hideAmounts } = useFormatRM()
@@ -375,7 +398,7 @@ const renderers: ListRenderers<Cells> = {
                   <View
                     layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}
                     style={{ background: palette.verdigris, cornerRadius: 999 }}
-                    gestureRecognizers={[tapFor(() => onDueTap?.('record', r.id))]}
+                    gestureRecognizers={[tapCached(`due-record-${r.id}`, () => onDueTap?.('record', r.id))]}
                   >
                     <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkBright}>
                       Record
@@ -383,7 +406,7 @@ const renderers: ListRenderers<Cells> = {
                   </View>
                   <View
                     layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
-                    gestureRecognizers={[tapFor(() => onDueTap?.('skip', r.id))]}
+                    gestureRecognizers={[tapCached(`due-skip-${r.id}`, () => onDueTap?.('skip', r.id))]}
                   >
                     <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
                       {r.skipLabel}
@@ -392,7 +415,7 @@ const renderers: ListRenderers<Cells> = {
                   {r.skipAllLabel != null ? (
                     <View
                       layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
-                      gestureRecognizers={[tapFor(() => onDueTap?.('skipAll', r.id))]}
+                      gestureRecognizers={[tapCached(`due-skipAll-${r.id}`, () => onDueTap?.('skipAll', r.id))]}
                     >
                       <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
                         {r.skipAllLabel}
@@ -423,7 +446,7 @@ const renderers: ListRenderers<Cells> = {
               <View
                 key={key}
                 layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-                gestureRecognizers={[tapFor(() => onSwitchTap?.(key))]}
+                gestureRecognizers={[tapCached(`switch-${key}`, () => onSwitchTap?.(key))]}
               >
                 <AppText
                   fontWeight={selected ? 'semibold' : 'regular'}
@@ -491,7 +514,7 @@ const renderers: ListRenderers<Cells> = {
             <View
               layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
               style={{ background: palette.plateHi, cornerRadius: 18 }}
-              gestureRecognizers={[tapFor(() => onTxnTap?.(r.id))]}
+              gestureRecognizers={[tapCached(`txn-icon-${r.id}`, () => onTxnTap?.(r.id))]}
             >
               <SilverIcon name={r.icon} size={17} color={r.iconColor} />
             </View>
@@ -500,7 +523,7 @@ const renderers: ListRenderers<Cells> = {
                   sibling tap target, so the two never double-fire (Commitments pattern). */}
               <View
                 layout={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}
-                gestureRecognizers={[tapFor(() => onTxnTap?.(r.id))]}
+                gestureRecognizers={[tapCached(`txn-row-${r.id}`, () => onTxnTap?.(r.id))]}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
                   <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
@@ -525,7 +548,7 @@ const renderers: ListRenderers<Cells> = {
                 <View
                   layout={{ marginTop: 4, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 2, borderWidth: 1 }}
                   style={{ background: palette.plateHi, borderColor: palette.hairlineSoft, cornerRadius: 999 }}
-                  gestureRecognizers={[tapFor(() => onDuplicateTap?.(r.id))]}
+                  gestureRecognizers={[tapCached(`dup-${r.id}`, () => onDuplicateTap?.(r.id))]}
                 >
                   <SilverIcon name="copy-outline" size={11} color={palette.gold} />
                   <AppText fontWeight="semibold" fontSize={11} lineHeight={16} color={palette.inkSoft}>
@@ -562,7 +585,7 @@ const renderers: ListRenderers<Cells> = {
               {/* No Edit: mobile's RepeatSheet has no nitro port yet (see header note). */}
               <View
                 layout={{ minHeight: 44, justifyContent: 'center', paddingLeft: 12 }}
-                gestureRecognizers={[tapFor(() => onStopTap?.(r.id))]}
+                gestureRecognizers={[tapCached(`stop-${r.id}`, () => onStopTap?.(r.id))]}
               >
                 <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={r.asking ? palette.ember : palette.inkSoft}>
                   {r.asking ? 'Tap to stop' : 'Stop'}
@@ -575,13 +598,24 @@ const renderers: ListRenderers<Cells> = {
     </Plate>
   ),
 
+  // Lightweight SilverButton-secondary replica (same geometry/label) on a
+  // module-scope tap recognizer: binding this cell allocates no native
+  // recognizers (SilverButton creates a tap + long-press pair per instance).
   emptyPlate: ({ item }) => (
     <Plate>
       <AppText fontWeight="regular" fontSize={14} lineHeight={20} color={palette.inkSoft}>
         {item.data.text}
       </AppText>
       <View layout={{ marginTop: 12 }}>
-        <SilverButton label="Add a transaction" variant="secondary" onPress={() => onAddTap?.()} />
+        <View
+          layout={{ minHeight: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, paddingHorizontal: 20, alignSelf: 'flex-start' }}
+          style={{ borderColor: palette.gold, background: 'transparent', cornerRadius: 16 }}
+          gestureRecognizers={[emptyPlateTap]}
+        >
+          <AppText fontWeight="bold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
+            Add a transaction
+          </AppText>
+        </View>
       </View>
     </Plate>
   ),

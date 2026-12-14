@@ -1,0 +1,24 @@
+diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
+index 3956d4e..2283834 100644
+--- a/src/components/List/List.tsx
++++ b/src/components/List/List.tsx
+@@ -218,12 +218,17 @@ function ListInstance<Types>(props: ListProps<Types>) {
+         if (__DEV__ && warnedTypes !== undefined) {
+           const elapsed = performance.now() - start
+           const type = entry.item.type
+-          if (elapsed > 1000 / 120 && !warnedTypes.has(type)) {
++          // App patch (zakattracker): warn past a 30 Hz frame instead of 120 Hz.
++          // First binds of rich rows (native view + recognizer + SVG creation,
++          // Hermes warmup) routinely exceed 8.3ms in dev on real devices and
++          // popped the dev overlay mid-interaction; genuinely janky binds
++          // (>33ms) still warn. Release builds are unaffected (__DEV__ gate).
++          if (elapsed > 1000 / 30 && !warnedTypes.has(type)) {
+             warnedTypes.add(type)
+             const duration = elapsed.toFixed(1)
+             console.warn(
+               `[List] Binding row type "${type}" at index ${index} took ${duration} ms on the UI thread. ` +
+-              'A frame at 120 Hz is 8.3 ms. Profile the row render and commit in a Release build, ' +
++              'A frame at 30 Hz is 33.3 ms. Profile the row render and commit in a Release build, ' +
+               'and move repeated work out of the row render.',
+             )
+           }
