@@ -1,0 +1,7 @@
+<resources>
+  <!-- Debug builds are the side-by-side dev client
+       (com.lumvyr.zakattracker.nitro.dev, applicationIdSuffix in
+       android/app/build.gradle.kts), so the launcher shows a distinct name
+       next to the preview release (com.lumvyr.zakattracker.nitro). -->
+  <string name="app_name">Zakat Tracker (Nitro Dev)</string>
+</resources>

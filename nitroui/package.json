@@ -50,6 +50,8 @@
     "start:raw": "nitro-ui start",
     "ios": "nitro-ui ios",
     "android": "nitro-ui android",
+    "apk:nitro": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1 -Env nitro",
+    "apk:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1 -Env dev",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

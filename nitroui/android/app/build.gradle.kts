@@ -60,6 +60,15 @@ android {
   buildTypes {
     getByName("debug") {
       signingConfig = signingConfigs.getByName("debug")
+      // Two installable identities, both pointing at the production data
+      // server (see scripts/build-apk.ps1 + README.md):
+      //   release  com.lumvyr.zakattracker.nitro      preview release APK
+      //   debug    com.lumvyr.zakattracker.nitro.dev  dev client, side by side
+      // The debug label override lives in src/debug/res/values/strings.xml.
+      // NOTE: Google Sign-In for the .dev package needs its own Android OAuth
+      // client (package id + debug.keystore SHA-1) in the console project.
+      applicationIdSuffix = ".dev"
+      versionNameSuffix = "-dev"
     }
     getByName("release") {
       isMinifyEnabled = true
