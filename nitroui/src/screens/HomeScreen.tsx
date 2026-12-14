@@ -1230,9 +1230,13 @@ export function HomeScreen() {
   const openAddModal = () => setShowAssetSheet(true)
 
   return (
-    <ScreenFrame title="Home" right={headerRight} bottomPadding={DOCK_CLEARANCE}>
+    <ScreenFrame title="Home" right={headerRight}>
       <PullRefreshScroll contentInsetAdjustmentBehavior="never" onRefresh={refreshHome}>
-        <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8 }}>
+        {/* Bottom clearance is scrollable content padding (mobile parity),
+            not ScreenFrame wrapper padding: wrapper padding shrinks the
+            viewport itself and left the last content hidden below the
+            visible area on device. */}
+        <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: DOCK_CLEARANCE }}>
           {state.status === 'loading' ? (
             <LoadingRows />
           ) : state.status === 'error' ? (
