@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { TapGestureRecognizer, View, useSafeAreaInsets } from "nitro-ui-renderer";
-import { haptic } from "../../constants/motion";
+import { TapGestureRecognizer, View, useKeyboardInset, useSafeAreaInsets } from "nitro-ui-renderer";
+import { MotionView, useMotionValue, useTransform } from "nitro-motion/react";
+import { duration, easeOut, haptic } from "../../constants/motion";
+import { useWindowWidth } from "../../hooks/use-window-width";
 import { palette } from "../../constants/palette";
 import type { TransactionType } from "../../interface/transaction";
 import { TransactionSheet } from "../transactions/transaction-sheet";
@@ -9,7 +11,7 @@ import { LiabilitySheet } from "../liability/liability-sheet";
 import { GoalSheet } from "../goals/goal-sheet";
 import { IconButton } from "./icon-button";
 import { AppText } from "./app-text";
-import { SheetDragContext } from "./sheet";
+import { SheetDragContext, useWindowHeight } from "./sheet";
 import { useSheetDrag } from "./sheet-host";
 import { SilverIcon } from "./silver-icon";
 
@@ -22,17 +24,16 @@ import { SilverIcon } from "./silver-icon";
  * sheet.
  *
  * Renderer/component adaptations vs mobile:
- * - Only TransactionSheet accepts `embedded` + `switcher` props in NitroUI,
- *   so the switcher strip (mobile geometry verbatim: ground track, hairline
- *   border, verdigrisDeep pill, 40px segments) is rendered inside its sheet
- *   header. The asset / commitment / goal sheets are standalone SheetHost
- *   sheets without a header slot, so switching to one of those modes opens
- *   that sheet on its own (its own scrim, no switcher inside it): switch
- *   back by closing and reopening the "+". Mobile keeps all four forms
- *   mounted in one Modal; here switching unmounts the transaction form
- *   (its in-progress state is lost), as in the previous NitroUI cut.
- * - The pill is each segment's own selected background instead of mobile's
- *   animated absolute pill (no Reanimated; resting geometry identical).
+ * - One popup hosts all four forms embedded (mobile's single Modal): the
+ *   scrim, drag gesture and keyboard padding live here; each sheet renders
+ *   its Sheet without its own SheetHost scrim, switching only swaps which
+ *   sheet is visible inside the same popup. Form state lives above each
+ *   sheet's SheetHost, so switching modes keeps in-progress input (the
+ *   sheets' seed-on-visible effects behave as mobile's do).
+ * - The switcher pill animates via a MotionValue (mobile's Reanimated
+ *   withTiming): segment width derives from the window width (sheet
+ *   content minus track padding/border) since the renderer has no
+ *   onLayout measuring.
  * - `showSwitcher` defaults off so existing standalone callers (the
  *   Activity header "+") keep mobile's plain add-transaction sheet; the
  *   dock's centre "+" (App.tsx) passes it on.
@@ -66,8 +67,8 @@ function ModeSegment({
   }, []);
   return (
     <View
-      layout={{ flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center" }}
-      style={{ background: selected ? palette.verdigrisDeep : "transparent", cornerRadius: 11 }}
+      layout={{ flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center", overflow: "hidden" }}
+      style={{ cornerRadius: 11 }}
       gestureRecognizers={[tap]}
     >
       <AppText
@@ -146,28 +147,55 @@ type SheetProps = {
 };
 
 /**
- * Host for the quick-add popup: its own scrim + drag context (mobile's
- * Modal) with the transaction sheet embedded inside; the other modes open
- * their standalone sheets (see header). Mount last in a full-screen
+ * Host for the quick-add popup (mobile's single Modal): its own scrim,
+ * drag context and keyboard padding, with all four forms embedded inside
+ * and only the active mode's sheet visible. Mount last in a full-screen
  * container so the scrim covers the screen.
  */
 export function QuickAddSheet({ visible, onClose, onSaved, initialType, initialAllocationId, initialMode = "transaction", showSwitcher = false }: SheetProps) {
   const insets = useSafeAreaInsets();
+  const keyboardInset = useKeyboardInset();
+  const windowHeight = useWindowHeight();
+  // One height for every mode inside the popup (3/4 window, same status-bar
+  // cap as the goal sheet's standalone height), so switching tabs never
+  // resizes the sheet.
+  const popupHeight =
+    windowHeight > 0 ? Math.round(Math.min(windowHeight * 0.75, Math.max(0, windowHeight - insets.top - 24))) : undefined;
   const { gesture, sheetRef } = useSheetDrag(visible, onClose);
   const [mode, setMode] = useState<Mode>(initialMode);
+  const winW = useWindowWidth();
+  // Switcher track width = sheet content width (window − 44 sheet padding);
+  // segments share it minus track padding+border (6), derived from the
+  // window width since the renderer has no onLayout measuring.
+  const segW = winW > 0 ? (winW - 44 - 6) / MODES.length : 0;
+  const pillIndex = useMotionValue(0);
+  const pillX = useTransform(pillIndex, (v) => v * segW);
 
   // Start on the form that matches the page the popup was opened from.
   useEffect(() => {
     if (visible) setMode(initialMode);
   }, [visible, initialMode]);
 
+  useEffect(() => {
+    const i = MODES.findIndex((m) => m.value === mode);
+    pillIndex.animateTo(i, { durationMs: duration.base, easing: easeOut });
+  }, [mode, pillIndex]);
+
   if (!visible) return null;
 
   const switcher = showSwitcher ? (
     <View
-      layout={{ flexDirection: "row", padding: 3, borderWidth: 1 }}
+      layout={{ flexDirection: "row", padding: 3, borderWidth: 1, overflow: "hidden" }}
       style={{ background: palette.ground, borderColor: palette.hairlineSoft, cornerRadius: 14 }}
     >
+      {segW > 0 ? (
+        <MotionView
+          isUserInteractionEnabled={false}
+          layout={{ position: "absolute", top: 3, left: 3, bottom: 3, width: segW }}
+          style={{ background: palette.verdigrisDeep, cornerRadius: 11 }}
+          motionStyle={{ x: pillX }}
+        />
+      ) : null}
       {MODES.map((m) => (
         <ModeSegment
           key={m.value}
@@ -183,40 +211,49 @@ export function QuickAddSheet({ visible, onClose, onSaved, initialType, initialA
     </View>
   ) : undefined;
 
+  // One popup for the whole quick-add (mobile's single Modal): scrim, drag
+  // and keyboard avoidance live here; switching modes only swaps which
+  // embedded sheet is visible inside it, so nothing closes and reopens.
   return (
-    <>
-      {mode === "transaction" ? (
-        <View
-          layout={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            justifyContent: "flex-end",
-            paddingTop: insets.top + 24,
-          }}
-          style={{ background: palette.scrim }}
-        >
-          <SheetDragContext.Provider value={gesture}>
-            <View ref={sheetRef} layout={{ flexShrink: 1, minHeight: 0 }}>
-              <TransactionSheet
-                embedded
-                visible={visible}
-                onClose={onClose}
-                onSaved={onSaved}
-                initialType={initialType}
-                initialAllocationId={initialAllocationId}
-                switcher={switcher}
-              />
-            </View>
-          </SheetDragContext.Provider>
+    <View
+      layout={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        justifyContent: "flex-end",
+        paddingTop: insets.top + 24,
+        paddingBottom: keyboardInset,
+      }}
+      style={{ background: palette.scrim }}
+    >
+      <SheetDragContext.Provider value={gesture}>
+        <View ref={sheetRef} layout={{ flexShrink: 1, minHeight: 0 }}>
+          <TransactionSheet
+            embedded
+            visible={mode === "transaction"}
+            onClose={onClose}
+            onSaved={onSaved}
+            initialType={initialType}
+            initialAllocationId={initialAllocationId}
+            switcher={switcher}
+            heightOverride={popupHeight}
+          />
+          <AssetSheet embedded visible={mode === "asset"} onClose={onClose} onSaved={onSaved} switcher={switcher} heightOverride={popupHeight} />
+          <LiabilitySheet
+            embedded
+            visible={mode === "commitment"}
+            onClose={onClose}
+            onSaved={onSaved}
+            initialKind="commitment"
+            switcher={switcher}
+            heightOverride={popupHeight}
+          />
+          <GoalSheet embedded visible={mode === "goal"} onClose={onClose} onSaved={onSaved} switcher={switcher} heightOverride={popupHeight} />
         </View>
-      ) : null}
-      {mode === "asset" ? <AssetSheet visible={visible} onClose={onClose} onSaved={onSaved} /> : null}
-      {mode === "commitment" ? <LiabilitySheet visible={visible} onClose={onClose} onSaved={onSaved} /> : null}
-      {mode === "goal" ? <GoalSheet visible={visible} onClose={onClose} onSaved={onSaved} /> : null}
-    </>
+      </SheetDragContext.Provider>
+    </View>
   );
 }
 

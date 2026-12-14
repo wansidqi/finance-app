@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ScrollView, ScrollViewContent, TapGestureRecognizer, TextInput, View } from "nitro-ui-renderer";
 import { haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
@@ -40,6 +40,14 @@ type Props = {
   /** When set, the sheet edits this liability instead of creating a new one. */
   liability?: LiabilityInterface | null;
   onSaved?: () => void;
+  /** Quick-add mode: the parent popup supplies the scrim/drag (mobile parity). */
+  embedded?: boolean;
+  /** Rendered under the sheet title (the quick-add mode switcher). */
+  switcher?: ReactNode;
+  /** Kind a new obligation starts as (quick-add commitment mode opens on Commitment). */
+  initialKind?: Kind;
+  /** Fill-mode sheet height override (quick-add popup: one shared height for every mode). */
+  heightOverride?: number;
 };
 
 type Kind = "debt" | "commitment";
@@ -59,7 +67,7 @@ function isValidIsoDate(s: string): boolean {
   return d.getFullYear() === y && d.getMonth() + 1 === m && d.getDate() === day;
 }
 
-export function LiabilitySheet({ visible, onClose, liability, onSaved }: Props) {
+export function LiabilitySheet({ visible, onClose, liability, onSaved, embedded, switcher, initialKind, heightOverride }: Props) {
   const isEditing = !!liability;
   const { error, isVisible, hideError, showError: showErrorModal } = useErrorModal();
   const createMutation = useCreateLiability();
@@ -83,7 +91,11 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved }: Props) 
     if (!visible) return;
     setName(liability?.name ?? "");
     setCategory(
-      liability?.category?.toString().toLowerCase() === "commitment" ? "commitment" : "debt",
+      liability
+        ? liability.category?.toString().toLowerCase() === "commitment"
+          ? "commitment"
+          : "debt"
+        : (initialKind ?? "debt"),
     );
     setTotalBalance(
       liability?.total_balance != null ? toAmountText(liability.total_balance) : "",
@@ -102,7 +114,7 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved }: Props) 
     setTouched({ name: false, totalBalance: false, monthlyPayment: false, dueDate: false });
     setConfirmingDelete(false);
     setSeedKey((k) => k + 1);
-  }, [visible, liability]);
+  }, [visible, liability, initialKind]);
 
   const balanceNum = totalBalance.trim() === "" ? null : Number(totalBalance);
   const monthlyNum = monthlyPayment.trim() === "" ? 0 : Number(monthlyPayment);
@@ -182,12 +194,14 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved }: Props) 
 
   return (
     <>
-      <SheetHost visible={visible} onClose={onClose}>
+      <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
         <Sheet
           fill
+          heightOverride={heightOverride}
           title={isEditing ? "Edit obligation" : "Add debt or commitment"}
           subtitle="What you owe, and what you pay each month"
           onClose={onClose}
+          header={switcher}
           footer={
             <SilverButton
               label={isEditing ? "Save changes" : "Add obligation"}

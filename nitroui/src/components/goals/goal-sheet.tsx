@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   GestureRecognizerState,
   PanGestureRecognizer,
@@ -114,6 +114,12 @@ type Props = {
   /** When set, the sheet edits this goal instead of creating a new one. */
   goal?: GoalWithProgress | null;
   onSaved?: () => void;
+  /** Quick-add mode: the parent popup supplies the scrim/drag (mobile parity). */
+  embedded?: boolean;
+  /** Rendered under the sheet title (the quick-add mode switcher). */
+  switcher?: ReactNode;
+  /** Fill-mode sheet height override (quick-add popup: one shared height for every mode). */
+  heightOverride?: number;
 };
 
 type Pick = { mode: "amount" | "rest"; amount: string };
@@ -127,7 +133,7 @@ const parseAmount = (s: string) => Number(s.replace(/,/g, ""));
 const sourceName = (o: GoalSourceOption) =>
   o.label && o.label !== o.account_name ? `${o.account_name} · ${o.label}` : o.account_name;
 
-export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
+export function GoalSheet({ visible, onClose, goal, onSaved, embedded, switcher, heightOverride }: Props) {
   const isEditing = !!goal;
   const isCompleted = goal?.status === "COMPLETED";
   const { formatRM } = useFormatRM();
@@ -137,6 +143,7 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
   // the same never-closer-than-24pt-to-the-status-bar cap as mobile.
   const goalSheetHeight =
     windowHeight > 0 ? Math.round(Math.min(windowHeight * 0.75, Math.max(0, windowHeight - insets.top - 24))) : undefined;
+  const effectiveGoalHeight = heightOverride ?? goalSheetHeight;
   const { error, isVisible, hideError, showError } = useErrorModal();
 
   const [view, setView] = useState<"form" | "picker">("form");
@@ -361,10 +368,10 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
   if (view === "picker") {
     return (
       <>
-        <SheetHost visible={visible} onClose={onClose}>
+        <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
           <Sheet
             fill
-            heightOverride={goalSheetHeight}
+            heightOverride={effectiveGoalHeight}
             title="Add a source"
             // A sub-step of the goal form: closing it returns to the form, not out of the sheet.
             onClose={() => setView("form")}
@@ -384,13 +391,14 @@ export function GoalSheet({ visible, onClose, goal, onSaved }: Props) {
 
   return (
     <>
-      <SheetHost visible={visible} onClose={onClose}>
+      <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
         <Sheet
           fill
-          heightOverride={goalSheetHeight}
+          heightOverride={effectiveGoalHeight}
           title={isEditing ? "Edit goal" : "New goal"}
           subtitle={isCompleted ? "Completed goal" : "Reserve money for it from your accounts"}
           onClose={onClose}
+          header={switcher}
           footer={
             <SilverButton
               label={busy ? "Saving..." : isEditing ? "Save changes" : "Add goal"}

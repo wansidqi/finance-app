@@ -3,6 +3,7 @@ import { getCaptureRulesForAccount, getLinkableAccounts, learnAccountRule } from
 import * as remoteCapture from "@/local/remote/capture";
 import { asFakeBankAlert } from "@/local/dev-capture-samples";
 import { ackQueue, peekQueue } from "@/transaction-capture";
+import { isOfflineError } from "@/local/remote/offline";
 import { useQuery } from "@tanstack/react-query";
 
 export const LINKABLE_ACCOUNTS_KEY = ["assets/linkable-accounts"];
@@ -45,9 +46,10 @@ export function ingestCapturedEvents(): Promise<number> {
             if (res.status === "recorded") recorded++;
             handled.push(event.id);
           } catch (err) {
-            // Leave it queued; the next sync tries again.
+            // Leave it queued; the next sync tries again. Offline (status 0)
+            // failures are the designed deferral — stay silent for those.
             failed.add(event.id);
-            console.warn("Failed to record captured payment", err);
+            if (!isOfflineError(err)) console.warn("Failed to record captured payment", err);
           }
         }
         ackQueue(handled);

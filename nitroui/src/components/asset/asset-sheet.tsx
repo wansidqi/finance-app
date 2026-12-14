@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ScrollView, ScrollViewContent, TapGestureRecognizer, TextInput, View } from "nitro-ui-renderer";
 import { ConfirmDeleteModal } from "../modal/confirm-delete-modal";
 import { ErrorModal } from "../modal/error-modal";
@@ -51,6 +51,12 @@ type Props = {
   /** When set, the sheet edits this account instead of creating a new one. */
   asset?: AssetInterface | null;
   onSaved?: () => void;
+  /** Quick-add mode: the parent popup supplies the scrim/drag (mobile parity). */
+  embedded?: boolean;
+  /** Rendered under the sheet title (the quick-add mode switcher). */
+  switcher?: ReactNode;
+  /** Fill-mode sheet height override (quick-add popup: one shared height for every mode). */
+  heightOverride?: number;
 };
 
 export const CATEGORIES = ["CASH", "GOLD", "CRYPTO", "STOCK"] as const;
@@ -111,7 +117,7 @@ export function CategoryTiles({
 
 const toAmountText = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
-export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
+export function AssetSheet({ visible, onClose, asset, onSaved, embedded, switcher, heightOverride }: Props) {
   const isEditing = !!asset;
   const { error, isVisible, hideError, showError } = useErrorModal();
 
@@ -341,12 +347,14 @@ export function AssetSheet({ visible, onClose, asset, onSaved }: Props) {
 
   return (
     <>
-      <SheetHost visible={visible} onClose={onClose}>
+      <SheetHost visible={visible} onClose={onClose} embedded={embedded}>
         <Sheet
           fill
+          heightOverride={heightOverride}
           title={isEditing ? "Edit account" : "New account"}
           subtitle="Where you keep it. Add what it holds now or later"
           onClose={onClose}
+          header={switcher}
           footer={
             <SilverButton
               label={busy ? "Saving" : isEditing ? "Save changes" : "Create account"}

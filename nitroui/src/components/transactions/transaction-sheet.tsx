@@ -101,6 +101,8 @@ type Props = {
   initialType?: TransactionType;
   /** A new transaction starts linked to this allocation id. */
   initialAllocationId?: number | null;
+  /** Fill-mode sheet height override (quick-add popup: one shared height for every mode). */
+  heightOverride?: number;
 };
 
 /** Dropdown value for "not linked to an account". */
@@ -215,6 +217,7 @@ export function TransactionSheet({
   switcher,
   initialType,
   initialAllocationId,
+  heightOverride,
 }: Props) {
   const isEditing = !!transaction;
   const [hideAmounts] = useAtom(hideAmountsAtom);
@@ -577,6 +580,7 @@ export function TransactionSheet({
       <SheetHost visible={visible} onClose={closeSheet} embedded={embedded}>
         <Sheet
           fill
+          heightOverride={heightOverride}
           title={isEditing ? "Edit transaction" : "Add transaction"}
           onClose={closeSheet}
           header={isEditing ? undefined : switcher}

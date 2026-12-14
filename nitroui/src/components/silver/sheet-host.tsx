@@ -273,16 +273,17 @@ export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: 
   const keyboardInset = useKeyboardInset();
   const embeddedRef = useRef<ViewRef>(null);
 
-  // Swapping forms inside the quick-add popup: the incoming sheet eases up and in.
+  // Swapping forms inside the quick-add popup: the incoming sheet fades in
+  // place. (Mobile slides up 14pt here too, but on device that read as
+  // close-then-reopen on every tab switch; fade-only keeps the popup feeling
+  // continuously open. The initial popup open still arrives via the sheet.)
   useEffect(() => {
     if (!visible || !embedded) return;
     const view = embeddedRef.current;
     if (!view) return;
-    view.setTranslation(0, 14, 0);
     view.opacity = 0;
     view
       .animate(duration.base / 1000, AnimationCurve.EaseOut, () => {
-        view.setTranslation(0, 0, 0);
         view.opacity = 1;
       })
       .startAnimation();

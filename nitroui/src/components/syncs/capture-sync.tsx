@@ -8,6 +8,7 @@ import {
   reconnectListener,
 } from "@/transaction-capture";
 import { ingestCapturedEvents } from "@/services/transaction-capture";
+import { isOfflineError } from "@/local/remote/offline";
 import { invalidateTransactionQueries } from "@/services/transaction";
 import { addAppStateListener } from "@/platform/app-state";
 
@@ -39,7 +40,11 @@ export function TransactionCaptureSync() {
         .then((recorded) => {
           if (recorded > 0) invalidateTransactionQueries(queryClient);
         })
-        .catch((err) => console.warn("Failed to sync captured payments", err));
+        .catch((err) => {
+          // Offline/signed-out (status 0) is the designed deferral: events stay
+          // queued and the next foreground sync retries — not a failure to warn on.
+          if (!isOfflineError(err)) console.warn("Failed to sync captured payments", err);
+        });
     };
 
     const catchUp = () => {
