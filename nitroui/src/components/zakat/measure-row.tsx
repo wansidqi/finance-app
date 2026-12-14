@@ -66,23 +66,23 @@ export function MeasureRow({ label, status, value, amount, distance, tone = "pla
           numberOfLines={1}
           ellipsizeMode="tail"
           iosRenderer="core-text"
-          layout={{ flex: 1 }}
+          layout={{ flex: 1, minWidth: 0 }}
         >
           {label}
         </AppText>
         {amount ? (
-          <AppText color={palette.ink} fontWeight="semibold" fontSize={14} lineHeight={20} numberOfLines={1} iosRenderer="core-text">
+          <AppText color={palette.ink} fontWeight="semibold" fontSize={14} lineHeight={20} numberOfLines={1} iosRenderer="core-text" layout={{ flexShrink: 0 }}>
             {amount}
           </AppText>
         ) : null}
       </View>
       {/* Line 2: state left (wraps if long), distance right. Never drawn over the bar. */}
       <View layout={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginTop: 2, marginBottom: 8 }}>
-        <AppText color={palette.inkSoft} fontSize={12} lineHeight={16} layout={{ flex: 1 }}>
+        <AppText color={palette.inkSoft} fontSize={12} lineHeight={16} layout={{ flex: 1, minWidth: 0 }}>
           {status}
         </AppText>
         {distance ? (
-          <AppText color={distanceColor} fontWeight="semibold" fontSize={12} lineHeight={16} numberOfLines={1} iosRenderer="core-text">
+          <AppText color={distanceColor} fontWeight="semibold" fontSize={12} lineHeight={16} numberOfLines={1} iosRenderer="core-text" layout={{ flexShrink: 0 }}>
             {distance}
           </AppText>
         ) : null}

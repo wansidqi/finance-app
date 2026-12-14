@@ -4,7 +4,7 @@ import { AppText } from '../components/silver/app-text'
 import { HeroCard } from '../components/silver/hero-card'
 import { VerdictFigure } from '../components/silver/verdict-figure'
 import { Plate } from '../components/silver/plate'
-import { ScreenFrame } from '../components/silver/screen-frame'
+import { ScreenFrame, DOCK_CLEARANCE } from '../components/silver/screen-frame'
 import { IconButton } from '../components/silver/icon-button'
 import { PageAddButton } from '../components/silver/page-add'
 import { SilverButton } from '../components/silver/silver-button'
@@ -55,6 +55,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query'
 import { FREQUENCY_WORDS, formatDue, missedCount, type Repeat } from '../local/recurring-service'
 import { useFormatRM } from '../hooks/use-format-rm'
+import { useWindowWidth } from '../hooks/use-window-width'
 import {
   captureHealth,
   captureMode,
@@ -260,7 +261,40 @@ function FlowSummary({ data }: { data: HeroData }) {
   )
 }
 
+/** Conservative per-char advances (em) for the FlowTotal shrink estimate (VerdictFigure's factors). */
+function flowCharWidthEm(c: string): number {
+  if (/\d/.test(c)) return 0.62
+  switch (c) {
+    case ',':
+    case '.':
+      return 0.4
+    case 'R':
+      return 0.66
+    case 'M':
+      return 0.92
+    default:
+      return 0.62
+  }
+}
+
+/** Scale an 18px flow total down to its half of the hero (0.94 safety, like VerdictFigure). */
+function flowAmountFontSize(amount: string, available: number): number {
+  const base = 18
+  let width = 0
+  for (const c of amount) width += flowCharWidthEm(c) * base
+  if (available <= 0 || width <= available * 0.94) return base
+  return Math.max(base * ((available * 0.94) / width), 9)
+}
+
 function FlowTotal({ label, amount, swatch }: { label: string; amount: string; swatch: string }) {
+  const windowW = useWindowWidth()
+  // Half the hero content box: screen insets + HeroCard padding, less the 1px
+  // divider and its 16px margins (33). Mobile shrinks this amount with
+  // adjustsFontSizeToFit; the renderer has no equivalent, so estimate instead
+  // against the same hero geometry VerdictFigure's shrink assumes — at 18px
+  // unscaled, RM10,003,257,066.00 ellipsizes inside its half.
+  const halfW = windowW > 0 ? (windowW - CONTENT_INSET * 2 - 44 - 33) / 2 : 0
+  const fontSize = flowAmountFontSize(amount, halfW)
   return (
     <View layout={{ flex: 1 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -269,7 +303,7 @@ function FlowTotal({ label, amount, swatch }: { label: string; amount: string; s
           {label}
         </AppText>
       </View>
-      <AppText fontWeight="semibold" fontSize={18} lineHeight={24} color={palette.inkBright} layout={{ marginTop: 4 }} numberOfLines={1}>
+      <AppText fontWeight="semibold" fontSize={fontSize} lineHeight={Math.round(fontSize * (24 / 18))} color={palette.inkBright} layout={{ marginTop: 4 }} numberOfLines={1}>
         {amount}
       </AppText>
     </View>
@@ -408,13 +442,16 @@ const renderers: ListRenderers<Cells> = {
           flexDirection: 'row',
           alignItems: 'baseline',
           justifyContent: 'space-between',
+          gap: 12,
           paddingHorizontal: 4,
           paddingBottom: 10,
           paddingTop: d.first ? 4 : 24,
         }}
         style={{ background: STICKY_BG }}
       >
-        <AppText fontWeight="semibold" fontSize={d.strong ? 15 : 13} lineHeight={20} color={d.strong ? palette.inkBright : palette.inkSoft} numberOfLines={1}>
+        {/* The label flexes (and ellipsizes) so a huge group net keeps its full
+            width — the txn-row pattern — instead of both texts overflowing. */}
+        <AppText fontWeight="semibold" fontSize={d.strong ? 15 : 13} lineHeight={20} color={d.strong ? palette.inkBright : palette.inkSoft} layout={{ flex: 1 }} numberOfLines={1}>
           {d.label}
         </AppText>
         {d.netLabel != null ? (
@@ -1485,7 +1522,7 @@ export function TransactionsScreen() {
           dataSource={dataSource}
           renderers={renderers}
           estimatedItemSize={68}
-          contentPadding={{ top: 8, right: CONTENT_INSET, bottom: 24, left: CONTENT_INSET }}
+          contentPadding={{ top: 8, right: CONTENT_INSET, bottom: DOCK_CLEARANCE, left: CONTENT_INSET }}
           refreshControl={{ onRefresh, refreshing, tintColor: palette.gold }}
           showsVerticalScrollIndicator={false}
           layout={{ flex: 1 }}

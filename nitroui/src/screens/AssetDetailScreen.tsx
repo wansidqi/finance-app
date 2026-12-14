@@ -455,7 +455,8 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
               <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
                 {ready.asset.name}
               </AppText>
-              <View layout={{ marginTop: 4 }}>
+              {/* Stretch + clip so VerdictFigure always gets the full HeroCard content box its shrink estimate assumes. */}
+              <View layout={{ marginTop: 4, alignSelf: 'stretch', overflow: 'hidden' }}>
                 <VerdictFigure amount={formatRM(ready.asset.price, { decimals: true })} />
               </View>
               {ready.asset.profit_percent != null ? (
@@ -889,10 +890,11 @@ function AccountTrend({
   return (
     <View layout={{ marginTop: 20 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 32 }}>
-        <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color="#FFFFFF" layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+        {/* flexShrink/minWidth 0: the change string ellipsizes in its flex share instead of squeezing the shrink-0 range tabs. */}
+        <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color="#FFFFFF" layout={{ flex: 1, flexShrink: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
           {changeText ?? 'Value over time'}
         </AppText>
-        <View layout={{ flexDirection: 'row' }}>
+        <View layout={{ flexDirection: 'row', flexShrink: 0 }}>
           {TREND_RANGES.map((r) => {
             const active = r.key === range
             return (
@@ -902,7 +904,7 @@ function AccountTrend({
                   if (!active) haptic.select()
                   setRange(r.key)
                 }}
-                layout={{ minHeight: 32, justifyContent: 'center', paddingHorizontal: 8 }}
+                layout={{ minHeight: 32, justifyContent: 'center', paddingHorizontal: 8, flexShrink: 0 }}
               >
                 <AppText
                   fontWeight={active ? 'semibold' : 'regular'}

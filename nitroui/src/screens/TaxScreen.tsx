@@ -350,10 +350,11 @@ export function TaxScreen() {
                   <AppText color={palette.ink} fontWeight="medium" fontSize={14} lineHeight={20}>
                     Total claimed
                   </AppText>
-                  <View layout={{ marginTop: 4 }}>
+                  {/* Stretch + clip so VerdictFigure always gets the full HeroCard content box its shrink estimate assumes. */}
+                  <View layout={{ marginTop: 4, alignSelf: 'stretch', overflow: 'hidden' }}>
                     <VerdictFigure amount={formatRM(totalClaimed, { decimals: true })} />
                   </View>
-                  <AppText color={palette.ink} fontSize={14} lineHeight={20} layout={{ marginTop: 12 }}>
+                  <AppText color={palette.ink} fontSize={14} lineHeight={20} layout={{ marginTop: 12 }} numberOfLines={2}>
                     {`of ${formatRM(totalCap, { decimals: true, alwaysShow: true })} across all categories`}
                   </AppText>
                 </HeroCard>

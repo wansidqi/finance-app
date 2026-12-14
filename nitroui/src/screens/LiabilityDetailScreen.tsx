@@ -42,6 +42,16 @@ import { useDeleteLiability, useGetLiabilitiesById, useUpdateLiabilityById } fro
 // - The years sublabel replicates mobile's Math.round(months / 12) exactly.
 // - Reminder date uses shared formatFriendlyDate ("5 Jan 2026"); mobile's
 //   en-GB format at [id]:557 pads the day to two digits ("05 Jan 2026").
+// - Text that wraps in mobile wraps here too (hero sublabels, name, settled
+//   line, column labels/values, reminder), capped at 2 lines on the default
+//   renderer (the core-text variant only allows numberOfLines={1}; cf.
+//   BackupScreen/VaultScreen wrapping texts); numberOfLines={1} + core-text
+//   stays only where mobile ellipsizes (the repayment label). The repayment
+//   amount/distance carry flexShrink: 0 like mobile MeasureRow's shrink-0
+//   texts, so large amounts squeeze the label, never the digits.
+// - The hero figure's wrapper stretches/clips (AssetDetailScreen pattern)
+//   so VerdictFigure gets the full HeroCard content box its shrink
+//   estimate assumes; the card is a direct scroll-content child, as mobile.
 
 const toAmountText = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
 
@@ -230,20 +240,21 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
               const pct = Math.round(ratio * 100)
 
               return (
-                <View>
+                <>
                   <HeroCard>
                     <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
                       {isCommitment ? 'Monthly commitment' : 'Total balance'}
                     </AppText>
-                    <View layout={{ marginTop: 4 }}>
+                    {/* Stretch + clip so VerdictFigure always gets the full HeroCard content box its shrink estimate assumes. */}
+                    <View layout={{ marginTop: 4, alignSelf: 'stretch', overflow: 'hidden' }}>
                       <VerdictFigure amount={formatRM(isCommitment ? payment : balance)} />
                     </View>
                     {isCommitment ? (
-                      <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
+                      <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={2}>
                         {`${l.name}, a commitment of ${formatRM(payment)} a month`}
                       </AppText>
                     ) : monthsLeft != null ? (
-                      <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
+                      <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ marginTop: 12 }} numberOfLines={2}>
                         {`${l.name}, ${monthsLeft} ${monthsLeft === 1 ? 'month' : 'months'} left`}
                       </AppText>
                     ) : null}
@@ -251,7 +262,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
 
                   <View layout={{ paddingTop: 24 }}>
                     {settledMsg ? (
-                      <AppText fontSize={14} lineHeight={20} color={palette.verdigrisLt} layout={{ marginBottom: 12 }} numberOfLines={1} iosRenderer="core-text">
+                      <AppText fontSize={14} lineHeight={20} color={palette.verdigrisLt} layout={{ marginBottom: 12 }} numberOfLines={2}>
                         {settledMsg}
                       </AppText>
                     ) : null}
@@ -268,7 +279,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                       </View>
 
                       {/* Name */}
-                      <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ marginTop: 4, marginBottom: 16 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                      <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ marginTop: 4, marginBottom: 16 }} numberOfLines={2}>
                         {l.name}
                       </AppText>
 
@@ -282,15 +293,15 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                                 <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
                                   Monthly payment
                                 </AppText>
-                                <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                                <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text" layout={{ flexShrink: 0 }}>
                                   {formatRM(payment, { decimals: true })}
                                 </AppText>
                               </View>
                               <View layout={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 2, marginBottom: 8 }}>
-                                <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
+                                <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ flex: 1 }} numberOfLines={2}>
                                   {`${pct}% of balance`}
                                 </AppText>
-                                <AppText fontWeight="semibold" fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
+                                <AppText fontWeight="semibold" fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text" layout={{ flexShrink: 0 }}>
                                   {`${pct}%`}
                                 </AppText>
                               </View>
@@ -307,10 +318,10 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                       <Rule />
                       <View layout={{ flexDirection: 'row', paddingTop: 16, paddingBottom: 16 }}>
                         <View layout={{ flex: 1 }}>
-                          <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
+                          <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={2}>
                             Monthly payment
                           </AppText>
-                          <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                          <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={2}>
                             {formatRM(payment)}
                           </AppText>
                         </View>
@@ -318,13 +329,13 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                           <>
                             <View layout={{ width: 1, marginVertical: 2 }} style={{ background: palette.hairlineSoft }} />
                             <View layout={{ flex: 1, paddingLeft: 16 }}>
-                              <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={1} iosRenderer="core-text">
+                              <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginBottom: 4 }} numberOfLines={2}>
                                 Payment commitment
                               </AppText>
-                              <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                              <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={2}>
                                 {`${monthsLeft} ${monthsLeft === 1 ? 'month left' : 'months left'}`}
                               </AppText>
-                              <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+                              <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={2}>
                                 {`${Math.round(monthsLeft / 12)} yr${monthsLeft > 12 ? 's' : ''}`}
                               </AppText>
                             </View>
@@ -338,7 +349,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                           <Rule />
                           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 16, paddingBottom: 16 }}>
                             <SilverIcon name="notifications-outline" size={16} color={palette.gold} />
-                            <AppText fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                            <AppText fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={2}>
                               {`Reminder due ${formatFriendlyDate(String(l.reminder_due_date))}${
                                 l.reminder_status === 'PAUSED' ? ' (paused)' : ''
                               }`}
@@ -398,7 +409,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                       </View>
                     </Plate>
                   </View>
-                </View>
+                </>
               )
             })()}
           </ScrollViewContent>

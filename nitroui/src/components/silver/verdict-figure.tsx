@@ -34,7 +34,7 @@ type Props = {
  * Auto-shrink: mobile measures container/content onLayout and scales the
  * figure down (`transform: scale`) so long amounts stay on one line
  * inside the hero. The renderer has no onLayout, so the width is
- * estimated instead: digit columns are a fixed 0.68em in RollingFigure
+ * estimated instead: digit columns are a fixed 0.62em in RollingFigure
  * (exact), punctuation/unit glyphs get conservative per-char factors,
  * and the available width is the standard hero geometry (window width
  * − screen insets − HeroCard's 22px paddings — every ≥40 caller sits
@@ -43,11 +43,11 @@ type Props = {
  */
 /** Conservative per-char advance widths (em) for the shrink estimate. */
 function charWidthEm(c: string): number {
-  if (/\d/.test(c)) return 0.68; // RollingFigure digit columns are fixed at 0.68em
+  if (/\d/.test(c)) return 0.62; // RollingFigure digit columns are fixed at 0.62em
   switch (c) {
     case ",":
     case ".":
-      return 0.4;
+      return 0.45;
     case "-":
       return 0.55;
     case "*":
@@ -73,12 +73,19 @@ export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor
   // Auto-shrink (≥40 only; plain path matches mobile, which never shrinks):
   // scale the whole figure so its estimated width fits the hero content box.
   let effSize = size;
-  if (size >= 40 && windowW > 0) {
-    const available = windowW - CONTENT_INSET * 2 - 44; // screen insets + HeroCard 22px paddings
-    const unitW = unit ? estimateWidth(unit, size * 0.4) + 6 : 0;
+  if (size >= 40) {
+    // Fallback 360 (typical phone width) while the size listener has not
+    // fired yet: shrinking slightly too much for a frame beats rendering
+    // at full size and crushing columns. Corrected next render.
+    const winW = windowW > 0 ? windowW : 360;
+    const available = winW - CONTENT_INSET * 2 - 44; // screen insets + HeroCard 22px paddings
+    // Rendered unit slot: fixed width (estimate × 1.18 slack + 6) + marginRight 6.
+    const unitW = unit ? estimateWidth(unit, size * 0.4) * 1.18 + 12 : 0;
     const contentW = estimateWidth(numeric, size) + unitW;
-    if (available > 0 && contentW > available) {
-      effSize = Math.max(size * (available / contentW), size * 0.35);
+    if (available > 0 && contentW > available * 0.9) {
+      // 0.9 safety: punctuation natural widths are estimates, and a
+      // figure that still overflows gets clipped/crushed on device.
+      effSize = Math.max(size * ((available * 0.9) / contentW), size * 0.18);
     }
   }
   const lineHeight = Math.round(effSize * 1.12);
@@ -88,7 +95,10 @@ export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor
       fontSize={Math.round(effSize * 0.4)}
       lineHeight={Math.round(effSize * 0.5)}
       color={palette.inkSoft}
-      layout={{ marginRight: 6, marginTop: Math.round(effSize * 0.14) }}
+      // Fixed width (estimated + slack): flexShrink is ignored on Text
+      // nodes here, and an unconstrained unit gets squeezed into
+      // wrapping char-by-char when the figure beside it is wide.
+      layout={{ flexShrink: 0, width: Math.ceil(estimateWidth(unit, effSize * 0.4) * 1.18) + 6, marginRight: 6, marginTop: Math.round(effSize * 0.14) }}
     >
       {unit}
     </Text>
@@ -96,13 +106,15 @@ export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor
 
   if (size < 40) {
     return (
-      <View layout={{ flexDirection: "row", alignItems: "baseline" }}>
+      <View layout={{ flexDirection: "row", alignItems: "baseline", alignSelf: "stretch" }}>
         {unit ? (
-          <Text font={fontDisplay} fontSize={14} color={unitColor ?? palette.inkSoft} layout={{ marginRight: 4 }}>
+          // Fixed width like the ≥40 path: an unconstrained unit can be
+          // squeezed into char-by-char wrapping in narrow rows.
+          <Text font={fontDisplay} fontSize={14} color={unitColor ?? palette.inkSoft} layout={{ flexShrink: 0, width: Math.ceil(estimateWidth(unit, 14) * 1.18) + 4, marginRight: 4 }}>
             {unit}
           </Text>
         ) : null}
-        <Text font={fontDisplay} fontSize={size} lineHeight={lineHeight} color={color ?? palette.inkBright} numberOfLines={1}>
+        <Text font={fontDisplay} fontSize={size} lineHeight={lineHeight} color={color ?? palette.inkBright} numberOfLines={1} layout={{ flexShrink: 1 }}>
           {numeric}
         </Text>
       </View>
@@ -110,9 +122,9 @@ export function VerdictFigure({ amount, size = 54, unit = "RM", color, unitColor
   }
 
   return (
-    <View layout={{ flexDirection: "row" }}>
+    <View layout={{ flexDirection: "row", alignSelf: "stretch" }}>
       {unitEl}
-      <View layout={{ flex: 1 }}>
+      <View layout={{ flex: 1, overflow: 'hidden' }}>
         <RollingFigure text={numeric} fontFamily={fonts.display} fontSize={effSize} lineHeight={lineHeight} color={palette.inkBright} />
       </View>
     </View>

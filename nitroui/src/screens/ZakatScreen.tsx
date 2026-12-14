@@ -385,10 +385,10 @@ export function ZakatScreen() {
                 {breakdown.map((p) => (
                   <View key={p.platform} layout={{ paddingVertical: 6 }}>
                     <View layout={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
-                      <AppText color={palette.inkSoft} fontSize={12} lineHeight={16} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text" layout={{ flex: 1 }}>
+                      <AppText color={palette.inkSoft} fontSize={12} lineHeight={16} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text" layout={{ flex: 1, flexShrink: 1, minWidth: 0 }}>
                         {p.platform}
                       </AppText>
-                      <AppText color={palette.ink} fontWeight="medium" fontSize={12} lineHeight={16} numberOfLines={1} iosRenderer="core-text">
+                      <AppText color={palette.ink} fontWeight="medium" fontSize={12} lineHeight={16} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text" layout={{ flexShrink: 1 }}>
                         {formatRM(p.value)}
                       </AppText>
                     </View>
@@ -442,12 +442,13 @@ export function ZakatScreen() {
                   <AppText color={palette.ink} fontWeight="medium" fontSize={14} lineHeight={20}>
                     Total zakat due
                   </AppText>
-                  <View layout={{ marginTop: 4 }}>
+                  {/* Stretch + clip so VerdictFigure always gets the full HeroCard content box its shrink estimate assumes. */}
+                  <View layout={{ marginTop: 4, alignSelf: 'stretch', overflow: 'hidden' }}>
                     <VerdictFigure amount={allNisabKnown ? formatRM(totalDue, { decimals: true }) : 'RM—'} />
                   </View>
                   <View layout={{ marginTop: 12, gap: 12 }}>
                     {dueCats.length > 0 ? <Seal label={sealLabel} /> : null}
-                    <AppText color={palette.ink} fontSize={14} lineHeight={20}>
+                    <AppText color={palette.ink} fontSize={14} lineHeight={20} numberOfLines={2}>
                       {allNisabKnown ? 'Calculated at 2.5% of eligible assets' : 'Nisab is unavailable for your state right now.'}
                     </AppText>
                   </View>
@@ -496,7 +497,7 @@ export function ZakatScreen() {
                         Categories at nisab, even before their haul year is complete
                       </AppText>
                     </View>
-                    <AppText color={palette.inkBright} fontWeight="semibold" fontSize={16} lineHeight={24} numberOfLines={1} iosRenderer="core-text">
+                    <AppText color={palette.inkBright} fontWeight="semibold" fontSize={16} lineHeight={24} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text" layout={{ flexShrink: 1 }}>
                       {formatRM(totalZakatable, { decimals: true })}
                     </AppText>
                   </View>

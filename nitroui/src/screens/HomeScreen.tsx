@@ -520,6 +520,20 @@ type CardDisplay = {
   categories: { label: string; color: string }[]
 }
 
+/** Shrink-to-fit estimate for card amounts: mobile's plain figure never
+ * shrinks, so absurd test amounts (RM10,000,000,000.00) overflowed the
+ * card and collided with the edit pencil. Estimate with per-char advance
+ * factors and scale the font down to the available width (floor clamped). */
+function fitFontSize(text: string, baseSize: number, availWidth: number, floor: number): number {
+  let em = 0
+  for (const c of text) {
+    em += /\d/.test(c) ? 0.6 : c === ',' || c === '.' ? 0.34 : c === '-' ? 0.45 : c === '*' ? 0.55 : 0.65
+  }
+  const est = em * baseSize
+  if (availWidth <= 0 || est <= availWidth) return baseSize
+  return Math.max(baseSize * (availWidth / est), floor)
+}
+
 function AccountCardFace({ card, width }: { card: CardDisplay; width: number }) {
   return (
     <MetalFace width={width} height={CARD_H}>
@@ -554,7 +568,7 @@ function AccountCardFace({ card, width }: { card: CardDisplay; width: number }) 
         </View>
 
         <View layout={{ marginVertical: 8 }}>
-          <VerdictFigure amount={card.totalLabel} size={32} color={ON_METAL} unitColor={ON_METAL_SOFT} />
+          <VerdictFigure amount={card.totalLabel} size={fitFontSize(card.totalLabel, 32, width - EDIT_INSET * 2 - (card.empty ? 0 : 52), 16)} color={ON_METAL} unitColor={ON_METAL_SOFT} />
           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 16, marginTop: 6 }}>
             {card.empty ? (
               <AppText fontSize={12} lineHeight={16} color={ON_METAL_SOFT} numberOfLines={1} iosRenderer="core-text">
@@ -581,7 +595,7 @@ function AccountCardFace({ card, width }: { card: CardDisplay; width: number }) 
             <AppText fontSize={12} lineHeight={16} color={ON_METAL_SOFT} numberOfLines={1} iosRenderer="core-text">
               Zakatable
             </AppText>
-            <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={ON_METAL} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+            <AppText fontWeight="semibold" fontSize={fitFontSize(card.zakatableLabel, 15, (width - EDIT_INSET * 2 - 16) / 2, 10)} lineHeight={20} color={ON_METAL} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
               {card.zakatableLabel}
             </AppText>
           </View>
@@ -590,7 +604,7 @@ function AccountCardFace({ card, width }: { card: CardDisplay; width: number }) 
             <AppText fontSize={12} lineHeight={16} color={ON_METAL_SOFT} numberOfLines={1} iosRenderer="core-text">
               {card.rightLabel}
             </AppText>
-            <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={ON_METAL} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
+            <AppText fontWeight="semibold" fontSize={fitFontSize(card.rightValueLabel, 15, (width - EDIT_INSET * 2 - 16) / 2, 10)} lineHeight={20} color={ON_METAL} layout={{ marginTop: 2 }} numberOfLines={1} iosRenderer="core-text">
               {card.rightValueLabel}
             </AppText>
           </View>
@@ -1283,7 +1297,7 @@ export function HomeScreen() {
                                 <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
                                   {`${d.label} (${d.count})`}
                                 </AppText>
-                                <AppText fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+                                <AppText fontSize={14} lineHeight={20} color={palette.ink} layout={{ flexShrink: 1, maxWidth: Math.max(heroW - 170, 80) }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
                                   {d.amountLabel}
                                 </AppText>
                                 <AppText
