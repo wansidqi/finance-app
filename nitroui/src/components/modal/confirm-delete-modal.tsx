@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { AnimationCurve, View, type ViewRef } from "nitro-ui-renderer";
+import { useEffect, useMemo, useRef } from "react";
+import { AnimationCurve, TapGestureRecognizer, View, type ViewRef } from "nitro-ui-renderer";
 import { duration, haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
 import { AppText } from "../silver/app-text";
@@ -23,7 +23,9 @@ interface ConfirmDeleteModalProps {
  * Centered confirm overlay (backdrop + dialog plate), following the in-screen
  * overlay precedent instead of RN Modal: renders nothing when not visible and
  * must be mounted in a full-screen container, after the content it covers.
- * The scrim is not tappable (matching mobile). Android system Back cancels
+ * The scrim swallows taps without dismissing (matching mobile; the swallow
+ * recognizer exists because plain views consume no touches in this
+ * renderer). Android system Back cancels
  * via the back-interceptor registry in `sheet-host` (mobile's Modal
  * `onRequestClose={onCancel}`, unconditional even while loading), but only
  * once the hosting screen forwards `onAndroidBackPress` to
@@ -46,6 +48,15 @@ export function ConfirmDeleteModal({
   cancelLabel = "Cancel",
 }: ConfirmDeleteModalProps) {
   const cardRef = useRef<ViewRef>(null);
+
+  // Swallow taps on the backdrop: plain views consume no touches in this
+  // renderer, so without a recognizer taps fall through to the screen
+  // behind. The tap itself does nothing (mobile's scrim doesn't dismiss).
+  const swallowTap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {};
+    return recognizer;
+  }, []);
 
   useBackInterceptor(visible, onCancel);
 
@@ -83,6 +94,7 @@ export function ConfirmDeleteModal({
         paddingHorizontal: 24,
       }}
       style={{ background: palette.scrim }}
+      gestureRecognizers={[swallowTap]}
     >
       <View ref={cardRef} layout={{ width: "100%" }}>
         <View

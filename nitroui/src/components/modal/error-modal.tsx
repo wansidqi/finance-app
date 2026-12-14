@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { AnimationCurve, ScrollView, ScrollViewContent, View, type ViewRef } from "nitro-ui-renderer";
+import { useEffect, useMemo, useRef } from "react";
+import { AnimationCurve, ScrollView, ScrollViewContent, TapGestureRecognizer, View, type ViewRef } from "nitro-ui-renderer";
 import { Clipboard } from "nitro-ui-clipboard";
 import { duration, haptic } from "../../constants/motion";
 import { palette } from "../../constants/palette";
@@ -35,6 +35,15 @@ export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
   const cardRef = useRef<ViewRef>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  // Swallow taps on the backdrop: plain views consume no touches in this
+  // renderer, so without a recognizer they fall through to the screen
+  // behind. The tap itself does nothing (mobile's scrim doesn't dismiss).
+  const swallowTap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {};
+    return recognizer;
+  }, []);
 
   useBackInterceptor(visible, onClose);
 
@@ -80,6 +89,7 @@ export const ErrorModal = ({ visible, error, onClose }: ErrorModalProps) => {
         paddingHorizontal: 24,
       }}
       style={{ background: palette.scrim }}
+      gestureRecognizers={[swallowTap]}
     >
       <View ref={cardRef} layout={{ width: "100%" }}>
         <View

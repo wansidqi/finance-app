@@ -4,6 +4,7 @@ import {
   AnimationCurve,
   GestureRecognizerState,
   PanGestureRecognizer,
+  TapGestureRecognizer,
   View,
   useKeyboardInset,
   useSafeAreaInsets,
@@ -272,6 +273,15 @@ export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: 
   const drag = useSheetDrag(visible, onClose);
   const keyboardInset = useKeyboardInset();
   const embeddedRef = useRef<ViewRef>(null);
+  // A plain scrim view consumes no touches in this renderer (only views with
+  // recognizers are hit), so taps would fall through to the screen behind —
+  // the swallow tap makes the scrim block like mobile's Modal does. It does
+  // not dismiss (mobile's scrim has no tap action either).
+  const swallowTap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {};
+    return recognizer;
+  }, []);
 
   // Swapping forms inside the quick-add popup: the incoming sheet fades in
   // place. (Mobile slides up 14pt here too, but on device that read as
@@ -316,9 +326,9 @@ export function SheetHost({ visible, onClose, scrimStyle, embedded, children }: 
           so the screen header dims behind the sheet like mobile's Modal. It
           overflows below the screen harmlessly (clipped by the window). */}
       <View
-        isUserInteractionEnabled={false}
         layout={{ position: "absolute", top: -topExtend, left: 0, right: 0, height: windowHeight }}
         style={{ background: palette.scrim, ...scrimStyle }}
+        gestureRecognizers={[swallowTap]}
       />
       <SheetDragContext.Provider value={drag.gesture}>
         <View ref={drag.sheetRef} layout={{ flexShrink: 1, minHeight: 0 }}>

@@ -164,6 +164,13 @@ export function QuickAddSheet({ visible, onClose, onSaved, initialType, initialA
   const { gesture, sheetRef } = useSheetDrag(visible, onClose);
   const [mode, setMode] = useState<Mode>(initialMode);
   const winW = useWindowWidth();
+  // Swallow taps on the scrim so they don't fall through to the screen
+  // behind (plain views consume no touches in this renderer).
+  const swallowTap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {};
+    return recognizer;
+  }, []);
   // Switcher track width = sheet content width (window − 44 sheet padding);
   // segments share it minus track padding+border (6), derived from the
   // window width since the renderer has no onLayout measuring.
@@ -227,6 +234,7 @@ export function QuickAddSheet({ visible, onClose, onSaved, initialType, initialA
         paddingBottom: keyboardInset,
       }}
       style={{ background: palette.scrim }}
+      gestureRecognizers={[swallowTap]}
     >
       <SheetDragContext.Provider value={gesture}>
         <View ref={sheetRef} layout={{ flexShrink: 1, minHeight: 0 }}>
