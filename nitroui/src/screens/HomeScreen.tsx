@@ -1001,9 +1001,15 @@ export function HomeScreen() {
       const from = cardScrollX.get()
       // Index (counter, dots, activity plate) switches at release, not when
       // the glide finishes — no buffered lag while the card settles.
+      // dragIndex is NOT nulled here: the cardScrollX change listener below
+      // keeps it at the rounded offset during the glide so the render
+      // window (anchored to displayIndex) follows the moving stack; it is
+      // cleared when the glide finishes (displayIndex falls back to front).
       setFrontIndex(target)
-      setDragIndex(null)
-      if (Math.abs(to - from) < 0.5) return
+      if (Math.abs(to - from) < 0.5) {
+        setDragIndex(null)
+        return
+      }
       const token = ++cardTokenRef.current
       void cardScrollX.animateSpringTo(to, { stiffness: 380, damping: 40, initialVelocity: 0 }).finished.then((finished) => {
         if (finished && cardTokenRef.current === token) {
@@ -1013,6 +1019,19 @@ export function HomeScreen() {
       })
     },
   }
+
+  // Track the rounded page offset into dragIndex whenever the offset moves
+  // (drag, dots-scrub, or the settle glide): displayIndex then always
+  // anchors the mounted-card window (below) to the page under the finger,
+  // so a long hold-drag mounts each next card as it is approached instead
+  // of popping in only at release. The functional set bails out when the
+  // rounded page is unchanged, so this costs a render per page crossing.
+  useMotionValueEvent(cardScrollX, 'change', () => {
+    const { pageW: pw, cardsCount: n } = pagerRef.current
+    if (n <= 0 || pw <= 0) return
+    const rounded = Math.max(0, Math.min(Math.round(cardScrollX.get() / pw), n - 1))
+    setDragIndex((prev) => (prev === rounded ? prev : rounded))
+  })
 
   // Keep the card offset valid when the account list shrinks under it.
   const cardsCountForClamp = derived?.cards.length ?? 0
@@ -1394,7 +1413,11 @@ export function HomeScreen() {
                       <View layout={{ position: 'absolute', top: SHADOW_PAD, left: 0, width: pageW, height: CARD_H }}>
                         {derived.cards
                           .map((_, i) => i)
-                          .filter((i) => i >= frontIndexClamped - 1 && i <= frontIndexClamped + 4)
+                          // Window anchored to displayIndex (the drag/scrub/glide-aware
+                          // rounded offset), NOT the settled frontIndex: with 15 cards a
+                          // long hold-drag crosses pages the settled window (front−1…+4)
+                          // hasn't mounted yet, so the target card only appeared at release.
+                          .filter((i) => i >= displayIndex - 1 && i <= displayIndex + 4)
                           .sort((a, b) => b - a)
                           .map((i) => {
                             const card = derived.cards[i]
