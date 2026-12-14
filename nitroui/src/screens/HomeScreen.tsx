@@ -1592,9 +1592,25 @@ export function HomeScreen() {
           accounts={derived.cards.map((c) => ({ id: c.assetId, name: c.name }))}
           onClose={() => {
             setReorderVisible(false)
-            setFrontIndex(0)
+            // No front reset here (divergence from mobile, forced by nitro's
+            // single-state pager): mobile's parent setFrontIndex(0) leaves the
+            // carousel's own index/scroll untouched, but nitro's frontIndex
+            // also anchors the mounted-card window while cardScrollX (the
+            // MotionValue) owns the transforms — resetting the state alone
+            // desyncs them (counter says 1, offset still at the old page,
+            // stack blank until the next slide jumps pages). A no-change
+            // close must keep the current card; the reset lives in onSaved.
           }}
-          onSaved={reload}
+          onSaved={() => {
+            reload()
+            // The stack starts again at its (new) first account: reset the
+            // MotionValue offset together with the state (see onClose above).
+            cardTokenRef.current++
+            cardScrollX.stop()
+            cardScrollX.set(0)
+            setFrontIndex(0)
+            setDragIndex(null)
+          }}
         />
       ) : null}
     </ScreenFrame>
