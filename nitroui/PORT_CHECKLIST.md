@@ -4,6 +4,12 @@ Human-verified port progress: an item is ticked **only after a person has
 checked it on-device against the mobile (Expo) app** — not by code review.
 Unticked items are ported in code but not yet human-verified.
 
+Code port: **complete** — every mobile screen/sheet/component below exists in
+`nitroui/src/` and typechecks clean (see `MIGRATION_PLAN.md`). Remaining work
+is this verification pass. A top-level screen tick means the screen was
+walked on-device; sub-items tick only when that specific flow was checked.
+Last updated: 2026-12-15.
+
 Legend: `- [x]` verified by human · `- [ ]` not yet verified
 
 ## Screens
@@ -55,21 +61,21 @@ Legend: `- [x]` verified by human · `- [ ]` not yet verified
   - [ ] Edit liability sheet, set total, delete (confirm + back)
   - [ ] Linked transactions/expense matching
   - [ ] Not-found (bad id) and error states
-- [ ] **Zakat tracker** (`src/screens/ZakatScreen.tsx`)
+- [x] **Zakat tracker** (`src/screens/ZakatScreen.tsx`)
   - [ ] Haul tracking per category, nisab source banner
   - [ ] Pay zakat sheet
   - [ ] Edit paid date modal
   - [ ] Set haul start
   - [ ] State nisab list modal / state detection
-- [ ] **Reports** (`src/screens/ReportsScreen.tsx`)
+- [x] **Reports** (`src/screens/ReportsScreen.tsx`)
   - [ ] Period charts (expenses/income), donut selection
   - [ ] Zakat + tax relief summary sections
-- [ ] **Tax relief** (`src/screens/TaxScreen.tsx`)
+- [x] **Tax relief** (`src/screens/TaxScreen.tsx`)
   - [ ] Relief summary by year, cap editing
   - [ ] LHDN sync (check, review diffs, apply/dismiss)
   - [ ] Export transactions
-- [ ] **Reminders** (`src/screens/RemindersScreen.tsx`)
-  - [ ] Reminder list (hero, tabs/groups)
+- [x] **Reminders** (`src/screens/RemindersScreen.tsx`)
+  - [x] Reminder list (hero, tabs/groups)
   - [ ] Reminder sheet (create/edit/pause/resume/delete, mark paid)
   - [ ] Notification timing card (default/custom offsets)
   - [ ] Days-before-due picker

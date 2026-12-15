@@ -1,7 +1,43 @@
 # NitroUI migration plan — Finance Notifier (Zakat Tracker)
 
-Status: **migration in progress — all feature items landed; verified on emulator (debug + release) and on-device debug signed-in walkthrough (2026-12-13); identity decided: Nitro ships as independent `…zakattracker.nitro` (in-place upgrade over Expo cancelled by user decision); Google Sign-In console client for `.nitro` registered 2026-12-14; remaining: Phase 6 device verification on `.nitro` (signed-in walkthrough on the release APK, migration-17 fixture test, release build/install), iOS first build.**
-Last updated: 2026-12-14.
+Status: **code port complete — all feature items landed and typecheck-clean; on-device parity walkthrough against mobile in progress (PORT_CHECKLIST.md is the verification ledger: Home, Asset detail, Goals, Zakat, Reports, Tax relief and Reminders ticked as walked on-device 2026-12-14/15, remaining screens/sub-flows unticked); identity: Nitro ships as independent `…zakattracker.nitro` (in-place upgrade over Expo cancelled by user decision), Google Sign-In console client for `.nitro` registered 2026-12-14; remaining: complete the checklist walkthrough, Phase 6 device verification on `.nitro` (signed-in walkthrough on the release APK, migration-17 fixture test, release build/install), iOS first build.**
+Last updated: 2026-12-15.
+
+Progress log (2026-12-15, on-device parity walkthrough — fixes from checking each screen against mobile on the phone):
+
+- Reports (`a20b2f7`): history-chart bar tops were square — the port passed
+  `maskedCorners: ['bottomLeft', 'bottomRight']`, rounding the baseline
+  instead of the top (maskedCorners lists the corners to round). Now
+  `topLeft/topRight` at mobile's 4pt radius.
+- Zakat (`0c0d342`): nisab-reached rows back to mobile's gold tone (the
+  deliberate teal "ok" divergence removed); the gold split is one
+  teal→goldDeep→gold gradient fill with colour stops at the threshold ± a
+  14px blend zone (mobile's blend) instead of two hard-seamed segments;
+  the nisab/haul pager was rebuilt on nitro-motion (both pages mounted,
+  finger-following drag, spring settle with velocity projection — the Home
+  hero pager pattern), with per-dot tap targets that settle to their page.
+- Reminders (`6a7a738`): dropped List-cell plate segments (square corners/
+  seams between rows) for mobile's ScrollView + single Plate with
+  auto-height rows; pull-to-refresh via the shared PullRefreshScroll
+  wrapper. Same fix already applied to Goals (`ece16c0`).
+- Tax relief (`7609717`): loading now mirrors mobile's
+  TaxReliefSkeletonLoader parts — hero skeleton and per-category MeasureRow
+  skeletons (with 10px bar tracks) in place, while the year/export/LHDN
+  plate and "Relief categories" heading render for real — instead of the
+  generic LoadingRows plate.
+- Home/Goals/Liability (2026-12-14/15): carousel cards mount around the
+  drag offset (`9fa98bb`); reorder sheet close keeps stack position
+  (`eb28322`); Goals rendered as ScrollView + Plates with PTR via wrapper
+  (`ece16c0`, `6494df5`) and the edit-goal sheet aligned to mobile
+  (`502a636`); current mobile liability detail + inline pay forms ported
+  (`8aebec9`); Commitments moved to ScrollView Plates and hero figures
+  hardened against overflow (`aac8244`, `cdfed6b`, `dd1ec81`, `290431a`);
+  animated transaction figures, mobile category picker/bubble and sheet
+  dimming/scrim fixes (`657e2a2`, `21b2b36`, `a5d5c7a`); mobile-exact
+  quick-add popup (`a643bb4`); Home bottom clearance as scroll content
+  padding (`9c6039a`); screens/sheets moved onto mobile's react-query data
+  layer (`1008e4a`). PORT_CHECKLIST.md created (`1f854cf`) as the
+  human-verification ledger for this walkthrough.
 
 Progress log (2026-12-14, `.nitro` preview "Google sign-in was cancelled." — root-caused and fixed):
 
