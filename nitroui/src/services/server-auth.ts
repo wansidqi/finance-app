@@ -38,12 +38,15 @@ async function interactiveGoogleIdToken(): Promise<string> {
  * An ID token for the Google account this phone already signed in with (Drive backup
  * uses the same native sign-in), silently where possible; otherwise the interactive
  * picker. The Drive scope configured alongside is additive — sign-in still returns
- * the ID token, and Drive keeps working on the same account.
+ * the ID token, and Drive keeps working on the same account. `explicit` (an
+ * actual tap on the sign-in button) skips the silent attempt so the account
+ * picker always shows — after a sign-out the previous account must never be
+ * silently re-selected.
  */
-async function googleIdToken(): Promise<string> {
+async function googleIdToken(explicit = false): Promise<string> {
   ensureGoogleConfigured();
   await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-  if (GoogleSignin.hasPreviousSignIn()) {
+  if (!explicit && GoogleSignin.hasPreviousSignIn()) {
     try {
       const silent = await GoogleSignin.signInSilently();
       if (silent.type === "success" && silent.data.idToken) return silent.data.idToken;
@@ -55,7 +58,7 @@ async function googleIdToken(): Promise<string> {
 }
 
 export async function signInWithGoogle(): Promise<void> {
-  const idToken = await googleIdToken();
+  const idToken = await googleIdToken(true);
   await keep(await serverPost<SignedIn>("/api/auth/google", { idToken }));
 }
 
@@ -105,10 +108,17 @@ export async function signOut(): Promise<void> {
       // server-side) still signs out locally, as before.
     }
   }
+  // Forget the native Google account BEFORE clearing the stored session, so
+  // the sign-in gate (which appears as soon as the session clears) can never
+  // race the native clear and silently re-select the previous account on the
+  // next login. Retried once; a still-failing native sign-out must not block
+  // sign-out (the explicit picker on the next login covers the residue).
+  try {
+    await GoogleSignin.signOut();
+  } catch {
+    await GoogleSignin.signOut().catch(() => {});
+  }
   await clearServerSession();
-  // Forget the native Google account too, so the next sign-in shows the picker
-  // (and a different account can be chosen). Never fails the sign-out.
-  await GoogleSignin.signOut().catch(() => {});
   if (outgoing && wasSeeded && serverConfirmed) {
     try {
       const failed = (await listFailedOps().catch(() => [])).length;
