@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   GestureRecognizerState,
   PanGestureRecognizer,
@@ -6,9 +6,12 @@ import {
   ScrollViewContent,
   TapGestureRecognizer,
   View,
+  useRootContext,
   type StyleProps,
   type ViewProps,
+  type ViewRef,
 } from 'nitro-ui-renderer'
+import { useMotionValue, useMotionValueEvent } from 'nitro-motion/react'
 import { AppText } from '../components/silver/app-text'
 import { HeroCard } from '../components/silver/hero-card'
 import { IconButton } from '../components/silver/icon-button'
@@ -49,12 +52,12 @@ import { useGetZakatCategories, useSetHaulStart } from '../services/zakat'
 // - Hero total gates on ALL categories having a known nisab, not mobile's
 //   ANY: mobile shows a computed total when only some nisab are known,
 //   which silently undercounts. Partial knowledge reads "RM—".
-// - A reached-but-not-due nisab bar uses tone "ok", not mobile's gold:
-//   gold-for-reached conflates "at nisab" with "due"; the Seal is the
-//   only due/overdue hallmark. Gold split only on due/overdue rows.
-// - Pager dots are tappable 44px targets (mobile dots are inert) and
-//   pages switch by tap/swipe instead of a paging horizontal ScrollView
-//   (the renderer has no horizontal pager); resting geometry is mobile's.
+// - The nisab/haul pager is rebuilt on nitro-motion like Home's hero
+//   carousel: both pages mounted side by side, finger-following drag on a
+//   shared page-offset MotionValue, spring settle on release (mobile's
+//   paging ScrollView momentum). Dots keep mobile's geometry (18/6, gold
+//   active) with 44px tap targets that settle to their page (mobile dots
+//   are inert).
 // - "Pay zakat now" opens the confirm sheet instead of mobile's immediate
 //   mutate on tap.
 // - Errors get ErrorState with retry; mobile has no screen-level error
@@ -92,6 +95,25 @@ const haulDays = (c: ZakatTrackerDto): number | null => {
 
 const formatDay = (iso: string | null): string | null => (iso ? formatFriendlyDate(iso) : null)
 
+/** Root-view width in points (nitro-ui-renderer has no useWindowDimensions; HomeScreen pattern). */
+function useWindowWidth(): number {
+  const controller = useRootContext()
+  const [width, setWidth] = useState<number>(() => {
+    try {
+      return controller.view.getFrame().width
+    } catch {
+      return 0
+    }
+  })
+  useEffect(() => {
+    const initial = controller.view.getFrame().width
+    if (initial > 0) setWidth(initial)
+    const subscription = controller.addOnSizeChangedListener((size) => setWidth(size.width))
+    return () => subscription.remove()
+  }, [controller])
+  return width
+}
+
 /** Mobile Pressable row: a View carrying a tap recognizer (HomeScreen TapBox pattern). */
 function TapBox({
   onPress,
@@ -119,41 +141,6 @@ function TapBox({
   }, [])
   return (
     <View isUserInteractionEnabled={!disabled} layout={layout} style={style} gestureRecognizers={[tap]}>
-      {children}
-    </View>
-  )
-}
-
-/** Horizontal swipe pager (HomeScreen PanBox pattern): left swipe = next page. */
-function PanBox({
-  onNext,
-  onPrev,
-  layout,
-  children,
-}: {
-  onNext: () => void
-  onPrev: () => void
-  layout?: ViewProps['layout']
-  children?: ReactNode
-}) {
-  const latest = useRef({ onNext, onPrev })
-  latest.current = { onNext, onPrev }
-  const pan = useMemo(() => {
-    const recognizer = new PanGestureRecognizer()
-    recognizer.gestureRecognizerShouldBegin = (r, view) => {
-      const { x, y } = r.translation(view)
-      return Math.abs(x) > Math.abs(y) && Math.abs(x) > 8
-    }
-    recognizer.onPan = (r, view) => {
-      if (r.state !== GestureRecognizerState.Ended) return
-      const { x } = r.translation(view)
-      if (x < -40) latest.current.onNext()
-      else if (x > 40) latest.current.onPrev()
-    }
-    return recognizer
-  }, [])
-  return (
-    <View layout={layout} gestureRecognizers={[pan]}>
       {children}
     </View>
   )
@@ -302,6 +289,80 @@ export function ZakatScreen() {
   const sealLabel = dueCats.some((c) => c.haul_status === 'OVERDUE') ? 'Overdue' : `Due${sealDate ? ` ${sealDate}` : ''}`
   const nisabMax = Math.max(...categories.map((c) => Math.max(c.value, c.nisab ?? 0)), 1) * 1.15
 
+  // Nisab/haul pager motion (HomeScreen hero pattern): both pages mounted
+  // side by side, the row tracks the finger through a shared page-offset
+  // MotionValue, and releases settle to the nearest page with velocity
+  // projection + a spring (mobile's paging ScrollView). Page width is the
+  // Plate content width: root width minus screen inset (20*2) and plate
+  // padding (18*2). Settled page state switches at release, like mobile's
+  // onMomentumScrollEnd title/dots update.
+  const winW = useWindowWidth()
+  const pageW = winW > 0 ? Math.max(1, winW - CONTENT_INSET * 2 - 36) : 320
+  const pagerScrollX = useMotionValue(0)
+  const pagerRowRef = useRef<ViewRef>(null)
+  const pagerBaseRef = useRef(0)
+  const pagerTokenRef = useRef(0)
+  const pageRef = useRef(page)
+  pageRef.current = page
+  useMotionValueEvent(pagerScrollX, 'change', () => {
+    pagerRowRef.current?.setTranslation(-pagerScrollX.get(), 0, 0)
+  })
+  // Keep the offset valid if the measured width lands/changes (rotation).
+  useEffect(() => {
+    const v = pageRef.current * pageW
+    pagerScrollX.set(v)
+    pagerRowRef.current?.setTranslation(-v, 0, 0)
+  }, [pageW, pagerScrollX])
+  const settlePage = useCallback(
+    (idx: number) => {
+      const target = Math.max(0, Math.min(idx, PAGES.length - 1))
+      const to = target * pageW
+      const from = pagerScrollX.get()
+      setPage(target)
+      if (Math.abs(to - from) < 0.5) return
+      const token = ++pagerTokenRef.current
+      void pagerScrollX.animateSpringTo(to, { stiffness: 380, damping: 40, initialVelocity: 0 }).finished.then((finished) => {
+        if (finished && pagerTokenRef.current === token) setPage(target)
+      })
+    },
+    [pageW, pagerScrollX],
+  )
+  const pagerPan = useMemo(() => {
+    const r = new PanGestureRecognizer()
+    r.gestureRecognizerShouldBegin = (rec, view) => {
+      const { x, y } = rec.translation(view)
+      return Math.abs(x) > Math.abs(y) && Math.abs(x) > 4
+    }
+    r.onPan = (rec, view) => {
+      if (pageW <= 0) return
+      if (rec.state === GestureRecognizerState.Began) {
+        pagerTokenRef.current++
+        pagerScrollX.stop()
+        pagerBaseRef.current = pagerScrollX.get()
+        return
+      }
+      if (rec.state === GestureRecognizerState.Changed) {
+        const { x: txRaw } = rec.translation(view)
+        const x = Number.isFinite(txRaw) ? txRaw : 0
+        pagerScrollX.set(Math.max(0, Math.min(pagerBaseRef.current - x, (PAGES.length - 1) * pageW)))
+        return
+      }
+      if (rec.state === GestureRecognizerState.Ended || rec.state === GestureRecognizerState.Cancelled) {
+        const offset = pagerScrollX.get()
+        let target: number
+        if (rec.state === GestureRecognizerState.Ended) {
+          const { x: vxRaw } = rec.velocity(view)
+          const vx = Number.isFinite(vxRaw) ? vxRaw : 0
+          target = Math.round((offset - vx * 0.15) / pageW)
+        } else {
+          target = Math.round(offset / pageW)
+        }
+        settlePage(target)
+      }
+    }
+    return r
+  }, [pagerScrollX, pageW, settlePage])
+
   const nisabStatusOf = (c: ZakatTrackerDto) => {
     if (c.nisab == null || c.nisab <= 0 || c.nisab_reached === null) return 'Nisab unavailable'
     return c.nisab_reached ? 'Nisab reached' : 'Nisab not reached'
@@ -326,13 +387,12 @@ export function ZakatScreen() {
   }
   const formatNisab = (nisab: number | null) => (nisab != null ? formatRM(nisab, { alwaysShow: true }) : '—')
 
-  const renderRow = (c: ZakatTrackerDto, i: number) => {
+  const renderRow = (c: ZakatTrackerDto, i: number, mode: (typeof PAGES)[number]['mode']) => {
     const expanded = expandedCategory === c.category
     const label = CATEGORY_LABELS[c.category] ?? c.category
     const breakdown = c.platform_breakdown ?? []
     const platformMax = Math.max(...breakdown.map((p) => p.value), 1)
     const days = haulDays(c)
-    const mode = PAGES[page].mode
     return (
       <View key={c.category}>
         <TapBox onPress={() => setExpandedCategory(expanded ? null : c.category)}>
@@ -343,10 +403,11 @@ export function ZakatScreen() {
               value={c.value}
               amount={formatRM(c.value, { decimals: true })}
               distance={nisabDistanceOf(c)}
-              tone={c.nisab_reached ? (isDueCat(c) ? 'gold' : 'ok') : 'plain'}
+              tone={c.nisab_reached ? 'gold' : 'plain'}
               index={i}
               max={nisabMax}
               nisab={c.nisab != null && c.nisab > 0 ? c.nisab : null}
+              blendPercent={pageW > 0 ? (14 / pageW) * 100 : undefined}
             />
           ) : (
             <MeasureRow
@@ -468,9 +529,16 @@ export function ZakatScreen() {
                     <AppText color={palette.inkBright} fontWeight="semibold" fontSize={15} lineHeight={20} numberOfLines={1} iosRenderer="core-text">
                       {PAGES[page].title}
                     </AppText>
+                    {/* Dots at mobile geometry (18/6 dashes, gold active) with Home-hero
+                        44px tap targets (marginHorizontal -13 collapses the advance to
+                        the 18px centre distance) that settle to their page. */}
                     <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
                       {PAGES.map((pg, k) => (
-                        <TapBox key={pg.title} onPress={() => setPage(k)} layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                        <TapBox
+                          key={pg.title}
+                          onPress={() => settlePage(k)}
+                          layout={{ width: 44, height: 44, marginHorizontal: -13, marginTop: -12, marginBottom: -12, alignItems: 'center', justifyContent: 'center' }}
+                        >
                           <View
                             layout={{ height: 6, width: k === page ? 18 : 6 }}
                             style={{ background: k === page ? palette.gold : palette.hairline, cornerRadius: 3 }}
@@ -479,9 +547,15 @@ export function ZakatScreen() {
                       ))}
                     </View>
                   </View>
-                  <PanBox onNext={() => setPage((p) => Math.min(p + 1, PAGES.length - 1))} onPrev={() => setPage((p) => Math.max(p - 1, 0))}>
-                    {ordered.map((c, i) => renderRow(c, i))}
-                  </PanBox>
+                  <View layout={{ overflow: 'hidden', width: pageW }} gestureRecognizers={[pagerPan]}>
+                    <View ref={pagerRowRef} layout={{ flexDirection: 'row' }}>
+                      {PAGES.map((pg) => (
+                        <View key={pg.mode} layout={{ width: pageW }}>
+                          {ordered.map((c, i) => renderRow(c, i, pg.mode))}
+                        </View>
+                      ))}
+                    </View>
+                  </View>
                   <AppText color={palette.inkFaint} fontSize={12} lineHeight={16} layout={{ marginTop: 8 }}>
                     {PAGES[page].note}
                   </AppText>

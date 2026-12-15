@@ -14,10 +14,12 @@ type Props = {
   height?: number;
   /** ok = aqua; plain = not reached (muted teal); gold = threshold reached/exceeded. */
   tone?: "ok" | "plain" | "gold";
+  /** Corners rounded by the pill radius (default all four); split segments round only their outer end. */
+  maskedCorners?: ("topLeft" | "topRight" | "bottomLeft" | "bottomRight")[];
 };
 
 /** A smooth pill progress bar: a teal gradient with a soft top highlight. */
-export function EngravedBar({ width, widthPercent, height = 10, tone = "plain" }: Props) {
+export function EngravedBar({ width, widthPercent, height = 10, tone = "plain", maskedCorners }: Props) {
   const colors =
     tone === "gold"
       ? [palette.goldDeep, palette.gold]
@@ -36,7 +38,7 @@ export function EngravedBar({ width, widthPercent, height = 10, tone = "plain" }
   if (widthPercent != null) {
     const percent = Number.isFinite(widthPercent) ? Math.max(0, Math.min(100, widthPercent)) : 0;
     return (
-      <View layout={{ width: "100%", height, overflow: "hidden" }} style={{ cornerRadius: height / 2 }}>
+      <View layout={{ width: "100%", height, overflow: "hidden" }} style={{ cornerRadius: height / 2, maskedCorners }}>
         <View layout={{ width: `${percent}%`, height: "100%" }} style={{ background: gradient }}>
           {highlight}
         </View>
@@ -47,7 +49,7 @@ export function EngravedBar({ width, widthPercent, height = 10, tone = "plain" }
   return (
     <View
       layout={{ width: width ?? 0, height, overflow: "hidden" }}
-      style={{ cornerRadius: height / 2, background: gradient }}
+      style={{ cornerRadius: height / 2, background: gradient, maskedCorners }}
     >
       {highlight}
     </View>

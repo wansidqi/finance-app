@@ -15,9 +15,11 @@ import { EngravedBar } from "../silver/engraved-bar";
  *   silver port for exactly these rows) instead of measured px widths.
  * - `max`/`nisab` are explicit props instead of MeasureList context; the
  *   caller passes one shared `max` for the group, as mobile does.
- * - The gold-at-threshold split keeps mobile's two segments (teal up to
- *   nisab, gold beyond) but meets at a hard seam: mobile blends over
- *   BLEND=14px either side of the threshold, which needs a measured width.
+ * - Mobile's gold split (teal EngravedBar + gold gradient overlay blending
+ *   over BLEND=14px either side of the threshold) is one gradient fill here:
+ *   colour stops at the threshold ± the blend zone, whose width is a
+ *   percentage of the track (`blendPercent`, from the caller's measured
+ *   width; estimated from a 320pt track when the caller passes none).
  * - No measure-out animation (mobile: staggered withTiming per row);
  *   `index` is accepted for API parity and ignored, like Seal's `delay`.
  *   The dashed NisabMark is not ported: mobile's zakat rows never show it
@@ -39,6 +41,8 @@ type Props = {
   max: number;
   /** Threshold on the shared scale; the bar turns gold beyond it. */
   nisab?: number | null;
+  /** Teal-to-gold blend width either side of the threshold, as a percentage of the track (mobile: BLEND=14px). */
+  blendPercent?: number;
 };
 
 /** 0–100 clamped, rounded so percent strings stay short ("33.33%"). */
@@ -47,12 +51,28 @@ function percentOf(value: number, max: number): number {
   return Math.round(Math.max(0, Math.min(100, (value / max) * 100)) * 100) / 100;
 }
 
-export function MeasureRow({ label, status, value, amount, distance, tone = "plain", index, max, nisab }: Props) {
+export function MeasureRow({ label, status, value, amount, distance, tone = "plain", index, max, nisab, blendPercent }: Props) {
   void index;
   const percent = percentOf(value, max);
   const thresholdPercent = nisab != null && nisab > 0 ? percentOf(nisab, max) : null;
   const distanceColor = tone === "gold" ? palette.gold : tone === "ok" ? palette.verdigrisLt : palette.inkSoft;
   const goldSplit = tone === "gold" && thresholdPercent != null && percent > thresholdPercent;
+
+  // One gradient fill for the split: teal up to the threshold, goldDeep at
+  // the far edge of the blend zone, gold at the end (mobile's teal bar +
+  // gold overlay, as colour stops). Locations are fill fractions.
+  const blendTrackPct = blendPercent ?? (14 / 320) * 100;
+  const blendFill = percent > 0 ? blendTrackPct / percent : 0;
+  const thresholdFrac = percent > 0 && thresholdPercent != null ? thresholdPercent / percent : 0;
+  const blendStart = Math.max(0, thresholdFrac - blendFill);
+  const blendEnd = Math.min(1, thresholdFrac + blendFill);
+  const splitGradient = {
+    type: "linear-gradient" as const,
+    colors: [palette.barOkFrom, palette.verdigrisLt, palette.goldDeep, palette.gold],
+    locations: [0, blendStart, blendEnd, 1],
+    start: { x: 0, y: 0 },
+    end: { x: 1, y: 0 },
+  };
 
   return (
     <View layout={{ paddingVertical: 8 }}>
@@ -94,28 +114,16 @@ export function MeasureRow({ label, status, value, amount, distance, tone = "pla
           style={{ background: palette.plateHi, cornerRadius: 5 }}
         />
         {goldSplit ? (
-          <>
-            {/* Up to the threshold stays teal; whatever goes beyond it is gold. */}
+          <View
+            layout={{ position: "absolute", top: 0, left: 0, width: `${percent}%`, height: 10, overflow: "hidden" }}
+            style={{ cornerRadius: 5, background: splitGradient }}
+          >
             <View
-              layout={{ position: "absolute", top: 0, left: 0, width: `${thresholdPercent}%`, height: 10, overflow: "hidden" }}
-              style={{ cornerRadius: 5, maskedCorners: ["topRight", "bottomRight"] }}
-            >
-              <EngravedBar widthPercent={100} height={10} tone="ok" />
-            </View>
-            <View
-              layout={{
-                position: "absolute",
-                top: 0,
-                left: `${thresholdPercent}%`,
-                width: `${Math.round((percent - thresholdPercent) * 100) / 100}%`,
-                height: 10,
-                overflow: "hidden",
-              }}
-              style={{ cornerRadius: 5, maskedCorners: ["topLeft", "bottomLeft"] }}
-            >
-              <EngravedBar widthPercent={100} height={10} tone="gold" />
-            </View>
-          </>
+              isUserInteractionEnabled={false}
+              layout={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}
+              style={{ background: palette.highlight }}
+            />
+          </View>
         ) : percent > 0 ? (
           <View
             layout={{ position: "absolute", top: 0, left: 0, width: `${percent}%`, height: 10, overflow: "hidden" }}
