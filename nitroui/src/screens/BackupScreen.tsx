@@ -11,7 +11,7 @@ import { formatSize } from '../constants/format'
 import { haptic } from '../constants/motion'
 import type { BackupSettingsInterface, DriveBackupFile } from '../interface/backup'
 import { getBackupSettings, updateBackupSettings } from '../local/backup-service'
-import { CAN_RESTORE_OTHER_ENVIRONMENTS, backupNow, listAvailableBackups, restoreFromBackup, saveServerOverwriteSnapshot } from '../services/backup'
+import { CAN_RESTORE_OTHER_ENVIRONMENTS, backupNow, listAvailableBackups, restoreFromBackup } from '../services/backup'
 import { parseBackupFilename } from '../services/backup-naming'
 import { getOrCreateEncryptionKey, importEncryptionRecoveryKey } from '../services/backup-encryption'
 import { connectGoogleDrive, disconnectGoogleDrive, isGoogleDriveConnected } from '../services/google-drive-client'
@@ -23,12 +23,8 @@ import { RestoreKeySheet } from '../components/backup/restore-key-sheet'
 import { ServerAccountCard, useServerSession } from '../components/server-auth/server-account-card'
 import { Share } from 'nitro-ui-share'
 import { Directory, File, Paths } from '../platform/file-system'
-import { downloadServerData, refreshServerMirror } from '../services/server-export'
-import { downloadServerExport, getSeedState, previewReplaceImport, runReplaceImport, type ImportProgress, type ImportReport, type SeedState } from '../services/server-import'
-import { getLastImportAt } from '../local/server-import-state'
-import { cacheSeeded, getCachedSeeded } from '../local/seed-state-cache'
+import { downloadServerData } from '../services/server-export'
 import { discardOp, listFailedOps, listPendingOps, retryFailedOps, type FailedOp, type PendingOp } from '../local/sync-outbox'
-import { getDb } from '../local/db'
 import { goBack } from '../hooks/use-destination-nav'
 
 // Pixel-exact port of mobile/components/backup/index.tsx (+
@@ -36,16 +32,14 @@ import { goBack } from '../hooks/use-destination-nav'
 // with both feature flags off (showDriveBackup / showServerBackup below):
 // the Drive section, its settings and the manual server-download section
 // are all hidden, so the visible screen is exactly the Data server section
-// (ServerAccountCard + pending/failed sync lists + the one-time seed
-// rescue). The NitroUI Drive/server-download code paths are kept mounted
+// (ServerAccountCard + pending/failed sync lists). The one-time local→server
+// seed push (mobile's rescue block) is retired: the server is master and
+// fresh installs activate + pull the mirror instead. The NitroUI Drive/server-download code paths are kept mounted
 // behind the same false flags — flipping them restores those sections
 // with their existing functionality (Drive list/restore flow, recovery-key
 // sheets, server JSON download/share).
 //
 // Renderer adaptations:
-// - Mobile's Alert.alert confirms (replace-server-data) become an inline
-//   confirm block in the rescue row (no Alert API in the renderer; an
-//   overlay modal would anchor to the scroll content, not the screen).
 // - Mobile's RN Switch settings rows become a hand-rolled plain switch
 //   (51x31 track, mobile geometry) inside the ruled settings group; the
 //   boxed SwitchRow card does not match mobile's ruled rows.
@@ -757,108 +751,25 @@ const KIND_LABELS: Record<string, string> = {
   createRecurring: 'Repeat',
 }
 
-const LABELS: Record<string, string> = {
-  payment_reminders: 'Reminders',
-  assets: 'Accounts',
-  asset_allocations: 'Account lines',
-  asset_items: 'Items',
-  asset_value_history: 'Value history',
-  liabilities: 'Commitments & debts',
-  liability_payments: 'Debt payments',
-  recurring_transactions: 'Repeats',
-  transactions: 'Transactions',
-  goals: 'Goals',
-  goal_sources: 'Goal sources',
-  pending_transactions: 'Captured alerts',
-  capture_account_rules: 'Capture rules',
-  receipt_attachments: 'Receipts',
-  vault_documents: 'Documents',
-  tax_relief_caps: 'Tax relief caps',
-  zakat_tracker: 'Zakat tracking',
-  backup_metadata: 'Backup history',
-  ui_settings: 'Appearance',
-  backup_settings: 'Backup settings',
-  reminder_notification_settings: 'Reminder alerts',
-}
-
-function summary(report: ImportReport): { label: string; text: string }[] {
-  const out: { label: string; text: string }[] = []
-  for (const [name, c] of Object.entries(report.tables)) {
-    const bits: string[] = []
-    if (c.imported) bits.push(`${c.imported} ${report.dryRun ? 'to add' : 'added'}`)
-    if (c.already_imported) bits.push(`${c.already_imported} already there`)
-    if (c.merged) bits.push(`${c.merged} matched`)
-    if (c.skipped) bits.push(`${c.skipped} skipped`)
-    if (bits.length) out.push({ label: LABELS[name] ?? name, text: bits.join(', ') })
-  }
-  for (const [name, n] of Object.entries(report.filesToSend)) {
-    if (n) out.push({ label: LABELS[name] ?? name, text: `${n} to upload` })
-  }
-  return out
-}
-
 /**
- * The Data server section: the account card, a failed-to-sync list when
- * there are dead-lettered ops, and — only as a rescue — the one-time seed
- * push. Shown only while it is still needed: signed in, the account is
- * not seeded yet, and this phone holds local data to move.
+ * The Data server section: the account card, plus waiting/failed sync
+ * lists when there are queued ops. (The one-time local→server seed push
+ * that mobile showed here as a rescue is retired — the server is master;
+ * fresh installs activate and pull the mirror instead.)
  */
 function ServerImportCard() {
-  const [busy, setBusy] = useState<'replacePreview' | 'replace' | null>(null)
-  const [seeded, setSeeded] = useState<SeedState | null>(null)
-  const [localHasData, setLocalHasData] = useState<boolean | null>(null)
-  const [replaceStep, setReplaceStep] = useState<string | null>(null)
-  const [safetyFile, setSafetyFile] = useState<string | null>(null)
-  const [progress, setProgress] = useState<ImportProgress | null>(null)
-  const [report, setReport] = useState<ImportReport | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [lastAt, setLastAt] = useState<string | null>(null)
+
+
   const [failedOps, setFailedOps] = useState<FailedOp[]>([])
   const [pendingOps, setPendingOps] = useState<PendingOp[]>([])
   const [failedBusy, setFailedBusy] = useState<'retry' | number | null>(null)
-  // Mobile confirms the replace with Alert.alert; no Alert API exists in
-  // the renderer, so the confirm is an inline block in the rescue row.
-  const [confirmingReplace, setConfirmingReplace] = useState(false)
-  const session = useServerSession()
 
-  useEffect(() => {
-    getLastImportAt().then(setLastAt).catch(() => {})
-    // Last-known seeded flag from this phone, so an offline launch keeps the
-    // seeded state (no rescue block) instead of resurrecting it.
-    getCachedSeeded()
-      .then((v) => {
-        if (v !== null) setSeeded({ seeded: v, source_id: null, seeded_at: null })
-      })
-      .catch(() => {})
-    ;(async () => {
-      const db = await getDb()
-      const row = await db.getFirstAsync<{ n: number }>(
-        'SELECT (SELECT COUNT(*) FROM assets) + (SELECT COUNT(*) FROM transactions) + (SELECT COUNT(*) FROM liabilities) AS n',
-      )
-      setLocalHasData((row?.n ?? 0) > 0)
-    })().catch(() => setLocalHasData(false))
-  }, [])
+
+  const session = useServerSession()
 
   useEffect(() => {
     listFailedOps().then(setFailedOps).catch(() => {})
     listPendingOps().then(setPendingOps).catch(() => {})
-  }, [session])
-
-  useEffect(() => {
-    if (!session) return // keep the cached seeded flag: signed-out/offline must not resurrect the rescue block
-    let live = true
-    getSeedState()
-      .then((s) => {
-        if (!live) return
-        setSeeded(s)
-        void cacheSeeded(s.seeded)
-      })
-      .catch(() => {
-        // Offline: keep whatever the cache gave us.
-      })
-    return () => {
-      live = false
-    }
   }, [session])
 
   const reloadFailedOps = async () => {
@@ -899,48 +810,7 @@ function ServerImportCard() {
     }
   }
 
-  const onPreviewReplace = async () => {
-    setBusy('replacePreview')
-    setError(null)
-    try {
-      setReport(await previewReplaceImport())
-    } catch (err) {
-      haptic.error()
-      setError(err instanceof Error ? err.message : 'Preview failed')
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const runReplace = async () => {
-    setBusy('replace')
-    setConfirmingReplace(false)
-    setError(null)
-    setProgress(null)
-    setReplaceStep("Saving a copy of the server's current data on this phone...")
-    try {
-      const rep = await runReplaceImport(async () => saveServerOverwriteSnapshot(await downloadServerExport()), setProgress)
-      setReport(rep)
-      setSafetyFile(rep.safetyFile)
-      setSeeded((await getSeedState().catch(() => null)) ?? { seeded: true, source_id: null, seeded_at: new Date().toISOString() })
-      void cacheSeeded(true)
-      setLastAt(await getLastImportAt())
-      haptic.success()
-      // Mirror the just-seeded server copy (with server ids) back down.
-      refreshServerMirror().catch(() => {})
-    } catch (err) {
-      haptic.error()
-      setError(`${err instanceof Error ? err.message : 'Replace failed'} Nothing is replaced if saving that copy failed.`)
-    } finally {
-      setBusy(null)
-      setProgress(null)
-      setReplaceStep(null)
-    }
-  }
-
-  const rows = report ? summary(report) : []
-  const showRescue = !!session && seeded?.seeded === false && localHasData === true
-  const hasFollowingSections = pendingOps.length > 0 || failedOps.length > 0 || showRescue
+  const hasFollowingSections = pendingOps.length > 0 || failedOps.length > 0
 
   return (
     <>
@@ -1015,108 +885,6 @@ function ServerImportCard() {
           </View>
         ) : null}
 
-        {showRescue ? (
-          <View layout={{ paddingVertical: 14 }}>
-            <AppText color={palette.ink} fontWeight="semibold" fontSize={15} lineHeight={20} numberOfLines={2}>
-              Move this phone&apos;s data to the server
-            </AppText>
-            <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginTop: 4 }} numberOfLines={5}>
-              One-time move: everything on this phone replaces what is on the server. A copy of the server&apos;s
-              current data is saved on this phone first, and nothing changes if that fails. Afterwards the server is
-              master and this cannot be done again. Your data stays on this phone too.
-            </AppText>
-            {lastAt ? (
-              <AppText color={palette.inkFaint} fontSize={13} lineHeight={18} layout={{ marginTop: 6 }} numberOfLines={1} iosRenderer="core-text">
-                Last moved {formatDateTime(lastAt)}
-              </AppText>
-            ) : null}
-
-            {confirmingReplace ? (
-              <View layout={{ marginTop: 14 }}>
-                <AppText color={palette.ink} fontWeight="semibold" fontSize={15} lineHeight={20} numberOfLines={2}>
-                  Replace server data with this phone&apos;s?
-                </AppText>
-                <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginTop: 4 }} numberOfLines={4}>
-                  Everything on this phone will replace what is on the server. A copy of the server&apos;s current data is saved on this phone first, and nothing changes if that fails. Afterwards the server is the master copy and this cannot be done again.
-                </AppText>
-                <View layout={{ marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
-                  <SilverButton label="Cancel" variant="text" disabled={busy !== null} onPress={() => setConfirmingReplace(false)} />
-                  <SilverButton label={busy === 'replace' ? 'Replacing...' : 'Replace'} variant="danger" disabled={busy !== null} onPress={() => void runReplace()} />
-                </View>
-              </View>
-            ) : (
-              <View layout={{ marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
-                <SilverButton
-                  label={busy === 'replacePreview' ? 'Checking...' : 'Preview'}
-                  variant="text"
-                  disabled={busy !== null}
-                  onPress={() => void onPreviewReplace()}
-                />
-                <SilverButton
-                  label={busy === 'replace' ? 'Replacing...' : 'Replace server data'}
-                  disabled={busy !== null}
-                  onPress={() => {
-                    haptic.select()
-                    setConfirmingReplace(true)
-                  }}
-                />
-              </View>
-            )}
-
-            {replaceStep ? (
-              <AppText color={palette.ink} fontSize={14} lineHeight={20} layout={{ marginTop: 12 }} numberOfLines={2}>
-                {replaceStep}
-              </AppText>
-            ) : null}
-            {safetyFile ? (
-              <AppText color={palette.inkFaint} fontSize={13} lineHeight={18} layout={{ marginTop: 12 }} numberOfLines={3}>
-                The server&apos;s previous data was saved on this phone as {safetyFile} first.
-              </AppText>
-            ) : null}
-
-            {progress ? (
-              <AppText color={palette.ink} fontSize={14} lineHeight={20} layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
-                {`${LABELS[progress.table] ?? progress.table}: ${progress.done} of ${progress.total}`}
-              </AppText>
-            ) : null}
-
-            {error ? (
-              <AppText color={palette.ember} fontSize={14} lineHeight={20} layout={{ marginTop: 12 }} numberOfLines={3}>
-                {error}
-              </AppText>
-            ) : null}
-
-            {report ? (
-              <View layout={{ marginTop: 14 }}>
-                <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />
-                <AppText color={palette.ink} fontWeight="semibold" fontSize={14} lineHeight={20} layout={{ marginTop: 12 }} numberOfLines={1} iosRenderer="core-text">
-                  {report.dryRun ? 'Preview (nothing was changed)' : 'Done'}
-                </AppText>
-                {rows.length === 0 ? (
-                  <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ marginTop: 4 }} numberOfLines={1} iosRenderer="core-text">
-                    Nothing to move.
-                  </AppText>
-                ) : (
-                  rows.map((r) => (
-                    <View key={r.label} layout={{ marginTop: 2, flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-                      <AppText color={palette.inkSoft} fontSize={14} lineHeight={20} layout={{ flex: 1 }} numberOfLines={1} iosRenderer="core-text">
-                        {r.label}
-                      </AppText>
-                      <AppText color={palette.ink} fontSize={14} lineHeight={20} numberOfLines={1} iosRenderer="core-text">
-                        {r.text}
-                      </AppText>
-                    </View>
-                  ))
-                )}
-                {report.warningsTotal > 0 ? (
-                  <AppText color={palette.inkSoft} fontSize={13} lineHeight={20} layout={{ marginTop: 12 }} numberOfLines={3}>
-                    {`${report.warningsTotal} note${report.warningsTotal === 1 ? '' : 's'}, for example: ${report.warnings[0]}`}
-                  </AppText>
-                ) : null}
-              </View>
-            ) : null}
-          </View>
-        ) : null}
         <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />
       </View>
     </>

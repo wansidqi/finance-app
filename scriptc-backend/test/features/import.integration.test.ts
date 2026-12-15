@@ -143,42 +143,6 @@ d("importing a device's SQLite data", () => {
     expect(out.tables.assets).toMatchObject({ imported: 2 });
   });
 
-  test("replace is one-time: it wipes existing data, sets the seed flag, then refuses", async () => {
-    const ru = user + "-replace";
-    await assets.createAccount(ru, { name: "Existing", category: "cash", amount: 1, label: "L" });
-    await imp.importData(ru, { source_id: "dev-r", tables: dump() });
-    expect(await imp.seedState(ru)).toMatchObject({ seeded: false });
-    expect((await assets.listAccounts(ru)).length).toBe(3);
-
-    // Empty replace is refused before anything is touched.
-    await expect(imp.importData(ru, { source_id: "dev-r", replace: true, tables: {} })).rejects.toThrow(/empty/);
-
-    // Dry-run replace reports against the emptied set and keeps everything (including no flag).
-    const dry = (await imp.importData(ru, { source_id: "dev-r", replace: true, dry_run: true, tables: dump() })) as any;
-    expect(dry).toMatchObject({ dry_run: true, replace: true, seeded: true });
-    expect(dry.tables.assets).toMatchObject({ imported: 2 });
-    expect((await assets.listAccounts(ru)).length).toBe(3);
-    expect(await imp.seedState(ru)).toMatchObject({ seeded: false });
-
-    // Real replace: pre-existing server data is gone, only the phone's dump remains.
-    const out = (await imp.importData(ru, { source_id: "dev-r", replace: true, tables: dump() })) as any;
-    expect(out).toMatchObject({ replace: true, seeded: true });
-    const names = (await assets.listAccounts(ru)).map((a: any) => a.name).sort();
-    expect(names).toEqual(["Bars", "Savings"]);
-    expect(await imp.seedState(ru)).toMatchObject({ seeded: true, source_id: "dev-r" });
-
-    // A second replace is refused, from the same device and from any other.
-    await expect(imp.importData(ru, { source_id: "dev-r", replace: true, tables: dump() })).rejects.toThrow(/already replaced/);
-    await expect(imp.importData(ru, { source_id: "dev-other", replace: true, tables: dump() })).rejects.toThrow(/already replaced/);
-
-    // Additive imports still work after seeding (file uploads, retries) and skip what is there.
-    const again = (await imp.importData(ru, { source_id: "dev-r", tables: dump() })) as any;
-    expect(again.tables.assets).toMatchObject({ imported: 0, already_imported: 2 });
-
-    // The other user's data is untouched.
-    expect((await assets.listAccounts(user)).length).toBeGreaterThan(0);
-  });
-
   test("tables can arrive in separate requests, parents first", async () => {
     const u2 = user + "-split";
     const full = dump();
