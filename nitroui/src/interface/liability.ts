@@ -18,3 +18,15 @@ export interface LiabilityInterface {
   created_at?: string | Date;
   updated_at?: string | Date;
 }
+
+/**
+ * The monthly payment to default to: the stored monthly payment when one is
+ * set, otherwise the total balance (a liability with no monthly payment is
+ * treated as payable in full). Falls back to 0 when both are unset.
+ */
+export function effectiveMonthlyPayment(l: Pick<LiabilityInterface, "monthly_payment" | "total_balance">): number {
+  const monthly = l.monthly_payment ?? 0;
+  if (monthly > 0) return monthly;
+  const balance = l.total_balance ?? 0;
+  return balance > 0 ? balance : 0;
+}

@@ -25,9 +25,9 @@ import { CONTENT_INSET, palette } from '../constants/palette'
 import { duration, easeOut, haptic } from '../constants/motion'
 import { useFormatRM } from '../hooks/use-format-rm'
 import { goBack, navigateToLiabilityDetail } from '../hooks/use-destination-nav'
-import type { LiabilityInterface } from '../interface/liability'
+import { effectiveMonthlyPayment, type LiabilityInterface } from '../interface/liability'
 import { useQueryClient } from '@tanstack/react-query'
-import { useGetLiabilities, usePayLiability } from '../services/liability'
+import { useGetLiabilities, usePayLiability, useUpdateLiabilityById } from '../services/liability'
 
 // Pixel port of mobile/components/liability/index.tsx ("My Liabilities"):
 // ScreenFrame + HeroCard, then Debts / Commitments sections, each ONE plate
@@ -53,6 +53,9 @@ import { useGetLiabilities, usePayLiability } from '../services/liability'
 // - Keyboard: useKeyboardInset bottom padding stands in for mobile's
 //   KeyboardAvoidingView; DismissKeyboard covers tap-empty dismiss (drag
 //   dismiss has no renderer ScrollView equivalent).
+// - Make payment is always offered, even with no monthly payment set: the
+//   amount then defaults to the total balance, and the pay-from choice is
+//   saved as soon as it changes (mobile only persists it on payment).
 
 const isCommitmentOf = (l: LiabilityInterface): boolean =>
   l.category?.toString().toUpperCase() === 'COMMITMENT'
@@ -108,7 +111,9 @@ function toRow(l: LiabilityInterface, formatRM: FormatRM, barPercent: number): L
     barPercent,
     due,
     hasReminder: !!l.reminder_due_date,
-    showPayLink: isCommitment || remainingMonths > 0,
+    // Always offer Make payment — with no monthly payment set, the amount
+    // defaults to the total balance (see LiabilityRow's amount seed).
+    showPayLink: true,
   }
 }
 
@@ -139,10 +144,13 @@ function LiabilityRow({
   }, [])
 
   // Inline pay form state (mobile LiabilityListItem, seeded at mount).
-  const [paymentAmount, setPaymentAmount] = useState(liability.monthly_payment?.toString() || '')
+  // No monthly payment set: default the amount to the total balance.
+  const effectiveMonthly = effectiveMonthlyPayment(liability)
+  const [paymentAmount, setPaymentAmount] = useState(effectiveMonthly > 0 ? effectiveMonthly.toString() : (liability.monthly_payment?.toString() || ''))
   const [isPaying, setIsPaying] = useState(false)
   const [payFrom, setPayFrom] = useState<number | null | undefined>(liability.pay_from_asset_id ?? undefined)
   const payMutation = usePayLiability(liability.id)
+  const updateMutation = useUpdateLiabilityById(liability.id)
 
   const toggleRef = useRef(onTogglePay)
   toggleRef.current = onTogglePay
@@ -164,7 +172,14 @@ function LiabilityRow({
       setIsPaying(true)
       if (payFrom === undefined) return
       await payMutation.mutateAsync({ amount, assetId: payFrom })
-      setPaymentAmount(liability.monthly_payment?.toString() || '')
+      // Reset to the monthly payment — or, when none is set, to what's left
+      // of the balance after this payment.
+      if ((liability.monthly_payment ?? 0) > 0) {
+        setPaymentAmount(liability.monthly_payment?.toString() || '')
+      } else {
+        const left = Math.max(0, (liability.total_balance ?? 0) - amount)
+        setPaymentAmount(left > 0 ? left.toString() : (liability.monthly_payment?.toString() || ''))
+      }
       haptic.success()
       if (payOpen) onTogglePay()
     } catch (err) {
@@ -173,6 +188,20 @@ function LiabilityRow({
     } finally {
       setIsPaying(false)
     }
+  }
+
+  // Save the pay-from choice as soon as it changes, without waiting for a
+  // payment; revert the selection if the save fails.
+  const handlePayFromChange = (value: number | null) => {
+    const previous = payFrom
+    setPayFrom(value)
+    void updateMutation
+      .mutateAsync({ id: liability.id, data: { pay_from_asset_id: value } })
+      .catch((err) => {
+        haptic.error()
+        onError({ message: err instanceof Error ? err.message : 'Could not save the pay-from account' })
+        setPayFrom(previous)
+      })
   }
 
   const payDisabled = isPaying || !Number(paymentAmount) || payFrom === undefined
@@ -238,7 +267,7 @@ function LiabilityRow({
             transition={{ type: 'timing', durationMs: duration.base, easing: easeOut }}
             layout={{ marginBottom: 8, gap: 8 }}
           >
-            <PayFromDropdown value={payFrom} onChange={setPayFrom} />
+            <PayFromDropdown value={payFrom} onChange={handlePayFromChange} />
             <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <View layout={{ ...INPUT_BOX_LAYOUT, flex: 1 }} style={INPUT_BOX_STYLE}>
                 <MoneyInput

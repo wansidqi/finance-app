@@ -23,7 +23,7 @@ import { CONTENT_INSET, palette } from '../constants/palette'
 import { duration, easeOut, haptic } from '../constants/motion'
 import { useFormatRM } from '../hooks/use-format-rm'
 import { goBack } from '../hooks/use-destination-nav'
-import type { LiabilityInterface } from '../interface/liability'
+import { effectiveMonthlyPayment, type LiabilityInterface } from '../interface/liability'
 import { today } from '../local/recurring-service'
 import { useQueryClient } from '@tanstack/react-query'
 import { useDeleteLiability, useGetLiabilitiesById, usePayLiability, useUpdateLiabilityById } from '../services/liability'
@@ -37,6 +37,10 @@ import { useDeleteLiability, useGetLiabilitiesById, usePayLiability, useUpdateLi
 // the shaped LiabilityDetailSkeletonLoader, as mobile.
 //
 // Divergences:
+// - No monthly payment set (0): the pay amount and the edit monthly-payment
+//   field default to the total balance (effectiveMonthlyPayment), and the
+//   pay-from choice is saved as soon as it changes — mobile only persists it
+//   when a payment is made.
 // - Edit fields are (re)seeded when entering edit mode; mobile seeds them
 //   once at mount, which can resurrect pre-payment balances and stale
 //   drafts. Payment amount / pay-from keep mobile's seed-once semantics
@@ -214,7 +218,9 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
     setEditCategory(isCommitmentOf(l) ? 'COMMITMENT' : 'DEBT')
     setEditName(l.name)
     setTotalBalanceText(l.total_balance?.toString() ?? '')
-    setMonthlyPaymentText(l.monthly_payment?.toString() ?? '')
+    // No monthly payment set: default it to the total balance.
+    const effectiveMonthly = effectiveMonthlyPayment(l)
+    setMonthlyPaymentText(l.monthly_payment > 0 ? l.monthly_payment.toString() : effectiveMonthly > 0 ? effectiveMonthly.toString() : (l.monthly_payment?.toString() ?? ''))
     setReminderEnabled(!!l.reminder_due_date)
     setReminderDate(l.reminder_due_date ? String(l.reminder_due_date).slice(0, 10) : today())
     setEditSeedKey((k) => k + 1)
@@ -223,7 +229,9 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
   useEffect(() => {
     if (!readyLiability || seededRef.current) return
     seededRef.current = true
-    setPaymentAmount(readyLiability.monthly_payment?.toString() || '')
+    // No monthly payment set: default the amount to the total balance.
+    const effectiveMonthly = effectiveMonthlyPayment(readyLiability)
+    setPaymentAmount(effectiveMonthly > 0 ? effectiveMonthly.toString() : (readyLiability.monthly_payment?.toString() || ''))
     setPayFrom(readyLiability.pay_from_asset_id ?? undefined)
     seedEditFields(readyLiability)
     // seedEditFields reads only its argument; run once per first load.
@@ -257,7 +265,14 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
       setIsPaying(true)
       if (payFrom === undefined) return
       await payMutation.mutateAsync({ amount, assetId: payFrom })
-      setPaymentAmount(readyLiability?.monthly_payment?.toString() || '')
+      // Reset to the monthly payment — or, when none is set, to what's left
+      // of the balance after this payment.
+      if ((readyLiability?.monthly_payment ?? 0) > 0) {
+        setPaymentAmount(readyLiability?.monthly_payment?.toString() || '')
+      } else {
+        const left = Math.max(0, (readyLiability?.total_balance ?? 0) - amount)
+        setPaymentAmount(left > 0 ? left.toString() : (readyLiability?.monthly_payment?.toString() || ''))
+      }
       setShowPay(false)
       settledOnce('Payment recorded in Activity')
     } catch (err) {
@@ -303,6 +318,20 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
     } finally {
       setDeleting(false)
     }
+  }
+
+  // Save the pay-from choice as soon as it changes, without waiting for a
+  // payment; revert the selection if the save fails.
+  const handlePayFromChange = (value: number | null) => {
+    const previous = payFrom
+    setPayFrom(value)
+    void updateMutation
+      .mutateAsync({ id: liabilityId, data: { pay_from_asset_id: value } })
+      .catch((err) => {
+        haptic.error()
+        showError({ message: err instanceof Error ? err.message : 'Could not save the pay-from account' })
+        setPayFrom(previous)
+      })
   }
 
   const payDisabled = isPaying || !Number(paymentAmount) || payFrom === undefined
@@ -604,7 +633,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                                       Make payment
                                     </AppText>
                                     <View layout={{ gap: 8 }}>
-                                      <PayFromDropdown value={payFrom} onChange={setPayFrom} />
+                                      <PayFromDropdown value={payFrom} onChange={handlePayFromChange} />
                                       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                                         <View layout={{ ...INPUT_BOX_LAYOUT, flex: 1 }} style={INPUT_BOX_STYLE}>
                                           <MoneyInput
