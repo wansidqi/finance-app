@@ -315,13 +315,14 @@ function HistoryChart({
               layout={{ flex: 1, alignItems: 'center' }}
             >
               <View layout={{ height: PLOT_HEIGHT, width: '100%', flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: BAR_GAP }}>
+                {/* Rounded tops only, square at the baseline: maskedCorners lists the corners to round. */}
                 <View
                   layout={{ width: barWidth, height: barHeight(p.income) }}
-                  style={{ background: incomeColor, cornerRadius: 4, maskedCorners: ['bottomLeft', 'bottomRight'], opacity }}
+                  style={{ background: incomeColor, cornerRadius: 4, maskedCorners: ['topLeft', 'topRight'], opacity }}
                 />
                 <View
                   layout={{ width: barWidth, height: barHeight(p.expenses) }}
-                  style={{ background: expenseColor, cornerRadius: 4, maskedCorners: ['bottomLeft', 'bottomRight'], opacity }}
+                  style={{ background: expenseColor, cornerRadius: 4, maskedCorners: ['topLeft', 'topRight'], opacity }}
                 />
               </View>
               <View layout={{ height: 24, alignItems: 'center', paddingTop: 4 }}>
