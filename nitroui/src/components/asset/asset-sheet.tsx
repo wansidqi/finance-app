@@ -19,9 +19,11 @@ import {
   useCreateAsset,
   useDeleteAsset,
   useGetAllocations,
+  useSetAccountTotal,
   useUpdateAllocation,
   useUpdateAsset,
 } from "../../services/asset";
+import { round2 } from "../../local/money";
 
 // Pixel port of mobile/components/asset/add-asset.tsx (create form), extended
 // with the edit mode the mobile app drives from the account detail / options
@@ -42,8 +44,9 @@ import {
 // are applied to the account's single allocation when there is exactly one
 // (or added as the first allocation when there is none, provided an amount
 // or live-gold quantity exists — the service rejects a zero-amount first
-// allocation); multi-allocation accounts keep them editable per-allocation
-// elsewhere, and this sheet then only saves the account fields.
+// allocation); on multi-allocation accounts the Balance field instead goes
+// through set-total (the typed total minus the current total lands on the
+// default line), as mobile's SetTotalSheet does.
 
 type Props = {
   visible: boolean;
@@ -130,6 +133,7 @@ export function AssetSheet({ visible, onClose, asset, onSaved, embedded, switche
   const { mutateAsync: deleteAsset } = useDeleteAsset(asset?.id);
   const { mutateAsync: addAllocation } = useAddAllocation();
   const { mutateAsync: updateAllocation } = useUpdateAllocation();
+  const { mutateAsync: setAccountTotal } = useSetAccountTotal();
 
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState("");
@@ -298,6 +302,24 @@ export function AssetSheet({ visible, onClose, asset, onSaved, embedded, switche
           if (Object.keys(patch).length > 0) {
             await updateAllocation({ id: a.id, ...patch });
           }
+        } else if (rows.length > 1 && amountNum != null && amountNum !== 0) {
+          // Multiple lines: the Balance field holds the account total (the
+          // is_mine lines, as seeded from asset.price), so apply it as a
+          // set-total — the difference goes to the default line that can
+          // take it, on top of whatever held-for-others lines hold.
+          const mineTotal = round2(rows.filter((a) => a.is_mine).reduce((s, a) => s + a.amount, 0));
+          if (Math.abs(amountNum - mineTotal) > 0.005) {
+            const notMineTotal = round2(rows.filter((a) => !a.is_mine).reduce((s, a) => s + a.amount, 0));
+            const target =
+              rows.find((a) => a.is_default && !a.use_live_gold_price) ?? rows.find((a) => !a.use_live_gold_price);
+            if (target) {
+              await setAccountTotal({
+                assetId: asset.id,
+                total: round2(amountNum + notMineTotal),
+                allocationId: target.id,
+              });
+            }
+          }
         }
       } else {
         await createAsset({
@@ -449,7 +471,7 @@ export function AssetSheet({ visible, onClose, asset, onSaved, embedded, switche
                     showAmountError || useLiveGoldPrice
                       ? undefined
                       : isEditing
-                        ? "Updates this account's balance when it has a single holding line."
+                        ? "Updates this account's balance — on multi-line accounts the difference goes to the default line."
                         : "Leave empty to add allocations later, like different tokens."
                   }
                 />

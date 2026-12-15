@@ -32,7 +32,7 @@ Legend: `- [x]` verified by human · `- [ ]` not yet verified
 - [x] **Asset detail — "edit card"** (`src/screens/AssetDetailScreen.tsx`, tapped from a Home card)
   - [x] Account with **more than 1 allocation**
   - [x] Account with **1 or fewer allocations**
-  - [ ] Set total
+  - [x] Set total
   - [x] Move money
   - [x] Add transaction (cash-line prefilled)
   - [x] Trend chart (30d / 6m / all)
