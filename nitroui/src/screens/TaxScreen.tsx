@@ -12,7 +12,8 @@ import { SheetHost } from '../components/silver/sheet-host'
 import { SilverButton } from '../components/silver/silver-button'
 import { SilverIcon } from '../components/silver/silver-icon'
 import { VerdictFigure } from '../components/silver/verdict-figure'
-import { EmptyState, ErrorState, LoadingRows } from '../components/silver/screen-state'
+import { EmptyState, ErrorState } from '../components/silver/screen-state'
+import { SkeletonLine, SkeletonPlate } from '../components/silver/skeleton'
 import { fieldBoxLayout, fieldBoxStyle, fieldLabelText, hintText } from '../components/silver/field-styles'
 import { MeasureRow } from '../components/zakat/measure-row'
 import { ErrorModal } from '../components/modal/error-modal'
@@ -22,7 +23,7 @@ import { CONTENT_INSET, palette } from '../constants/palette'
 import { formatFriendlyDate } from '../constants/format'
 import { useDestinationNav } from '../hooks/use-destination-nav'
 import { useFormatRM } from '../hooks/use-format-rm'
-import { TAX_RELIEF_CATEGORY_LABELS, type TaxReliefCategoryKey } from '../interface/tax-relief'
+import { TAX_RELIEF_CATEGORIES, TAX_RELIEF_CATEGORY_LABELS, type TaxReliefCategoryKey } from '../interface/tax-relief'
 import { shouldRunScheduledCheck } from '../local/lhdn-relief-sync-service'
 import { round2 } from '../local/money'
 import {
@@ -52,6 +53,9 @@ import { Directory, File, Paths } from '../platform/file-system'
 //   hide-amounts is on; mobile masks them. Claimed/remaining/total stay
 //   masked (sign-less), matching mobile's personal-amount masking.
 // - The scheduled quarterly LHDN check runs once on mount, as mobile.
+// - Loading mirrors mobile's TaxReliefSkeletonLoader parts: hero and
+//   categories skeleton in place while loading; the year/export/LHDN plate
+//   and the "Relief categories" heading render for real (they are static).
 
 const MIN_YEAR = 2000
 
@@ -98,6 +102,53 @@ function TapBox({
     <View isUserInteractionEnabled={!disabled} layout={layout} style={style} gestureRecognizers={[tap]}>
       {children}
     </View>
+  )
+}
+
+/** Mobile TaxReliefSkeletonLoader "hero" part: HeroCard stand-in (radius 28, padding 21 after the 1px border). */
+function HeroSkeleton() {
+  return (
+    <View
+      layout={{ borderWidth: 1, paddingHorizontal: 21, paddingVertical: 21 }}
+      style={{ background: palette.plate, borderColor: palette.hairline, cornerRadius: 28 }}
+    >
+      <SkeletonLine width={96} lineHeight={20} barHeight={14} />
+      <SkeletonLine width={200} lineHeight={60} barHeight={44} radius={10} layout={{ marginTop: 4 }} />
+      <SkeletonLine width="70%" lineHeight={20} barHeight={13} layout={{ marginTop: 12 }} />
+    </View>
+  )
+}
+
+/** Mobile CategoryRowSkeleton: a MeasureRow (name/amount, cap/remaining, 10px bar) inside py-1 and a hairline. */
+function CategoryRowSkeleton({ last }: { last: boolean }) {
+  return (
+    <>
+      <View layout={{ paddingVertical: 4 }}>
+        <View layout={{ paddingVertical: 8 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <SkeletonLine width={170} lineHeight={20} barHeight={14} />
+            <SkeletonLine width={84} lineHeight={20} barHeight={13} />
+          </View>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 2, marginBottom: 8 }}>
+            <SkeletonLine width={92} lineHeight={16} barHeight={10} />
+            <SkeletonLine width={72} lineHeight={16} barHeight={10} />
+          </View>
+          <View layout={{ height: 10, width: '100%' }} style={{ background: palette.plateHi, cornerRadius: 5 }} />
+        </View>
+      </View>
+      {!last ? <View layout={{ height: 1, width: '100%' }} style={{ background: palette.hairlineSoft }} /> : null}
+    </>
+  )
+}
+
+/** Mobile "categories" part: one skeleton row per relief category in a SkeletonPlate. */
+function CategoriesSkeleton() {
+  return (
+    <SkeletonPlate>
+      {TAX_RELIEF_CATEGORIES.map((key, i) => (
+        <CategoryRowSkeleton key={key} last={i === TAX_RELIEF_CATEGORIES.length - 1} />
+      ))}
+    </SkeletonPlate>
   )
 }
 
@@ -340,12 +391,13 @@ export function TaxScreen() {
       >
         <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
           <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-            {loading ? (
-              <LoadingRows count={4} />
-            ) : loadError ? (
+            {loadError ? (
               <ErrorState message={`Couldn't load tax relief. ${loadError}`} onRetry={reload} />
             ) : (
               <>
+                {loading ? (
+                  <HeroSkeleton />
+                ) : (
                 <HeroCard>
                   <AppText color={palette.ink} fontWeight="medium" fontSize={14} lineHeight={20}>
                     Total claimed
@@ -358,6 +410,7 @@ export function TaxScreen() {
                     {`of ${formatRM(totalCap, { decimals: true, alwaysShow: true })} across all categories`}
                   </AppText>
                 </HeroCard>
+                )}
 
                 <Plate layout={{ marginTop: 24 }}>
                   <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 12 }}>
@@ -469,7 +522,9 @@ export function TaxScreen() {
                   Each bar is what you claimed. Teal is within that category&apos;s cap; gold is the amount over it. Tap one to edit its cap.
                 </AppText>
 
-                {items.length === 0 ? (
+                {loading ? (
+                  <CategoriesSkeleton />
+                ) : items.length === 0 ? (
                   <EmptyState title="No relief categories" body={`Relief categories for YA${year} will appear here.`} />
                 ) : (
                   <Plate>
