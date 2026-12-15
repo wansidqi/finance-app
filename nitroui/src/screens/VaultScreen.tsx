@@ -223,7 +223,8 @@ export function VaultScreen() {
       ? 'Nothing stored yet.'
       : 'None expiring.'
 
-  const loading = state.status === 'loading'
+  const [previewSkeleton, setPreviewSkeleton] = useState(false)
+  const loading = state.status === 'loading' || previewSkeleton
 
   return (
     <View layout={{ flex: 1 }}>
@@ -232,6 +233,7 @@ export function VaultScreen() {
         onBack={() => goBack()}
         dock={false}
         right={<PageAddButton label="Add document" onPress={() => setModalVisible(true)} keepInTab />}
+        devSkeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }}
       >
         <ScrollView layout={{ flex: 1 }}>
           <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>

@@ -157,6 +157,7 @@ export function TaxScreen() {
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
   const currentYear = new Date().getFullYear()
   const [year, setYear] = useState(currentYear)
+  const [previewSkeleton, setPreviewSkeleton] = useState(false)
   const { error, isVisible, hideError, showError } = useErrorModal()
 
   // Caps ride on the summary rows (s.cap — the same capped/seeded figures
@@ -225,7 +226,7 @@ export function TaxScreen() {
       ? summaryQuery.error.message
       : String(summaryQuery.error)
     : null
-  const loading = !loadError && (summaryQuery.isLoading || syncQuery.isLoading)
+  const loading = !loadError && (summaryQuery.isLoading || syncQuery.isLoading || previewSkeleton)
   const pendingDiffs = sync?.pendingDiffs ?? []
   const unmatched = sync?.unmatched ?? []
   const lastError = sync?.lastError ?? null
@@ -381,6 +382,7 @@ export function TaxScreen() {
         title="Tax relief"
         onBack={nav.back}
         dock={false}
+        devSkeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }}
         right={
           <IconButton
             icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}

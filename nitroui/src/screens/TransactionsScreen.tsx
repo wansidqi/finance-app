@@ -73,8 +73,9 @@ import { addAppStateListener } from '../platform/app-state'
 // Pixel-exact port of mobile/components/transactions/index.tsx (+ flow-summary.tsx,
 // repeats.tsx, period.ts, skeleton-loader.tsx), restructured for nitro-ui-renderer:
 //
-// - ScreenFrame (title + right controls, no hero) as mobile uses it; the DevTools
-//   header slot has no nitro port and is dropped.
+// - ScreenFrame (title + right controls, no hero) as mobile uses it; the dev-only
+//   DevTools wrench + sheet are centralised in ScreenFrame (mobile's per-screen
+//   DevTools slot), including the perf seed/wipe rows.
 // - PeriodBar pinned above the scrolling List (mobile pins it above its ScrollView),
 //   with the same Week/Month/Year/All pill + stepper bounds. Mobile's period tabs are
 //   min-h-40; kept at minHeight 44 here (touch-target floor) — deliberate divergence.
@@ -1132,6 +1133,7 @@ export function TransactionsScreen() {
   const [shown, setShown] = useState(PAGE_SIZE)
   const [list, setList] = useState<ListKind>('all')
   const [setupOpen, setSetupOpen] = useState(false)
+  const [previewSkeleton, setPreviewSkeleton] = useState(false)
   const [duplicateTxn, setDuplicateTxn] = useState<TransactionInterface | null>(null)
   const [deletingTxn, setDeletingTxn] = useState<TransactionInterface | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -1223,7 +1225,7 @@ export function TransactionsScreen() {
   // A group cut by "Show more" would show a partial total, so only full groups carry one.
   const lastGroupComplete = visible.length === inView.length
 
-  const loading = transactionsQuery.isPending
+  const loading = transactionsQuery.isPending || previewSkeleton
   const loadErrorMessage = transactionsQuery.isError
     ? transactionsQuery.error instanceof Error
       ? transactionsQuery.error.message
@@ -1505,6 +1507,7 @@ export function TransactionsScreen() {
   return (
     <ScreenFrame
       title="Transactions"
+      devSkeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }}
       right={
         <>
           {canCapture ? (

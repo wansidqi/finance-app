@@ -192,6 +192,7 @@ export function ZakatScreen() {
   const [auxLoading, setAuxLoading] = useState(true)
   const [auxReloadKey, setAuxReloadKey] = useState(0)
   const [page, setPage] = useState(0)
+  const [previewSkeleton, setPreviewSkeleton] = useState(false)
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null)
   const [editingHaul, setEditingHaul] = useState<ZakatTrackerDto | null>(null)
   const [haulSaving, setHaulSaving] = useState(false)
@@ -268,7 +269,7 @@ export function ZakatScreen() {
       ? categoriesQuery.error.message
       : String(categoriesQuery.error)
     : null
-  const loading = !loadError && (categoriesQuery.isLoading || auxLoading)
+  const loading = !loadError && (categoriesQuery.isLoading || auxLoading || previewSkeleton)
   const ordered = useMemo(
     () => [...categories].sort((a, b) => Number(isDueCat(b)) - Number(isDueCat(a))),
     [categories],
@@ -476,6 +477,7 @@ export function ZakatScreen() {
         title="Zakat Tracker"
         onBack={nav.back}
         dock={false}
+        devSkeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }}
         right={
           <IconButton
             icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}

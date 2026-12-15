@@ -268,7 +268,7 @@ function devResetHeaders(): Record<string, string> {
   // Dev-server bundles bake DEV_RESET_SECRET via scripts/gen-env.mjs --dev
   // (scripts/start.ts); release builds always generate it empty, so the
   // secret never ships in a release APK. It must match the server's.
-  const secret = DEV_RESET_SECRET || process.env.DEV_RESET_SECRET || "";
+  const secret: string = DEV_RESET_SECRET || process.env.DEV_RESET_SECRET || "";
   return secret !== "" ? { "x-dev-reset-secret": secret } : {};
 }
 

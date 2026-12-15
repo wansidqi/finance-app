@@ -212,6 +212,7 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
   const keyboardInset = useKeyboardInset()
   const queryClient = useQueryClient()
   const [editAccountOpen, setEditAccountOpen] = useState(false)
+  const [previewSkeleton, setPreviewSkeleton] = useState(false)
   const [allocationSheetOpen, setAllocationSheetOpen] = useState(false)
   const [editingAllocation, setEditingAllocation] = useState<AssetAllocation | null>(null)
   const [expandedDefaultId, setExpandedDefaultId] = useState<number | null>(null)
@@ -433,8 +434,8 @@ export function AssetDetailScreen({ route }: { route: { params: { id: string } }
   }
 
   return (
-    <ScreenFrame title="Account details" onBack={nav.back} dock={false} right={headerRight}>
-      {state.status === 'loading' ? (
+    <ScreenFrame title="Account details" onBack={nav.back} dock={false} devSkeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }} right={headerRight}>
+      {state.status === 'loading' || previewSkeleton ? (
         <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
           <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
             <LoadingRows count={4} />
