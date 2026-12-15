@@ -1,13 +1,15 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   GestureRecognizerState,
   LongPressGestureRecognizer,
   TapGestureRecognizer,
   View,
+  type ViewRef,
 } from "nitro-ui-renderer";
+import { useMotionValue, useMotionValueEvent } from "nitro-motion/react";
 import { SvgXml } from "nitro-ui-svg";
 import { AppText } from "@/components/silver/app-text";
-import { haptic } from "@/constants/motion";
+import { haptic, linear } from "@/constants/motion";
 import { palette } from "@/constants/palette";
 import { signInWithGoogle } from "@/services/server-auth";
 
@@ -31,6 +33,41 @@ function GoogleG() {
   return <SvgXml xml={GOOGLE_G_XML} layout={{ width: 20, height: 20 }} />;
 }
 
+/** 270° arc in Google's button grey; spun by BusySpinner below. */
+const SPINNER_XML =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">' +
+  '<path d="M 24 5 A 19 19 0 1 1 5 24" fill="none" stroke="#5F6368" stroke-width="5" stroke-linecap="round"/>' +
+  "</svg>";
+
+/** Rotating arc spinner filling the same fixed 20dp slot as the G. */
+function BusySpinner() {
+  const ref = useRef<ViewRef>(null);
+  const angle = useMotionValue(0);
+  useMotionValueEvent(angle, "change", (v) => {
+    ref.current?.setRotation(v);
+  });
+  useEffect(() => {
+    let live = true;
+    const spin = async () => {
+      while (live) {
+        angle.set(0);
+        const finished = await angle.animateTo(360, { durationMs: 900, easing: linear }).finished;
+        if (!finished || !live) break;
+      }
+    };
+    void spin();
+    return () => {
+      live = false;
+      angle.stop();
+    };
+  }, [angle]);
+  return (
+    <View ref={ref} layout={{ width: 20, height: 20 }}>
+      <SvgXml xml={SPINNER_XML} layout={{ width: 20, height: 20 }} />
+    </View>
+  );
+}
+
 /**
  * Sign in to the data server with Google. Calls onSignedIn once a session is stored.
  * `centered` for the full-screen gate (the button holds its natural width in
@@ -41,8 +78,8 @@ function GoogleG() {
  * official wording) in the app's geometry — the same 52px height and 16px
  * radius as the silver buttons, with a soft lifted shadow and a real
  * pressed state (#F1F3F4 ground, 0.98 scale). Renderer adaptations: there
- * is no ActivityIndicator, so the busy state shows an ellipsis in the
- * fixed 20dp G slot (the label still reads "Signing in…", so nothing
+ * is no ActivityIndicator, so the busy state shows a rotating arc spinner
+ * in the fixed 20dp G slot (the label still reads "Signing in…", so nothing
  * jumps); pressed feedback comes from a zero-duration LongPress
  * recognizer toggling state, as in IconButton.
  */
@@ -110,15 +147,9 @@ function GoogleSignInButton({
       }}
       gestureRecognizers={[tap, press]}
     >
-      {/* Fixed 20dp slot: the busy ellipsis takes the G's place without the label jumping. */}
+      {/* Fixed 20dp slot: the busy spinner takes the G's place without the label jumping. */}
       <View layout={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
-        {busy ? (
-          <AppText color="#5F6368" fontSize={15} lineHeight={20} numberOfLines={1}>
-            …
-          </AppText>
-        ) : (
-          <GoogleG />
-        )}
+        {busy ? <BusySpinner /> : <GoogleG />}
       </View>
       <AppText color="#1F1F1F" fontWeight="semibold" fontSize={15} lineHeight={20} numberOfLines={1}>
         {busy ? "Signing in…" : "Sign in with Google"}

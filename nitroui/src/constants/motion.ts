@@ -18,6 +18,8 @@ export const duration = {
 export const easeOut = cubicBezier(0.16, 1, 0.3, 1);
 /** Exits are faster and simpler than entrances. */
 export const easeIn = cubicBezier(0.4, 0, 1, 1);
+/** Constant speed (spinners): cubic-bezier(0, 0, 1, 1) is linear. */
+export const linear = cubicBezier(0, 0, 1, 1);
 
 /** Pressed-state opacity for tappable rows and text actions. */
 export const PRESSED_OPACITY = 0.6;
