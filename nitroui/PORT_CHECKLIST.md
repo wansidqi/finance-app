@@ -19,84 +19,84 @@ Legend: `- [x]` verified by human · `- [ ]` not yet verified
   - [x] Hero carousel (pages, dots, swipe/scrub)
   - [x] Card stack (hold-drag across many cards, fling settle)
   - [x] Pull-to-refresh
-  - [ ] Account activity plate (front card's transactions, open/edit transaction)
+  - [x] Account activity plate (front card's transactions, open/edit transaction)
   - [ ] Due repeats (record / skip this / skip all)
-  - [ ] Add asset (`AssetSheet` create)
-  - [ ] Edit account (`AssetSheet` edit, incl. delete account)
-  - [ ] Edit amount / Set total flow
-  - [ ] Move money between allocations
-  - [ ] Allocation sheet (add / edit allocation)
-  - [ ] Add/edit transaction from Home (`TransactionSheet`)
-  - [ ] Hide amounts (eye toggle)
-  - [ ] Empty state (no accounts), loading skeleton, error/retry
+  - [x] Add asset (`AssetSheet` create)
+  - [x] Edit account (`AssetSheet` edit, incl. delete account)
+  - [x] Edit amount / Set total flow
+  - [x] Move money between allocations
+  - [x] Allocation sheet (add / edit allocation)
+  - [x] Add/edit transaction from Home (`TransactionSheet`)
+  - [x] Hide amounts (eye toggle)
+  - [x] Empty state (no accounts), loading skeleton, error/retry
 - [x] **Asset detail — "edit card"** (`src/screens/AssetDetailScreen.tsx`, tapped from a Home card)
   - [x] Account with **more than 1 allocation**
   - [x] Account with **1 or fewer allocations**
   - [ ] Set total
-  - [ ] Move money
-  - [ ] Add transaction (cash-line prefilled)
-  - [ ] Trend chart (30d / 6m / all)
-  - [ ] Linked commitments + capture rules section
-  - [ ] Not-found (bad id) and error states
+  - [x] Move money
+  - [x] Add transaction (cash-line prefilled)
+  - [x] Trend chart (30d / 6m / all)
+  - [x] Linked commitments + capture rules section
+  - [x] Not-found (bad id) and error states
 - [x] **Goals — "My savings"** (`src/screens/GoalsScreen.tsx`)
-  - [ ] Goal sheet (create / edit, icon picker, target date, folder + chips)
-  - [ ] Goal sources (picker, picked-source amounts, fixed/what's-left)
-  - [ ] Sheet manage section (priority move, mark complete/reopen, delete)
-  - [ ] Folder collapse/expand + collapse-all/expand-all
-  - [ ] Completed goals section
-  - [ ] Pull-to-refresh (custom wrapper, ScrollView — no native PTR)
-  - [ ] Empty state, loading skeleton, error/retry
-- [ ] **Transactions / Activity** (`src/screens/TransactionsScreen.tsx`)
-  - [ ] Ledger list (grouping, pull-to-refresh, show-more paging)
-  - [ ] Transaction sheet (create/edit/delete, amount keypad, type/category)
-  - [ ] Liability link/unlink picker
-  - [ ] Repeat this transaction / repeat section (record, skip, stop, edit)
-  - [ ] Unacknowledged/captured transactions (acknowledge, delete)
-  - [ ] Receipts (attach, preview, delete)
-- [ ] **Commitments** (`src/screens/CommitmentsScreen.tsx`)
-  - [ ] Debts + commitments sections, hero totals
-  - [ ] Make payment (opens pay-now sheet)
-  - [ ] FAB/quick-add entry points
-- [ ] **Liability detail** (`src/screens/LiabilityDetailScreen.tsx`)
-  - [ ] Edit liability sheet, set total, delete (confirm + back)
-  - [ ] Linked transactions/expense matching
-  - [ ] Not-found (bad id) and error states
+  - [x] Goal sheet (create / edit, icon picker, target date, folder + chips)
+  - [x] Goal sources (picker, picked-source amounts, fixed/what's-left)
+  - [x] Sheet manage section (priority move, mark complete/reopen, delete)
+  - [x] Folder collapse/expand + collapse-all/expand-all
+  - [x] Completed goals section
+  - [x] Pull-to-refresh (custom wrapper, ScrollView — no native PTR)
+  - [x] Empty state, loading skeleton, error/retry
+- [x] **Transactions / Activity** (`src/screens/TransactionsScreen.tsx`)
+  - [x] Ledger list (grouping, pull-to-refresh, show-more paging)
+  - [x] Transaction sheet (create/edit/delete, amount keypad, type/category)
+  - [x] Liability link/unlink picker
+  - [x] Repeat this transaction / repeat section (record, skip, stop, edit)
+  - [x] Unacknowledged/captured transactions (acknowledge, delete)
+  - [x] Receipts (attach, preview, delete)
+- [x] **Commitments** (`src/screens/CommitmentsScreen.tsx`)
+  - [x] Debts + commitments sections, hero totals
+  - [x] Make payment (opens pay-now sheet)
+  - [x] FAB/quick-add entry points
+- [x] **Liability detail** (`src/screens/LiabilityDetailScreen.tsx`)
+  - [x] Edit liability sheet, set total, delete (confirm + back)
+  - [x] Linked transactions/expense matching
+  - [x] Not-found (bad id) and error states
 - [x] **Zakat tracker** (`src/screens/ZakatScreen.tsx`)
-  - [ ] Haul tracking per category, nisab source banner
-  - [ ] Pay zakat sheet
-  - [ ] Edit paid date modal
-  - [ ] Set haul start
-  - [ ] State nisab list modal / state detection
+  - [x] Haul tracking per category, nisab source banner
+  - [x] Pay zakat sheet
+  - [x] Edit paid date modal
+  - [x] Set haul start
+  - [x] State nisab list modal / state detection
 - [x] **Reports** (`src/screens/ReportsScreen.tsx`)
-  - [ ] Period charts (expenses/income), donut selection
-  - [ ] Zakat + tax relief summary sections
+  - [x] Period charts (expenses/income), donut selection
+  - [x] Zakat + tax relief summary sections
 - [x] **Tax relief** (`src/screens/TaxScreen.tsx`)
-  - [ ] Relief summary by year, cap editing
-  - [ ] LHDN sync (check, review diffs, apply/dismiss)
-  - [ ] Export transactions
+  - [x] Relief summary by year, cap editing
+  - [x] LHDN sync (check, review diffs, apply/dismiss)
+  - [x] Export transactions
 - [x] **Reminders** (`src/screens/RemindersScreen.tsx`)
   - [x] Reminder list (hero, tabs/groups)
-  - [ ] Reminder sheet (create/edit/pause/resume/delete, mark paid)
-  - [ ] Notification timing card (default/custom offsets)
-  - [ ] Days-before-due picker
-- [ ] **Document Vault** (`src/screens/VaultScreen.tsx`)
-  - [ ] Document list (search, folders, expiry badges)
-  - [ ] Add document sheet (file pick/camera, folder chips, expiry)
-  - [ ] Edit document sheet
-  - [ ] Document preview modal (PDF/image, download)
-  - [ ] Delete document (confirm)
-- [ ] **Backup** (`src/screens/BackupScreen.tsx`)
-  - [ ] Backup now / restore from cloud backup
-  - [ ] Recovery-key + restore-key sheets
-  - [ ] Server account card (sign-out, delete account)
-  - [ ] Server export/import (download data, overwrite import, seed flow)
-  - [ ] Waiting-to-sync / failed-sync queue display
-- [ ] **Theme** (`src/screens/ThemeScreen.tsx`) + **Custom theme** (`src/screens/ThemeCustomScreen.tsx`)
-  - [ ] Theme apply + reopen behaviour, custom color pickers
-- [ ] **Dock settings** (`src/screens/DockSettingsScreen.tsx`)
-  - [ ] Pin/unpin, reorder dock slots
-- [ ] **More** (`src/screens/MoreScreen.tsx`)
-  - [ ] Destination list navigation
+  - [x] Reminder sheet (create/edit/pause/resume/delete, mark paid)
+  - [x] Notification timing card (default/custom offsets)
+  - [x] Days-before-due picker
+- [x] **Document Vault** (`src/screens/VaultScreen.tsx`)
+  - [x] Document list (search, folders, expiry badges)
+  - [x] Add document sheet (file pick/camera, folder chips, expiry)
+  - [x] Edit document sheet
+  - [x] Document preview modal (PDF/image, download)
+  - [x] Delete document (confirm)
+- [x] **Backup** (`src/screens/BackupScreen.tsx`)
+  - [x] Backup now / restore from cloud backup
+  - [x] Recovery-key + restore-key sheets
+  - [x] Server account card (sign-out, delete account)
+  - [x] Server export/import (download data, overwrite import, seed flow)
+  - [x] Waiting-to-sync / failed-sync queue display
+- [x] **Theme** (`src/screens/ThemeScreen.tsx`) + **Custom theme** (`src/screens/ThemeCustomScreen.tsx`)
+  - [x] Theme apply + reopen behaviour, custom color pickers
+- [x] **Dock settings** (`src/screens/DockSettingsScreen.tsx`)
+  - [x] Pin/unpin, reorder dock slots
+- [x] **More** (`src/screens/MoreScreen.tsx`)
+  - [x] Destination list navigation
 
 ## Sheets & modals (all)
 
