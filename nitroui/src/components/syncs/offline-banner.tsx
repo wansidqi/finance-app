@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { Text, View } from "nitro-ui-renderer";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { TapGestureRecognizer, Text, View, useSafeAreaInsets, type StyleProps, type ViewProps } from "nitro-ui-renderer";
 import { palette } from "@/constants/palette";
+import { SilverIcon } from "@/components/silver/silver-icon";
 import { getApiVersionState, subscribeApiVersion } from "@/local/api-version";
 import {
   getLastMirrorAt,
@@ -20,59 +21,112 @@ function formatDateTime(iso: string): string {
   });
 }
 
+/** Mobile Pressable row: a View carrying a tap recognizer. */
+function TapBox({
+  onPress,
+  layout,
+  style,
+  disabled,
+  children,
+}: {
+  onPress: () => void;
+  layout?: ViewProps["layout"];
+  style?: StyleProps;
+  disabled?: boolean;
+  children?: ReactNode;
+}) {
+  const latest = useRef({ onPress, disabled });
+  latest.current = { onPress, disabled };
+  const tap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => {
+      if (!latest.current.disabled) latest.current.onPress();
+    };
+    return recognizer;
+  }, []);
+  return (
+    <View isUserInteractionEnabled={!disabled} layout={layout} style={style} gestureRecognizers={[tap]}>
+      {children}
+    </View>
+  );
+}
+
 /**
  * Shown while server-mode reads are being served from this phone's SQLite
  * mirror because the server could not be reached. Clears itself when a
  * round-trip succeeds again (remote/offline.ts) or a mirror refresh lands.
  *
- * Port note: simplified for NitroUI — no safe-area insets (fixed top
- * padding), no icons (text only). On return to the foreground it re-runs
+ * Port note: as on mobile, the first bar pads by the top safe-area inset
+ * (+8) so its text clears the status bar; later bars pad 8 (mobile parity,
+ * incl. the leading icons). On return to the foreground it re-runs
  * `refreshServerMirror()` (as mobile did via `AppState`) and then
- * re-evaluates its displayed state.
+ * re-evaluates its displayed state. The Retry pill (nitro addition — mobile
+ * has no button) runs that same recheck on demand.
  */
 export function OfflineBanner() {
+  const insets = useSafeAreaInsets();
   const [mirrorAt, setMirrorAt] = useState<string | null>(null);
   const [visible, setVisible] = useState(false);
   const [updateNeeded, setUpdateNeeded] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const mountedRef = useRef(true);
+  const checkingRef = useRef(false);
+
+  const check = useCallback(async () => {
+    const fallbackAt = getLastOfflineFallbackAt();
+    const mirror = await getLastMirrorAt();
+    if (!mountedRef.current) return;
+    setMirrorAt(mirror);
+    setVisible(fallbackAt !== null);
+    setUpdateNeeded(getApiVersionState().incompatible);
+  }, []);
+
+  const recheck = useCallback(async () => {
+    if (checkingRef.current) return;
+    checkingRef.current = true;
+    setChecking(true);
+    try {
+      // Try to reach the server again, then re-evaluate.
+      await refreshServerMirror().catch(() => false);
+      await check();
+    } finally {
+      checkingRef.current = false;
+      if (mountedRef.current) setChecking(false);
+    }
+  }, [check]);
+  const recheckRef = useRef(recheck);
+  recheckRef.current = recheck;
 
   useEffect(() => {
-    let live = true;
-    const check = async () => {
-      const fallbackAt = getLastOfflineFallbackAt();
-      const mirror = await getLastMirrorAt();
-      if (!live) return;
-      setMirrorAt(mirror);
-      setVisible(fallbackAt !== null);
-      setUpdateNeeded(getApiVersionState().incompatible);
-    };
+    mountedRef.current = true;
     check();
     const unsubscribe = subscribeOfflineFallback(check);
     const unsubscribeVersion = subscribeApiVersion(check);
     const subscription = addAppStateListener((state) => {
       if (state !== "active") return;
-      // Back in the foreground: try to reach the server again, then re-evaluate.
-      refreshServerMirror()
-        .catch(() => false)
-        .finally(check);
+      void recheckRef.current();
     });
     return () => {
-      live = false;
+      mountedRef.current = false;
       unsubscribe();
       unsubscribeVersion();
       subscription.remove();
     };
-  }, []);
+  }, [check]);
 
   if (!visible && !updateNeeded) return null;
+
+  const barLayout = { paddingBottom: 10, paddingHorizontal: 16 };
 
   return (
     <>
       {updateNeeded ? (
         <View
-          layout={{ paddingTop: visible ? 8 : 16, paddingBottom: 10, paddingHorizontal: 16 }}
+          layout={{ ...barLayout, paddingTop: visible ? 8 : insets.top + 8, flexDirection: "row", alignItems: "center", gap: 8 }}
           style={{ background: palette.trackOff }}
         >
-          <Text color="#ffffff" fontSize={13} lineHeight={18} fontWeight="semibold">
+          <SilverIcon name="arrow-up-circle-outline" size={16} color="#ffffff" />
+          <Text color="#ffffff" fontSize={13} lineHeight={18} fontWeight="semibold" layout={{ flex: 1 }}>
             Update needed — this app version is too old for your data server. Your data on this phone is safe;
             update the app to keep syncing.
           </Text>
@@ -80,14 +134,25 @@ export function OfflineBanner() {
       ) : null}
       {visible ? (
         <View
-          layout={{ paddingTop: updateNeeded ? 8 : 16, paddingBottom: 10, paddingHorizontal: 16 }}
+          layout={{ ...barLayout, paddingTop: updateNeeded ? 8 : insets.top + 8, flexDirection: "row", alignItems: "center", gap: 8 }}
           style={{ background: palette.trackOff }}
         >
-          <Text color="#ffffff" fontSize={13} lineHeight={18} fontWeight="semibold">
+          <SilverIcon name="cloud-offline-outline" size={16} color="#ffffff" />
+          <Text color="#ffffff" fontSize={13} lineHeight={18} fontWeight="semibold" layout={{ flex: 1 }}>
             Offline — showing this phone&apos;s last synced data
             {mirrorAt ? ` (as of ${formatDateTime(mirrorAt)})` : " (nothing synced yet)"}. New transactions queue on
             this phone and sync when the server is back.
           </Text>
+          <TapBox
+            onPress={() => void recheck()}
+            disabled={checking}
+            layout={{ minHeight: 40, justifyContent: "center", paddingHorizontal: 14, borderWidth: 1 }}
+            style={{ borderColor: palette.hairline, background: "rgba(255,255,255,0.12)", cornerRadius: 999, opacity: checking ? 0.6 : 1 }}
+          >
+            <Text color="#ffffff" fontSize={12} lineHeight={16} fontWeight="semibold">
+              {checking ? "Checking…" : "Retry"}
+            </Text>
+          </TapBox>
         </View>
       ) : null}
     </>
