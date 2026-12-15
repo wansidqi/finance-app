@@ -1,4 +1,5 @@
 import { DriveBackupFile } from "@/interface/backup";
+import { GOOGLE_WEB_CLIENT_ID } from "@/local/env.generated";
 import { GoogleSignin, isSuccessResponse } from "@/platform/google-signin";
 import { Directory, File } from "@/platform/file-system";
 
@@ -28,7 +29,7 @@ export function ensureGoogleConfigured() {
   // is resolvable anywhere, which is the nitro-google-signin equivalent of
   // the Expo build's missing-var error.
   const webClientId =
-    process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? process.env.GOOGLE_WEB_CLIENT_ID;
+    GOOGLE_WEB_CLIENT_ID || process.env.GOOGLE_WEB_CLIENT_ID || undefined;
 
   GoogleSignin.configure({
     webClientId,

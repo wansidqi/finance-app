@@ -53,6 +53,8 @@
     "android": "nitro-ui android",
     "apk:nitro": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1 -Env nitro",
     "apk:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1 -Env dev",
+    "gen-env": "bun scripts/gen-env.mjs",
+    "test-env": "bun scripts/test-env.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

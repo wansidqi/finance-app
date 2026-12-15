@@ -5,6 +5,7 @@ import { getImportSourceId, markImported } from "@/local/server-import-state";
 import * as remoteReceipts from "@/local/remote/receipts";
 import * as remoteVault from "@/local/remote/vault";
 import { base64ToBytes, bytesToBase64 } from "./base64";
+import { DEV_RESET_SECRET } from "@/local/env.generated";
 
 /**
  * Moves this device's SQLite data to the data server (POST /api/import).
@@ -264,9 +265,10 @@ export async function activateAccount(): Promise<SeedState> {
 }
 
 function devResetHeaders(): Record<string, string> {
-  // Debug builds bake EXPO_PUBLIC_DEV_RESET_SECRET at build time (EXPO_PUBLIC_ is what
-  // Expo inlines into the bundle); it must match DEV_RESET_SECRET on the server.
-  const secret = process.env.EXPO_PUBLIC_DEV_RESET_SECRET ?? "";
+  // Dev-server bundles bake DEV_RESET_SECRET via scripts/gen-env.mjs --dev
+  // (scripts/start.ts); release builds always generate it empty, so the
+  // secret never ships in a release APK. It must match the server's.
+  const secret = DEV_RESET_SECRET || process.env.DEV_RESET_SECRET || "";
   return secret !== "" ? { "x-dev-reset-secret": secret } : {};
 }
 

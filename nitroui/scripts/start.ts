@@ -29,11 +29,12 @@ function magicDnsUrl(): string | undefined {
 
 process.env.NITRO_DEV_SERVER_URL ??= magicDnsUrl() ?? 'http://localhost:8081'
 
-// Data server (port 3000) is NOT set here: the Nitro bundler does not
-// inline EXPO_PUBLIC_* env vars into the device bundle (verified — its
-// define only covers __DEV__/NODE_ENV), so baking via env has no effect
-// on device. The NAS-vs-rog default lives in src/local/data-source.ts
-// (getServerUrl fallback). See the note there.
+// Data server (port 3000) is NOT set via process.env here: the Nitro
+// bundler does not inline env vars into the device bundle (verified — its
+// define only covers __DEV__/NODE_ENV). A DATA_API_URL in .env is instead
+// baked by scripts/gen-env.mjs (--dev, run below) into
+// src/local/env.generated.ts, which getServerUrl() reads; empty falls
+// back to src/local/data-source.ts's defaults. See the note there.
 
 const devServerUrl = new URL(process.env.NITRO_DEV_SERVER_URL)
 const devServerPort = devServerUrl.port.length > 0 ? devServerUrl.port : '8081'
@@ -56,6 +57,11 @@ advertiser?.on('error', (err) => {
   // Discovery is a convenience: a bundler that still serves is better than none.
   console.warn(`mDNS advertiser unavailable: ${err.message}`)
 })
+
+// Bake .env into src/local/env.generated.ts (dev mode: DEV_RESET_SECRET
+// included) before the bundler serves anything — the bundle's
+// process.env is not populated from .env by the bundler itself.
+execFileSync(process.execPath, ['scripts/gen-env.mjs', '--dev'], { stdio: 'inherit' })
 
 const child = spawn('nitro-ui', ['start'], {
   stdio: 'inherit',

@@ -182,12 +182,13 @@ keyAlias=…
 keyPassword=…
 ```
 
-When the file is missing, `scripts/build-apk.ps1` generates it from
-`android/signing/credentials.json` + `android/signing/keystore.jks`
-(gitignored; the EAS preview/production keystore the Expo app used —
-SHA-1 `51:84:6B:…:65:1B`), so a normal checkout needs no manual step.
-(The legacy `mobile/credentials.json` still works as a fallback.)
-Re-download those credentials with:
+When the file is missing, `scripts/build-apk.ps1` generates it from the
+`SIGNING_*` values in `.env` (see `.env.example` — build-time only, never
+bundled), falling back to `android/signing/credentials.json` +
+`android/signing/keystore.jks` (both gitignored; the EAS
+preview/production keystore the Expo app used — SHA-1 `51:84:6B:…:65:1B`;
+legacy `mobile/credentials.json` also still works), so a normal checkout
+needs no manual step. Re-download those credentials with:
 
 ```powershell
 cd mobile

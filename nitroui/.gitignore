@@ -1,5 +1,7 @@
 node_modules/
 .nitro/
+.env
+src/local/env.generated.ts
 .DS_Store
 *.tsbuildinfo
 **/xcuserdata/

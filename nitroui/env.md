@@ -19,6 +19,16 @@ avoid signature-mismatch install failures.
 >   SHA-1: **created 2026-12-14** (see `MIGRATION_PLAN.md`).
 > - `-Env dev` (`…zakattracker.nitro.dev`) uses the debug keystore
 >   (`5E:8F:…:F6:25`); its OAuth client is still not created.
+> - Plain-name config lives in `nitroui/.env` (gitignored; see
+>   `.env.example`): `scripts/gen-env.mjs` bakes `GOOGLE_WEB_CLIENT_ID` /
+>   `DATA_API_URL` into `src/local/env.generated.ts` for builds and the
+>   dev server (the bundler does not inline env vars itself), and
+>   `DEV_RESET_SECRET` into dev bundles only. Bundled values are public
+>   config — never put real secrets there. The `SIGNING_*` keys in the
+>   same file are build-time only: `scripts/build-apk.ps1` reads them to
+>   generate `android/signing.properties` and the generator never emits
+>   them into the bundle. (Expo-era sections below keep their historical
+>   `EXPO_PUBLIC_` spellings — those were mobile/EAS variable names.)
 
 ## Summary — per environment
 
