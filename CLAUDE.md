@@ -74,6 +74,6 @@ Feature-folder Hono app: `src/index.ts` is a thin wrapper (HTTP fetch handler + 
 ## Key docs worth reading before large changes
 
 - `mobile/README.md` — product overview, tech stack, what's shipped
-- `mobile/env.md` — Android/iOS package IDs, keystores, SHA-1s, Google OAuth client setup per build profile; read this before touching build/signing/Google Sign-In config, it documents real footguns already hit (e.g. don't put `APP_VARIANT` in `.env`)
+- `nitroui/env.md` (moved from `mobile/env.md` 2026-12-15) — Android/iOS package IDs, keystores, SHA-1s, Google OAuth client setup per build profile; read this before touching build/signing/Google Sign-In config, it documents real footguns already hit (e.g. don't put `APP_VARIANT` in `.env`). Nitro signing credentials now live in `nitroui/android/signing/` (gitignored)
 - `mobile/local/SCRAPING.md` — per-state nisab source status and sourcing notes
 - `mobile/plan.md`, `mobile/pages.md` — longer-running planning/spec notes (large files; grep rather than reading in full)

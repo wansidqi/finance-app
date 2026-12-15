@@ -183,16 +183,18 @@ keyPassword=…
 ```
 
 When the file is missing, `scripts/build-apk.ps1` generates it from
-`mobile/credentials.json` (the EAS preview/production keystore the Expo app
-already uses — SHA-1 `51:84:6B:…:65:1B`), so a normal checkout needs no manual
-step. Re-download those credentials with:
+`android/signing/credentials.json` + `android/signing/keystore.jks`
+(gitignored; the EAS preview/production keystore the Expo app used —
+SHA-1 `51:84:6B:…:65:1B`), so a normal checkout needs no manual step.
+(The legacy `mobile/credentials.json` still works as a fallback.)
+Re-download those credentials with:
 
 ```powershell
 cd mobile
 npx eas-cli credentials -p android      # → "Download credentials from EAS"
 ```
 
-Without the file (and without `mobile/credentials.json`) the script refuses to
+Without the file (and without `android/signing/credentials.json`) the script refuses to
 build the release. `-AllowDebugSigning` overrides this with the debug keystore —
 only for throwaway APKs, since it can never be updated in place by the real key.
 

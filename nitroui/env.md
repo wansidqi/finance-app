@@ -5,6 +5,21 @@ signing keystores, and Google Cloud OAuth setup used across build profiles.
 Keep this updated whenever credentials change — it's the fastest way to
 avoid signature-mismatch install failures.
 
+> Moved from `mobile/env.md` on 2026-12-15, when the signing credentials
+> moved to `nitroui/android/signing/` (`credentials.json` + `keystore.jks`,
+> gitignored) and `scripts/build-apk.ps1` learned to read them there
+> (legacy `mobile/credentials.json` remains as a fallback). Most sections
+> below describe the Expo/EAS era and are kept as history; the NitroUI
+> additions are:
+>
+> - Package `com.lumvyr.zakattracker.nitro` (release, `-Env nitro`) is
+>   signed with the same EAS preview keystore below
+>   (SHA-1 `51:84:6B:…:65:1B`, now at `android/signing/keystore.jks`).
+> - Google Cloud Android OAuth client for `…zakattracker.nitro` + that
+>   SHA-1: **created 2026-12-14** (see `MIGRATION_PLAN.md`).
+> - `-Env dev` (`…zakattracker.nitro.dev`) uses the debug keystore
+>   (`5E:8F:…:F6:25`); its OAuth client is still not created.
+
 ## Summary — per environment
 
 Development can be built two different ways — **EAS cloud**
@@ -39,7 +54,8 @@ mint a new debug key with a new SHA-1.
 
 Development's EAS SHA-1 was extracted by downloading the keystore
 (`eas credentials -p android` → `development` → Keystore → "Download
-existing keystore", saved to `mobile/credentials/android/keystore.jks`
+existing keystore", saved to `nitroui/android/signing/keystore.jks` (formerly
+`mobile/credentials/android/keystore.jks`)
 
 - `credentials.json` — both gitignored, contain plaintext passwords) and
   parsing the JKS file's leaf certificate directly with a small Node script
