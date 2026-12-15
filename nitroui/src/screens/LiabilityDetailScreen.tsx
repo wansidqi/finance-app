@@ -195,6 +195,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
   // Card state (mobile LiabilityCard): seeded once when the liability first
   // loads; edit fields additionally reseed on entering edit mode (above).
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [previewSkeleton, setPreviewSkeleton] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [settledMsg, setSettledMsg] = useState<string | null>(null)
   const [isEdit, setIsEdit] = useState(false)
@@ -341,6 +342,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
       title="Liability Details"
       onBack={goBack}
       dock={false}
+      devSkeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }}
       right={
         state.status === 'not-found' ? undefined : (
           <IconButton
@@ -351,7 +353,7 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
         )
       }
     >
-      {state.status === 'loading' ? (
+      {state.status === 'loading' || previewSkeleton ? (
         <ScrollView layout={{ flex: 1 }}>
           <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
             <LiabilityDetailSkeletonLoader />

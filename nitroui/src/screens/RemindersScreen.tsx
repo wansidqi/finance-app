@@ -160,6 +160,7 @@ type LoadState =
 export function RemindersScreen() {
   const { error, isVisible, hideError, showError } = useErrorModal()
   const [tab, setTab] = useState<Tab>('upcoming')
+  const [previewSkeleton, setPreviewSkeleton] = useState(false)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [sheetVisible, setSheetVisible] = useState(false)
@@ -410,6 +411,7 @@ export function RemindersScreen() {
       onBack={goBack}
       dock={false}
       right={<PageAddButton label="Add reminder" onPress={openAddSheet} keepInTab />}
+      devSkeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }}
     >
       <ErrorModal visible={isVisible} error={error} onClose={hideError} />
       {actionError != null ? (
@@ -429,7 +431,7 @@ export function RemindersScreen() {
 
       <PullRefreshScroll onRefresh={() => handleRefresh()}>
         <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-          {state.status === 'loading' ? (
+          {state.status === 'loading' || previewSkeleton ? (
             <LoadingRows count={4} />
           ) : state.status === 'error' ? (
             <ErrorState message={state.message} onRetry={reload} />

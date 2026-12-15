@@ -1,9 +1,11 @@
-import { useMemo, useRef, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { TapGestureRecognizer, Text, View, useSafeAreaInsets } from "nitro-ui-renderer";
 import { palette, CONTENT_INSET } from "../../constants/palette";
 import { fontSansSemiBold } from "../../theme/fonts";
 import { useScreenMode } from "./screen-mode";
 import { goBack } from "../../hooks/use-destination-nav";
+import { AllDevTools } from "../dev/all-dev-tools";
+import { DevToolsButton, DevToolsSheet } from "../dev/dev-tools";
 import { SilverIcon } from "./silver-icon";
 import { Spine } from "./spine";
 import { Veins } from "./veins";
@@ -33,6 +35,12 @@ type Props = {
    * content carries no list-level clearance pass DOCK_CLEARANCE here.
    */
   bottomPadding?: number;
+  /**
+   * Dev-only skeleton preview for the header DevTools sheet (mobile parity):
+   * pass the host screen's preview state; the sheet's toggle drives it.
+   * The wrench button and sheet render nothing in release builds.
+   */
+  devSkeleton?: { active: boolean; onToggle: () => void };
   children: ReactNode;
 };
 
@@ -56,7 +64,7 @@ type Props = {
  *   `bottomPadding`, when passed, replaces that reserve (see Props).
  *   No mobile caller passes `spine` or `hero`; both props are kept for parity.
  */
-export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = false, dock: dockProp = true, bottomPadding, children }: Props) {
+export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = false, dock: dockProp = true, bottomPadding, devSkeleton, children }: Props) {
   const insets = useSafeAreaInsets();
   const headerTop = insets.top + 4;
   const mode = useScreenMode();
@@ -66,6 +74,8 @@ export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = fa
   const dock = mode === "tab" ? true : mode === "pushed" ? false : dockProp;
   // Screens built as pushed pages pad their lists for no bar; keep their ends clear of it.
   const barReserve = bottomPadding ?? (mode === "tab" && !dockProp ? DOCK_BAR_HEIGHT + insets.bottom : 0);
+
+  const [devToolsOpen, setDevToolsOpen] = useState(false);
 
   // Latest-callback ref so the memoized recognizer never goes stale.
   const onBackRef = useRef(onBack);
@@ -122,9 +132,10 @@ export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = fa
               {title}
             </Text>
           </View>
-          {right ? (
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}>{right}</View>
-          ) : null}
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <DevToolsButton onPress={() => setDevToolsOpen(true)} />
+            {right}
+          </View>
         </View>
         {hero ? (
           <View layout={{ paddingBottom: 8, paddingRight: 20, paddingTop: 12, paddingLeft: CONTENT_INSET }}>{hero}</View>
@@ -132,6 +143,9 @@ export function ScreenFrame({ title, onBack: onBackProp, right, hero, spine = fa
       </View>
       {spine && <Spine top={headerTop + 52} bottom={dock ? 104 + insets.bottom : 24} />}
       <View layout={barReserve ? { flex: 1, paddingBottom: barReserve } : { flex: 1 }}>{children}</View>
+      <DevToolsSheet visible={devToolsOpen} onClose={() => setDevToolsOpen(false)}>
+        <AllDevTools skeleton={devSkeleton} />
+      </DevToolsSheet>
     </View>
   );
 }

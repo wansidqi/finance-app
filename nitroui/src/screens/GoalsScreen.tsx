@@ -202,6 +202,7 @@ export function GoalsScreen() {
       ? { status: 'loading' }
       : { status: 'ready' }
   const [showGoalSheet, setShowGoalSheet] = useState(false)
+  const [previewSkeleton, setPreviewSkeleton] = useState(false)
   const [editingGoal, setEditingGoal] = useState<GoalWithProgress | null>(null)
   const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(new Set())
 
@@ -257,6 +258,7 @@ export function GoalsScreen() {
       title="My savings"
       onBack={goBack}
       dock={false}
+      devSkeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }}
       right={
         <>
           <IconButton
@@ -270,7 +272,7 @@ export function GoalsScreen() {
     >
       <PullRefreshScroll onRefresh={() => goalsQuery.refetch()}>
         <ScrollViewContent layout={{ paddingHorizontal: CONTENT_INSET, paddingTop: 8, paddingBottom: 40 }}>
-          {state.status === 'loading' ? (
+          {state.status === 'loading' || previewSkeleton ? (
             <LoadingRows count={3} />
           ) : state.status === 'error' ? (
             <ErrorState message={state.message} onRetry={retry} />

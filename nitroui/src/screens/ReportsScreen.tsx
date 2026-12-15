@@ -532,6 +532,7 @@ export function ReportsScreen() {
   const transactionsQuery = useGetTransactions()
   const zakatCatsQuery = useGetZakatCategories()
   const [period, setPeriod] = useState<Period>(() => periodContaining('month', new Date()))
+  const [previewSkeleton, setPreviewSkeleton] = useState(false)
   const year = period.start.getFullYear()
   // Zakat categories and the relief summary fail soft to empty (as the
   // previous direct loads did); only a transactions failure is an error.
@@ -634,7 +635,7 @@ export function ReportsScreen() {
       ? transactionsQuery.error.message
       : String(transactionsQuery.error)
     : null
-  const loading = !loadError && (transactionsQuery.isLoading || zakatCatsQuery.isLoading)
+  const loading = !loadError && (transactionsQuery.isLoading || zakatCatsQuery.isLoading || previewSkeleton)
   const hasAny = transactions.length > 0
   const net = report.savings.net
   // Sign-less while hidden (mobile renders "-RM****" for a negative net).
@@ -661,6 +662,7 @@ export function ReportsScreen() {
   return (
     <ScreenFrame
       title="Reports"
+      devSkeleton={{ active: previewSkeleton, onToggle: () => setPreviewSkeleton((v) => !v) }}
       right={
         <IconButton
           icon={hideAmounts ? 'eye-off-outline' : 'eye-outline'}
