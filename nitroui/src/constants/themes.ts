@@ -4,7 +4,7 @@
 import { mix } from "./color-utils";
 import { DEFAULT_PALETTE, palette, type Palette } from "./palette";
 
-export type ThemeId = "teal" | "indigo" | "forest" | "plum" | "graphite" | "mono" | "mono-light" | "blush" | "custom";
+export type ThemeId = "teal" | "cosmos" | "mono" | "mono-light" | "blush" | "custom";
 
 /** The four colours a user picks; everything else is derived from them. */
 export type CustomTheme = { background: string; accent: string; vein: string; text: string };
@@ -54,43 +54,17 @@ const pick = (p: Palette): ThemeColors => ({
 export const THEMES: Theme[] = [
   { id: "teal", name: "Kintsugi Teal", hint: "Marbled teal with gold veins", colors: pick(DEFAULT_PALETTE) },
   {
-    id: "indigo", name: "Midnight Indigo", hint: "Deep blue with periwinkle accents",
+    // Blue Cosmos palette (petals, sampled): Prussian Blue is the main accent,
+    // Teal Twilight the light accent, over Midnight Blue grounds; Powder/Iceberg
+    // inks, Sapphire/Cobalt echoes in the deep fills, flower-centre gold kept
+    // as the warm vein.
+    id: "cosmos", name: "Blue Cosmos", hint: "Prussian blue with teal twilight and aqua petals",
     colors: {
-      ground: "#0b0e22", groundHi: "#151a3a", plate: "#131838", plateHi: "#1d2450",
-      inkBright: "#eef0fb", ink: "#d6daf0", inkSoft: "#aab1d6", inkFaint: "#959cc4",
-      verdigris: "#5a6be0", verdigrisLt: "#8fa0ff", verdigrisDeep: "#3a46a0",
-      gold: "#e0a94a", goldDeep: "#b8832f", trackOff: "#5a6396",
-      barPlainFrom: "#4a56a0", barPlainTo: "#7f8ccc", barOkFrom: "#4452c0",
-    },
-  },
-  {
-    id: "forest", name: "Deep Forest", hint: "Dark green with soft mint",
-    colors: {
-      ground: "#0a1a10", groundHi: "#12301d", plate: "#112a1a", plateHi: "#194028",
-      inkBright: "#eaf5ec", ink: "#d3e6d7", inkSoft: "#a6c4ab", inkFaint: "#90b296",
-      verdigris: "#3aa05a", verdigrisLt: "#7fdc9a", verdigrisDeep: "#1f6a37",
-      gold: "#d9b24a", goldDeep: "#b08a2f", trackOff: "#52825d",
-      barPlainFrom: "#428050", barPlainTo: "#78b585", barOkFrom: "#258a4a",
-    },
-  },
-  {
-    id: "plum", name: "Royal Plum", hint: "Dark aubergine with orchid accents",
-    colors: {
-      ground: "#1a0c1e", groundHi: "#2c1633", plate: "#2a1530", plateHi: "#3b1f44",
-      inkBright: "#f6eaf6", ink: "#e6d3e6", inkSoft: "#c4a3c4", inkFaint: "#b08fb0",
-      verdigris: "#a04aa8", verdigrisLt: "#dc8be0", verdigrisDeep: "#6a2a70",
-      gold: "#e0a94a", goldDeep: "#b8832f", trackOff: "#84508a",
-      barPlainFrom: "#804a86", barPlainTo: "#b585ba", barOkFrom: "#a03fb0",
-    },
-  },
-  {
-    id: "graphite", name: "Graphite", hint: "Neutral charcoal with steel blue",
-    colors: {
-      ground: "#0f1113", groundHi: "#1b1e22", plate: "#191c20", plateHi: "#25292f",
-      inkBright: "#f0f2f4", ink: "#dadde1", inkSoft: "#a9afb6", inkFaint: "#939aa2",
-      verdigris: "#5b8fb0", verdigrisLt: "#8fc4e6", verdigrisDeep: "#35607c",
-      gold: "#e0a94a", goldDeep: "#b8832f", trackOff: "#5b6670",
-      barPlainFrom: "#4f7088", barPlainTo: "#86a9c2", barOkFrom: "#3f86b0",
+      ground: "#071a24", groundHi: "#0d2a3c", plate: "#0b2836", plateHi: "#12384c",
+      inkBright: "#f0f7f7", ink: "#d5e8ec", inkSoft: "#a3c3ce", inkFaint: "#84a9b8",
+      verdigris: "#136c8f", verdigrisLt: "#6fc7c0", verdigrisDeep: "#0a3d54",
+      gold: "#d89e3b", goldDeep: "#a87424", trackOff: "#4a7285",
+      barPlainFrom: "#274e75", barPlainTo: "#5e9bb8", barOkFrom: "#17708f",
     },
   },
   {
