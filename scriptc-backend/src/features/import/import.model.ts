@@ -3,12 +3,11 @@ import type { TableDef } from "../../shared/crud";
 // Remembers which device row became which server row, so an import can be repeated safely
 // and later tables can point at the new ids. One row per (user, device, table, device id).
 /**
- * One row per account, set by the one-time replace import (phone -> server).
- * Its presence means a phone's data has already replaced the server's, so the
- * server is the master copy and no further replace push is allowed (from any
- * device). Additive imports (retries, file uploads) are unaffected.
- * source_id is NULL when the latch was flipped by POST /import/activate for an
- * account that started empty on the server (no source device to record).
+ * One row per account: the activation latch flipped by POST /import/activate
+ * for an account that started empty on the server (no source device, so
+ * source_id stays NULL). Its presence means the account is activated and the
+ * server mirror may be pulled. (Historically also set by the retired
+ * one-time phone -> server replace import.)
  */
 export const dataSeedStateTable: TableDef = {
   name: "data_seed_state",

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 const url = process.env.MYSQL_TEST_URL;
 const d = url ? describe : describe.skip;
 
-d("dev resets (seed flag + delete-all)", () => {
+d("dev reset (delete-all)", () => {
   let imp: typeof import("../../src/features/import/import.service");
   let assets: typeof import("../../src/features/assets/assets.service");
   let receipts: typeof import("../../src/features/receipts/receipts.service");
@@ -46,21 +46,12 @@ d("dev resets (seed flag + delete-all)", () => {
 
   test("refused (403) unless DEV_RESET_SECRET is set and presented correctly", async () => {
     cfg.devResetSecret = "";
-    await expect(imp.devResetFlag(user, "anything")).rejects.toMatchObject({ status: 403 });
     await expect(imp.devResetAll(user, "anything")).rejects.toThrow(/DEV_RESET_SECRET/);
     cfg.devResetSecret = "test-secret";
-    await expect(imp.devResetFlag(user, "wrong")).rejects.toThrow(/Invalid dev reset secret/);
-    await expect(imp.devResetFlag(user, undefined)).rejects.toThrow(/Invalid dev reset secret/);
+    await expect(imp.devResetAll(user, "wrong")).rejects.toThrow(/Invalid dev reset secret/);
+    await expect(imp.devResetAll(user, undefined)).rejects.toThrow(/Invalid dev reset secret/);
     expect(storage.getObject(seededKey)?.toString()).toBe("hello");
     expect((await imp.seedState(user)).seeded).toBe(true);
-  });
-
-  test("flag reset clears only the flag, data and files stay", async () => {
-    cfg.devResetSecret = "test-secret";
-    await imp.devResetFlag(user, "test-secret");
-    expect(await imp.seedState(user)).toMatchObject({ seeded: false });
-    expect((await assets.listAccounts(user)).length).toBe(1);
-    expect(storage.getObject(seededKey)?.toString()).toBe("hello");
   });
 
   test("delete-all wipes this user's rows, objects and flag — nobody else's", async () => {

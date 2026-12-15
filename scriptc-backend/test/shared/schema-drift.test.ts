@@ -1,21 +1,21 @@
 /**
  * Schema drift: the phone's SQLite tables (after every migration has run, loaded from
- * mobile/local/db.ts) and the server's MySQL tables (src/shared/schema.ts) must stay in step,
- * because the import and the export move rows between them as they are. A table or column added
- * on one side only fails here until it is added to the other side, or listed below with the
- * reason it is allowed to differ.
+ * nitroui/src/local/db.ts — the ported Expo device schema) and the server's MySQL tables
+ * (src/shared/schema.ts) must stay in step, because the import and the export move rows
+ * between them as they are. A table or column added on one side only fails here until it
+ * is added to the other side, or listed below with the reason it is allowed to differ.
  */
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, test } from "vitest";
 
-// "expo-sqlite" is aliased to test/shared/expo-sqlite-stub.ts (see vitest.config.ts): an in-memory
-// node:sqlite, so mobile/local/db.ts runs its real schema and migrations here.
+// "nitro-sqlite" is aliased to test/shared/nitro-sqlite-stub.ts (see vitest.config.ts): an
+// in-memory node:sqlite, so nitroui/src/local/db.ts runs its real schema and migrations here.
 
-import { getDb } from "../../../mobile/local/db";
+import { getDb } from "../../../nitroui/src/local/db";
 import { allTables } from "../../src/shared/schema";
 
 // The app's import list lives in a React Native module; read the names from its source.
-const importSource = readFileSync(new URL("../../../mobile/services/server-import.ts", import.meta.url), "utf8");
+const importSource = readFileSync(new URL("../../../nitroui/src/services/server-import.ts", import.meta.url), "utf8");
 const IMPORT_TABLES = [...importSource.slice(importSource.indexOf("export const IMPORT_TABLES"), importSource.indexOf("export const IMPORT_SINGLETONS")).matchAll(/name: "(\w+)"/g)].map((m) => m[1]);
 const IMPORT_SINGLETONS = [...(/IMPORT_SINGLETONS = \[([^\]]*)\]/.exec(importSource)?.[1] ?? "").matchAll(/"(\w+)"/g)].map((m) => m[1]);
 
@@ -39,7 +39,7 @@ const SERVER_ONLY: Record<string, string> = {
   auth_failures: "sign-in throttle",
   nisab_meta: "server nisab refresh bookkeeping",
   import_map: "device id -> server id map kept by the import",
-  data_seed_state: "one-time phone->server replace flag per account",
+  data_seed_state: "activation latch per account",
   sync_dedup: "client uuid -> server row id for offline write retries",
 };
 

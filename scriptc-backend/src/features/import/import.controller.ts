@@ -20,6 +20,3 @@ export async function devResetAll(ctx: Ctx): Promise<Result> {
   return json(await importService.devResetAll(currentUserId(ctx), ctx.headers["x-dev-reset-secret"]));
 }
 
-export async function devResetFlag(ctx: Ctx): Promise<Result> {
-  return json(await importService.devResetFlag(currentUserId(ctx), ctx.headers["x-dev-reset-secret"]));
-}

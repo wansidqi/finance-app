@@ -9,6 +9,5 @@ importRouter.add("GET", "/seed-state", importController.seedState);
 // same protect() session auth as every data route; never the dev-reset secret.
 importRouter.add("POST", "/activate", importController.activate);
 // Dev-only (403 unless DEV_RESET_SECRET is set and presented in x-dev-reset-secret):
-// wipe this account's server data and/or its one-time seed flag so seeding can be retried.
+// wipe this account's server data and seed flag.
 importRouter.add("POST", "/dev-reset-all", importController.devResetAll);
-importRouter.add("POST", "/dev-reset-flag", importController.devResetFlag);

@@ -235,13 +235,6 @@ function assertDevEnabled(secretHeader: string | undefined): void {
   }
 }
 
-/** Clears the one-time seed flag so the replace push can be tried again. */
-export async function devResetFlag(userId: string, secretHeader: string | undefined): Promise<Row> {
-  assertDevEnabled(secretHeader);
-  await query("DELETE FROM data_seed_state WHERE user_id = ?", [userId]);
-  return { seeded: false };
-}
-
 /** Deletes every user-data row for this account (files included), seed flag too. */
 export async function devResetAll(userId: string, secretHeader: string | undefined): Promise<Row> {
   assertDevEnabled(secretHeader);
@@ -261,7 +254,7 @@ export async function devResetAll(userId: string, secretHeader: string | undefin
   return { deleted: counts, seeded: false };
 }
 
-/** Whether this account's data has already been replaced from a phone (one-time seed). */
+/** Whether this account is activated (the seed latch below has been flipped). */
 export async function seedState(userId: string): Promise<Row> {
   const rows = (await query("SELECT source_id, seeded_at FROM data_seed_state WHERE user_id = ? LIMIT 1", [userId])) as Row[];
   if (rows.length === 0) return { seeded: false, source_id: null, seeded_at: null };
@@ -270,10 +263,9 @@ export async function seedState(userId: string): Promise<Row> {
 
 /**
  * Flips the seed latch for an account that starts empty on the server (device-mode
- * retirement onboarding): no phone replace ever happened, so there is no source
- * device and source_id stays NULL. Idempotent: an already-seeded account returns
- * its current state unchanged (seeded_at and any source_id are preserved), unlike
- * the one-time replace import below, which refuses a second replace with 409.
+ * retirement onboarding): there is no source device, so source_id stays NULL.
+ * Idempotent: an already-seeded account returns its current state unchanged
+ * (seeded_at and any source_id are preserved).
  */
 export async function activateAccount(userId: string): Promise<Row> {
   const current = await seedState(userId);
@@ -289,10 +281,10 @@ export async function activateAccount(userId: string): Promise<Row> {
 }
 
 /**
- * body: { source_id, tables: { <device table>: [rows] }, dry_run?, replace? }.
- * dry_run runs everything and rolls it back, so the counts are exact but nothing is kept.
- * replace deletes the user's existing data first (one-time phone -> server seed, guarded by
- * data_seed_state: a second replace from any device is refused with 409).
+ * body: { source_id, tables: { <device table>: [rows] }, dry_run? }.
+ * Additive import: rows already imported from this source device are skipped
+ * via import_map, so retries are safe. dry_run runs everything and rolls it
+ * back, so the counts are exact but nothing is kept.
  */
 export async function importData(userId: string, d: Body): Promise<Row> {
   const sourceId = readString(d, "source_id");
@@ -300,7 +292,6 @@ export async function importData(userId: string, d: Body): Promise<Row> {
     throw new HttpError(400, "source_id is required (1-64 characters, one per device)");
   }
   const dryRun = readBool(d, "dry_run") === true;
-  const replace = readBool(d, "replace") === true;
   if (typeof d.tables !== "object" || d.tables === null || Array.isArray(d.tables)) throw new HttpError(400, "tables must be an object");
   const tables = d.tables as Record<string, unknown>;
 
@@ -311,28 +302,11 @@ export async function importData(userId: string, d: Body): Promise<Row> {
     if (known.indexOf(k) < 0) throw new HttpError(400, "unknown table " + k);
   }
 
-  if (replace) {
-    let inputRows = 0;
-    for (const s of SPECS) inputRows += tableRows(tables, s.table.name)?.length ?? 0;
-    for (const t of SINGLETONS) inputRows += tableRows(tables, t.name)?.length ?? 0;
-    if (inputRows === 0) throw new HttpError(400, "Refusing to replace the server's data with an empty phone.");
-  }
-
   try {
     const out = (await transaction(async (q) => {
       const run: Run = { userId, sourceId, q, ids: new Map<string, number>(), warnings: [], warned: 0 };
-      if (replace) {
-        const seeded = (await q("SELECT user_id FROM data_seed_state WHERE user_id = ? FOR UPDATE", [userId])) as Row[];
-        if (seeded.length > 0) {
-          throw new HttpError(409, "This account's data was already replaced from a phone. The server is now the master copy; copy it down to this phone instead.");
-        }
-        for (const s of SPECS) await q("DELETE FROM ?? WHERE user_id = ?", [s.table.name, userId]);
-        for (const t of SINGLETONS) await q("DELETE FROM ?? WHERE user_id = ?", [t.name, userId]);
-        await q("DELETE FROM import_map WHERE user_id = ?", [userId]);
-      } else {
-        const prior = (await q("SELECT table_name, old_id, new_id FROM import_map WHERE user_id = ? AND source_id = ?", [userId, sourceId])) as Row[];
-        for (const p of prior) run.ids.set(key(p.table_name as string, p.old_id as number), p.new_id as number);
-      }
+      const prior = (await q("SELECT table_name, old_id, new_id FROM import_map WHERE user_id = ? AND source_id = ?", [userId, sourceId])) as Row[];
+      for (const p of prior) run.ids.set(key(p.table_name as string, p.old_id as number), p.new_id as number);
 
       const report: Record<string, Counts> = {};
       for (const spec of SPECS) {
@@ -346,10 +320,7 @@ export async function importData(userId: string, d: Body): Promise<Row> {
       const ignored: string[] = [];
       for (const k of IGNORED) if (tables[k] !== undefined) ignored.push(k);
 
-      if (replace && !dryRun) {
-        await q("INSERT INTO data_seed_state (user_id, source_id) VALUES (?, ?)", [userId, sourceId]);
-      }
-      const result: Row = { dry_run: dryRun, replace, seeded: replace, tables: report, ignored, warnings: run.warnings, warnings_total: run.warned };
+      const result: Row = { dry_run: dryRun, tables: report, ignored, warnings: run.warnings, warnings_total: run.warned };
       if (dryRun) throw new DryRunDone(JSON.stringify(result));
       return result;
     })) as Row;

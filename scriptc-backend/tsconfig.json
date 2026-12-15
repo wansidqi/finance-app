@@ -9,7 +9,10 @@
     "skipLibCheck": true,
     "types": [
       "node"
-    ]
+    ],
+    "paths": {
+      "nitro-sqlite": ["./test/shared/nitro-sqlite-stub.ts"]
+    }
   },
   "include": [
     "src",
