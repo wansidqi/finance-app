@@ -1003,10 +1003,17 @@ export function HomeScreen() {
   const scrubIdxRef = useRef(0)
   const [scrubbing, setScrubbing] = useState(false)
   const [scrubIndex, setScrubIndex] = useState(0)
+  // Visual width of the account indicator row (dots are 8pt, the active pill
+  // 26pt, with 8pt gaps; mobile geometry). Used to map scrub drags so they
+  // track the indicator instead of the full screen width.
+  const cardsCountForIndicator = derived?.cards.length ?? 0
+  const indicatorW =
+    cardsCountForIndicator > 7 ? pageW : Math.max(16 * cardsCountForIndicator + 10, 1)
   const pagerRef = useRef({
     heroW,
     pageW,
     cardsCount: derived?.cards.length ?? 0,
+    indicatorW,
     frontIndex: frontIndexClamped,
     settleHero: (_idx: number, _vx?: number) => {},
     settleCards: (_idx: number, _vx?: number) => {},
@@ -1015,6 +1022,7 @@ export function HomeScreen() {
     heroW,
     pageW,
     cardsCount: derived?.cards.length ?? 0,
+    indicatorW,
     frontIndex: frontIndexClamped,
     settleHero: (idx, _vx = 0) => {
       const w = pagerRef.current.heroW
@@ -1182,7 +1190,7 @@ export function HomeScreen() {
       if (rec.state === GestureRecognizerState.Changed) {
         const { x: txRaw } = rec.translation(view)
         const x = Number.isFinite(txRaw) ? txRaw : 0
-        const usable = Math.max(pw - 24, 1)
+        const usable = Math.max(pagerRef.current.indicatorW - 24, 1)
         const frac = clamp(scrubBaseRef.current / (n - 1) + x / usable, 0, 1)
         const idxFloat = frac * (n - 1)
         cardScrollX.set(idxFloat * pw)
@@ -1524,26 +1532,35 @@ export function HomeScreen() {
                     </View>
                   ) : null}
 
-                  <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44, marginTop: 4 }} gestureRecognizers={[scrubPan]}>
-                    <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }} style={{ opacity: scrubbing ? 0 : 1 }}>
+                  <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, marginTop: 4 }} gestureRecognizers={[scrubPan]}>
+                    {/* Dots sit in tight adjacent tap slots (dot + 4pt half-gap
+                        each side) so they keep the mobile 8pt rhythm and stay
+                        inside the content width; 44pt boxes with an 8pt row
+                        gap spread 7 dots across 356pt (overflowing 360dp
+                        phones) and made the active pill read as a stray dash. */}
+                    <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }} style={{ opacity: scrubbing ? 0 : 1 }}>
                       {derived.cards.length > 7 ? (
                         <AppText fontWeight="medium" fontSize={13} lineHeight={20} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
                           {`${displayIndex + 1} / ${derived.cards.length}`}
                         </AppText>
                       ) : (
-                        derived.cards.map((card, i) => (
-                          <TapBox
-                            key={card.assetId}
-                            onPress={() => pagerRef.current.settleCards(i)}
-                            hapticSelect
-                            layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-                          >
-                            <View
-                              layout={{ height: 8, width: i === displayIndex ? 26 : 8 }}
-                              style={{ background: i === displayIndex ? palette.gold : palette.hairline, cornerRadius: 4 }}
-                            />
-                          </TapBox>
-                        ))
+                        derived.cards.map((card, i) => {
+                          const active = i === displayIndex
+                          const dotW = active ? 26 : 8
+                          return (
+                            <TapBox
+                              key={card.assetId}
+                              onPress={() => pagerRef.current.settleCards(i)}
+                              hapticSelect
+                              layout={{ width: dotW + 8, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                            >
+                              <View
+                                layout={{ height: 8, width: dotW }}
+                                style={{ background: active ? palette.gold : palette.hairline, cornerRadius: 4 }}
+                              />
+                            </TapBox>
+                          )
+                        })
                       )}
                     </View>
                     {scrubbing ? (
