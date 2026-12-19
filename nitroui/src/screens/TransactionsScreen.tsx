@@ -15,6 +15,7 @@ import { SkeletonLine } from '../components/silver/skeleton'
 import { EmptyState, ErrorState, LoadingRows } from '../components/silver/screen-state'
 import { QuickAddSheet } from '../components/silver/quick-add'
 import { TransactionSheet } from '../components/transactions/transaction-sheet'
+import { RepeatSheet } from '../components/transactions/repeat-sheet'
 import { ConfirmDeleteModal } from '../components/modal/confirm-delete-modal'
 import { ErrorModal } from '../components/modal/error-modal'
 import { useErrorModal } from '../components/modal/useErrorModal'
@@ -86,8 +87,8 @@ import { addAppStateListener } from '../platform/app-state'
 //   no List equivalent, so headings scroll with the list (their opaque STICKY_BG
 //   fill is kept). Entrance/layout animations (FadeIn/LinearTransition) are dropped:
 //   the renderer has no reanimated equivalent in these cells.
-// - Repeating tab: DueRepeats section + RepeatList (bare) as mobile. RepeatSheet (the
-//   repeat editor mobile mounts) has no nitro port, so rows carry Stop only — no Edit.
+// - Repeating tab: DueRepeats section + RepeatList (bare) as mobile, with
+//   RepeatSheet (the repeat editor) for editing an active repeat.
 // - Capture entry aligns to mobile: no attention banner. The header flash button
 //   (with alert dot on capture issue) opens the setup sheet; the "Auto" marker sits
 //   in the row subtitle; possible duplicates carry mobile's chip, whose tap opens the
@@ -221,6 +222,7 @@ let onDuplicateTap: ((id: number) => void) | null = null
 let onSwitchTap: ((kind: ListKind) => void) | null = null
 let onDueTap: ((action: 'record' | 'skip' | 'skipAll', id: number) => void) | null = null
 let onStopTap: ((id: number) => void) | null = null
+let onEditRepeatTap: ((id: number) => void) | null = null
 let onShowMoreTap: (() => void) | null = null
 let onAddTap: (() => void) | null = null
 
@@ -583,7 +585,14 @@ const renderers: ListRenderers<Cells> = {
                   {r.subtitleLine}
                 </AppText>
               </View>
-              {/* No Edit: mobile's RepeatSheet has no nitro port yet (see header note). */}
+              <View
+                layout={{ minHeight: 44, justifyContent: 'center', paddingLeft: 12 }}
+                gestureRecognizers={[tapCached(`edit-repeat-${r.id}`, () => onEditRepeatTap?.(r.id))]}
+              >
+                <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
+                  Edit
+                </AppText>
+              </View>
               <View
                 layout={{ minHeight: 44, justifyContent: 'center', paddingLeft: 12 }}
                 gestureRecognizers={[tapCached(`stop-${r.id}`, () => onStopTap?.(r.id))]}
@@ -1140,6 +1149,7 @@ export function TransactionsScreen() {
   const [reviewBusy, setReviewBusy] = useState(false)
   const [dueBusyId, setDueBusyId] = useState<number | null>(null)
   const [confirmStopId, setConfirmStopId] = useState<number | null>(null)
+  const [editingRepeat, setEditingRepeat] = useState<Repeat | null>(null)
   const { error, isVisible, hideError, showError } = useErrorModal()
 
   const canCapture = captureMode() != null
@@ -1468,6 +1478,12 @@ export function TransactionsScreen() {
     }
   }
   onStopTap = (id) => void handleStopTap(id)
+  onEditRepeatTap = (id) => {
+    const r = repeats.find((row) => row.id === id)
+    if (!r) return
+    haptic.select()
+    setEditingRepeat(r)
+  }
 
   /** "Keep" on a possible duplicate: clears the server soft-flag (mobile Alert action). */
   const handleKeepDuplicate = async () => {
@@ -1588,6 +1604,11 @@ export function TransactionsScreen() {
         transaction={editingTxn}
         onClose={closeSheet}
         onSaved={handleSaved}
+      />
+      <RepeatSheet
+        visible={editingRepeat != null}
+        repeat={editingRepeat}
+        onClose={() => setEditingRepeat(null)}
       />
 
       <CaptureSetupSheet visible={setupOpen} onClose={() => setSetupOpen(false)} />

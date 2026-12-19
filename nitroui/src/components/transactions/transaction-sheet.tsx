@@ -113,7 +113,7 @@ const NO_LIABILITY = "none";
 /** Hide-amounts mask for displayed amounts in this sheet (same as hooks/use-format-rm). */
 const MASKED_AMOUNT = "RM****";
 
-type IconOption = { value: TransactionCategory; icon: string; label: string };
+export type IconOption = { value: TransactionCategory; icon: string; label: string };
 
 const EXPENSE_OPTIONS: IconOption[] = SPENDING_CATEGORIES.map((c) => ({
   value: c,
@@ -893,7 +893,7 @@ const TYPE_ICONS: Record<TransactionType, string> = {
 };
 
 /** Income / Expense / Transfer: three equal segments, every option one tap. */
-function TypeSwitch({ value, onChange }: { value: TransactionType; onChange: (t: TransactionType) => void }) {
+export function TypeSwitch({ value, onChange }: { value: TransactionType; onChange: (t: TransactionType) => void }) {
   return (
     <View layout={{ flexDirection: "row", gap: 8 }}>
       {TRANSACTION_TYPES.map((t) => (
@@ -985,7 +985,7 @@ const BUBBLE_GAP = 6;
  * from the fixed tile step + scroll offset (no onLayout in the renderer).
  * The chosen category's name is spelled out by the field label above.
  */
-function CategoryIconPicker({
+export function CategoryIconPicker({
   options,
   value,
   onChange,
@@ -1179,7 +1179,7 @@ function CategoryCell({
   );
 }
 
-function FrequencyChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+export function FrequencyChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   // Mobile haptics only when the frequency actually changes.
   return <Chip label={label} selected={selected} hapticOnTap={!selected} onPress={onPress} />;
 }
