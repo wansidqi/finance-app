@@ -19,11 +19,20 @@ import {
 export { Paths };
 
 function joinUri(base: string, ...parts: string[]): string {
-  return parts.reduce(
-    (uri, part) =>
-      part === "" ? uri : `${uri.replace(/\/+$/, "")}/${part.replace(/^\/+/, "")}`,
-    base,
-  );
+  // Percent-encode each path segment. Document names are freeform ("Interview
+  // Prep v2 — ….html"), and the native file system parses URIs with strict
+  // java.net.URI/URL — raw spaces or non-ASCII characters made write/read
+  // reject the path as "not a file:// URI".
+  return parts.reduce((uri, part) => {
+    if (part === "") return uri;
+    const encoded = part
+      .replace(/^\/+/, "")
+      .split("/")
+      .filter((segment) => segment !== "")
+      .map(encodeURIComponent)
+      .join("/");
+    return encoded === "" ? uri : `${uri.replace(/\/+$/, "")}/${encoded}`;
+  }, base);
 }
 
 function encodeBase64(bytes: Uint8Array): string {
