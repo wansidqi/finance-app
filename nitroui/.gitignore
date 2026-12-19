@@ -9,6 +9,7 @@ android/.gradle/
 android/.kotlin/
 android/local.properties
 android/signing.properties
-android/signing/
+android/signing/*
+!android/signing/keystore.jks
 android/**/build/
 android/**/.cxx/

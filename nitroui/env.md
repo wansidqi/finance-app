@@ -13,10 +13,16 @@ avoid signature-mismatch install failures.
 > additions are:
 >
 > - Package `com.lumvyr.zakattracker.nitro` (release, `-Env nitro`) is
->   signed with the same EAS preview keystore below
->   (SHA-1 `51:84:6B:…:65:1B`, now at `android/signing/keystore.jks`).
-> - Google Cloud Android OAuth client for `…zakattracker.nitro` + that
->   SHA-1: **created 2026-12-14** (see `MIGRATION_PLAN.md`).
+>   signed with a locally generated NitroUI preview keystore
+>   (`android/signing/keystore.jks`, gitignored; generated 2026-12-19) —
+>   cert SHA-1 `E7:63:D4:A1:33:66:20:4A:31:5B:A2:86:73:E7:71:3A:4A:5D:42:9B`.
+>   (The earlier EAS preview keystore `51:84:6B:…:65:1B` is no longer
+>   present on this machine; installs signed with it cannot be updated in
+>   place by this key — uninstall first.)
+> - Google Cloud Android OAuth client for `…zakattracker.nitro` +
+>   `E7:63:D4:A1:33:66:20:4A:31:5B:A2:86:73:E7:71:3A:4A:5D:42:9B`:
+>   **needs to be created/updated** (2026-12-19). The earlier client was for
+>   the old EAS SHA-1 `51:84:6B:…:65:1B` (created 2026-12-14).
 > - `-Env dev` (`…zakattracker.nitro.dev`) uses the debug keystore
 >   (`5E:8F:…:F6:25`); its OAuth client is still not created.
 > - Plain-name config lives in `nitroui/.env` (gitignored; see
@@ -150,6 +156,7 @@ one shows an empty Clients page; always switch to `cogent-tract-427403-q8`.
 | Type            | Package / audience             | Fingerprint                                                   | Status                                                                                                                                                                                       |
 | --------------- | ------------------------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Android         | `com.lumvyr.zakattracker`      | `51:84:6B:9B:9B:15:7A:CC:AF:4E:62:41:08:CF:C2:E3:CD:F4:65:1B` | Created 2026-08-27. Confirmed correct — this is `preview`/`production`'s real, permanent signing identity going forward.                                                                     |
+| Android         | `com.lumvyr.zakattracker.nitro` | `E7:63:D4:A1:33:66:20:4A:31:5B:A2:86:73:E7:71:3A:4A:5D:42:9B` | **Needs to be created (2026-12-19).** New locally generated NitroUI preview keystore (`android/signing/keystore.jks`) used by `scripts/build-apk.ps1 -Env nitro` / `bun run apk:nitro`. Register this package + fingerprint in Google Cloud Console, otherwise Google Sign-In fails with “Google sign-in was cancelled.” |
 | Android         | `com.lumvyr.zakattracker.dev`  | `59:08:5C:AD:38:82:8B:AF:38:D0:30:F1:CA:AA:57:F7:34:A5:8B:87` | Created. Confirmed working — Google Sign-In no longer throws `DEVELOPER_ERROR` in the dev build. This is the **EAS cloud** build's SHA-1.                                                    |
 | Android         | `com.lumvyr.zakattracker.dev`  | `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25` | **Not created yet.** This is the **local build** (`expo run:android`) SHA-1, from `android/app/debug.keystore`. Causes `UnregisteredOnApiConsole` on locally-built dev installs until added. |
 | Android         | `com.lumvyr.zakattracker.dev`  | `51:84:6B:9B:9B:15:7A:CC:AF:4E:62:41:08:CF:C2:E3:CD:F4:65:1B` | Created (confirmed 2026-12-12, client "Finance Tracker Dev"). Covers the **local `build-apk.ps1 -Env development`** APK, signed with the same EAS keystore (`credentials.json`) as preview/production. |

@@ -71,7 +71,7 @@ $apkName = if ($isRelease) { 'release APK' } else { 'debug APK (dev client)' }
 
 # Keystore SHA-1 of the EAS preview/production key (env.md in this folder). Only a
 # warning: a deliberately rotated upload key would trip it.
-$expectedSha1 = '51:84:6B:9B:9B:15:7A:CC:AF:4E:62:41:08:CF:C2:E3:CD:F4:65:1B'
+$expectedSha1 = 'E7:63:D4:A1:33:66:20:4A:31:5B:A2:86:73:E7:71:3A:4A:5D:42:9B'
 
 function Fail([string]$message) {
   throw $message
