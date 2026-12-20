@@ -21,12 +21,21 @@ export interface Ctx {
 export interface Result {
   status: number;
   body?: unknown;
+  /** When set, the response is these raw bytes instead of JSON. */
+  binary?: Uint8Array;
+  /** Content-Type for a binary result (defaults to application/octet-stream). */
+  contentType?: string;
 }
 
 export type Handler = (ctx: Ctx) => Promise<Result>;
 
 export function json(body: unknown, status = 200): Result {
   return { status, body };
+}
+
+/** Raw-bytes response (file downloads); Content-Length is filled in by startServer. */
+export function bytes(data: Uint8Array, contentType: string): Result {
+  return { status: 200, binary: data, contentType };
 }
 
 export function parseId(ctx: Ctx): number {
@@ -186,7 +195,14 @@ export function startServer(router: Router, port: number, onListening: () => voi
           return json({ error: "Internal server error" }, 500);
         })
         .then((out) => {
-          if (out.body === undefined) {
+          if (out.binary !== undefined) {
+            res.writeHead(out.status, {
+              "Content-Type": out.contentType ?? "application/octet-stream",
+              "Content-Length": String(out.binary.byteLength),
+              "X-Content-Type-Options": "nosniff",
+            });
+            res.end(out.binary);
+          } else if (out.body === undefined) {
             res.writeHead(out.status);
             res.end();
           } else {

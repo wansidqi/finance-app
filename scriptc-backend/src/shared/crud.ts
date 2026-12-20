@@ -194,20 +194,24 @@ export async function create(t: TableDef, userId: string, data: Record<string, u
   return getById(t, userId, id, q);
 }
 
-export async function update(t: TableDef, userId: string, id: number, data: Record<string, unknown>, q: Q = query): Promise<Row | null> {
+/** Applies the update without reading the row back (callers that do not need blobs can query metadata themselves). */
+export async function updateOnly(t: TableDef, userId: string, id: number, data: Record<string, unknown>, q: Q = query): Promise<void> {
   const { cols, vals } = collect(t, data);
-  if (cols.length > 0) {
-    const sets: string[] = [];
-    const params: unknown[] = [t.name];
-    for (let i = 0; i < cols.length; i++) {
-      sets.push("?? = " + vals[i].expr);
-      params.push(cols[i].name);
-      params.push(vals[i].value);
-    }
-    params.push(id);
-    params.push(userId);
-    await run("UPDATE ?? SET " + sets.join(", ") + " WHERE id = ? AND user_id = ?", params, q);
+  if (cols.length === 0) return;
+  const sets: string[] = [];
+  const params: unknown[] = [t.name];
+  for (let i = 0; i < cols.length; i++) {
+    sets.push("?? = " + vals[i].expr);
+    params.push(cols[i].name);
+    params.push(vals[i].value);
   }
+  params.push(id);
+  params.push(userId);
+  await run("UPDATE ?? SET " + sets.join(", ") + " WHERE id = ? AND user_id = ?", params, q);
+}
+
+export async function update(t: TableDef, userId: string, id: number, data: Record<string, unknown>, q: Q = query): Promise<Row | null> {
+  await updateOnly(t, userId, id, data, q);
   return getById(t, userId, id, q);
 }
 

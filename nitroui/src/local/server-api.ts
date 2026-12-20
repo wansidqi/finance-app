@@ -1,6 +1,7 @@
 import { getServerUrl, SUPPORTED_API_VERSION } from "./data-source";
 import { noteRemoteSuccess } from "./remote/offline";
 import { clearServerSession, getServerSession } from "./server-session";
+import { downloadFile, isFileSystemError } from "@/platform/file-system";
 
 /**
  * The one HTTP client the server-mode implementations (`local/remote/*.ts`) use.
@@ -119,6 +120,38 @@ export async function serverRequest<T = any>(method: string, path: string, body?
   }
   noteRemoteSuccess();
   return json as T;
+}
+
+/**
+ * Streams a binary response straight to a local file through the native file system
+ * (no JSON/base64, no JS-side bytes). Maps failures to ServerApiError so offline fallback
+ * and 404 handling match serverRequest.
+ */
+export async function serverDownloadFile(path: string, destUri: string): Promise<{ size: number; mimeType?: string }> {
+  const base = await getServerUrl();
+  if (!base) throw new ServerApiError(0, "No data server address is set. Enter your computer's IP address on the Backup screen.");
+  const session = getServerSession();
+  if (!session && !path.startsWith("/api/auth/")) throw new ServerApiError(0, "Not signed in.");
+  const headers: Record<string, string> = {
+    ...(session ? { authorization: `Bearer ${session.token}` } : {}),
+    "x-api-version": String(SUPPORTED_API_VERSION),
+  };
+  try {
+    const result = await downloadFile(`${base.replace(/\/+$/, "")}${path}`, destUri, { headers, overwrite: true });
+    noteRemoteSuccess();
+    return { size: result.size, ...(result.mimeType !== undefined ? { mimeType: result.mimeType } : {}) };
+  } catch (err) {
+    if (isFileSystemError(err) && err.code === "Network") {
+      const status = err.status ?? 0;
+      if (status === 401 && session) {
+        if (getServerSession()?.token === session.token) await clearServerSession();
+        throw new ServerApiError(401, SIGNED_OUT_MESSAGE);
+      }
+      if (status === 0) throw new ServerApiError(0, "Could not reach the server.");
+      throw new ServerApiError(status, `The server answered ${status}.`);
+    }
+    throw err;
+  }
 }
 
 export const serverGet = <T = any>(path: string, opts?: RequestOptions) => serverRequest<T>("GET", path, undefined, opts);

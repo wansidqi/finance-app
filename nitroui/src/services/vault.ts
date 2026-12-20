@@ -2,7 +2,8 @@ import {
   addVaultDocument as localAddVaultDocument,
   deleteVaultDocument as localDeleteVaultDocument,
   getAllDocuments,
-  getVaultDocumentData,
+  prepareVaultDocumentFile,
+  rememberVaultDocumentFile,
   updateVaultDocument as localUpdateVaultDocument,
 } from "@/local/vault-service";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,8 +32,11 @@ export const useAddVaultDocument = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ uri, ...rest }: AddVaultDocumentInput) => {
-      const bytes = await new File(uri).bytes();
-      return localAddVaultDocument({ ...rest, bytes });
+      // Read base64 natively: the wire protocol is base64 JSON, so no JS bytes/encode loop.
+      const data = await new File(uri).base64();
+      const created = await localAddVaultDocument({ ...rest, data });
+      await rememberVaultDocumentFile(created, uri);
+      return created;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: VAULT_KEY });
@@ -53,10 +57,13 @@ export const useUpdateVaultDocument = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, file, ...rest }: UpdateVaultDocumentInput) => {
-      const resolvedFile = file
-        ? { file_name: file.file_name, mime_type: file.mime_type, bytes: await new File(file.uri).bytes() }
-        : null;
-      return localUpdateVaultDocument(id, { ...rest, file: resolvedFile });
+      const data = file ? await new File(file.uri).base64() : null;
+      const updated = await localUpdateVaultDocument(id, {
+        ...rest,
+        file: file && data !== null ? { file_name: file.file_name, mime_type: file.mime_type, data } : null,
+      });
+      if (file && data !== null) await rememberVaultDocumentFile(updated, file.uri);
+      return updated;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: VAULT_KEY });
@@ -74,4 +81,4 @@ export const useDeleteVaultDocument = () => {
   });
 };
 
-export { getVaultDocumentData };
+export { prepareVaultDocumentFile };

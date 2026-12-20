@@ -155,6 +155,9 @@ $javaMajor = Get-JdkMajor $javaHome
 if ($null -eq $javaMajor) {
   Fail "Could not read the Java version from $javaHome. Install JDK 17 (Temurin) and set JAVA_HOME."
 }
+# Export the resolved JDK for Gradle too: when JAVA_HOME is unset or points at a
+# missing directory, Gradle's wrapper refuses even after the fallback above worked.
+$env:JAVA_HOME = $javaHome
 if ($javaMajor -lt 17) {
   Fail "JAVA_HOME is JDK $javaMajor; Gradle 8 / AGP 8 need JDK 17 or newer to run. Install JDK 17 (Temurin) and set JAVA_HOME."
 }

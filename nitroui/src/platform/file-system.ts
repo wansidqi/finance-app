@@ -1,12 +1,15 @@
 import {
   copyAsync,
   deleteAsync,
+  downloadAsync,
   getInfoAsync,
+  isFileSystemError,
   makeDirectoryAsync,
   readAsStringAsync,
   writeAsStringAsync,
   Paths,
 } from "nitro-ui-file-system";
+import type { DownloadResult } from "nitro-ui-file-system";
 
 /**
  * expo-file-system (new File/Directory API) subset used by the app, over
@@ -16,7 +19,17 @@ import {
  * await. Paths are `file://` URIs, matching nitro-ui-file-system.
  */
 
-export { Paths };
+export { Paths, isFileSystemError };
+export type { DownloadResult };
+
+/** Native HTTP download straight to a file (no JS-side bytes): overwrites `fileUri` when asked. */
+export function downloadFile(
+  url: string,
+  fileUri: string,
+  options?: { headers?: Record<string, string>; overwrite?: boolean },
+): Promise<DownloadResult> {
+  return downloadAsync(url, fileUri, options);
+}
 
 function joinUri(base: string, ...parts: string[]): string {
   // Percent-encode each path segment. Document names are freeform ("Interview
@@ -93,6 +106,11 @@ export class File {
   async bytes(): Promise<Uint8Array> {
     const base64 = await readAsStringAsync(this.uri, { encoding: "base64" });
     return decodeBase64(base64);
+  }
+
+  /** Native base64 read — for uploads that already travel as base64 JSON, so JS never decodes+re-encodes. */
+  async base64(): Promise<string> {
+    return readAsStringAsync(this.uri, { encoding: "base64" });
   }
 
   async text(): Promise<string> {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Image, ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 import { palette } from "../../constants/palette";
@@ -43,16 +43,34 @@ export function DocumentPreviewModal({ visible, uri, mimeType, onClose }: Props)
   const isImage = !!mimeType && mimeType.startsWith("image/");
 
   const [imageState, setImageState] = useState<ImageState>({ status: "loading" });
+  // Keep the last decoded image bytes: reopening the same preview skips the
+  // native read + base64 decode pass. Only one image is retained at a time.
+  const cachedImage = useRef<{ uri: string; bytes: Uint8Array } | null>(null);
+
+  // Drop the decoded copy when the preview closes: a later edit/replace can rewrite
+  // the staged file at the same URI, so only reuse it while this preview stays open.
+  useEffect(() => {
+    if (!visible) cachedImage.current = null;
+  }, [visible]);
 
   useEffect(() => {
     if (!visible || !isImage || !uri) return;
+    if (cachedImage.current?.uri === uri) {
+      setImageState({ status: "ready", bytes: cachedImage.current.bytes });
+      return;
+    }
     let cancelled = false;
     setImageState({ status: "loading" });
     void (async () => {
       try {
         const bytes = await new File(uri).bytes();
         if (cancelled) return;
-        setImageState(bytes.byteLength > 0 ? { status: "ready", bytes } : { status: "failed" });
+        if (bytes.byteLength > 0) {
+          cachedImage.current = { uri, bytes };
+          setImageState({ status: "ready", bytes });
+        } else {
+          setImageState({ status: "failed" });
+        }
       } catch {
         if (!cancelled) setImageState({ status: "failed" });
       }

@@ -139,7 +139,8 @@ d("offline write dedup (client_uuid)", () => {
     });
     expect(second.id).toBe(first.id);
     expect(second.file_name).toBe("p.pdf");
-    expect(second.data).toBe("aGk=");
+    expect(second).not.toHaveProperty("data");
+    expect((await vault.getById(user, second.id))?.data).toBe("aGk=");
     expect(((await vault.list(user)) as any[]).filter((v) => v.name === name).length).toBe(1);
 
     await expect(

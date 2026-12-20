@@ -26,8 +26,12 @@ function allTables(): TableDef[] {
   return out;
 }
 
-/** tables: optional comma-separated list of table names to export (any order; output is parents first). */
-export async function exportData(userId: string, tables: string | undefined): Promise<Row> {
+/**
+ * tables: optional comma-separated list of table names to export (any order; output is parents first).
+ * includeBlobs=false omits the file bytes for blob tables (metadata-only mirror pulls); the rows keep
+ * every other column.
+ */
+export async function exportData(userId: string, tables: string | undefined, includeBlobs: boolean = true): Promise<Row> {
   const all = allTables();
   let chosen: TableDef[] = [];
   if (tables === undefined || tables.trim() === "") {
@@ -44,13 +48,15 @@ export async function exportData(userId: string, tables: string | undefined): Pr
   const out = (await transaction(async (q) => {
     const result: Record<string, Row[]> = {};
     for (const t of chosen) {
-      const rows = hasBlob(t) ? await crud.listWithBlobs(t, userId, "id", q) : await crud.list(t, userId, "id", q);
+      const rows = hasBlob(t) && includeBlobs
+        ? await crud.listWithBlobs(t, userId, "id", q)
+        : await crud.list(t, userId, "id", q);
       for (const r of rows) {
         if (hasBlob(t)) {
-          // File bytes live in storage now: materialize them as base64 for the wire.
+          // File bytes live in storage now: materialize them as base64 for the wire when asked.
           const key = r.storage_key as string | null;
           delete r.storage_key;
-          if (key) {
+          if (includeBlobs && key) {
             const bytes = getObject(key);
             if (bytes === null) throw new Error("stored file is missing for " + t.name + " " + String(r.id));
             r.data = bytes.toString("base64");

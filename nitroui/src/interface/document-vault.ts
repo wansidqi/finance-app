@@ -1,6 +1,6 @@
 // Metadata only — never carries the BLOB bytes, so listing documents stays
-// cheap. Fetch bytes separately (getVaultDocumentData) only when a document
-// is actually opened for viewing.
+// cheap. File bytes are staged locally on demand (prepareVaultDocumentFile in
+// services/vault) only when a document is actually opened or downloaded.
 export interface VaultDocumentInterface {
   id: number;
   name: string;

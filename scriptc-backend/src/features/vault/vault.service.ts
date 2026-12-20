@@ -1,6 +1,6 @@
 import * as crud from "../../shared/crud";
 import type { Row } from "../../shared/crud";
-import { transaction } from "../../shared/db";
+import { query, transaction } from "../../shared/db";
 import { HttpError } from "../../shared/errors";
 import { base64Size } from "../../shared/blob";
 import { readString } from "../../shared/validate";
@@ -8,8 +8,21 @@ import type { Body } from "../../shared/validate";
 import { vaultDocumentsTable } from "./vault.model";
 import { assertFileQuota, deleteObject, getObject, newStorageKey, putObject } from "../../shared/storage";
 
-// Document vault: IDs, policies, warranties. Lists carry metadata only; the bytes
-// (base64) come from getById.
+// Document vault: IDs, policies, warranties. Lists and mutation responses carry metadata
+// only; bytes come from the raw GET /:id/file endpoint (the legacy GET /:id JSON endpoint
+// still materializes base64 for older app builds).
+
+const META_COLUMNS =
+  "id, category, name, file_name, mime_type, size_bytes, storage_key, expiry_date, note, folder, created_at, updated_at";
+
+/** A single row's metadata, shaped like the API (never selects the BLOB column). */
+async function metadataById(userId: string, id: number): Promise<Row | null> {
+  const rows = (await query(
+    `SELECT ${META_COLUMNS} FROM vault_documents WHERE id = ? AND user_id = ? LIMIT 1`,
+    [id, userId],
+  )) as Row[];
+  return rows.length > 0 ? crud.shape(vaultDocumentsTable, rows[0]) : null;
+}
 
 /** Newest first; metadata only. */
 export async function list(userId: string): Promise<Row[]> {
@@ -30,9 +43,35 @@ function withStoredBytes(row: Row): Row {
   return row;
 }
 
+/** Legacy JSON endpoint (base64 in the response) — kept for older app builds. */
 export async function getById(userId: string, id: number): Promise<Row | null> {
   const row = await crud.getById(vaultDocumentsTable, userId, id);
   return row === null ? null : withStoredBytes(row);
+}
+
+/** Raw bytes for the binary download endpoint. */
+export async function getFile(
+  userId: string,
+  id: number,
+): Promise<{ bytes: Buffer; mime_type: string; file_name: string } | null> {
+  const row = await metadataById(userId, id);
+  if (row === null) return null;
+  const key = row.storage_key as string | null;
+  delete row.storage_key;
+  const mimeType = typeof row.mime_type === "string" && row.mime_type !== "" ? row.mime_type : "application/octet-stream";
+  const fileName = typeof row.file_name === "string" ? row.file_name : "document";
+  if (key) {
+    const bytes = getObject(key);
+    if (bytes === null) throw new Error("stored file is missing for document " + String(row.id));
+    return { bytes, mime_type: mimeType, file_name: fileName };
+  }
+  // Legacy row: bytes live in the LONGBLOB data column. Read only that column, as base64 -> Buffer.
+  const legacy = (await query(
+    "SELECT REPLACE(TO_BASE64(data), CHAR(10), '') AS data FROM vault_documents WHERE id = ? AND user_id = ? LIMIT 1",
+    [id, userId],
+  )) as Row[];
+  if (legacy.length === 0) return null;
+  return { bytes: Buffer.from(String(legacy[0].data ?? ""), "base64"), mime_type: mimeType, file_name: fileName };
 }
 
 function requiredText(d: Body, k: string): string {
@@ -86,7 +125,9 @@ export async function create(userId: string, d: Body): Promise<Row | null> {
       return { id: newId, created: true };
     })) as { id: number; created: boolean };
     if (!result.created) deleteObject(key);
-    return getById(userId, result.id);
+    const row = await metadataById(userId, result.id);
+    if (row !== null) delete row.storage_key;
+    return row;
   } catch (err) {
     deleteObject(key);
     throw err;
@@ -112,7 +153,7 @@ export async function update(userId: string, id: number, d: Body): Promise<Row |
     patch.size_bytes = fileSize;
     fileData = f.data;
   }
-  const existing = await crud.getById(vaultDocumentsTable, userId, id);
+  const existing = await metadataById(userId, id);
   if (existing === null) return null;
 
   let newKey: string | null = null;
@@ -124,13 +165,15 @@ export async function update(userId: string, id: number, d: Body): Promise<Row |
     patch.storage_key = newKey;
   }
   try {
-    const updated = await crud.update(vaultDocumentsTable, userId, id, patch);
+    await crud.updateOnly(vaultDocumentsTable, userId, id, patch);
+    const updated = await metadataById(userId, id);
     if (updated === null) {
       if (newKey !== null) deleteObject(newKey);
       return null;
     }
     if (newKey !== null) deleteObject(existing.storage_key as string | null);
-    return withStoredBytes(updated);
+    delete updated.storage_key;
+    return updated;
   } catch (err) {
     if (newKey !== null) deleteObject(newKey);
     throw err;
@@ -138,7 +181,7 @@ export async function update(userId: string, id: number, d: Body): Promise<Row |
 }
 
 export async function remove(userId: string, id: number): Promise<void> {
-  const row = await crud.getById(vaultDocumentsTable, userId, id);
+  const row = await metadataById(userId, id);
   await crud.remove(vaultDocumentsTable, userId, id);
   if (row !== null) deleteObject(row.storage_key as string | null);
 }

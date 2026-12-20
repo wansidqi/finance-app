@@ -36,10 +36,9 @@ const isPreviewable = (mimeType: string) =>
 type Props = {
   visible: boolean;
   onClose: () => void;
-  onSaved: () => void;
 };
 
-export function AddDocumentSheet({ visible, onClose, onSaved }: Props) {
+export function AddDocumentSheet({ visible, onClose }: Props) {
   const { error, isVisible, hideError, showError } = useErrorModal();
   const { mutateAsync: addDocument } = useAddVaultDocument();
   const { data: existingDocuments = [] } = useGetVaultDocuments();
@@ -96,7 +95,6 @@ export function AddDocumentSheet({ visible, onClose, onSaved }: Props) {
         folder: folder.trim() || null,
       });
       haptic.success();
-      onSaved();
       onClose();
     } catch (err) {
       showFailure(err, "Failed to save document");

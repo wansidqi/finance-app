@@ -1,6 +1,6 @@
 import { HttpError } from "../../shared/errors";
 import { currentUserId } from "../../shared/auth";
-import { json, parseBody, parseId } from "../../shared/http";
+import { bytes, json, parseBody, parseId } from "../../shared/http";
 import type { Ctx, Result } from "../../shared/http";
 import * as vaultService from "./vault.service";
 
@@ -15,6 +15,12 @@ export async function list(ctx: Ctx): Promise<Result> {
 
 export async function getById(ctx: Ctx): Promise<Result> {
   return json(found(await vaultService.getById(currentUserId(ctx), parseId(ctx))));
+}
+
+/** Raw file bytes (no base64/JSON wrapper) for the app's cache download. */
+export async function getFile(ctx: Ctx): Promise<Result> {
+  const file = found(await vaultService.getFile(currentUserId(ctx), parseId(ctx)));
+  return bytes(file.bytes, file.mime_type);
 }
 
 export async function create(ctx: Ctx): Promise<Result> {

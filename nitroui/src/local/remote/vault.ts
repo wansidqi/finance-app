@@ -1,6 +1,5 @@
 import { VaultDocumentInterface } from "@/interface/document-vault";
-import { base64ToBytes, bytesToBase64 } from "@/services/base64";
-import { ServerApiError, serverDelete, serverGet, serverPost, serverPut } from "../server-api";
+import { ServerApiError, serverDelete, serverDownloadFile, serverGet, serverPost, serverPut } from "../server-api";
 
 function toDoc(r: any): VaultDocumentInterface {
   return {
@@ -13,7 +12,7 @@ function toDoc(r: any): VaultDocumentInterface {
     note: r.note ?? null,
     folder: r.folder ?? null,
     created_at: r.created_at,
-    updated_at: r.updated_at,
+    updated_at: r.updated_at ?? undefined,
   };
 }
 
@@ -22,10 +21,11 @@ export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
   return rows.map(toDoc);
 }
 
-export async function getVaultDocumentData(id: number): Promise<{ mime_type: string; file_name: string; data: Uint8Array } | null> {
+/** Downloads the raw file bytes straight to `destUri` via the native file system. 404 -> null. */
+export async function downloadVaultDocumentFile(id: number, destUri: string): Promise<{ mimeType?: string } | null> {
   try {
-    const r = await serverGet<any>(`/api/vault/${id}`);
-    return { mime_type: r.mime_type, file_name: r.file_name, data: base64ToBytes(r.data) };
+    const result = await serverDownloadFile(`/api/vault/${id}/file`, destUri);
+    return { mimeType: result.mimeType };
   } catch (err) {
     if (err instanceof ServerApiError && err.status === 404) return null;
     throw err;
@@ -36,7 +36,8 @@ export async function addVaultDocument(data: {
   name: string;
   file_name: string;
   mime_type: string;
-  bytes: Uint8Array;
+  /** Base64 of the file bytes (read natively, never round-tripped through JS bytes). */
+  data: string;
   expiry_date?: string | null;
   note?: string | null;
   folder?: string | null;
@@ -47,7 +48,7 @@ export async function addVaultDocument(data: {
     name: data.name,
     file_name: data.file_name,
     mime_type: data.mime_type,
-    data: bytesToBase64(data.bytes),
+    data: data.data,
     expiry_date: data.expiry_date ?? null,
     note: data.note ?? null,
     folder: data.folder ?? null,
@@ -63,7 +64,7 @@ export async function updateVaultDocument(
     expiry_date?: string | null;
     note?: string | null;
     folder?: string | null;
-    file?: { file_name: string; mime_type: string; bytes: Uint8Array } | null;
+    file?: { file_name: string; mime_type: string; data: string } | null;
   },
 ): Promise<VaultDocumentInterface> {
   const body: Record<string, unknown> = {
@@ -76,7 +77,7 @@ export async function updateVaultDocument(
     body.file = {
       file_name: data.file.file_name,
       mime_type: data.file.mime_type,
-      data: bytesToBase64(data.file.bytes),
+      data: data.file.data,
     };
   }
   return toDoc(await serverPut<any>(`/api/vault/${id}`, body));

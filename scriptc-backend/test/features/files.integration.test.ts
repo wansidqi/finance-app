@@ -29,6 +29,8 @@ d("receipts, vault and backup against a database", () => {
   let txns: typeof import("../../src/features/transactions/transactions.service");
   let dbm: typeof import("../../src/shared/db");
   let storage: typeof import("../../src/shared/storage");
+  let crud: typeof import("../../src/shared/crud");
+  let vaultModel: typeof import("../../src/features/vault/vault.model");
   let cfg: typeof import("../../src/shared/config").config;
   const user = "files-" + Date.now();
   const other = user + "-b";
@@ -44,6 +46,8 @@ d("receipts, vault and backup against a database", () => {
     txns = await import("../../src/features/transactions/transactions.service");
     dbm = await import("../../src/shared/db");
     storage = await import("../../src/shared/storage");
+    crud = await import("../../src/shared/crud");
+    vaultModel = await import("../../src/features/vault/vault.model");
     cfg = (await import("../../src/shared/config")).config;
   });
 
@@ -79,6 +83,8 @@ d("receipts, vault and backup against a database", () => {
     const a = await vault.create(user, { name: "Passport", file_name: "p.pdf", mime_type: "application/pdf", data: "aGk=", expiry_date: "2030-01-01", note: "renew", folder: "ID" });
     const b = await vault.create(user, { name: "Car policy", file_name: "c.pdf", mime_type: "application/pdf", data: "aGVsbG8=" });
     expect(a).toMatchObject({ category: "document", size_bytes: 2, folder: "ID", expiry_date: "2030-01-01" });
+    expect(a).not.toHaveProperty("data");
+    expect(a).not.toHaveProperty("storage_key");
     expect(b).toMatchObject({ expiry_date: null, note: null, folder: null });
 
     const list = await vault.list(user);
@@ -87,10 +93,18 @@ d("receipts, vault and backup against a database", () => {
     expect(await vault.list(other)).toEqual([]);
 
     const renamed = await vault.update(user, a?.id as number, { name: "Passport 2" });
-    expect(renamed).toMatchObject({ name: "Passport 2", expiry_date: null, note: null, folder: null, size_bytes: 2, data: "aGk=" });
+    expect(renamed).toMatchObject({ name: "Passport 2", expiry_date: null, note: null, folder: null, size_bytes: 2 });
+    expect(renamed).not.toHaveProperty("data");
+    expect((await vault.getById(user, a?.id as number))?.data).toBe("aGk=");
 
     const swapped = await vault.update(user, a?.id as number, { name: "Passport 2", file: { file_name: "new.png", mime_type: "image/png", data: "aGVsbG8=" } });
-    expect(swapped).toMatchObject({ file_name: "new.png", mime_type: "image/png", size_bytes: 5, data: "aGVsbG8=" });
+    expect(swapped).toMatchObject({ file_name: "new.png", mime_type: "image/png", size_bytes: 5 });
+    expect(swapped).not.toHaveProperty("data");
+    const file = await vault.getFile(user, a?.id as number);
+    expect(file?.bytes.toString()).toBe("hello");
+    expect(file?.mime_type).toBe("image/png");
+    expect(file?.file_name).toBe("new.png");
+    expect(await vault.getFile(other, a?.id as number)).toBeNull();
     await expect(vault.update(user, a?.id as number, { name: "x", file: { file_name: "n", mime_type: "m", data: "zz" } })).rejects.toThrow(/base64/);
     expect(await vault.update(other, a?.id as number, { name: "hijack" })).toBeNull();
     expect((await vault.getById(user, a?.id as number))?.name).toBe("Passport 2");
@@ -127,6 +141,22 @@ d("receipts, vault and backup against a database", () => {
     // A missing object is a loud error, never an empty file.
     storage.deleteObject(keyRows2[0].storage_key);
     await expect(vault.getById(user, doc.id)).rejects.toThrow(/missing/);
+    await expect(vault.getFile(user, doc.id)).rejects.toThrow(/missing/);
+  });
+
+  test("vault: getFile serves a legacy row whose bytes still live in the data column", async () => {
+    const legacy = await crud.create(vaultModel.vaultDocumentsTable, user, {
+      category: "document",
+      name: "Legacy",
+      file_name: "old.txt",
+      mime_type: "text/plain",
+      size_bytes: 5,
+      data: "aGVsbG8=",
+    });
+    const file = await vault.getFile(user, legacy?.id as number);
+    expect(file?.bytes.toString()).toBe("hello");
+    expect(file?.mime_type).toBe("text/plain");
+    expect(file?.file_name).toBe("old.txt");
   });
 
   test("per-user file quota counts receipts and vault together", async () => {

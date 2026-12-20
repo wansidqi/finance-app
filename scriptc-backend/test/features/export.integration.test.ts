@@ -66,6 +66,14 @@ d("exporting a user's data", () => {
     expect(out.tables.vault_documents[0].data).toBe("aGk=");
   });
 
+  test("metadata-only export omits file bytes but keeps the rest of the row", async () => {
+    const out = (await exp.exportData(user, "receipt_attachments,vault_documents", false)) as any;
+    expect(out.tables.receipt_attachments[0]).not.toHaveProperty("data");
+    expect(out.tables.vault_documents[0]).not.toHaveProperty("data");
+    expect(out.tables.receipt_attachments[0].file_name).toBe("r.png");
+    expect(out.tables.vault_documents[0].name).toBe("Passport");
+  });
+
   test("another user's export is empty", async () => {
     const out = (await exp.exportData(user + "-other", undefined)) as any;
     for (const k of Object.keys(out.counts)) expect(out.counts[k]).toBe(0);

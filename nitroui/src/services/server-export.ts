@@ -86,18 +86,24 @@ async function get(path: string): Promise<{ tables: Record<string, Rows> }> {
   return { tables: json.tables };
 }
 
-/** Downloads everything that would be copied. Files come one table per request (they are large). */
+/**
+ * Downloads everything that would be copied. Files come one table per request (they are large).
+ * includeBlobs=false asks for metadata only on blob tables (blobs=0), so the periodic mirror
+ * refresh never re-downloads and base64-decodes every receipt/vault file.
+ */
 export async function downloadServerData(
   onProgress?: (p: ServerCopyProgress) => void,
   tables: ReplacedTable[] = REPLACED_TABLES,
+  opts?: { includeBlobs?: boolean },
 ): Promise<Record<string, Rows>> {
+  const includeBlobs = opts?.includeBlobs !== false;
   const plain = tables.filter((t) => !t.blob).map((t) => t.name);
   const out: Record<string, Rows> = {};
   onProgress?.({ step: "download" });
   Object.assign(out, (await get(`/api/export?tables=${plain.join(",")}`)).tables);
   for (const t of tables.filter((x) => x.blob)) {
     onProgress?.({ step: "download", table: t.name });
-    Object.assign(out, (await get(`/api/export?tables=${t.name}`)).tables);
+    Object.assign(out, (await get(`/api/export?tables=${t.name}${includeBlobs ? "" : "&blobs=0"}`)).tables);
   }
   for (const t of tables) {
     if (!Array.isArray(out[t.name])) throw new Error(`The server did not send ${t.name}.`);
@@ -144,10 +150,11 @@ function countRows(data: Record<string, Rows>, tables: ReplacedTable[]): number 
 export async function copyServerDataToDevice(
   snapshot: () => Promise<void>,
   onProgress?: (p: ServerCopyProgress) => void,
-  opts?: { tables?: ReplacedTable[]; rotateSourceId?: boolean },
+  opts?: { tables?: ReplacedTable[]; rotateSourceId?: boolean; includeBlobs?: boolean },
 ): Promise<ServerCopyReport> {
   const tables = opts?.tables ?? REPLACED_TABLES;
-  const data = await downloadServerData(onProgress, tables);
+  const metadataOnly = opts?.includeBlobs === false;
+  const data = await downloadServerData(onProgress, tables, { includeBlobs: !metadataOnly });
   if (countRows(data, tables) === 0) {
     throw new Error("The server has no data for this phone yet. Move this phone's data to the server first; nothing was changed.");
   }
@@ -162,7 +169,18 @@ export async function copyServerDataToDevice(
     for (const t of [...tables].reverse()) {
       const before = await txn.getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t.name}`);
       report.replaced[t.name] = before?.n ?? 0;
-      await txn.runAsync(`DELETE FROM ${t.name}`);
+      if (metadataOnly && t.blob) {
+        // Metadata-only blob refresh: delete only rows the server no longer has, then upsert
+        // the rest below WITHOUT touching `data`, so existing file bytes are never re-read,
+        // re-encoded or rewritten into SQLite.
+        const ids = data[t.name]
+          .map((r) => Number(r.id))
+          .filter((id) => Number.isFinite(id));
+        if (ids.length === 0) await txn.runAsync(`DELETE FROM ${t.name}`);
+        else await txn.runAsync(`DELETE FROM ${t.name} WHERE id NOT IN (${ids.map(() => "?").join(", ")})`, ...ids);
+      } else {
+        await txn.runAsync(`DELETE FROM ${t.name}`);
+      }
     }
     for (const t of tables) {
       onProgress?.({ step: "write", table: t.name });
@@ -170,10 +188,29 @@ export async function copyServerDataToDevice(
       const columns = info.map((c) => c.name);
       for (const row of data[t.name]) {
         const { names, values } = toDeviceRow(row, columns);
-        await txn.runAsync(
-          `INSERT INTO ${t.name} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`,
-          ...(values as any[]),
-        );
+        if (metadataOnly && t.blob) {
+          // New rows get an empty placeholder; existing rows keep their data column via
+          // the conflict-clause update (which excludes `data`). If an older server ignored
+          // blobs=0 and sent bytes anyway, update `data` normally.
+          const serverSentData = names.indexOf("data") >= 0;
+          if (columns.indexOf("data") >= 0 && !serverSentData) {
+            names.push("data");
+            values.push(new Uint8Array(0));
+          }
+          const updateCols = names.filter((name) => name !== "data" || serverSentData);
+          const conflict = updateCols.length > 0
+            ? ` ON CONFLICT(id) DO UPDATE SET ${updateCols.map((name) => `${name} = excluded.${name}`).join(", ")}`
+            : " ON CONFLICT(id) DO NOTHING";
+          await txn.runAsync(
+            `INSERT INTO ${t.name} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})${conflict}`,
+            ...(values as any[]),
+          );
+        } else {
+          await txn.runAsync(
+            `INSERT INTO ${t.name} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`,
+            ...(values as any[]),
+          );
+        }
       }
       report.tables[t.name] = data[t.name].length;
     }
@@ -333,7 +370,7 @@ export async function refreshServerMirror(): Promise<boolean> {
     }
     const last = await getLastMirrorAt();
     if (last && flushed === 0 && Date.now() - new Date(last).getTime() < MIRROR_REFRESH_TTL_MS) return false;
-    await copyServerDataToDevice(async () => {}, undefined, { tables: MIRROR_TABLES, rotateSourceId: false });
+    await copyServerDataToDevice(async () => {}, undefined, { tables: MIRROR_TABLES, rotateSourceId: false, includeBlobs: false });
     return true;
   } catch {
     return false;

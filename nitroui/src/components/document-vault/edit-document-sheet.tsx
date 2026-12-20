@@ -30,10 +30,9 @@ type Props = {
   visible: boolean;
   document: VaultDocumentInterface | null;
   onClose: () => void;
-  onSaved: () => void;
 };
 
-export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props) {
+export function EditDocumentSheet({ visible, document, onClose }: Props) {
   const { error, isVisible, hideError, showError } = useErrorModal();
   const { mutateAsync: updateDocument } = useUpdateVaultDocument();
   const { data: existingDocuments = [] } = useGetVaultDocuments();
@@ -90,7 +89,6 @@ export function EditDocumentSheet({ visible, document, onClose, onSaved }: Props
           : null,
       });
       haptic.success();
-      onSaved();
       onClose();
     } catch (err) {
       showFailure(err, "Failed to save document");

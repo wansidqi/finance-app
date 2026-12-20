@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { memo, useMemo, useRef } from "react";
 import { TapGestureRecognizer, View } from "nitro-ui-renderer";
 import { formatSize } from "../../constants/format";
 import { palette } from "../../constants/palette";
@@ -30,13 +30,20 @@ function typeLabel(mime: string): string {
 type Props = {
   doc: VaultDocumentInterface;
   isBusy: boolean;
-  onPreview: () => void;
-  onDownload: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
+  onPreview: (doc: VaultDocumentInterface) => void;
+  onDownload: (doc: VaultDocumentInterface) => void;
+  onEdit: (doc: VaultDocumentInterface) => void;
+  onDelete: (doc: VaultDocumentInterface) => void;
 };
 
-export function DocumentListItem({ doc, isBusy, onPreview, onDownload, onEdit, onDelete }: Props) {
+export const DocumentListItem = memo(function DocumentListItem({
+  doc,
+  isBusy,
+  onPreview,
+  onDownload,
+  onEdit,
+  onDelete,
+}: Props) {
   const expiryDays = doc.expiry_date ? daysUntil(doc.expiry_date) : null;
   const isExpired = expiryDays !== null && expiryDays < 0;
   const isExpiringSoon = expiryDays !== null && expiryDays >= 0 && expiryDays <= 30;
@@ -81,16 +88,16 @@ export function DocumentListItem({ doc, isBusy, onPreview, onDownload, onEdit, o
         ) : null}
 
         <View layout={{ marginTop: 4, flexDirection: "row", alignItems: "center", gap: 20 }}>
-          <RowAction label="Preview" color={palette.verdigrisLt} disabled={isBusy} onPress={onPreview} />
-          <RowAction label="Download" color={palette.verdigrisLt} disabled={isBusy} onPress={onDownload} />
-          <RowAction label="Edit" color={palette.verdigrisLt} disabled={isBusy} onPress={onEdit} />
+          <RowAction label="Preview" color={palette.verdigrisLt} disabled={isBusy} onPress={() => onPreview(doc)} />
+          <RowAction label="Download" color={palette.verdigrisLt} disabled={isBusy} onPress={() => onDownload(doc)} />
+          <RowAction label="Edit" color={palette.verdigrisLt} disabled={isBusy} onPress={() => onEdit(doc)} />
           <View layout={{ flex: 1 }} />
-          <RowAction label="Delete" color={palette.ember} disabled={isBusy} onPress={onDelete} />
+          <RowAction label="Delete" color={palette.ember} disabled={isBusy} onPress={() => onDelete(doc)} />
         </View>
       </View>
     </View>
   );
-}
+});
 
 // min-h-[44px] text action (mobile TouchableOpacity + semibold 14/20 label).
 function RowAction({

@@ -1,5 +1,6 @@
 import { VaultDocumentInterface } from "@/interface/document-vault";
-import { bytesToBase64 } from "@/services/base64";
+import { base64ToBytes } from "@/services/base64";
+import { Directory, File, Paths } from "@/platform/file-system";
 import { getDb } from "./db";
 import * as remote from "./remote/vault";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
@@ -21,34 +22,143 @@ export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
   );
 }
 
-/** Loads a single document's bytes — kept separate from list/metadata reads so those never pull BLOB data. */
-export async function getVaultDocumentData(
-  id: number,
-): Promise<{ mime_type: string; file_name: string; data: Uint8Array } | null> {
+export type PreparedVaultFile = { uri: string; mime_type: string; file_name: string };
+
+const CACHE_DIR_NAME = "vault-document-view";
+
+async function ensureCacheDir(): Promise<Directory> {
+  const dir = new Directory(Paths.cache, CACHE_DIR_NAME);
+  await dir.create({ intermediates: true });
+  return dir;
+}
+
+function cacheFileFor(dir: Directory, doc: Pick<VaultDocumentInterface, "id" | "file_name">): File {
+  return new File(dir, `${doc.id}-${doc.file_name}`);
+}
+
+async function isCacheValid(file: File, doc: VaultDocumentInterface): Promise<boolean> {
   try {
-    return await remote.getVaultDocumentData(id);
+    return (await file.exists()) && (await file.size()) === Number(doc.size_bytes);
+  } catch {
+    return false;
+  }
+}
+
+function toBytes(data: unknown): Uint8Array {
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return new Uint8Array(0);
+}
+
+/** Compare local (SQLite 'YYYY-MM-DD HH:MM:SS') and server (ISO) stamps at second precision. */
+function stampDigits(value?: string | null): string {
+  return value ? value.replace(/\D/g, "").slice(0, 14) : "";
+}
+
+function stampsMatch(local?: string | null, server?: string | null): boolean {
+  if (!local || !server) return true;
+  const a = stampDigits(local);
+  const b = stampDigits(server);
+  return a === "" || b === "" || a === b;
+}
+
+interface LocalFileRow {
+  mime_type: string;
+  file_name: string;
+  size_bytes: number;
+  data: unknown;
+  updated_at?: string | null;
+}
+
+async function localFileRow(id: number): Promise<LocalFileRow | null> {
+  try {
+    const db = await getDb();
+    const row = await db.getFirstAsync<LocalFileRow>(
+      "SELECT mime_type, file_name, size_bytes, data, updated_at FROM vault_documents WHERE id = ?",
+      id,
+    );
+    return row ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function localRowMatches(doc: VaultDocumentInterface, row: LocalFileRow): boolean {
+  if (row.file_name !== doc.file_name || row.mime_type !== doc.mime_type) return false;
+  if (Number(row.size_bytes) !== Number(doc.size_bytes)) return false;
+  if (!stampsMatch(row.updated_at, doc.updated_at)) return false;
+  return toBytes(row.data).byteLength === Number(doc.size_bytes);
+}
+
+/**
+ * Prepares a local file URI for preview/download, preferring local data:
+ * 1. an already-cached file whose size matches the document metadata;
+ * 2. the SQLite mirror's bytes when the mirror row matches the document;
+ * 3. a native binary download from GET /api/vault/:id/file straight into the cache file.
+ * Returns null when no bytes are available (e.g. offline with no mirror copy).
+ */
+export async function prepareVaultDocumentFile(doc: VaultDocumentInterface): Promise<PreparedVaultFile | null> {
+  const dir = await ensureCacheDir();
+  const file = cacheFileFor(dir, doc);
+  if (await isCacheValid(file, doc)) {
+    return { uri: file.uri, mime_type: doc.mime_type, file_name: doc.file_name };
+  }
+
+  let local: LocalFileRow | null = null;
+  try {
+    local = await localFileRow(doc.id);
+  } catch {
+    local = null;
+  }
+  if (local && localRowMatches(doc, local)) {
+    try {
+      await file.write(toBytes(local.data));
+      return { uri: file.uri, mime_type: doc.mime_type, file_name: doc.file_name };
+    } catch {
+      // Fall through to the server download if the local write failed.
+    }
+  }
+
+  try {
+    const downloaded = await remote.downloadVaultDocumentFile(doc.id, file.uri);
+    if (!downloaded) return null;
+    return { uri: file.uri, mime_type: downloaded.mimeType ?? doc.mime_type, file_name: doc.file_name };
   } catch (err) {
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
+    return null;
   }
-  const db = await getDb();
-  const row = await db.getFirstAsync<{ mime_type: string; file_name: string; data: Uint8Array }>(
-    "SELECT mime_type, file_name, data FROM vault_documents WHERE id = ?",
-    id,
-  );
-  return row ?? null;
+}
+
+/** Copies a freshly picked file (add/replace) into the cache so the next preview needs no download. */
+export async function rememberVaultDocumentFile(doc: VaultDocumentInterface, sourceUri: string): Promise<void> {
+  let dir: Directory;
+  try {
+    dir = await ensureCacheDir();
+  } catch {
+    return;
+  }
+  const file = cacheFileFor(dir, doc);
+  try {
+    await new File(sourceUri).copy(file);
+  } catch {
+    // Source wasn't a readable file:// URI (or copy failed): drop any stale cache entry for this path.
+    await file.delete().catch(() => undefined);
+  }
 }
 
 /**
  * Server mode: try the server first. Offline, store the document locally and
- * queue the upload — the bytes are read back from the local row into the
- * queued payload, so the flush sends exactly what is on this phone.
+ * queue the upload — the queued payload carries the same base64 bytes that were
+ * picked (read natively), and on flush the server dedups on the client UUID.
  */
 export async function addVaultDocument(data: {
   name: string;
   file_name: string;
   mime_type: string;
-  bytes: Uint8Array;
+  /** Base64 of the picked file's bytes. */
+  data: string;
   expiry_date?: string | null;
   note?: string | null;
   folder?: string | null;
@@ -58,17 +168,12 @@ export async function addVaultDocument(data: {
   } catch (err) {
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
-    const created = await addVaultDocumentLocal(data);
-    const db = await getDb();
-    const stored = await db.getFirstAsync<{ data: Uint8Array }>(
-      "SELECT data FROM vault_documents WHERE id = ?",
-      created.id,
-    );
+    const created = await addVaultDocumentLocal({ ...data, bytes: base64ToBytes(data.data) });
     await enqueueOp("createVaultDocument", {
       name: created.name,
       file_name: created.file_name,
       mime_type: created.mime_type,
-      data: bytesToBase64(new Uint8Array(stored?.data ?? data.bytes)),
+      data: data.data,
       expiry_date: created.expiry_date,
       note: created.note,
       folder: created.folder,
@@ -119,7 +224,7 @@ export async function updateVaultDocument(
     expiry_date?: string | null;
     note?: string | null;
     folder?: string | null;
-    file?: { file_name: string; mime_type: string; bytes: Uint8Array } | null;
+    file?: { file_name: string; mime_type: string; data: string } | null;
   },
 ): Promise<VaultDocumentInterface> {
   try {
@@ -127,7 +232,15 @@ export async function updateVaultDocument(
   } catch (err) {
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
-    const updated = await updateVaultDocumentLocal(id, data);
+    const updated = await updateVaultDocumentLocal(id, {
+      name: data.name,
+      expiry_date: data.expiry_date,
+      note: data.note,
+      folder: data.folder,
+      file: data.file
+        ? { file_name: data.file.file_name, mime_type: data.file.mime_type, bytes: base64ToBytes(data.file.data) }
+        : null,
+    });
     await enqueueOp("updateVaultDocument", {
       documentId: id,
       name: data.name,
@@ -135,7 +248,7 @@ export async function updateVaultDocument(
       note: data.note ?? null,
       folder: data.folder ?? null,
       file: data.file
-        ? { file_name: data.file.file_name, mime_type: data.file.mime_type, data: bytesToBase64(data.file.bytes) }
+        ? { file_name: data.file.file_name, mime_type: data.file.mime_type, data: data.file.data }
         : null,
     });
     return updated;

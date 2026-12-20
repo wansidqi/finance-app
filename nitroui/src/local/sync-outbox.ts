@@ -416,7 +416,7 @@ export async function flushSyncOutbox(): Promise<number> {
             name: p.name,
             file_name: p.file_name,
             mime_type: p.mime_type,
-            bytes: base64ToBytes(p.data),
+            data: p.data,
             expiry_date: p.expiry_date ?? null,
             note: p.note ?? null,
             folder: p.folder ?? null,
@@ -450,7 +450,7 @@ export async function flushSyncOutbox(): Promise<number> {
             note: p.note ?? null,
             folder: p.folder ?? null,
             file: p.file
-              ? { file_name: p.file.file_name, mime_type: p.file.mime_type, bytes: base64ToBytes(p.file.data) }
+              ? { file_name: p.file.file_name, mime_type: p.file.mime_type, data: p.file.data }
               : null,
           });
         } else if (row.kind === "deleteVaultDocument") {

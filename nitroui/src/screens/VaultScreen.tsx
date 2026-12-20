@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 import { ScrollView, ScrollViewContent, TapGestureRecognizer, TextInput, View } from 'nitro-ui-renderer'
 import { Share } from 'nitro-ui-share'
 import { AppText } from '../components/silver/app-text'
@@ -21,8 +21,7 @@ import { ErrorState } from '../components/silver/screen-state'
 import { CONTENT_INSET, palette } from '../constants/palette'
 import { haptic } from '../constants/motion'
 import type { VaultDocumentInterface } from '../interface/document-vault'
-import { getVaultDocumentData, useDeleteVaultDocument, useGetVaultDocuments } from '../services/vault'
-import { Directory, File, Paths } from '../platform/file-system'
+import { prepareVaultDocumentFile, useDeleteVaultDocument, useGetVaultDocuments } from '../services/vault'
 import { goBack } from '../hooks/use-destination-nav'
 
 // Pixel-exact port of mobile/components/document-vault/index.tsx onto nitro
@@ -103,46 +102,38 @@ export function VaultScreen() {
     void refetch()
   }, [refetch])
 
+  // Filtering/grouping follows the deferred query so typing stays responsive while
+  // long lists re-render; the list rows themselves are memoized.
+  const deferredQuery = useDeferredValue(query)
+  const searchTerm = deferredQuery.trim().toLowerCase()
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return documents
-    return documents.filter((d) => d.name.toLowerCase().includes(q) || (d.note ?? '').toLowerCase().includes(q))
-  }, [documents, query])
+    if (!searchTerm) return documents
+    return documents.filter((d) => d.name.toLowerCase().includes(searchTerm) || (d.note ?? '').toLowerCase().includes(searchTerm))
+  }, [documents, searchTerm])
 
   // Grouping only makes sense while browsing — an active search shows flat matches.
   const { groups, ungrouped } = useMemo(
-    () => (query.trim() ? { groups: [] as FolderGroup[], ungrouped: filtered } : groupByFolder(filtered)),
-    [filtered, query],
+    () => (searchTerm ? { groups: [] as FolderGroup[], ungrouped: filtered } : groupByFolder(filtered)),
+    [filtered, searchTerm],
   )
-
-  // Scratch space for a document's bytes while previewing/downloading.
-  const writeToScratchFile = useCallback(async (doc: VaultDocumentInterface) => {
-    const full = await getVaultDocumentData(doc.id)
-    if (!full) return null
-    const dir = new Directory(Paths.cache, 'vault-document-view')
-    await dir.create({ intermediates: true })
-    const file = new File(dir, full.file_name)
-    if (await file.exists()) await file.delete()
-    await file.write(full.data)
-    return { uri: file.uri, mimeType: full.mime_type }
-  }, [])
 
   const handlePreview = useCallback(
     async (doc: VaultDocumentInterface) => {
+      // Check the type before fetching: an unpreviewable file needs no bytes at all.
+      if (!isPreviewable(doc.mime_type)) {
+        showError({ message: 'No in-app preview: this file type can’t be previewed in the app — use Download instead.' })
+        return
+      }
       setBusyId(doc.id)
       try {
-        const written = await writeToScratchFile(doc)
-        if (!written) {
+        const prepared = await prepareVaultDocumentFile(doc)
+        if (!prepared) {
           // Distinct preview-failed state (the modal's failed message),
           // never conflated with loading or the no-preview case.
           setViewing({ uri: null, mimeType: null })
           return
         }
-        if (isPreviewable(written.mimeType)) {
-          setViewing({ uri: written.uri, mimeType: written.mimeType })
-        } else {
-          showError({ message: 'No in-app preview: this file type can’t be previewed in the app — use Download instead.' })
-        }
+        setViewing({ uri: prepared.uri, mimeType: prepared.mime_type })
       } catch (err) {
         haptic.error()
         setViewing({ uri: null, mimeType: null })
@@ -150,20 +141,20 @@ export function VaultScreen() {
         setBusyId(null)
       }
     },
-    [showError, writeToScratchFile],
+    [showError],
   )
 
   const handleDownload = useCallback(
     async (doc: VaultDocumentInterface) => {
       setBusyId(doc.id)
       try {
-        const written = await writeToScratchFile(doc)
-        if (!written) {
+        const prepared = await prepareVaultDocumentFile(doc)
+        if (!prepared) {
           showError({ message: 'Couldn’t prepare this file for downloading.' })
           return
         }
         try {
-          await Share.share({ url: written.uri, title: doc.file_name })
+          await Share.share({ url: prepared.uri, title: doc.file_name })
         } catch {
           showError({ message: 'Can’t save file: no app is available on this device to save this file.' })
         }
@@ -174,8 +165,16 @@ export function VaultScreen() {
         setBusyId(null)
       }
     },
-    [showError, writeToScratchFile],
+    [showError],
   )
+
+  const handleEditRequest = useCallback((doc: VaultDocumentInterface) => {
+    setEditingDoc(doc)
+  }, [])
+
+  const handleDeleteRequest = useCallback((doc: VaultDocumentInterface) => {
+    setDeletingId(doc.id)
+  }, [])
 
   const handleDelete = useCallback(async () => {
     if (deletingId == null || isDeleting) return
@@ -190,7 +189,7 @@ export function VaultScreen() {
     }
   }, [deleteDocument, deletingId, isDeleting, showError])
 
-  const toggleFolder = (folder: string) => {
+  const toggleFolder = useCallback((folder: string) => {
     haptic.select()
     setCollapsedFolders((prev) => {
       const next = new Set(prev)
@@ -198,7 +197,7 @@ export function VaultScreen() {
       else next.add(folder)
       return next
     })
-  }
+  }, [])
 
   const allFoldersCollapsed = groups.length > 0 && groups.every((g) => collapsedFolders.has(g.folder))
   const toggleAllFolders = () => {
@@ -285,7 +284,7 @@ export function VaultScreen() {
               <View layout={{ marginTop: 24 }}>
                 <View layout={{ marginBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                   <AppText color={palette.inkBright} fontWeight="semibold" fontSize={17} lineHeight={24} numberOfLines={1} iosRenderer="core-text">
-                    {query.trim() ? 'Matches' : 'Your documents'}
+                    {searchTerm ? 'Matches' : 'Your documents'}
                   </AppText>
                   {groups.length > 0 ? (
                     <TextAction
@@ -305,17 +304,17 @@ export function VaultScreen() {
                           folder={group.folder}
                           count={group.docs.length}
                           collapsed={isCollapsed}
-                          onPress={() => toggleFolder(group.folder)}
+                          onToggle={toggleFolder}
                         />
                         {isCollapsed ? null : group.docs.map((doc) => (
                           <DocumentListItem
                             key={doc.id}
                             doc={doc}
                             isBusy={busyId === doc.id}
-                            onPreview={() => void handlePreview(doc)}
-                            onDownload={() => void handleDownload(doc)}
-                            onEdit={() => setEditingDoc(doc)}
-                            onDelete={() => setDeletingId(doc.id)}
+                            onPreview={handlePreview}
+                            onDownload={handleDownload}
+                            onEdit={handleEditRequest}
+                            onDelete={handleDeleteRequest}
                           />
                         ))}
                       </Plate>
@@ -337,10 +336,10 @@ export function VaultScreen() {
                         key={doc.id}
                         doc={doc}
                         isBusy={busyId === doc.id}
-                        onPreview={() => void handlePreview(doc)}
-                        onDownload={() => void handleDownload(doc)}
-                        onEdit={() => setEditingDoc(doc)}
-                        onDelete={() => setDeletingId(doc.id)}
+                        onPreview={handlePreview}
+                        onDownload={handleDownload}
+                        onEdit={handleEditRequest}
+                        onDelete={handleDeleteRequest}
                       />
                     ))}
                   </Plate>
@@ -350,9 +349,9 @@ export function VaultScreen() {
               <View layout={{ marginTop: 24 }}>
                 <Plate>
                   <AppText color={palette.inkSoft} fontSize={14} lineHeight={20}>
-                    {query ? 'No matches.' : 'No documents yet. Your IC, passport or insurance policies will appear here, stored on this device.'}
+                    {searchTerm ? 'No matches.' : 'No documents yet. Your IC, passport or insurance policies will appear here, stored on this device.'}
                   </AppText>
-                  {!query ? (
+                  {!searchTerm ? (
                     <View layout={{ marginTop: 16 }}>
                       <SilverButton label="Add a document" variant="secondary" onPress={() => setModalVisible(true)} />
                     </View>
@@ -364,12 +363,11 @@ export function VaultScreen() {
         </ScrollView>
       </ScreenFrame>
 
-      <AddDocumentSheet visible={modalVisible} onClose={() => setModalVisible(false)} onSaved={() => void refetch()} />
+      <AddDocumentSheet visible={modalVisible} onClose={() => setModalVisible(false)} />
       <EditDocumentSheet
         visible={editingDoc != null}
         document={editingDoc}
         onClose={() => setEditingDoc(null)}
-        onSaved={() => void refetch()}
       />
       <ConfirmDeleteModal
         visible={deletingId != null}
@@ -426,22 +424,22 @@ function TextAction({ label, color, disabled, onPress }: { label: string; color:
   )
 }
 
-function FolderHeader({
+const FolderHeader = memo(function FolderHeader({
   folder,
   count,
   collapsed,
-  onPress,
+  onToggle,
 }: {
   folder: string
   count: number
   collapsed: boolean
-  onPress: () => void
+  onToggle: (folder: string) => void
 }) {
-  const latest = useRef(onPress)
-  latest.current = onPress
+  const latest = useRef({ onToggle, folder })
+  latest.current = { onToggle, folder }
   const tap = useMemo(() => {
     const recognizer = new TapGestureRecognizer()
-    recognizer.onTap = () => latest.current()
+    recognizer.onTap = () => latest.current.onToggle(latest.current.folder)
     return recognizer
   }, [])
   return (
@@ -458,4 +456,4 @@ function FolderHeader({
       <SilverIcon name={collapsed ? 'chevron-forward' : 'chevron-down'} size={16} color={palette.gold} />
     </View>
   )
-}
+})
