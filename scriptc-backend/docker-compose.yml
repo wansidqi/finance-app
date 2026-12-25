@@ -1,22 +1,11 @@
-# Finance backend (scriptc native binary) — production stack for the QNAP NAS.
+# Finance backend (scriptc native binary) — Docker Compose deployment.
 #
-# Deploy with scripts/deploy/deploy.ps1 (builds on this PC in WSL, exports, then
-# loads the image on the NAS over SSH and runs compose there — see
-# docker-compose.host.yml for the NAS networking override).
+# Usage: put .env next to this file (see .env.example for the keys), then
+# `docker compose up -d`. Validate locally with `docker compose config`.
 #
-# Configuration is .env next to this file ON THE NAS — the same file as
-# scriptc-backend/.env on the PC, uploaded as-is by deploy.ps1 (gitignored
-# everywhere; create locally from .env.example). Receipt/vault bytes live in
-# the object-storage bucket (S3_BUCKET, pinned below; S3_API_KEY in .env).
-#
-# Networking: this base file uses the default bridge network with a
-# published port, for local/manual use. On the NAS, deploy-remote.sh
-# additionally loads docker-compose.host.yml, which switches to host
-# networking — matching the manual GUI setup (Advanced Settings ->
-# Network mode: Host) — so a DATABASE_URL host of localhost/127.0.0.1 in
-# .env reaches the NAS's own MySQL directly.
-#
-# Validate locally:  docker compose config
+# Receipt/vault bytes live in the object-storage bucket (S3_BUCKET below,
+# S3_API_KEY from .env); MySQL is reached via DATABASE_URL in .env. The
+# container holds no other persistent state, so there are no volumes.
 
 services:
   server:
@@ -26,35 +15,23 @@ services:
       dockerfile: Dockerfile
     platform: linux/${IMAGE_ARCH:-amd64}
     container_name: finance-server
-    # `always`, not `unless-stopped`: QNAP's daemon does not reliably honour
-    # unless-stopped after power loss (README.md "Deploy on QNAP").
+    # `always`: the server must come back after a host reboot/power loss
+    # without anyone remembering to start it.
     restart: always
-    # Bridge mode only (ignored under docker-compose.host.yml): the app
-    # listens on PORT from .env (3000 in the manual setup / .env.example).
     ports:
       - "${HOST_PORT:-3000}:3000"
     env_file:
-      # Not required so a fresh clone can still `docker compose config`;
-      # deploy.ps1 refuses to deploy without a PC .env to upload, and
-      # deploy-remote.sh refuses without the uploaded NAS .env. Without
-      # it the binary falls back to its built-in localhost DATABASE_URL
-      # default and fails loudly unhealthy.
+      # Not required so a fresh clone can still `docker compose config`.
+      # Without it the binary falls back to its built-in localhost
+      # DATABASE_URL default and fails loudly unhealthy — set the real
+      # DATABASE_URL, S3_API_KEY, etc. in .env.
       - path: .env
         required: false
     environment:
-      # Object-storage bucket for receipt/vault bytes (S3_API_KEY comes from
-      # the .env env_file above). The Dockerfile bakes the same defaults.
+      # Object-storage bucket for receipt/vault bytes (S3_API_KEY comes
+      # from the .env env_file above). The Dockerfile bakes the same defaults.
       S3_BASE_URL: https://s3.sidqi.me
       S3_BUCKET: finance
-    volumes:
-      # Legacy pre-S3 file store on the NAS share (one folder per project
-      # under appdata), bind-mounted host -> container. Runtime storage no
-      # longer writes here; the mount stays so the one-time migration
-      # (scripts/migrate-files-to-s3.ts) can read the old files in place.
-      # The default matches the manual GUI setup's /appdata/Finance/files
-      # mapping (pool-explicit form); override FILES_HOST_DIR in the
-      # shell/.env only if your pool name differs.
-      - "${FILES_HOST_DIR:-/share/CACHEDEV1_DATA/appdata/Finance/files}:/data/files"
     healthcheck:
       # Mirrors the Dockerfile HEALTHCHECK. $$ escapes Compose interpolation
       # so $PORT is expanded by the container shell, not Compose.
