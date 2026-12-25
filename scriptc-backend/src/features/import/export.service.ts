@@ -57,7 +57,7 @@ export async function exportData(userId: string, tables: string | undefined, inc
           const key = r.storage_key as string | null;
           delete r.storage_key;
           if (includeBlobs && key) {
-            const bytes = getObject(key);
+            const bytes = await getObject(key);
             if (bytes === null) throw new Error("stored file is missing for " + t.name + " " + String(r.id));
             r.data = bytes.toString("base64");
           }

@@ -37,7 +37,8 @@ d("receipts, vault and backup against a database", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
-    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-files-test-" + Date.now());
+    const { installFakeS3 } = await import("../shared/fake-s3");
+    installFakeS3();
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     receipts = await import("../../src/features/receipts/receipts.service");
@@ -123,23 +124,23 @@ d("receipts, vault and backup against a database", () => {
     const rows = (await dbm.query("SELECT data, storage_key FROM receipt_attachments WHERE id = ?", [added.id])) as any[];
     expect(rows[0].storage_key).toMatch(new RegExp("^" + user + "/[0-9a-f]{32}$"));
     expect(rows[0].data?.length ?? 0).toBe(0);
-    expect(storage.getObject(rows[0].storage_key)?.toString()).toBe("hello");
+    expect((await storage.getObject(rows[0].storage_key))?.toString()).toBe("hello");
 
     const doc: any = await vault.create(user, { name: "Scan", file_name: "s.pdf", mime_type: "application/pdf", data: "aGk=" });
     const vrows = (await dbm.query("SELECT storage_key FROM vault_documents WHERE id = ?", [doc.id])) as any[];
     const oldKey = vrows[0].storage_key as string;
-    expect(storage.getObject(oldKey)?.toString()).toBe("hi");
+    expect((await storage.getObject(oldKey))?.toString()).toBe("hi");
 
     // Swapping the file stores the new object and deletes the old one.
     const keyRows1 = (await dbm.query("SELECT storage_key FROM vault_documents WHERE id = ?", [doc.id])) as any[];
     await vault.update(user, doc.id, { name: "Scan", file: { file_name: "s2.pdf", mime_type: "application/pdf", data: "aGVsbG8=" } });
     const keyRows2 = (await dbm.query("SELECT storage_key FROM vault_documents WHERE id = ?", [doc.id])) as any[];
     expect(keyRows2[0].storage_key).not.toBe(keyRows1[0].storage_key);
-    expect(storage.getObject(oldKey)).toBeNull();
-    expect(storage.getObject(keyRows2[0].storage_key)?.toString()).toBe("hello");
+    expect(await storage.getObject(oldKey)).toBeNull();
+    expect((await storage.getObject(keyRows2[0].storage_key))?.toString()).toBe("hello");
 
     // A missing object is a loud error, never an empty file.
-    storage.deleteObject(keyRows2[0].storage_key);
+    await storage.deleteObject(keyRows2[0].storage_key);
     await expect(vault.getById(user, doc.id)).rejects.toThrow(/missing/);
     await expect(vault.getFile(user, doc.id)).rejects.toThrow(/missing/);
   });

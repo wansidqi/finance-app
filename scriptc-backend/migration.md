@@ -46,8 +46,11 @@ Updated 2026-12-12. Migration complete; full history in git (pre-prune at `aa9ee
 - **API versioning phase 1:** `/health` advertises `api_version` +
   `min_client_api_version`; app sends `x-api-version`, advisory banner only,
   never rejects missing/old. Bump only on breaking wire changes.
-- **Files/access:** bytes in filesystem storage behind `src/shared/storage.ts`
-  (`FILE_STORAGE_DIR=data/files`, per-user dirs, `USER_FILE_QUOTA_BYTES`).
+- **Files/access:** bytes in the object-storage bucket `finance`
+  (`S3_BASE_URL`/`S3_API_KEY`/`S3_BUCKET`, behind `src/shared/storage.ts`;
+  per-user keys, `USER_FILE_QUOTA_BYTES`). The bucket is publicly readable by
+  URL, so bytes stay ENC1-sealed when `STORE_ENCRYPTION_KEY` is set. Legacy
+  on-disk files (`FILE_STORAGE_DIR`) move via `scripts/migrate-files-to-s3.ts`.
   Drive backup hidden (`showDriveBackup=false`); server backup = manual export
   download (plaintext JSON — handle like key material). No public HTTPS yet.
 
@@ -66,9 +69,9 @@ Updated 2026-12-12. Migration complete; full history in git (pre-prune at `aa9ee
 
 ### Future ops — backups (do last, when hosting moves off this PC)
 - [ ] Full-disk encryption (BitLocker) on the host.
-- [ ] Scheduled encrypted backups: DB dump + `data/files` encrypted (`age`) to an
-      off-server copy, backup private key escrowed off-host separately from the
-      store key; restore drill.
+- [ ] Scheduled encrypted backups: DB dump + `finance` bucket objects (already
+      ENC1-sealed when the store key is set) to an off-server copy, backup
+      private key escrowed off-host separately from the store key; restore drill.
 
 ### Phase C — deferred
 Revisit only if a second phone edits daily, offline *edits* are required, or

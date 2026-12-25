@@ -22,9 +22,10 @@
   App config is scriptc-backend/.env.production (production values — the
   single source of secrets), uploaded AS-IS as <RemoteDir>/.env on the NAS
   (renamed on upload; the NAS file is always called .env).
-  Compose pins FILE_STORAGE_DIR=/data/files (not set in .env.production); everything
-  else passes through unchanged. Placeholder DATABASE_URL values are
-  refused outside -DryRun. Host networking on the NAS
+  Compose pins S3_BUCKET=finance and S3_BASE_URL=https://s3.sidqi.me;
+  S3_API_KEY must be set in .env.production (receipt/vault bytes live in
+  that bucket). Placeholder DATABASE_URL values are refused outside
+  -DryRun. Host networking on the NAS
   (docker-compose.host.yml) means localhost/127.0.0.1 DATABASE_URL in
   .env reaches the NAS's own MySQL directly.
 
@@ -122,7 +123,7 @@ if ($dirty) { Write-Warning "Uncommitted changes under scriptc-backend - the Doc
 # --- App config: read .env.production as-is (values are never printed) ----------
 # Production env on this PC; uploaded unchanged but RENAMED to .env on the
 # NAS (compose env_file + interpolation expect that name there).
-# Compose pins FILE_STORAGE_DIR; host networking makes its localhost
+# Compose pins S3_BUCKET/S3_BASE_URL; host networking makes its localhost
 # DATABASE_URL reach NAS MySQL. Here we only sanity-check it and read
 # PORT for the final verify URL.
 $strict = -not $DryRun
@@ -145,6 +146,9 @@ if ($dbUrl) {
   if ($dbMatch.Success) { Write-Host "DATABASE_URL host: $($dbMatch.Groups['host'].Value) (kept as-is; NAS host networking reaches NAS MySQL on loopback)" }
 }
 if (-not $envMap['STORE_ENCRYPTION_KEY']) { Write-Warning 'STORE_ENCRYPTION_KEY empty/absent in .env.production: receipt/vault bytes stored plaintext (legacy behaviour). Set it (openssl rand -hex 32) and back it up separately if you want encryption at rest.' }
+$s3Key = $envMap['S3_API_KEY']
+Assert-EnvNotBad ([string]::IsNullOrWhiteSpace($s3Key)) 'S3_API_KEY is missing/empty in .env.production: receipt/vault file access fails without the object-storage API key (see .env.example).'
+if ($s3Key) { Assert-EnvNotBad ($s3Key.Length -lt 16) 'S3_API_KEY in .env.production is shorter than 16 characters - the object-storage service requires at least 16.' }
 if (-not $envMap['GOOGLE_AI_API_KEY']) { Write-Warning 'GOOGLE_AI_API_KEY empty/absent in .env.production: nisab Gemini fallback disabled.' }
 if (-not $envMap['ADMIN_REFRESH_SECRET']) { Write-Warning 'ADMIN_REFRESH_SECRET empty/absent in .env.production: POST /api/zakat/nisab-states/refresh disabled.' }
 $hostPort = if ($envMap['PORT']) { $envMap['PORT'] } else { '3000' }

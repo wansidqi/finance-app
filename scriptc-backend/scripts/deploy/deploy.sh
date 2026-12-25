@@ -9,9 +9,9 @@
 # Run it in WSL on this PC, or natively on any Linux/macOS host with
 # docker + ssh. App config is .env.production next to this script's
 # folder (scriptc-backend/.env.production), uploaded AS-IS as .env on
-# the NAS (renamed on upload); compose pins
-# FILE_STORAGE_DIR=/data/files, host networking on the NAS makes its
-# localhost DATABASE_URL reach NAS MySQL unchanged.
+# the NAS (renamed on upload); compose pins S3_BUCKET/S3_BASE_URL
+# (S3_API_KEY must be in .env.production), host networking on the NAS
+# makes its localhost DATABASE_URL reach NAS MySQL unchanged.
 #
 # Usage:
 #   bash scripts/deploy/deploy.sh --arch arm64                 # full deploy (default NAS alias below)

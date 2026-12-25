@@ -39,7 +39,8 @@ d("data isolation between users", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
-    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-isolation-test-" + Date.now());
+    const { installFakeS3 } = await import("../shared/fake-s3");
+    installFakeS3();
     process.env.GOOGLE_CLIENT_ID = TEST_GOOGLE_CLIENT_ID;
     installGoogleStub();
     const { runMigrations } = await import("../../src/shared/migrate");

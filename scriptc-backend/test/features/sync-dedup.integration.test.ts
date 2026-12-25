@@ -18,7 +18,8 @@ d("offline write dedup (client_uuid)", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
-    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-dedup-test-" + Date.now());
+    const { installFakeS3 } = await import("../shared/fake-s3");
+    installFakeS3();
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     txns = await import("../../src/features/transactions/transactions.service");

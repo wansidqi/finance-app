@@ -58,8 +58,9 @@ d("hostile input through the HTTP routes", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
-    // Keep hostile-upload test files out of the live data/files tree.
-    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-hostile-test-" + Date.now());
+    // Hostile-upload test files go to the in-memory fake bucket, never live S3.
+    const { installFakeS3 } = await import("../shared/fake-s3");
+    installFakeS3();
     process.env.GOOGLE_CLIENT_ID = TEST_GOOGLE_CLIENT_ID;
     installGoogleStub();
     const { runMigrations } = await import("../../src/shared/migrate");

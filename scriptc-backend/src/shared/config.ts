@@ -28,8 +28,17 @@ export const config = {
   // file routes (receipts, vault: a 10 MB file is ~13.4 MB as base64) have separate limits.
   maxBodyBytes: Number(process.env.MAX_BODY_BYTES ?? 4 * 1024 * 1024),
   maxFileBodyBytes: Number(process.env.MAX_FILE_BODY_BYTES ?? 14 * 1024 * 1024),
-  // Receipt/vault bytes live here (shared/storage.ts), keyed by storage_key in the DB.
+  // Receipt/vault bytes live in the object-storage bucket (shared/storage.ts),
+  // keyed by storage_key in the DB. fileStorageDir is only the legacy on-disk
+  // location the one-time migration script (scripts/migrate-files-to-s3.ts)
+  // reads the pre-S3 files from; runtime storage no longer touches it.
   fileStorageDir: process.env.FILE_STORAGE_DIR ?? "data/files",
+  // Object storage API (s3.md): bucket operations at S3_BASE_URL, static API key.
+  // Missing key fails loudly at first file access (storage.ts) — there is no
+  // filesystem fallback anymore.
+  s3BaseUrl: (process.env.S3_BASE_URL ?? "https://s3.sidqi.me").replace(/\/+$/, ""),
+  s3ApiKey: process.env.S3_API_KEY ?? "",
+  s3Bucket: process.env.S3_BUCKET ?? "finance",
   // Per-account cap on stored receipt+vault bytes; 0 = unlimited.
   userFileQuotaBytes: Number(process.env.USER_FILE_QUOTA_BYTES ?? 0),
   // App-layer encryption-at-rest key (shared/crypto-box.ts): 64 hex chars or base64

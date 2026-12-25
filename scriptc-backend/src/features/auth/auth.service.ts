@@ -247,6 +247,6 @@ export async function deleteAccount(session: SessionInfo, body: Record<string, u
     await q("DELETE FROM users WHERE id = ?", [session.userId]);
     return counts;
   })) as Record<string, number>;
-  for (const k of fileKeys) deleteObject(k.storage_key as string);
+  for (const k of fileKeys) await deleteObject(k.storage_key as string);
   return { deleted };
 }

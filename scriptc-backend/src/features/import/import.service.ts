@@ -156,7 +156,7 @@ async function importTable(run: Run, spec: Spec, rows: unknown[]): Promise<Count
       if (hasBlob(spec.table)) {
         base64Size("data", copy.data);
         storageKey = newStorageKey(run.userId);
-        putObject(storageKey, Buffer.from(copy.data as string, "base64"));
+        await putObject(storageKey, Buffer.from(copy.data as string, "base64"));
         copy.data = "";
         copy.storage_key = storageKey;
       }
@@ -164,7 +164,7 @@ async function importTable(run: Run, spec: Spec, rows: unknown[]): Promise<Count
       await remember(run, name, oldId, newId);
       counts.imported++;
     } catch (err: unknown) {
-      if (storageKey !== null) deleteObject(storageKey);
+      if (storageKey !== null) await deleteObject(storageKey);
       if (err instanceof HttpError) {
         warn(run, where + ": skipped, " + err.message);
         counts.skipped++;
@@ -250,7 +250,7 @@ export async function devResetAll(userId: string, secretHeader: string | undefin
       if (r.affectedRows > 0) counts[t.name] = r.affectedRows;
     }
   });
-  for (const k of keys) deleteObject(k.storage_key as string);
+  for (const k of keys) await deleteObject(k.storage_key as string);
   return { deleted: counts, seeded: false };
 }
 

@@ -18,8 +18,11 @@ Notes:
 
 - Configuration comes from `.env` in the server's working directory plus
   real environment variables (environment wins). See `.env.example`.
-- Without `FILE_STORAGE_DIR`, object storage defaults to `data/files`
-  **relative to the working directory** (`src/shared/config.ts`).
+- Receipt/vault bytes live in the object-storage bucket (`S3_BUCKET`,
+  default `finance`) at `S3_BASE_URL` (default `https://s3.sidqi.me`) using
+  `S3_API_KEY` (`src/shared/storage.ts`, `src/shared/config.ts`). Missing
+  `S3_API_KEY` fails every file access loudly. `FILE_STORAGE_DIR` is only the
+  legacy source directory for `scripts/migrate-files-to-s3.ts`.
 - scriptc is pinned by `SCRIPTC_VERSION` in the `Dockerfile` (0.5.2 at
   time of writing). Keep the compiler version and any
   `@scriptc/runtime-*` packs in sync.
@@ -60,7 +63,8 @@ done (or debugged) by hand.
   uploaded **as-is, renamed to `.env`** on the NAS (single source of
   secrets; never commit it, it's gitignored). Note `STORE_ENCRYPTION_KEY`: back it
   up separately from the DB — losing it loses the encrypted values it
-  protects. `FILE_STORAGE_DIR` is *not* set in `.env`; compose pins it.
+  protects. `S3_API_KEY` must be set in `.env.production`; compose pins
+  `S3_BUCKET=finance` and `S3_BASE_URL=https://s3.sidqi.me`.
 
 **On the NAS** (verify once over SSH)
 
@@ -205,8 +209,9 @@ checksum checks and a `/health` poll inside the container):
   `localhost` DATABASE_URL reaches NAS MySQL (Step 0). Trade-off: no
   network isolation from the NAS host — acceptable for this single
   first-party binary on a single-purpose NAS.
-- volume `/share/CACHEDEV1_DATA/appdata/Finance/files` → `/data/files` (RW);
-  `FILE_STORAGE_DIR=/data/files` pinned by compose
+- volume `/share/CACHEDEV1_DATA/appdata/Finance/files` → `/data/files` (RW)
+  — legacy pre-S3 files only (migration source); runtime bytes are in the
+  `finance` object-storage bucket, `S3_BUCKET`/`S3_BASE_URL` pinned by compose
 - `restart: always` — deliberately **not** the GUI's `Unless Stopped`
   default: QNAP's daemon does not reliably honour `unless-stopped` after
   power loss, and the server must come back after a NAS reboot. (A real
@@ -260,8 +265,9 @@ Then in Container Station: Images → Import, create container
   (below), never `localhost`.
 - **Storage:** bind mount host `/appdata/Finance/files` → container
   `/data/files` (RW) — plain share folder, not a Docker-managed volume.
-- **Environments:** `FILE_STORAGE_DIR=/data/files`, `PORT=3000`, plus
-  every app key from `.env` (`DATABASE_URL` etc.).
+- **Environments:** `S3_BUCKET=finance`, `S3_BASE_URL=https://s3.sidqi.me`,
+  `S3_API_KEY=<object-storage key>`, `PORT=3000`, plus every app key from
+  `.env` (`DATABASE_URL` etc.).
 - **Restart policy:** set `Always` (see Step 3 note on `Unless Stopped`).
 
 Verify `http://<NAS>:3000/health`.
@@ -308,4 +314,5 @@ mysql://finance:<password>@<host>:3306/finance
 | `Access denied` from MySQL | User host pattern/password | `'finance'@'%'` account (Step 0) |
 | Compose up fails: name/port conflict | Old GUI `finance-server` container still exists | Stop/remove it first (Step 3) |
 | `docker compose` unknown command on NAS | Compose plugin absent over SSH | Use standalone `docker-compose` (incl. `.qpkg/container-station/bin/` — auto-detected by `deploy-remote.sh`) |
-| Vault/receipt files lost on recreate | `FILE_STORAGE_DIR` not `/data/files`, or bind mount points elsewhere | Compose pins `FILE_STORAGE_DIR=/data/files`; host folder must be `…/Finance/files` (Step 2/3) |
+| Vault/receipt file access errors (`S3_API_KEY is not set` / storage 401) | `S3_API_KEY` missing/wrong in `.env` on the NAS | Set the object-storage API key in `.env.production` (Step 2); files themselves live in the `finance` bucket, not the container |
+| Vault/receipt files lost on recreate | Pre-migration legacy files only: bind mount points elsewhere | Runtime bytes are in the bucket; legacy `/data/files` mount must match `…/Finance/files` (Step 2/3) until `scripts/migrate-files-to-s3.ts` has run |

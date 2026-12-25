@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 // Runs only when MYSQL_TEST_URL is set (see test/shared/crud.integration.test.ts).
@@ -18,12 +15,15 @@ d("encryption at rest (store key set / unset)", () => {
   let dbm: typeof import("../../src/shared/db");
   let storage: typeof import("../../src/shared/storage");
   let cfg: typeof import("../../src/shared/config").config;
+  let rawObject: typeof import("../shared/fake-s3").rawObject;
   let prevKey = "";
   const user = "enc-" + Date.now();
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
-    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-enc-test-" + Date.now());
+    const fakeS3 = await import("../shared/fake-s3");
+    fakeS3.installFakeS3();
+    rawObject = fakeS3.rawObject;
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     txns = await import("../../src/features/transactions/transactions.service");
@@ -111,13 +111,14 @@ d("encryption at rest (store key set / unset)", () => {
     expect(stored2.name).not.toContain("Renamed Secret");
   });
 
-  test("objects: sealed on disk, plaintext through getObject/receipts; quota size stays plaintext", async () => {
+  test("objects: sealed in the bucket, plaintext through getObject/receipts; quota size stays plaintext", async () => {
     const key = storage.newStorageKey(user);
-    storage.putObject(key, Buffer.from("PLAINTEXT-MARKER-12345", "utf8"));
-    const onDisk = readFileSync(join(cfg.fileStorageDir, key));
-    expect(onDisk.subarray(0, 4).toString("utf8")).toBe("ENC1");
-    expect(onDisk.includes(Buffer.from("PLAINTEXT-MARKER", "utf8"))).toBe(false);
-    expect(storage.getObject(key)?.toString("utf8")).toBe("PLAINTEXT-MARKER-12345");
+    await storage.putObject(key, Buffer.from("PLAINTEXT-MARKER-12345", "utf8"));
+    const stored = rawObject(key);
+    expect(stored).not.toBeNull();
+    expect(stored!.subarray(0, 4).toString("utf8")).toBe("ENC1");
+    expect(stored!.includes(Buffer.from("PLAINTEXT-MARKER", "utf8"))).toBe(false);
+    expect((await storage.getObject(key))?.toString("utf8")).toBe("PLAINTEXT-MARKER-12345");
 
     const t = await txns.create(user, { type: "expense", amount: 5, category: "x" });
     const data = Buffer.from("receipt-secret-bytes", "utf8").toString("base64");
@@ -125,21 +126,22 @@ d("encryption at rest (store key set / unset)", () => {
     expect(r?.size_bytes).toBe(Buffer.byteLength("receipt-secret-bytes"));
     expect((await receipts.getById(user, r?.id as number))?.data).toBe(data);
     const row = await raw("SELECT storage_key FROM receipt_attachments WHERE id = ?", [r?.id as number]);
-    const receiptBytes = readFileSync(join(cfg.fileStorageDir, row.storage_key as string));
-    expect(receiptBytes.includes(Buffer.from("receipt-secret", "utf8"))).toBe(false);
+    const receiptBytes = rawObject(row.storage_key as string);
+    expect(receiptBytes).not.toBeNull();
+    expect(receiptBytes!.includes(Buffer.from("receipt-secret", "utf8"))).toBe(false);
   });
 
   test("key unset: plaintext stored byte-identical; sealed objects refuse; legacy rows still read once key returns", async () => {
     const sealedKey = storage.newStorageKey(user);
-    storage.putObject(sealedKey, Buffer.from("sealed bytes", "utf8"));
+    await storage.putObject(sealedKey, Buffer.from("sealed bytes", "utf8"));
     let plainTxnId = 0;
     try {
       cfg.storeEncryptionKey = "";
       const plainKey = storage.newStorageKey(user);
-      storage.putObject(plainKey, Buffer.from("plain object", "utf8"));
-      expect(readFileSync(join(cfg.fileStorageDir, plainKey)).toString("utf8")).toBe("plain object");
-      expect(storage.getObject(plainKey)?.toString("utf8")).toBe("plain object");
-      expect(() => storage.getObject(sealedKey)).toThrow(/STORE_ENCRYPTION_KEY is not set/);
+      await storage.putObject(plainKey, Buffer.from("plain object", "utf8"));
+      expect(rawObject(plainKey)?.toString("utf8")).toBe("plain object");
+      expect((await storage.getObject(plainKey))?.toString("utf8")).toBe("plain object");
+      await expect(storage.getObject(sealedKey)).rejects.toThrow(/STORE_ENCRYPTION_KEY is not set/);
 
       const t = await txns.create(user, { type: "expense", amount: 3, description: "Plain Merchant", note: "plain note" });
       plainTxnId = t?.id as number;
@@ -151,6 +153,6 @@ d("encryption at rest (store key set / unset)", () => {
     }
     // Legacy plaintext rows pass through shape() while the key is set.
     expect((await txns.getById(user, plainTxnId))?.description).toBe("Plain Merchant");
-    expect(storage.getObject(sealedKey)?.toString("utf8")).toBe("sealed bytes");
+    expect((await storage.getObject(sealedKey))?.toString("utf8")).toBe("sealed bytes");
   });
 });

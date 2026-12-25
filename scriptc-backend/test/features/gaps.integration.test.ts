@@ -24,8 +24,9 @@ d("endpoints the app needs in server mode: links, balance delta, bulk receipts, 
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
-    // Keep test uploads out of the live data/files tree.
-    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-gaps-test-" + Date.now());
+    // Test uploads go to the in-memory fake bucket, never the live S3 service.
+    const { installFakeS3 } = await import("../shared/fake-s3");
+    installFakeS3();
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     assets = await import("../../src/features/assets/assets.service");

@@ -32,11 +32,11 @@ export async function list(userId: string): Promise<Row[]> {
 }
 
 /** Replaces the empty placeholder data with the stored bytes (as base64); legacy rows have no key and keep their BLOB. */
-function withStoredBytes(row: Row): Row {
+async function withStoredBytes(row: Row): Promise<Row> {
   const key = row.storage_key as string | null;
   delete row.storage_key;
   if (key) {
-    const bytes = getObject(key);
+    const bytes = await getObject(key);
     if (bytes === null) throw new Error("stored file is missing for document " + String(row.id));
     row.data = bytes.toString("base64");
   }
@@ -46,7 +46,7 @@ function withStoredBytes(row: Row): Row {
 /** Legacy JSON endpoint (base64 in the response) — kept for older app builds. */
 export async function getById(userId: string, id: number): Promise<Row | null> {
   const row = await crud.getById(vaultDocumentsTable, userId, id);
-  return row === null ? null : withStoredBytes(row);
+  return row === null ? null : await withStoredBytes(row);
 }
 
 /** Raw bytes for the binary download endpoint. */
@@ -61,7 +61,7 @@ export async function getFile(
   const mimeType = typeof row.mime_type === "string" && row.mime_type !== "" ? row.mime_type : "application/octet-stream";
   const fileName = typeof row.file_name === "string" ? row.file_name : "document";
   if (key) {
-    const bytes = getObject(key);
+    const bytes = await getObject(key);
     if (bytes === null) throw new Error("stored file is missing for document " + String(row.id));
     return { bytes, mime_type: mimeType, file_name: fileName };
   }
@@ -96,7 +96,7 @@ export async function create(userId: string, d: Body): Promise<Row | null> {
   if (clientUuid !== null && clientUuid.length > 64) throw new HttpError(400, "client_uuid is too long (max 64)");
   await assertFileQuota(userId, size);
   const key = newStorageKey(userId);
-  putObject(key, Buffer.from(d.data as string, "base64"));
+  await putObject(key, Buffer.from(d.data as string, "base64"));
   try {
     // The row and its dedup record commit together; a retry of the same queued
     // upload finds the document instead of storing a second copy of the file.
@@ -124,12 +124,12 @@ export async function create(userId: string, d: Body): Promise<Row | null> {
       }
       return { id: newId, created: true };
     })) as { id: number; created: boolean };
-    if (!result.created) deleteObject(key);
+    if (!result.created) await deleteObject(key);
     const row = await metadataById(userId, result.id);
     if (row !== null) delete row.storage_key;
     return row;
   } catch (err) {
-    deleteObject(key);
+    await deleteObject(key);
     throw err;
   }
 }
@@ -160,7 +160,7 @@ export async function update(userId: string, id: number, d: Body): Promise<Row |
   if (fileData !== null) {
     await assertFileQuota(userId, fileSize, typeof existing.size_bytes === "number" ? existing.size_bytes : 0);
     newKey = newStorageKey(userId);
-    putObject(newKey, Buffer.from(fileData as string, "base64"));
+    await putObject(newKey, Buffer.from(fileData as string, "base64"));
     patch.data = "";
     patch.storage_key = newKey;
   }
@@ -168,14 +168,14 @@ export async function update(userId: string, id: number, d: Body): Promise<Row |
     await crud.updateOnly(vaultDocumentsTable, userId, id, patch);
     const updated = await metadataById(userId, id);
     if (updated === null) {
-      if (newKey !== null) deleteObject(newKey);
+      if (newKey !== null) await deleteObject(newKey);
       return null;
     }
-    if (newKey !== null) deleteObject(existing.storage_key as string | null);
+    if (newKey !== null) await deleteObject(existing.storage_key as string | null);
     delete updated.storage_key;
     return updated;
   } catch (err) {
-    if (newKey !== null) deleteObject(newKey);
+    if (newKey !== null) await deleteObject(newKey);
     throw err;
   }
 }
@@ -183,5 +183,5 @@ export async function update(userId: string, id: number, d: Body): Promise<Row |
 export async function remove(userId: string, id: number): Promise<void> {
   const row = await metadataById(userId, id);
   await crud.remove(vaultDocumentsTable, userId, id);
-  if (row !== null) deleteObject(row.storage_key as string | null);
+  if (row !== null) await deleteObject(row.storage_key as string | null);
 }

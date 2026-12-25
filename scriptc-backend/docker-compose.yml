@@ -6,8 +6,8 @@
 #
 # Configuration is .env next to this file ON THE NAS — the same file as
 # scriptc-backend/.env on the PC, uploaded as-is by deploy.ps1 (gitignored
-# everywhere; create locally from .env.example). Compose pins
-# FILE_STORAGE_DIR (see environment:) because .env doesn't set it.
+# everywhere; create locally from .env.example). Receipt/vault bytes live in
+# the object-storage bucket (S3_BUCKET, pinned below; S3_API_KEY in .env).
 #
 # Networking: this base file uses the default bridge network with a
 # published port, for local/manual use. On the NAS, deploy-remote.sh
@@ -42,16 +42,16 @@ services:
       - path: .env
         required: false
     environment:
-      # Absolute FILE_STORAGE_DIR so object storage never depends on the
-      # container working directory (the Dockerfile bakes the same
-      # default, and the manual GUI setup sets it explicitly). .env does
-      # not set it — without this pin, storage would default to
-      # data/files inside the container layer and be lost on recreate.
-      FILE_STORAGE_DIR: /data/files
+      # Object-storage bucket for receipt/vault bytes (S3_API_KEY comes from
+      # the .env env_file above). The Dockerfile bakes the same defaults.
+      S3_BASE_URL: https://s3.sidqi.me
+      S3_BUCKET: finance
     volumes:
-      # Receipt/vault bytes persist on the NAS share (one folder per
-      # project under appdata), bind-mounted host -> container. The
-      # default matches the manual GUI setup's /appdata/Finance/files
+      # Legacy pre-S3 file store on the NAS share (one folder per project
+      # under appdata), bind-mounted host -> container. Runtime storage no
+      # longer writes here; the mount stays so the one-time migration
+      # (scripts/migrate-files-to-s3.ts) can read the old files in place.
+      # The default matches the manual GUI setup's /appdata/Finance/files
       # mapping (pool-explicit form); override FILES_HOST_DIR in the
       # shell/.env only if your pool name differs.
       - "${FILES_HOST_DIR:-/share/CACHEDEV1_DATA/appdata/Finance/files}:/data/files"

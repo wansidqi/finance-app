@@ -19,7 +19,8 @@ d("dev reset (delete-all)", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
-    process.env.FILE_STORAGE_DIR = join(tmpdir(), "finance-devreset-test-" + Date.now());
+    const { installFakeS3 } = await import("../shared/fake-s3");
+    installFakeS3();
     const { runMigrations } = await import("../../src/shared/migrate");
     await runMigrations();
     imp = await import("../../src/features/import/import.service");

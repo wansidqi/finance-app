@@ -6,9 +6,11 @@
 #   docker save finance-server:latest -o finance-server.tar
 # Then import finance-server.tar in QNAP Container Station (Images > Import)
 # and create the container there with env DATABASE_URL (your NAS MySQL),
-# PORT (default 3000), FILE_STORAGE_DIR=/data/files, and a volume mounted
-# at /data/files for persistent object storage. Example QNAP host path
-# (adjust the pool name segment to your NAS, e.g. via `ls /share`):
+# PORT (default 3000), S3_API_KEY (object-storage key), S3_BUCKET=finance,
+# S3_BASE_URL=https://s3.sidqi.me. Receipt/vault bytes live in that bucket;
+# a volume at /data/files only remains for reading the legacy pre-S3 files
+# during the one-time migration (scripts/migrate-files-to-s3.ts). Example
+# QNAP host path (adjust the pool name segment to your NAS, e.g. via `ls /share`):
 #   /share/CACHEDEV1_DATA/appdata/Finance/files -> /data/files
 # One folder per project under the appdata share keeps projects separate.
 #
@@ -72,11 +74,12 @@ COPY --from=builder /out/server /server
 RUN mkdir -p /data/files
 
 # No .env is baked into the image: configuration comes from the environment
-# passed when the container is created. FILE_STORAGE_DIR is absolute so object storage
-# does not depend on the working directory; /data/files is a volume mount
-# point for a persistent QNAP share.
+# passed when the container is created. Receipt/vault bytes go to the
+# object-storage bucket (S3_* env; S3_API_KEY must be supplied at runtime);
+# /data/files remains only as the legacy migration volume mount above.
 ENV PORT=3000 \
-    FILE_STORAGE_DIR=/data/files
+    S3_BASE_URL=https://s3.sidqi.me \
+    S3_BUCKET=finance
 
 VOLUME ["/data/files"]
 EXPOSE 3000
