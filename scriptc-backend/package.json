@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "scriptc run src/index.ts",
-    "build": "scriptc build src/index.ts -o ../releases/server.exe && node scripts/clean-release.mjs",
+    "build": "scriptc build src/index.ts -o ../releases/scriptc/windows/server.exe && node scripts/clean-release.mjs",
     "coverage": "scriptc coverage src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

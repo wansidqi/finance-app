@@ -1,6 +1,11 @@
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 
-// scriptc drops its LLVM IR (index.ll, ~30 MB) beside the `-o` output.
-// releases/ holds release binaries only, so the build script runs this
-// after a successful compile to remove the intermediate.
-rmSync(new URL("../../releases/index.ll", import.meta.url), { force: true });
+// Post-build tidy for releases/scriptc/windows/server.exe:
+// - scriptc drops its LLVM IR (index.ll, ~30 MB) beside the `-o` output;
+//   releases hold binaries only, so remove the intermediate.
+// - write the standard "<sha256>  server.exe" sidecar next to the binary.
+const exe = new URL("../../releases/scriptc/windows/server.exe", import.meta.url);
+rmSync(new URL("../../releases/scriptc/windows/index.ll", import.meta.url), { force: true });
+const hex = createHash("sha256").update(readFileSync(exe)).digest("hex");
+writeFileSync(new URL("../../releases/scriptc/windows/server.exe.sha256", import.meta.url), hex + "  server.exe\n");

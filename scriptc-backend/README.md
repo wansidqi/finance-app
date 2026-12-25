@@ -8,7 +8,7 @@ needed to install scriptc and run `tsc`/`vitest`.
 
 ```powershell
 npm run dev          # scriptc run src/index.ts (compile + run once; no hot reload)
-npm run build        # scriptc build src/index.ts -o ../releases/server.exe  -> native binary
+npm run build        # scriptc build src/index.ts -o ../releases/scriptc/windows/server.exe  -> native binary
 npm run coverage     # scriptc coverage (must stay 100% static / 0 blockers)
 npm run typecheck    # tsc --noEmit
 npm test             # vitest
@@ -39,10 +39,10 @@ the encrypted values it protects), and the optional keys in `.env.example`.
 ### Native binary
 
 ```powershell
-npm run build   # -> ../releases/server.exe (repo-root releases/, gitignored)
+npm run build   # -> ../releases/scriptc/windows/server.exe (repo-root releases/, gitignored)
 ```
 
-Copy `releases/server.exe` to the server and run it with the working directory set to
+Copy `releases/scriptc/windows/server.exe` to the server and run it with the working directory set to
 the folder containing `.env` (the loader reads `./.env`). Verify with
 `GET /health` on the configured port.
 
