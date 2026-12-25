@@ -5,13 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "scriptc run src/index.ts",
-    "build": "scriptc build src/index.ts -o dist/server",
+    "build": "scriptc build src/index.ts -o ../releases/server.exe && node scripts/clean-release.mjs",
     "coverage": "scriptc coverage src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "dev:bun": "bun --watch src/index.ts",
     "start:bun": "bun src/index.ts",
-    "build:bun": "bun build --compile src/index.ts --outfile dist/server-bun",
+    "build:bun": "bun build --compile src/index.ts --outfile ../releases/server-bun.exe",
     "test:integration": "MYSQL_TEST_URL=${MYSQL_TEST_URL:?set MYSQL_TEST_URL} vitest run"
   },
   "devDependencies": {

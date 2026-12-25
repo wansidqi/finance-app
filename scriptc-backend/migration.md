@@ -56,9 +56,11 @@ Updated 2026-12-12. Migration complete; full history in git (pre-prune at `aa9ee
 
 ## Ops
 
-- Deploy server: `npm run build` in `scriptc-backend/` → copy `dist/server` over
-  `dist/server.exe` → start exe with cwd `scriptc-backend`, port 3000, verify
-  `GET /health`. Kill leftover Gradle daemons before APK rebuilds (EBUSY locks).
+- Deploy server: `npm run build` in `scriptc-backend/` → writes
+  `../releases/server.exe` (all release binaries live in repo-root `releases/`,
+  gitignored) → copy it to the server, start with cwd `scriptc-backend`
+  (so `./.env` loads), port 3000, verify `GET /health`. Kill leftover Gradle
+  daemons before APK rebuilds (EBUSY locks).
 - Secrets only in gitignored `.env` files (server DB URL + store key; mobile
   `EXPO_PUBLIC_*` + dev-reset secret) — parse, never print/commit.
 - Tests: server suites need `MYSQL_TEST_URL` → throwaway `finance_test`
