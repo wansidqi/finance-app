@@ -15,8 +15,9 @@ that `.dev` package too; `--release` targets the `.nitro` package.
 
 > **Production data:** Nitro's bundler does not inline `EXPO_PUBLIC_*` (see the
 > note in `src/local/data-source.ts`), so `getServerUrl()` always falls back to
-> `PRODUCTION_SERVER_URL` — the NAS over Tailscale. Both APKs therefore read and
-> write production data. Keep the Tailscale app connected on the phone.
+> `PRODUCTION_SERVER_URL` — the production server at `finance-server.sidqi.me`
+> over HTTPS (via Cloudflare). Both APKs therefore read and write production
+> data; no Tailscale connection is needed for data.
 
 ---
 
@@ -90,9 +91,10 @@ adb shell am start -n com.lumvyr.zakattracker.nitro.dev/com.lumvyr.zakattracker.
 via `tailscale status --json`; override with `NITRO_DEV_SERVER_URL`). After the
 one-time injection, launch from the icon — never tap the USB row, which forgets it.
 
-> **Tailscale is still required for data**, whichever route loads the JS: the API
-> address is `nas-nazri-arch.tail17f198.ts.net`, a tailnet name. Without Tailscale
-> the UI loads and then fails every request.
+> **Data needs no Tailscale**, whichever route loads the JS: the API address is
+> `https://finance-server.sidqi.me` (public HTTPS via Cloudflare), or the baked
+> `DATA_API_URL` from `.env`. Tailscale above is only for loading dev-client JS
+> from this PC.
 
 ---
 

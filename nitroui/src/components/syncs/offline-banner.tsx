@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { TapGestureRecognizer, Text, View, useSafeAreaInsets, type StyleProps, type ViewProps } from "nitro-ui-renderer";
 import { palette } from "@/constants/palette";
 import { SilverIcon } from "@/components/silver/silver-icon";
@@ -55,6 +56,10 @@ function TapBox({
  * Shown while server-mode reads are being served from this phone's SQLite
  * mirror because the server could not be reached. Clears itself when a
  * round-trip succeeds again (remote/offline.ts) or a mirror refresh lands.
+ * Suppressed while any query is on its first load: a fallback noted during
+ * startup (a read failing before the session/queries settle) must not flash
+ * the bar over the loading skeleton — it appears only once loading has
+ * settled with mirror data actually in place.
  *
  * Port note: as on mobile, the first bar pads by the top safe-area inset
  * (+8) so its text clears the status bar; later bars pad 8 (mobile parity,
@@ -65,12 +70,30 @@ function TapBox({
  */
 export function OfflineBanner() {
   const insets = useSafeAreaInsets();
+  const queryClient = useQueryClient();
   const [mirrorAt, setMirrorAt] = useState<string | null>(null);
   const [visible, setVisible] = useState(false);
   const [updateNeeded, setUpdateNeeded] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(false);
   const mountedRef = useRef(true);
   const checkingRef = useRef(false);
+
+  // True while any query is fetching its first result (status pending —
+  // disabled queries sit pending but never fetch, hence the fetchStatus
+  // check). Background refetches keep status success, so the bar stays up
+  // while settled mirror data is on screen being refreshed.
+  useEffect(() => {
+    const compute = () => {
+      const loading = queryClient
+        .getQueryCache()
+        .getAll()
+        .some((q) => q.state.status === "pending" && q.state.fetchStatus === "fetching");
+      setIsInitialLoading((prev) => (prev === loading ? prev : loading));
+    };
+    compute();
+    return queryClient.getQueryCache().subscribe(compute);
+  }, [queryClient]);
 
   const check = useCallback(async () => {
     const fallbackAt = getLastOfflineFallbackAt();
@@ -114,6 +137,7 @@ export function OfflineBanner() {
     };
   }, [check]);
 
+  if (isInitialLoading) return null;
   if (!visible && !updateNeeded) return null;
 
   const barLayout = { paddingBottom: 10, paddingHorizontal: 16 };

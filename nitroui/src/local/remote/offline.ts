@@ -3,8 +3,8 @@ import { getServerSession } from "../server-session";
 
 /**
  * Offline reads in server mode: when a remote read cannot reach the server
- * (ServerApiError status 0), the local service falls back to this phone's
- * SQLite mirror and records it here so the UI can say so. Writes never fall
+ * (see isOfflineError), the local service falls back to this phone's SQLite
+ * mirror and records it here so the UI can say so. Writes never fall
  * back — they keep the clear error. Mirror freshness is stamped to a small
  * file by services/server-export.ts whenever the mirror is refreshed.
  *
@@ -20,8 +20,21 @@ const listeners = new Set<() => void>();
 
 // Duck-typed (name + status) so this module needs no import from server-api,
 // which imports noteRemoteSuccess from here — one-way dependency, no cycle.
+//
+// Status 0 is raised by server-api.ts itself when fetch never lands (network
+// failure, timeout, signed-out). Statuses 502/503/504 must count the same:
+// in production the app talks to https://finance-server.sidqi.me through
+// Cloudflare, so a down backend never surfaces as a failed fetch — the proxy
+// answers 502 Bad Gateway instead (503/504 likewise when the origin is
+// unavailable or times out). Treating only status 0 as offline left Home on
+// the error plate ("The server answered 502.") while the banner above it,
+// driven by an earlier fallback, claimed local data was being shown.
+const OFFLINE_STATUSES: ReadonlySet<number> = new Set([0, 502, 503, 504]);
+
 export function isOfflineError(err: unknown): boolean {
-  return err instanceof Error && err.name === "ServerApiError" && (err as { status?: unknown }).status === 0;
+  if (!(err instanceof Error) || err.name !== "ServerApiError") return false;
+  const status = (err as { status?: unknown }).status;
+  return typeof status === "number" && OFFLINE_STATUSES.has(status);
 }
 
 export function noteOfflineFallback(): void {

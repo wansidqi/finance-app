@@ -10,7 +10,7 @@ packages, so this is a clean comparison on identical hardware.
 
 - **Release builds only.** Debug Nitro loads JS from the dev server, so its
   timings measure the network, not the app.
-- Same device, same server reachable (NAS over Tailscale), same account
+- Same device, same server reachable (production over HTTPS), same account
   signed in on both apps.
 - Run in **ABAB order**, 5–10 repetitions, take the **median** — avoids
   thermal/load luck favouring the second run.
@@ -102,7 +102,7 @@ Fill in per run; keep the raw `TotalTime` list, not just the median.
 
 ## Caveats
 
-- Server latency contaminates time-to-interactive if the NAS/Tailscale
+- Server latency contaminates time-to-interactive if the server
   path differs between runs — keep everything else identical, or measure
   cold start to first frame (`am start -W`) which is mostly local.
 - First launch after install includes JIT/cache warming and differs from

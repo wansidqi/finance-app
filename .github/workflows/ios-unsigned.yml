@@ -27,7 +27,7 @@ jobs:
       # Production data server, baked in directly (same URL as the eas.json
       # production profile) — this workflow bypasses eas.json, and a release
       # build must never fall back to the development default in data-source.ts.
-      EXPO_PUBLIC_DATA_API_URL: http://nas-nazri-arch.tail17f198.ts.net:3000
+      EXPO_PUBLIC_DATA_API_URL: https://finance-server.sidqi.me
       # Release build = production-style config; do NOT set APP_VARIANT=development.
       CI: "1"
 

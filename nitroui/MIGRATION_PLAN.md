@@ -130,7 +130,7 @@ Progress log (2026-12-13, identity decision — `.nitro` permanent):
   `com.lumvyr.zakattracker.nitro`** (side-by-side with Expo). The Phase 6
   in-place install-over-Expo test is **cancelled**; no Expo Drive
   backup/recovery-key pre-step is needed (user waiver — data safety net is
-  the server-first NAS account + on-device sign-in sync, proven above).
+  the server-first production account + on-device sign-in sync, proven above).
   Existing users migrate by installing `.nitro` and signing in.
 - Split-config identity experiment (release = production id, applied
   earlier today) **reverted**: Android `applicationId` back to a single
@@ -197,7 +197,7 @@ Progress log (2026-12-13, swarm rounds 2–3 — shim, split identities, parity 
 Progress log (2026-12-13, signed-in walkthrough verified on device):
 
 - Debug `.nitro` build (over Tailscale dev server, wireless debugging off)
-  signed in with Google and loaded real NAS data remote-first: Home shows
+  signed in with Google and loaded real production data remote-first: Home shows
   15 accounts, net worth +RM 3,774,261.00 (liabilities subtracted per
   Agent A's fix). Only remaining console entry is a dev-only `[List]`
   row-bind perf warning (11.8ms vs 8.3ms 120Hz frame) — benign.
@@ -207,7 +207,7 @@ Progress log (2026-12-13, signed-in walkthrough verified on device):
   interactive picker on a fresh install may still need the `.nitro` +
   debug SHA-1 `5E:8F:…:F6:25` client registered — unverified either way.
 - Earlier "server took too long" was the rog:3000 fallback (old bundle in
-  memory + no backend on rog); fixed by the `getServerUrl()` NAS default
+  memory + no backend on rog); fixed by the `getServerUrl()` production default
   (see Agent E bullet) and a force-close/reopen to fetch the new bundle.
 
 Progress log (2026-12-13, empty-data diagnosis — `.nitro` shows 0 accounts):
@@ -887,7 +887,7 @@ For a replacement that reaches existing users, before cutover:
     its identity, so the existing `…zakattracker` client never covered it).
   - [ ] *Side-by-side (keep `.nitro`), remaining:* sign in
     with the same account/server as Expo (`__DEV__` default is the `rog`
-    dev server, release is the NAS — confirm which the Expo install uses),
+    dev server, release is the production server — confirm which the Expo install uses),
     verify remote-first reads + ServerMirrorSync populate Home; and/or
     test the backup-export (Expo) → restore (Nitro) transfer path and
     document it as the side-by-side migration route.
@@ -936,7 +936,7 @@ and below):**
   `5E:8F:…:F6:25` for the current debug install, and `.nitro` +
   `51:84:…:65:1B` for release preview (project `cogent-tract-427403-q8`;
   none exists today). No email/password fallback. Server trap: debug
-  build → `rog` (matches Expo `.dev`), release → NAS (matches Expo
+  build → `rog` (matches Expo `.dev`), release → production server (matches Expo
   preview) — signing into the wrong/empty server auto-activates an empty
   account. Backup restore is secondary: preview/prod (untagged) backups
   only (`.dev` DEV-tagged backups are blocked), same Drive namespace
@@ -960,12 +960,12 @@ and below):**
   parity PASS (41 DDL names, migrations 1–36, only expected adapter
   hunks); asset/liability/transaction/server-session services identical
   modulo import swaps. Real diffs found: `data-source.ts` release
-  fallback now NAS — **resolved 2026-12-13:** the Nitro bundler does not
+  fallback now the production server — **resolved 2026-12-13:** the Nitro bundler does not
   inline `EXPO_PUBLIC_*` (define covers only `__DEV__`/`NODE_ENV`;
   verified in the served bundle), so dev builds silently fell back to
   `rog:3000` where no backend runs by default (sign-in timed out:
-  "The server took too long to answer"; NAS `:3000/health` OK). The
-  former `D:\nui`-only force-NAS override is now the main-checkout
+  "The server took too long to answer"; production `/health` OK). The
+  former `D:\nui`-only force-production override is now the main-checkout
   default in `getServerUrl()` (both modes → `PRODUCTION_SERVER_URL`),
   typecheck + served-bundle verified. **Missing Location/Camera
   permissions — FIXED 2026-12-13 in `android/app/src/main/AndroidManifest.xml`**

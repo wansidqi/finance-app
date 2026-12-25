@@ -31,8 +31,8 @@
 # Both variants talk to the PRODUCTION data server by default. The Nitro
 # bundler does not inline env vars (verified - see src/local/data-source.ts);
 # a DATA_API_URL in .env is baked in by gen-env (Build section below),
-# otherwise getServerUrl() falls back to PRODUCTION_SERVER_URL (the NAS
-# over Tailscale). The script prints that address and warns if
+# otherwise getServerUrl() falls back to PRODUCTION_SERVER_URL
+# (finance-server.sidqi.me over HTTPS via Cloudflare). The script prints that address and warns if
 # getServerUrl() no longer falls back to it.
 #
 # Prerequisites are listed in nitroui/README.md; the checks below fail with the

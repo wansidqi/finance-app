@@ -4,8 +4,8 @@ Updated 2026-12-12. Migration complete; full history in git (pre-prune at `aa9ee
 
 ## Architecture (settled — do not re-decide casually)
 
-- **Server-first always.** Server (MySQL `finance`, this PC, :3000 via Tailscale
-  `rog.tail17f198.ts.net:3000`) is source of truth; phone SQLite = mirror + outbox
+- **Server-first always.** Server (MySQL `finance`, production at
+  `https://finance-server.sidqi.me`) is source of truth; phone SQLite = mirror + outbox
   queue only. No mode flag/toggle: signed-out is always sign-in-gated, fresh
   accounts auto-activate (`POST /api/import/activate`), seeded cache on-device.
 - **Seed/import:** one-time replace push only (2nd = 409); normal flows never
@@ -52,7 +52,8 @@ Updated 2026-12-12. Migration complete; full history in git (pre-prune at `aa9ee
   URL, so bytes stay ENC1-sealed when `STORE_ENCRYPTION_KEY` is set. Legacy
   on-disk files (`FILE_STORAGE_DIR`) move via `scripts/migrate-files-to-s3.ts`.
   Drive backup hidden (`showDriveBackup=false`); server backup = manual export
-  download (plaintext JSON — handle like key material). No public HTTPS yet.
+  download (plaintext JSON — handle like key material). Production is reached
+  over HTTPS via Cloudflare (`https://finance-server.sidqi.me`).
 
 ## Ops
 
@@ -69,7 +70,7 @@ Updated 2026-12-12. Migration complete; full history in git (pre-prune at `aa9ee
 
 ## Remaining (only this)
 
-### Future ops — backups (do last, when hosting moves off this PC)
+### Future ops — backups (do last)
 - [ ] Full-disk encryption (BitLocker) on the host.
 - [ ] Scheduled encrypted backups: DB dump + `finance` bucket objects (already
       ENC1-sealed when the store key is set) to an off-server copy, backup
