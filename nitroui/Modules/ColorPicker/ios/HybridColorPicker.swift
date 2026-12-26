@@ -100,7 +100,7 @@ final class HybridColorPicker: HybridColorPickerSpec {
     var green: CGFloat = 0
     var blue: CGFloat = 0
     var alpha: CGFloat = 0
-    let resolved = color.resolvedColor(using: UITraitCollection.current)
+    let resolved = color.resolvedColor(with: UITraitCollection.current)
     if !resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
       // Non-RGB colours (pattern/CMYK) cannot come out of the picker in
       // practice; fall back to black rather than failing the pick.

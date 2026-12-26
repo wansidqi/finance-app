@@ -1,69 +1,72 @@
-name: iOS unsigned release build
+name: iOS unsigned release build (NitroUI)
 
-# Builds an UNSIGNED release .ipa on a macOS runner, for sideloading from
-# Windows with Sideloadly / AltStore (which re-sign it with your Apple ID).
+# Builds an UNSIGNED release .ipa of the NitroUI app on GitHub's Xcode 27
+# (Apple Silicon / macOS 27) runner, for sideloading from Windows with
+# Sideloadly / AltStore (which re-sign it with your Apple ID).
 # Not for TestFlight or the App Store - those need a paid Apple Developer account.
 #
-# Run it manually: GitHub -> Actions -> "iOS unsigned release build" -> Run workflow.
-# Then download the "zakat-tracker-ios-unsigned" artifact from the finished run.
+# Runs automatically on pushes to main that touch nitroui/** or this workflow,
+# or manually: GitHub -> Actions -> "iOS unsigned release build (NitroUI)"
+# -> Run workflow. Then download the "zakat-tracker-nitro-ios-unsigned"
+# artifact (ZakatTracker-nitro-unsigned.ipa) from the finished run.
 #
 # Repo variables used (Settings -> Secrets and variables -> Actions -> Variables):
-#   EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
-# They are baked into the JS bundle at build time (the EXPO_PUBLIC_ prefix means
-# they ship in the app anyway), so plain variables are fine - no secrets needed.
+#   GOOGLE_WEB_CLIENT_ID  (optional; falls back to the public "Finance Web" client
+#                          ID already committed in ios/NitroUI/Info.plist)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "nitroui/**"
+      - ".github/workflows/ios-unsigned.yml"
 
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: xcode-27
+    timeout-minutes: 90
     defaults:
       run:
-        working-directory: mobile
+        working-directory: nitroui
     env:
-      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID }}
-      # Production data server, baked in directly (same URL as the eas.json
-      # production profile) — this workflow bypasses eas.json, and a release
-      # build must never fall back to the development default in data-source.ts.
-      EXPO_PUBLIC_DATA_API_URL: https://finance-server.sidqi.me
-      # Release build = production-style config; do NOT set APP_VARIANT=development.
       CI: "1"
+      # Public build-time config; see nitroui/.env.example. scripts/gen-env.mjs
+      # bakes these into src/local/env.generated.ts (the NitroUI bundler does
+      # not inline env vars itself).
+      GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+      DATA_API_URL: https://finance-server.sidqi.me
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
 
       - name: Install JS dependencies
+        # postinstall runs `nitro-ui prepare`, which creates .nitro/ (including
+        # the generated .nitro/app Swift package and NitroUI.xcconfig the
+        # Xcode project depends on).
         run: bun install --frozen-lockfile
 
-      - name: Generate the native iOS project
-        run: npx expo prebuild --platform ios --no-install
+      - name: Bake build-time config
+        run: |
+          cat > .env <<EOF
+          GOOGLE_WEB_CLIENT_ID=${GOOGLE_WEB_CLIENT_ID:-429470441903-0hli59j0ihunjo0qieos2rf3v0ufdcss.apps.googleusercontent.com}
+          DATA_API_URL=${DATA_API_URL}
+          EOF
+          bun scripts/gen-env.mjs
 
-      - name: Cache CocoaPods
-        uses: actions/cache@v4
-        with:
-          path: mobile/ios/Pods
-          key: pods-${{ runner.os }}-${{ hashFiles('mobile/ios/Podfile.lock') }}
-          restore-keys: pods-${{ runner.os }}-
-
-      - name: Install pods
-        run: cd ios && pod install
+      - name: Typecheck
+        run: bun run typecheck
 
       - name: Build unsigned Release .app
         run: |
-          WORKSPACE=$(ls -d ios/*.xcworkspace | head -n 1)
-          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
-          echo "Building $WORKSPACE, scheme $SCHEME"
+          xcodebuild -version
           xcodebuild \
-            -workspace "$WORKSPACE" \
-            -scheme "$SCHEME" \
+            -project ios/NitroUI.xcodeproj \
+            -scheme NitroUI \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -77,14 +80,14 @@ jobs:
         run: |
           APP=$(ls -d build/Build/Products/Release-iphoneos/*.app | head -n 1)
           echo "Packaging $APP"
-          rm -rf Payload ZakatTracker-unsigned.ipa
+          rm -rf Payload ZakatTracker-nitro-unsigned.ipa
           mkdir Payload
           cp -R "$APP" Payload/
-          zip -qry ZakatTracker-unsigned.ipa Payload
+          zip -qry ZakatTracker-nitro-unsigned.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: zakat-tracker-ios-unsigned
-          path: mobile/ZakatTracker-unsigned.ipa
+          name: zakat-tracker-nitro-ios-unsigned
+          path: nitroui/ZakatTracker-nitro-unsigned.ipa
           retention-days: 7
           if-no-files-found: error

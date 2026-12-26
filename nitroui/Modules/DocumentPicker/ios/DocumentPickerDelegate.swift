@@ -1,5 +1,6 @@
 internal import Foundation
 internal import NitroModules
+internal import NitroModulesCxx
 internal import UIKit
 
 /// Receives the `UIDocumentPickerViewController` callbacks. Copying runs

@@ -1,5 +1,6 @@
 internal import Foundation
 internal import NitroModules
+internal import NitroModulesCxx
 internal import UIKit
 
 /// `UIDatePicker` (mode `.date`) held in a `UIAlertController` action
@@ -55,7 +56,7 @@ final class HybridDatePicker: HybridDatePickerSpec {
       finish(.success(.first(NullType.null)))
     })
     alert.addAction(UIAlertAction(title: "Done", style: .default) { _ in
-      finish(.success(.second(isoString(from: picker.date, timeZone: picker.timeZone))))
+      finish(.success(.second(isoString(from: picker.date, timeZone: picker.timeZone ?? TimeZone.current))))
     })
     presenter.present(alert, animated: true)
   }

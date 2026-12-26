@@ -1,4 +1,7 @@
-internal import Foundation
+// `public import` because this public API (used by the app target's
+// AppDelegate / scene delegate) exposes NSObject and URL (SE-0409: internal
+// imports cannot be referenced from public declaration signatures).
+public import Foundation
 
 /// Public entry point for the app's AppDelegate / scene delegate, which
 /// live in the app target outside this module (mirrors

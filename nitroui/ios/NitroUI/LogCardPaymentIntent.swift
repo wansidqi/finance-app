@@ -13,11 +13,11 @@ import Foundation
 /// Modules/TransactionCapture/ios/TransactionCaptureQueue.swift.
 @available(iOS 16.0, *)
 struct LogCardPaymentIntent: AppIntent {
-  static var title: LocalizedStringResource = "Log Card Payment"
-  static var description = IntentDescription(
+  nonisolated(unsafe) static var title: LocalizedStringResource = "Log Card Payment"
+  nonisolated(unsafe) static var description = IntentDescription(
     "Records an Apple Pay payment in Zakat Tracker as a transaction. Use it in a Transaction automation."
   )
-  static var openAppWhenRun: Bool = false
+  nonisolated(unsafe) static var openAppWhenRun: Bool = false
 
   @Parameter(title: "Amount")
   var amount: String

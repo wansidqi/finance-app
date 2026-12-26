@@ -1,10 +1,11 @@
-internal import Foundation
+// `public import` because `BackgroundTaskRegistration` is public for the
+// app target's AppDelegate and subclasses NSObject (SE-0409: internal
+// imports cannot be referenced from public declaration signatures).
+public import Foundation
 internal import NitroModules
 // Apple's BackgroundTasks framework (BGTaskScheduler / BGAppRefreshTask).
-// NOTE: the local module is also named "BackgroundTasks"; if the toolchain
-// resolves this import to the local module instead of Apple's framework,
-// this file (and AppDelegate's import) need disambiguating — flagged for
-// the parent's first iOS build.
+// The local module is named NitroBackgroundTasks (nitro.json apple.moduleName),
+// so it cannot collide with Apple's BackgroundTasks framework here.
 internal import BackgroundTasks
 
 /// Identifier prefix shared with `BGTaskSchedulerPermittedIdentifiers` in
@@ -102,15 +103,15 @@ final class HybridBackgroundTasks: HybridBackgroundTasksSpec {
     UserDefaults.standard.set(true, forKey: BackgroundTaskDefaults.scheduledKey(name))
     // Replace any outstanding request so re-registering (every app start)
     // doesn't stack duplicates or drift the earliest begin date.
-    BGTaskScheduler.shared.cancelTaskRequest(
-      identifier: backgroundTaskIdentifierPrefix + name
+    BGTaskScheduler.shared.cancel(
+      taskRequestWithIdentifier: backgroundTaskIdentifierPrefix + name
     )
     BackgroundTaskDefaults.submitRefreshRequest(name: name)
   }
 
   static func cancelPeriodic(name: String) throws {
-    BGTaskScheduler.shared.cancelTaskRequest(
-      identifier: backgroundTaskIdentifierPrefix + name
+    BGTaskScheduler.shared.cancel(
+      taskRequestWithIdentifier: backgroundTaskIdentifierPrefix + name
     )
     UserDefaults.standard.removeObject(forKey: BackgroundTaskDefaults.scheduledKey(name))
     UserDefaults.standard.removeObject(forKey: BackgroundTaskDefaults.intervalKey(name))

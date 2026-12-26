@@ -1,5 +1,6 @@
 internal import Foundation
 internal import NitroModules
+internal import NitroModulesCxx
 internal import Security
 
 /// Reads/deletes values written by expo-secure-store on iOS: Keychain

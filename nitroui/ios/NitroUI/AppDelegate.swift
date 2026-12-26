@@ -38,7 +38,7 @@ final class AppDelegate: NitroUIAppDelegate {
   /// Legacy open-URL path (no scene delegate involvement). Warm scene
   /// URLs arrive via DeepLinkSceneDelegate instead; both funnel into
   /// DeepLinkRouter, which de-duplicates consecutive repeats.
-  override func application(
+  func application(
     _ app: UIApplication,
     open url: URL,
     options: [UIApplication.OpenURLOptionsKey: Any] = [:]
@@ -47,7 +47,7 @@ final class AppDelegate: NitroUIAppDelegate {
     return true
   }
 
-  override func application(
+  func application(
     _ application: UIApplication,
     continue userActivity: NSUserActivity,
     restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
@@ -104,13 +104,13 @@ final class DeepLinkSceneDelegate: NitroUISceneDelegate {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
   }
 
-  override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+  func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
     for context in URLContexts {
       DeepLinkRouter.handleUrl(context.url)
     }
   }
 
-  override func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
     if userActivity.activityType == NSUserActivityTypeBrowsingWeb, let url = userActivity.webpageURL {
       DeepLinkRouter.handleUrl(url)
     }

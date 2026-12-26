@@ -35,7 +35,7 @@ enum PickerFiles {
 
   private static func mimeType(of url: URL, name: String) -> String? {
     if let identifier = (try? url.resourceValues(forKeys: [.typeIdentifierKey]))?.typeIdentifier,
-       let type = UTType(typeIdentifier: identifier),
+       let type = UTType(identifier),
        let mime = type.preferredMIMEType {
       return mime
     }

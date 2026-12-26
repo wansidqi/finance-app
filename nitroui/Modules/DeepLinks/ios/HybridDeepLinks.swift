@@ -1,5 +1,6 @@
 internal import Foundation
 internal import NitroModules
+internal import NitroModulesCxx
 
 final class HybridDeepLinks: HybridDeepLinksSpec {
   // Process-wide, like the launch URL itself. Guarded by a tiny lock
