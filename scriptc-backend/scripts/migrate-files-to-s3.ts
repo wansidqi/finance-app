@@ -1,8 +1,8 @@
 // One-time migration: receipt/vault file bytes from the legacy on-disk store
 // (FILE_STORAGE_DIR, see shared/config.ts) into the object-storage bucket
-// (S3_BUCKET, default "finance"). Runtime storage is S3-only now
-// (shared/storage.ts); this script moves what is still on disk / in legacy
-// BLOB rows, then the local files can be pruned.
+// (S3_BUCKET, default "documents", with S3_KEY_PREFIX, default "finance").
+// Runtime storage is API-only now (shared/storage.ts); this script moves what
+// is still on disk / in legacy BLOB rows, then the local files can be pruned.
 //
 // Run from scriptc-backend/ with the same .env the server uses (bun reads
 // config.ts, which loads ./.env):
@@ -22,9 +22,10 @@
 // Stored bytes are copied VERBATIM (they are already ENC1-sealed when a store
 // key was set), so this script deliberately does raw PUTs instead of
 // storage.putObject (which encrypts plaintext input). Every upload is verified
-// against the PUT response ETag (quoted SHA-256 of the stored bytes) before it
-// counts as migrated. Idempotent: objects already in the bucket with a matching
-// ETag are skipped, so re-running after an interruption resumes safely.
+// by reading the object back and comparing its bytes before it counts as
+// migrated (the gateway's ETag is QuObjects' ETag, not a local SHA-256).
+// Idempotent: objects already in the bucket with identical bytes are skipped,
+// so re-running after an interruption resumes safely.
 //
 // --dry-run: report what would happen; no PUTs, no DB updates, no deletes.
 // --prune:   delete each local source file after its upload verifies.
@@ -33,7 +34,6 @@
 // Exit code is non-zero when any object could not be read or verified.
 
 import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { join, relative, sep } from "node:path";
 import { config } from "../src/shared/config";
 import { encryptBytes } from "../src/shared/crypto-box";
@@ -56,18 +56,20 @@ if (config.s3ApiKey === "") {
   process.exit(2);
 }
 
+function fullStorageKey(key: string): string {
+  if (key.indexOf("..") >= 0 || key.indexOf("\\") >= 0) throw new Error("invalid storage key");
+  const prefix = config.s3KeyPrefix;
+  return prefix === "" ? key : prefix + "/" + key;
+}
+
 function objectUrl(key: string): string {
   return (
     config.s3BaseUrl +
     "/api/v1/buckets/" +
     encodeURIComponent(config.s3Bucket) +
     "/objects/" +
-    encodeURIComponent(key)
+    encodeURIComponent(fullStorageKey(key))
   );
-}
-
-function etagOf(bytes: Buffer): string {
-  return '"' + createHash("sha256").update(bytes).digest("hex") + '"';
 }
 
 async function timedFetch(url: string, init: RequestInit): Promise<Response> {
@@ -80,7 +82,7 @@ async function timedFetch(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
-async function headObject(key: string): Promise<{ etag: string | null; size: number | null } | null> {
+async function headObject(key: string): Promise<{ size: number | null } | null> {
   const resp = await timedFetch(objectUrl(key), {
     method: "HEAD",
     headers: { Authorization: "Bearer " + config.s3ApiKey },
@@ -88,10 +90,20 @@ async function headObject(key: string): Promise<{ etag: string | null; size: num
   if (resp.status === 404) return null;
   if (!resp.ok) throw new Error("HEAD " + key + " failed (" + resp.status + ")");
   const len = resp.headers.get("content-length");
-  return { etag: resp.headers.get("etag"), size: len === null ? null : Number(len) };
+  return { size: len === null ? null : Number(len) };
 }
 
-async function putRawObject(key: string, bytes: Buffer): Promise<string> {
+async function getRawObject(key: string): Promise<Buffer | null> {
+  const resp = await timedFetch(objectUrl(key), {
+    method: "GET",
+    headers: { Authorization: "Bearer " + config.s3ApiKey },
+  });
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw new Error("GET " + key + " failed (" + resp.status + ")");
+  return Buffer.from(await resp.arrayBuffer());
+}
+
+async function putRawObject(key: string, bytes: Buffer): Promise<void> {
   const resp = await timedFetch(objectUrl(key), {
     method: "PUT",
     headers: { Authorization: "Bearer " + config.s3ApiKey, "Content-Type": "application/octet-stream" },
@@ -99,12 +111,6 @@ async function putRawObject(key: string, bytes: Buffer): Promise<string> {
   });
   const text = await resp.text();
   if (!resp.ok) throw new Error("PUT " + key + " failed (" + resp.status + "): " + text.slice(0, 200));
-  try {
-    const parsed = JSON.parse(text) as { object?: { etag?: string } };
-    return parsed.object?.etag ?? "";
-  } catch {
-    return "";
-  }
 }
 
 const root = config.fileStorageDir.replace(/\/+$/, "");
@@ -121,29 +127,32 @@ interface Counts {
 
 const counts: Counts = { copied: 0, alreadyInBucket: 0, legacyMigrated: 0, wouldCopy: 0, pruned: 0, errors: 0, bytes: 0 };
 
-/** Uploads verbatim stored bytes under key (unless already there with the same ETag); optionally prunes the local source. */
+/** Uploads verbatim stored bytes under key (unless identical bytes already exist); optionally prunes the local source. */
 async function copyStoredBytes(key: string, bytes: Buffer, localPath: string | null): Promise<boolean> {
-  const expectedEtag = etagOf(bytes);
   const head = await headObject(key).catch((err: unknown) => {
     throw new Error("HEAD failed for " + key + ": " + String(err));
   });
-  if (head !== null && head.etag === expectedEtag) {
-    counts.alreadyInBucket++;
-    console.log("skip (already in bucket): " + key);
-    if (prune && localPath !== null && existsSync(localPath)) {
-      unlinkSync(localPath);
-      counts.pruned++;
+  if (head !== null && (head.size === null || head.size === bytes.length)) {
+    const remote = await getRawObject(key);
+    if (remote !== null && remote.equals(bytes)) {
+      counts.alreadyInBucket++;
+      console.log("skip (already in bucket): " + key);
+      if (prune && localPath !== null && existsSync(localPath)) {
+        unlinkSync(localPath);
+        counts.pruned++;
+      }
+      return true;
     }
-    return true;
   }
   if (dryRun) {
     counts.wouldCopy++;
     console.log("would copy: " + key + " (" + bytes.length + " bytes" + (head !== null ? ", bucket copy differs" : "") + ")");
     return true;
   }
-  const returnedEtag = await putRawObject(key, bytes);
-  if (returnedEtag !== "" && returnedEtag !== expectedEtag) {
-    console.error("verify FAILED: " + key + " bucket etag " + returnedEtag + " != local " + expectedEtag);
+  await putRawObject(key, bytes);
+  const verify = await getRawObject(key);
+  if (verify === null || !verify.equals(bytes)) {
+    console.error("verify FAILED: " + key + " bytes read back from the bucket do not match the local source");
     counts.errors++;
     return false;
   }
@@ -201,9 +210,9 @@ async function migrateLegacyRows(table: string): Promise<void> {
         console.log("would migrate legacy: " + table + " #" + row.id + " -> " + key + " (" + plain.length + " bytes)");
         continue;
       }
-      const returnedEtag = await putRawObject(key, stored);
-      const expected = etagOf(stored);
-      if (returnedEtag !== "" && returnedEtag !== expected) {
+      await putRawObject(key, stored);
+      const verify = await getRawObject(key);
+      if (verify === null || !verify.equals(stored)) {
         counts.errors++;
         console.error("verify FAILED legacy " + table + " #" + row.id);
         continue;
@@ -257,7 +266,9 @@ async function migrateFilesOnly(): Promise<void> {
 }
 
 console.log(
-  "migrating to bucket '" + config.s3Bucket + "' at " + config.s3BaseUrl +
+  "migrating to bucket '" + config.s3Bucket + "'" +
+    (config.s3KeyPrefix === "" ? "" : " under prefix '" + config.s3KeyPrefix + "/'") +
+    " at " + config.s3BaseUrl +
     (dryRun ? " (dry run)" : "") + (prune ? " (pruning local files)" : "") + (filesOnly ? " (files-only)" : ""),
 );
 if (filesOnly) {

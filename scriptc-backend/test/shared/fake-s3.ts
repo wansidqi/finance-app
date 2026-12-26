@@ -11,13 +11,18 @@ import { createHash } from "node:crypto";
 // assert what actually landed in the bucket.
 
 export const FAKE_S3_BASE = "http://s3.test";
-export const FAKE_S3_BUCKET = "finance";
+export const FAKE_S3_BUCKET = "documents";
+export const FAKE_S3_KEY_PREFIX: string = "finance";
 export const FAKE_S3_API_KEY = "test-api-key-at-least-16-chars";
 
 const bucket = new Map<string, Buffer>();
 
+function fullKey(key: string): string {
+  return FAKE_S3_KEY_PREFIX === "" ? key : FAKE_S3_KEY_PREFIX + "/" + key;
+}
+
 export function rawObject(key: string): Buffer | null {
-  return bucket.get(key) ?? null;
+  return bucket.get(fullKey(key)) ?? null;
 }
 
 export function clearFakeS3(): void {
@@ -92,6 +97,7 @@ async function handleS3(url: string, init: { method?: string; headers?: Record<s
 export function installFakeS3(): () => void {
   process.env.S3_BASE_URL = FAKE_S3_BASE;
   process.env.S3_BUCKET = FAKE_S3_BUCKET;
+  process.env.S3_KEY_PREFIX = FAKE_S3_KEY_PREFIX;
   process.env.S3_API_KEY = FAKE_S3_API_KEY;
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: unknown, init?: unknown) => {

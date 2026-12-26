@@ -18,9 +18,14 @@ Notes:
 
 - Configuration comes from `.env` in the server's working directory plus
   real environment variables (environment wins). See `.env.example`.
-- Receipt/vault bytes live in the object-storage bucket (`S3_BUCKET`,
-  default `finance`) at `S3_BASE_URL` (default `https://s3.sidqi.me`) using
-  `S3_API_KEY` (`src/shared/storage.ts`, `src/shared/config.ts`). Missing
+- Receipt/vault bytes live in the object-storage gateway at `S3_BASE_URL`
+  (admin API endpoint; default `http://127.0.0.1:3001`, or the gateway's
+  Tailscale Serve URL from another tailnet machine — the public
+  `https://s3.sidqi.me` host no longer serves management endpoints), bucket
+  `S3_BUCKET` (default `documents`), under key prefix `S3_KEY_PREFIX` (default
+  `finance`, giving `documents/finance/<userId>/<hex>`) using the admin
+  `S3_API_KEY` (`src/shared/storage.ts`, `src/shared/config.ts`). All gateway
+  buckets are private, so reads use the authenticated API. Missing
   `S3_API_KEY` fails every file access loudly. `FILE_STORAGE_DIR` is only the
   legacy source directory for `scripts/migrate-files-to-s3.ts`.
 - scriptc is pinned by `SCRIPTC_VERSION` in the `Dockerfile` (0.5.2 at
@@ -30,10 +35,12 @@ Notes:
 ## Deploy
 
 Configuration (`.env` next to the binary/compose file, or real environment
-variables): `DATABASE_URL` (MySQL), `PORT` (default 3000), `S3_BASE_URL`,
-`S3_API_KEY` (required, min 16 chars), `S3_BUCKET` (default `finance`),
-`STORE_ENCRYPTION_KEY` (back it up separately from the DB — losing it loses
-the encrypted values it protects), and the optional keys in `.env.example`.
+variables): `DATABASE_URL` (MySQL), `PORT` (default 3000), `S3_BASE_URL`
+(admin API endpoint, e.g. the gateway's Tailscale Serve URL), `S3_API_KEY`
+(required admin key, min 16 chars), `S3_BUCKET` (default `documents`),
+`S3_KEY_PREFIX` (default `finance`), `STORE_ENCRYPTION_KEY` (back it up
+separately from the DB — losing it loses the encrypted values it protects), and
+the optional keys in `.env.example`.
 (`.env` / `.env.production` are gitignored; never commit them.)
 
 ### Native binary
@@ -65,7 +72,10 @@ docker compose ps        # healthy?
 curl -fsS http://<server>:3000/health
 ```
 
-Compose pins `S3_BUCKET`/`S3_BASE_URL`; everything else comes from `.env`.
+Compose defaults `S3_BASE_URL` to the gateway's Tailscale Serve URL
+(`https://rog.tail17f198.ts.net`), `S3_BUCKET` to `documents`, and
+`S3_KEY_PREFIX` to `finance`; override them in `.env` if needed. Everything
+else comes from `.env`.
 There are no volumes: MySQL is external (`DATABASE_URL`) and receipt/vault
 bytes live in the object-storage bucket.
 

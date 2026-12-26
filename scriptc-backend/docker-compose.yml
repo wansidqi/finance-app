@@ -3,9 +3,11 @@
 # Usage: put .env next to this file (see .env.example for the keys), then
 # `docker compose up -d`. Validate locally with `docker compose config`.
 #
-# Receipt/vault bytes live in the object-storage bucket (S3_BUCKET below,
-# S3_API_KEY from .env); MySQL is reached via DATABASE_URL in .env. The
-# container holds no other persistent state, so there are no volumes.
+# Receipt/vault bytes live in the object-storage gateway's documents bucket
+# under the finance/ key prefix (S3_API_KEY from .env) through the gateway's
+# admin API URL (Tailscale Serve on the gateway host); MySQL is reached via
+# DATABASE_URL in .env. The container holds no other persistent state, so there
+# are no volumes.
 
 services:
   server:
@@ -28,10 +30,13 @@ services:
       - path: .env
         required: false
     environment:
-      # Object-storage bucket for receipt/vault bytes (S3_API_KEY comes
-      # from the .env env_file above). The Dockerfile bakes the same defaults.
-      S3_BASE_URL: https://s3.sidqi.me
-      S3_BUCKET: finance
+      # Object-storage admin endpoint and bucket/prefix for receipt/vault bytes
+      # (S3_API_KEY comes from the .env env_file above). Override S3_BASE_URL in
+      # .env when the gateway is not reachable at this Tailscale Serve URL.
+      # The Dockerfile bakes the same bucket/prefix defaults.
+      S3_BASE_URL: ${S3_BASE_URL:-https://rog.tail17f198.ts.net}
+      S3_BUCKET: ${S3_BUCKET:-documents}
+      S3_KEY_PREFIX: ${S3_KEY_PREFIX:-finance}
     healthcheck:
       # Mirrors the Dockerfile HEALTHCHECK. $$ escapes Compose interpolation
       # so $PORT is expanded by the container shell, not Compose.

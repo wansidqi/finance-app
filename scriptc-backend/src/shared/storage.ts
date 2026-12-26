@@ -5,13 +5,14 @@ import { query } from "./db";
 import { HttpError } from "./errors";
 import type { Row } from "./crud";
 
-// File bytes storage (receipts, vault) on the object-storage service (s3.md):
+// File bytes storage (receipts, vault) on the object-storage gateway:
 // PUT/GET/DELETE /api/v1/buckets/<S3_BUCKET>/objects/<key> with the static
-// S3_API_KEY. Keys are server-generated ("<userId>/<random hex>"); the database
-// row keeps the key in storage_key and an empty placeholder in the legacy
-// LONGBLOB data column. Bytes are ENC1-sealed (crypto-box.ts) before the PUT
-// when STORE_ENCRYPTION_KEY is set, so the bucket — whose objects are publicly
-// readable by URL — only ever holds ciphertext for encrypted deployments.
+// admin S3_API_KEY against the gateway's admin API (all buckets are private).
+// Keys are server-generated ("<userId>/<random hex>") and prefixed with
+// S3_KEY_PREFIX (default "finance") so they live under documents/finance/...;
+// the database row keeps the unprefixed key in storage_key and an empty
+// placeholder in the legacy LONGBLOB data column. Bytes are ENC1-sealed
+// (crypto-box.ts) before the PUT when STORE_ENCRYPTION_KEY is set.
 
 const FETCH_TIMEOUT_MS = 30000;
 
@@ -24,14 +25,19 @@ function requireS3Key(): string {
   return config.s3ApiKey;
 }
 
-function objectUrl(key: string): string {
+function fullStorageKey(key: string): string {
   if (key.indexOf("..") >= 0 || key.indexOf("\\") >= 0) throw new Error("invalid storage key");
+  const prefix = config.s3KeyPrefix;
+  return prefix === "" ? key : prefix + "/" + key;
+}
+
+function objectUrl(key: string): string {
   return (
     config.s3BaseUrl +
     "/api/v1/buckets/" +
     encodeURIComponent(config.s3Bucket) +
     "/objects/" +
-    encodeURIComponent(key)
+    encodeURIComponent(fullStorageKey(key))
   );
 }
 

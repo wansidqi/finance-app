@@ -33,12 +33,15 @@ export const config = {
   // location the one-time migration script (scripts/migrate-files-to-s3.ts)
   // reads the pre-S3 files from; runtime storage no longer touches it.
   fileStorageDir: process.env.FILE_STORAGE_DIR ?? "data/files",
-  // Object storage API (s3.md): bucket operations at S3_BASE_URL, static API key.
-  // Missing key fails loudly at first file access (storage.ts) — there is no
-  // filesystem fallback anymore.
-  s3BaseUrl: (process.env.S3_BASE_URL ?? "https://s3.sidqi.me").replace(/\/+$/, ""),
+  // Object storage API: admin API base URL, static API key. The gateway hides
+  // management endpoints on its public host now, so this must be the admin
+  // endpoint (localhost on the gateway host or its Tailscale Serve URL).
+  s3BaseUrl: (process.env.S3_BASE_URL ?? "http://127.0.0.1:3001").replace(/\/+$/, ""),
   s3ApiKey: process.env.S3_API_KEY ?? "",
-  s3Bucket: process.env.S3_BUCKET ?? "finance",
+  // All migrated buckets live under the root `documents` bucket; receipt/vault
+  // keys keep their existing `<userId>/<hex>` shape under the `finance/` prefix.
+  s3Bucket: process.env.S3_BUCKET ?? "documents",
+  s3KeyPrefix: (process.env.S3_KEY_PREFIX ?? "finance").replace(/^\/+|\/+$/g, ""),
   // Per-account cap on stored receipt+vault bytes; 0 = unlimited.
   userFileQuotaBytes: Number(process.env.USER_FILE_QUOTA_BYTES ?? 0),
   // App-layer encryption-at-rest key (shared/crypto-box.ts): 64 hex chars or base64

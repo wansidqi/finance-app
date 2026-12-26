@@ -6,9 +6,10 @@
 #   docker save finance-server:latest -o finance-server.tar
 # Copy the tar (or push the image to a registry) to your server, `docker load`
 # it there, and run it with env DATABASE_URL (your MySQL), PORT (default 3000),
-# S3_API_KEY (object-storage key), S3_BUCKET=finance,
-# S3_BASE_URL=https://s3.sidqi.me (see docker-compose.yml). Receipt/vault bytes
-# live in that bucket; the container holds no other persistent state.
+# S3_API_KEY (gateway admin key), S3_BUCKET=documents, S3_KEY_PREFIX=finance,
+# S3_BASE_URL=<gateway admin URL or Tailscale Serve URL> (see docker-compose.yml).
+# Receipt/vault bytes live in that bucket under the finance/ prefix; the
+# container holds no other persistent state.
 #
 # The builder stage compiles src/index.ts to a native ELF with scriptc
 # (Node 24 is only needed to install scriptc; clang is the glibc Linux linker).
@@ -70,8 +71,9 @@ COPY --from=builder /out/server /server
 # No .env is baked into the image: configuration comes from the environment
 # passed when the container is created (see docker-compose.yml / .env.example).
 ENV PORT=3000 \
-    S3_BASE_URL=https://s3.sidqi.me \
-    S3_BUCKET=finance
+    S3_BASE_URL=http://127.0.0.1:3001 \
+    S3_BUCKET=documents \
+    S3_KEY_PREFIX=finance
 
 EXPOSE 3000
 
