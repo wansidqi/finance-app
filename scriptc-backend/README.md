@@ -19,13 +19,13 @@ Notes:
 - Configuration comes from `.env` in the server's working directory plus
   real environment variables (environment wins). See `.env.example`.
 - Receipt/vault bytes live in the object-storage gateway at `S3_BASE_URL`
-  (admin API endpoint; default `http://127.0.0.1:3001`, or the gateway's
-  Tailscale Serve URL from another tailnet machine — the public
-  `https://s3.sidqi.me` host no longer serves management endpoints), bucket
-  `S3_BUCKET` (default `documents`), under key prefix `S3_KEY_PREFIX` (default
-  `finance`, giving `documents/finance/<userId>/<hex>`) using the admin
-  `S3_API_KEY` (`src/shared/storage.ts`, `src/shared/config.ts`). All gateway
-  buckets are private, so reads use the authenticated API. Missing
+  (default `https://s3.sidqi.me`; the gateway must run with `PUBLIC_API=true`
+  so its authenticated API is served on the public host. For local/tailnet-only
+  access use `http://127.0.0.1:3001` or the gateway's Tailscale Serve URL),
+  bucket `S3_BUCKET` (default `documents`), under key prefix `S3_KEY_PREFIX`
+  (default `finance`, giving `documents/finance/<userId>/<hex>`) using the
+  admin `S3_API_KEY` (`src/shared/storage.ts`, `src/shared/config.ts`). All
+  gateway buckets are private, so reads use the authenticated API. Missing
   `S3_API_KEY` fails every file access loudly. `FILE_STORAGE_DIR` is only the
   legacy source directory for `scripts/migrate-files-to-s3.ts`.
 - scriptc is pinned by `SCRIPTC_VERSION` in the `Dockerfile` (0.5.2 at
@@ -72,10 +72,10 @@ docker compose ps        # healthy?
 curl -fsS http://<server>:3000/health
 ```
 
-Compose defaults `S3_BASE_URL` to the gateway's Tailscale Serve URL
-(`https://rog.tail17f198.ts.net`), `S3_BUCKET` to `documents`, and
-`S3_KEY_PREFIX` to `finance`; override them in `.env` if needed. Everything
-else comes from `.env`.
+Compose defaults `S3_BASE_URL` to `https://s3.sidqi.me` (gateway
+`PUBLIC_API=true`), `S3_BUCKET` to `documents`, and `S3_KEY_PREFIX` to
+`finance`; override them in `.env` if needed. Everything else comes from
+`.env`.
 There are no volumes: MySQL is external (`DATABASE_URL`) and receipt/vault
 bytes live in the object-storage bucket.
 

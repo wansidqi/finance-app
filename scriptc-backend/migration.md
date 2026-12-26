@@ -47,16 +47,16 @@ Updated 2026-12-12. Migration complete; full history in git (pre-prune at `aa9ee
   `min_client_api_version`; app sends `x-api-version`, advisory banner only,
   never rejects missing/old. Bump only on breaking wire changes.
 - **Files/access:** bytes in the object-storage gateway's `documents` bucket
-  under the `finance/` key prefix (`S3_BASE_URL` admin API endpoint, e.g. the
-  gateway's Tailscale Serve URL, plus `S3_API_KEY`/`S3_BUCKET`/`S3_KEY_PREFIX`,
-  behind `src/shared/storage.ts`; per-user keys, `USER_FILE_QUOTA_BYTES`). All
-  gateway buckets are private (portal/API only), and bytes stay ENC1-sealed
-  when `STORE_ENCRYPTION_KEY` is set. Legacy on-disk files
-  (`FILE_STORAGE_DIR`) move via `scripts/migrate-files-to-s3.ts` (prefix-aware,
-  content-verified). Drive backup hidden (`showDriveBackup=false`); server
-  backup = manual export download (plaintext JSON — handle like key material).
-  Production is reached over HTTPS via Cloudflare
-  (`https://finance-server.sidqi.me`).
+  under the `finance/` key prefix (`S3_BASE_URL=https://s3.sidqi.me` with the
+  gateway's `PUBLIC_API=true` authenticated API, or a local/Tailscale admin
+  endpoint, plus `S3_API_KEY`/`S3_BUCKET`/`S3_KEY_PREFIX`, behind
+  `src/shared/storage.ts`; per-user keys, `USER_FILE_QUOTA_BYTES`). All gateway
+  buckets are private (portal/API only), and bytes stay ENC1-sealed when
+  `STORE_ENCRYPTION_KEY` is set. Legacy on-disk files (`FILE_STORAGE_DIR`) move
+  via `scripts/migrate-files-to-s3.ts` (prefix-aware, content-verified). Drive
+  backup hidden (`showDriveBackup=false`); server backup = manual export
+  download (plaintext JSON — handle like key material). Production is reached
+  over HTTPS via Cloudflare (`https://finance-server.sidqi.me`).
 
 ## Ops
 

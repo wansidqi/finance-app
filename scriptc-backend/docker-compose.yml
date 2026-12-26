@@ -5,9 +5,9 @@
 #
 # Receipt/vault bytes live in the object-storage gateway's documents bucket
 # under the finance/ key prefix (S3_API_KEY from .env) through the gateway's
-# admin API URL (Tailscale Serve on the gateway host); MySQL is reached via
-# DATABASE_URL in .env. The container holds no other persistent state, so there
-# are no volumes.
+# authenticated API at S3_BASE_URL (default https://s3.sidqi.me, which requires
+# PUBLIC_API=true on the gateway); MySQL is reached via DATABASE_URL in .env.
+# The container holds no other persistent state, so there are no volumes.
 
 services:
   server:
@@ -30,11 +30,11 @@ services:
       - path: .env
         required: false
     environment:
-      # Object-storage admin endpoint and bucket/prefix for receipt/vault bytes
+      # Object-storage endpoint and bucket/prefix for receipt/vault bytes
       # (S3_API_KEY comes from the .env env_file above). Override S3_BASE_URL in
-      # .env when the gateway is not reachable at this Tailscale Serve URL.
-      # The Dockerfile bakes the same bucket/prefix defaults.
-      S3_BASE_URL: ${S3_BASE_URL:-https://rog.tail17f198.ts.net}
+      # .env to use a local/Tailscale admin URL instead of the public domain.
+      # The Dockerfile bakes the same endpoint/bucket/prefix defaults.
+      S3_BASE_URL: ${S3_BASE_URL:-https://s3.sidqi.me}
       S3_BUCKET: ${S3_BUCKET:-documents}
       S3_KEY_PREFIX: ${S3_KEY_PREFIX:-finance}
     healthcheck:
