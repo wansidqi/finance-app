@@ -5,7 +5,7 @@ name: iOS unsigned release build (NitroUI)
 # Sideloadly / AltStore (which re-sign it with your Apple ID).
 # Not for TestFlight or the App Store - those need a paid Apple Developer account.
 #
-# Runs automatically on pushes to main that touch nitroui/** or this workflow,
+# Runs automatically on pushes to main that touch nitroui/** only,
 # or manually: GitHub -> Actions -> "iOS unsigned release build (NitroUI)"
 # -> Run workflow. Then download the "zakat-tracker-nitro-ios-unsigned"
 # artifact (ZakatTracker-nitro-unsigned.ipa) from the finished run.
@@ -20,7 +20,6 @@ on:
     branches: [main]
     paths:
       - "nitroui/**"
-      - ".github/workflows/ios-unsigned.yml"
 
 jobs:
   build:
