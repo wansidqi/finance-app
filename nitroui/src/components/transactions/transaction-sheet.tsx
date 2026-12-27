@@ -153,13 +153,15 @@ function ymdToIso(ymd: string): string | null {
   return date.toISOString();
 }
 
+const MONEY_FORMAT = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 /** Mobile useFormatRM with decimals:true — always two fraction digits ("RM25.00"). */
 function formatMoney(value: number): string {
   const rounded = Math.round(value * 100) / 100;
-  return `RM${Math.abs(rounded).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return `RM${MONEY_FORMAT.format(Math.abs(rounded))}`;
 }
 
 type Alloc = LinkableAccount;

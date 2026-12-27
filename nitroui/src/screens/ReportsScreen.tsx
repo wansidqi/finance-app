@@ -23,7 +23,6 @@ import {
   periodLabel,
   periodNearName,
   shiftPeriod,
-  stepBounds,
   type Period,
   type PeriodKind,
 } from '../components/transactions/period'
@@ -38,6 +37,7 @@ import {
   buildPeriodHistory,
   buildPeriodReport,
   foldSlices,
+  prepareTransactions,
   uncategorisedInPeriod,
   zakatPaidInYear,
   type ExpenseSliceKey,
@@ -574,16 +574,35 @@ export function ReportsScreen() {
     setSelectedSlice(null)
   }
 
-  const report = useMemo(() => buildPeriodReport(transactions, period), [transactions, period])
-  const bounds = useMemo(() => stepBounds(period, transactions.map((t) => t.occurred_at), new Date()), [transactions, period])
+  const prepared = useMemo(() => prepareTransactions(transactions), [transactions])
+  const occurredRange = useMemo(() => {
+    let earliest = Infinity
+    let latest = -Infinity
+    for (const entry of prepared) {
+      const t = entry.ms
+      if (Number.isNaN(t)) continue
+      if (t < earliest) earliest = t
+      if (t > latest) latest = t
+    }
+    return { earliest, latest }
+  }, [prepared])
+  const report = useMemo(() => buildPeriodReport(transactions, period, prepared), [transactions, period, prepared])
+  const bounds = useMemo(() => {
+    if (period.kind === 'all') return { canBack: false, canForward: false }
+    const end = period.end.getTime()
+    return {
+      canBack: occurredRange.earliest < period.start.getTime(),
+      canForward: end <= Date.now() || end <= occurredRange.latest,
+    }
+  }, [occurredRange, period])
   const history = useMemo(() => {
     const current = periodContaining(period.kind, new Date())
     let ahead = 0
     for (let p = period; p.start.getTime() < current.start.getTime() && ahead < kindInfo.bars; p = shiftPeriod(p, 1)) ahead++
     const end = ahead < kindInfo.bars ? current : period
-    return buildPeriodHistory(transactions, end, kindInfo.bars).map(chartPoint)
-  }, [transactions, period, kindInfo.bars])
-  const untagged = useMemo(() => uncategorisedInPeriod(transactions, period), [transactions, period])
+    return buildPeriodHistory(transactions, end, kindInfo.bars, prepared).map(chartPoint)
+  }, [transactions, period, kindInfo.bars, prepared])
+  const untagged = useMemo(() => uncategorisedInPeriod(transactions, period, prepared), [transactions, period, prepared])
 
   const chart = useMemo(() => {
     const paint = <K extends string>(slices: Slice<K>[], otherKey: K | null) => {
@@ -641,7 +660,7 @@ export function ReportsScreen() {
   // Sign-less while hidden (mobile renders "-RM****" for a negative net).
   const netLabel = hideAmounts ? formatRM(0, { decimals: true }) : `${net < 0 ? '-' : ''}${money(Math.abs(net))}`
 
-  const paid = useMemo(() => zakatPaidInYear(transactions, year), [transactions, year])
+  const paid = useMemo(() => zakatPaidInYear(transactions, year, prepared), [transactions, year, prepared])
   const dueNow = zakatCats.reduce((sum, c) => (c.haul_status === 'DUE' || c.haul_status === 'OVERDUE' ? sum + c.zakat_due : sum), 0)
   const claimed = relief.reduce((s, r) => s + r.claimed, 0)
   const cap = relief.reduce((s, r) => s + r.cap, 0)

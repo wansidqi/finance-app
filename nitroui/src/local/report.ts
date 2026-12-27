@@ -1,4 +1,4 @@
-import { inPeriod, periodContaining, shiftPeriod, type Period, type PeriodKind } from "@/components/transactions/period";
+import { periodContaining, shiftPeriod, type Period, type PeriodKind } from "@/components/transactions/period";
 import { round2 } from "./money";
 import { IncomeCategory, SpendingCategory, TransactionInterface } from "@/interface/transaction";
 
@@ -46,6 +46,34 @@ export type HistoryPoint = YearMonth & { income: number; expenses: number };
 /** One bar pair of the history chart: a day, week or month. */
 export type PeriodPoint = { start: Date; kind: PeriodKind; income: number; expenses: number };
 
+/**
+ * A transaction with its date and category keys resolved once, so repeated
+ * report queries over the same list don't re-parse every `occurred_at`.
+ */
+export type PreparedTransaction = {
+  transaction: TransactionInterface;
+  /** Local timestamp in milliseconds, or NaN when the date is unparseable. */
+  ms: number;
+  /** Local calendar month, or null when the date is unparseable. */
+  month: YearMonth | null;
+  expenseKey: ExpenseSliceKey | null;
+  incomeKey: IncomeSliceKey | null;
+};
+
+export function prepareTransactions(transactions: TransactionInterface[]): PreparedTransaction[] {
+  return transactions.map((transaction) => {
+    const d = new Date(transaction.occurred_at);
+    const ms = d.getTime();
+    return {
+      transaction,
+      ms,
+      month: Number.isNaN(ms) ? null : toYearMonth(d),
+      expenseKey: expenseKey(transaction),
+      incomeKey: incomeKey(transaction),
+    };
+  });
+}
+
 export function toYearMonth(date: Date): YearMonth {
   return { year: date.getFullYear(), month: date.getMonth() };
 }
@@ -63,11 +91,6 @@ export function sameMonth(a: YearMonth, b: YearMonth): boolean {
 export function monthOf(isoDate: string): YearMonth | null {
   const d = new Date(isoDate);
   return Number.isNaN(d.getTime()) ? null : toYearMonth(d);
-}
-
-function inMonth(t: TransactionInterface, ym: YearMonth): boolean {
-  const m = monthOf(t.occurred_at);
-  return !!m && sameMonth(m, ym);
 }
 
 function expenseKey(t: TransactionInterface): ExpenseSliceKey | null {
@@ -100,19 +123,28 @@ export function buildMonthReport(transactions: TransactionInterface[], ym: YearM
 }
 
 /** Totals and breakdowns for any day, week or month. */
-export function buildPeriodReport(transactions: TransactionInterface[], period: Period): MonthReport {
+export function buildPeriodReport(
+  transactions: TransactionInterface[],
+  period: Period,
+  prepared?: PreparedTransaction[],
+): MonthReport {
   const expenseAmounts = new Map<ExpenseSliceKey, number>();
   const incomeAmounts = new Map<IncomeSliceKey, number>();
   let bought = 0;
   let sold = 0;
   let count = 0;
+  const entries = prepared ?? prepareTransactions(transactions);
+  const all = period.kind === "all";
+  const startMs = all ? 0 : period.start.getTime();
+  const endMs = all ? 0 : period.end.getTime();
 
-  for (const t of transactions) {
-    if (!inPeriod(period, t.occurred_at)) continue;
+  for (const entry of entries) {
+    if (!all && (Number.isNaN(entry.ms) || entry.ms < startMs || entry.ms >= endMs)) continue;
+    const t = entry.transaction;
     count++;
-    const ek = expenseKey(t);
+    const ek = entry.expenseKey;
     if (ek) add(expenseAmounts, ek, t.amount);
-    const ik = incomeKey(t);
+    const ik = entry.incomeKey;
     if (ik) add(incomeAmounts, ik, t.amount);
     if (t.category === "investment" && t.type === "expense") bought += t.amount;
     if (t.category === "investment" && t.type === "income") sold += t.amount;
@@ -148,58 +180,122 @@ export function foldSlices<K extends string>(slices: Slice<K>[], max: number, ot
 }
 
 /** Income and expenses for `count` months ending at (and including) `end`, oldest first. */
-export function buildHistory(transactions: TransactionInterface[], end: YearMonth, count: number): HistoryPoint[] {
+export function buildHistory(
+  transactions: TransactionInterface[],
+  end: YearMonth,
+  count: number,
+  prepared?: PreparedTransaction[],
+): HistoryPoint[] {
   const points: HistoryPoint[] = [];
   for (let i = count - 1; i >= 0; i--) points.push({ ...shiftMonth(end, -i), income: 0, expenses: 0 });
   const index = new Map(points.map((p, i) => [p.year * 12 + p.month, i]));
 
-  for (const t of transactions) {
-    const m = monthOf(t.occurred_at);
+  for (const entry of prepared ?? prepareTransactions(transactions)) {
+    const m = entry.month;
     if (!m) continue;
     const i = index.get(m.year * 12 + m.month);
     if (i == null) continue;
-    if (incomeKey(t)) points[i].income += t.amount;
-    if (expenseKey(t)) points[i].expenses += t.amount;
+    const t = entry.transaction;
+    if (entry.incomeKey) points[i].income += t.amount;
+    if (entry.expenseKey) points[i].expenses += t.amount;
   }
   return points.map((p) => ({ ...p, income: round2(p.income), expenses: round2(p.expenses) }));
 }
 
 /** Zakat recorded as paid (expenses in the zakat category) in a calendar year. */
-export function zakatPaidInYear(transactions: TransactionInterface[], year: number): number {
-  return round2(transactions.reduce((sum, t) => {
-    if (t.type !== "expense" || t.category !== "zakat") return sum;
-    return monthOf(t.occurred_at)?.year === year ? sum + t.amount : sum;
-  }, 0));
+export function zakatPaidInYear(
+  transactions: TransactionInterface[],
+  year: number,
+  prepared?: PreparedTransaction[],
+): number {
+  let sum = 0;
+  for (const entry of prepared ?? prepareTransactions(transactions)) {
+    const t = entry.transaction;
+    if (t.type !== "expense" || t.category !== "zakat") continue;
+    if (entry.month?.year === year) sum += t.amount;
+  }
+  return round2(sum);
 }
 
 /** How many expenses in the month have no spending category yet. */
-export function uncategorisedCount(transactions: TransactionInterface[], ym: YearMonth): number {
-  return transactions.filter((t) => t.type === "expense" && !t.category && inMonth(t, ym)).length;
+export function uncategorisedCount(
+  transactions: TransactionInterface[],
+  ym: YearMonth,
+  prepared?: PreparedTransaction[],
+): number {
+  let count = 0;
+  for (const entry of prepared ?? prepareTransactions(transactions)) {
+    const t = entry.transaction;
+    if (t.type !== "expense" || t.category || !entry.month) continue;
+    if (entry.month.year === ym.year && entry.month.month === ym.month) count++;
+  }
+  return count;
 }
 
 /** How many expenses in the period have no spending category yet. */
-export function uncategorisedInPeriod(transactions: TransactionInterface[], period: Period): number {
-  return transactions.filter((t) => t.type === "expense" && !t.category && inPeriod(period, t.occurred_at)).length;
+export function uncategorisedInPeriod(
+  transactions: TransactionInterface[],
+  period: Period,
+  prepared?: PreparedTransaction[],
+): number {
+  const entries = prepared ?? prepareTransactions(transactions);
+  const all = period.kind === "all";
+  const startMs = all ? 0 : period.start.getTime();
+  const endMs = all ? 0 : period.end.getTime();
+  let count = 0;
+  for (const entry of entries) {
+    const t = entry.transaction;
+    if (t.type !== "expense" || t.category) continue;
+    if (!all && (Number.isNaN(entry.ms) || entry.ms < startMs || entry.ms >= endMs)) continue;
+    count++;
+  }
+  return count;
 }
 
 /**
  * Income and expenses for `count` periods of the same kind ending at (and
  * including) `end`, oldest first: the last days, weeks or months.
  */
-export function buildPeriodHistory(transactions: TransactionInterface[], end: Period, count: number): PeriodPoint[] {
+export function buildPeriodHistory(
+  transactions: TransactionInterface[],
+  end: Period,
+  count: number,
+  prepared?: PreparedTransaction[],
+): PeriodPoint[] {
   const periods: Period[] = [];
   for (let i = count - 1; i >= 0; i--) periods.push(shiftPeriod(end, -i));
   const points: PeriodPoint[] = periods.map((p) => ({ start: p.start, kind: p.kind, income: 0, expenses: 0 }));
-  const first = periods[0].start.getTime();
-  const last = periods[periods.length - 1].end.getTime();
+  const starts = periods.map((p) => p.start.getTime());
+  const ends = periods.map((p) => p.end.getTime());
+  const first = starts[0];
+  const last = ends[ends.length - 1];
+  const all = end.kind === "all";
 
-  for (const t of transactions) {
-    const ms = new Date(t.occurred_at).getTime();
+  for (const entry of prepared ?? prepareTransactions(transactions)) {
+    const ms = entry.ms;
     if (Number.isNaN(ms) || ms < first || ms >= last) continue;
-    const i = periods.findIndex((p) => ms >= p.start.getTime() && ms < p.end.getTime());
-    if (i < 0) continue;
-    if (incomeKey(t)) points[i].income += t.amount;
-    if (expenseKey(t)) points[i].expenses += t.amount;
+    let i: number;
+    if (all) {
+      // shiftPeriod("all") returns the same period repeated; findIndex picks the first.
+      i = 0;
+    } else {
+      i = -1;
+      let lo = 0;
+      let hi = periods.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (ms < starts[mid]) hi = mid - 1;
+        else if (ms >= ends[mid]) lo = mid + 1;
+        else {
+          i = mid;
+          break;
+        }
+      }
+      if (i < 0) continue;
+    }
+    const t = entry.transaction;
+    if (entry.incomeKey) points[i].income += t.amount;
+    if (entry.expenseKey) points[i].expenses += t.amount;
   }
   return points.map((p) => ({ ...p, income: round2(p.income), expenses: round2(p.expenses) }));
 }

@@ -52,10 +52,16 @@ export function nextMonthly(date: string, day: number): string {
   return ymd(ny, nm, Math.min(day, last));
 }
 
+const DUE_DATE_FORMAT = new Intl.DateTimeFormat("en-MY", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+});
+
 /** "Mon, 15 Dec" for a YYYY-MM-DD date. */
 export function formatDue(date: string): string {
   const [y, m, d] = date.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("en-MY", { weekday: "short", day: "numeric", month: "short" });
+  return DUE_DATE_FORMAT.format(new Date(y, m - 1, d));
 }
 
 /** The date a day or a week later. */
@@ -145,6 +151,14 @@ export async function getRepeat(id: number): Promise<Repeat | null> {
   return db.getFirstAsync<Repeat>("SELECT * FROM recurring_transactions WHERE id = ?", id);
 }
 
+/** Every repeat still running, soonest due first (mirror only). */
+export async function getRepeatsFromMirror(): Promise<Repeat[]> {
+  const db = await getDb();
+  return db.getAllAsync<Repeat>(
+    "SELECT * FROM recurring_transactions WHERE status = 'ACTIVE' ORDER BY next_due, id",
+  );
+}
+
 /** Every repeat still running, soonest due first. */
 export async function getRepeats(): Promise<Repeat[]> {
   try {
@@ -153,10 +167,12 @@ export async function getRepeats(): Promise<Repeat[]> {
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
   }
-  const db = await getDb();
-  return db.getAllAsync<Repeat>(
-    "SELECT * FROM recurring_transactions WHERE status = 'ACTIVE' ORDER BY next_due, id",
-  );
+  return getRepeatsFromMirror();
+}
+
+/** Repeats due today or earlier, waiting to be recorded or skipped (mirror only). */
+export async function getDueRepeatsFromMirror(on = today()): Promise<Repeat[]> {
+  return (await getRepeatsFromMirror()).filter((r) => r.next_due <= on);
 }
 
 /** Repeats due today or earlier, waiting to be recorded or skipped. */
@@ -167,7 +183,7 @@ export async function getDueRepeats(on = today()): Promise<Repeat[]> {
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
   }
-  return (await getRepeats()).filter((r) => r.next_due <= on);
+  return getDueRepeatsFromMirror(on);
 }
 
 /**

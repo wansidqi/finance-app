@@ -33,9 +33,8 @@ export function toTransaction(r: any): TransactionInterface {
   };
 }
 
-export async function getAllTransactions(): Promise<TransactionInterface[]> {
-  const rows = (await serverGet<any[]>("/api/transactions")).map(toTransaction);
-  // The server groups by the UTC day; the list groups by the phone's local day, so re-sort the
+function sortByLocalDay(rows: TransactionInterface[]): TransactionInterface[] {
+  // The server groups by the UTC day; the app groups by the phone's local day, so re-sort the
   // same way the device does (id DESC, then a stable sort by local day, newest first).
   const dayOf = (iso: string) => {
     const d = new Date(iso);
@@ -45,6 +44,19 @@ export async function getAllTransactions(): Promise<TransactionInterface[]> {
   const days = new Map(rows.map((r) => [r.id, dayOf(r.occurred_at)]));
   rows.sort((a, b) => days.get(b.id)! - days.get(a.id)!);
   return rows;
+}
+
+export async function getAllTransactions(): Promise<TransactionInterface[]> {
+  const rows = (await serverGet<any[]>("/api/transactions")).map(toTransaction);
+  return sortByLocalDay(rows);
+}
+
+/** Recent transactions touching any allocation of one account (Home activity). */
+export async function getRecentTransactionsForAsset(assetId: number, limit = 50): Promise<TransactionInterface[]> {
+  const rows = (
+    await serverGet<any[]>(`/api/transactions/recent?asset_id=${encodeURIComponent(String(assetId))}&limit=${encodeURIComponent(String(limit))}`)
+  ).map(toTransaction);
+  return sortByLocalDay(rows).slice(0, limit);
 }
 
 export async function getTransactionById(id: number): Promise<TransactionInterface | null> {

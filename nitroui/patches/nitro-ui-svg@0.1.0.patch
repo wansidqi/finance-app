@@ -1,0 +1,30 @@
+diff --git a/android/src/main/java/com/margelo/nitro/nitroui/svg/SvgSource.kt b/android/src/main/java/com/margelo/nitro/nitroui/svg/SvgSource.kt
+index c081c3d..17556c4 100644
+--- a/android/src/main/java/com/margelo/nitro/nitroui/svg/SvgSource.kt
++++ b/android/src/main/java/com/margelo/nitro/nitroui/svg/SvgSource.kt
+@@ -16,7 +16,17 @@ internal class SvgFailure(val error: SvgError) : Exception(error.message)
+ internal object SvgSource {
+   private val executor = Executors.newCachedThreadPool()
+ 
++  // App patch (zakattracker): parsed SVG documents are immutable once loaded
++  // and can be shared by every view using the same markup (icons, grains,
++  // Veins). Parsing XML on the main thread for every mount/rebind was a
++  // measurable scroll/stutter cost; keep a small access-ordered LRU instead.
++  private val cache = object : LinkedHashMap<String, SVG>(64, 0.75f, true) {
++    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SVG>?): Boolean = size > 128
++  }
++
++  @Synchronized
+   fun parse(text: String): SVG {
++    cache[text]?.let { return it }
+     val svg = try {
+       SVG.getFromString(text)
+     } catch (error: Exception) {
+@@ -26,6 +36,7 @@ internal object SvgSource {
+     if (svg.documentViewBox == null && svg.documentWidth > 0f && svg.documentHeight > 0f) {
+       svg.setDocumentViewBox(0f, 0f, svg.documentWidth, svg.documentHeight)
+     }
++    cache[text] = svg
+     return svg
+   }
+ 

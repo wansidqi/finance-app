@@ -9,6 +9,13 @@ import { enqueueOp } from "./sync-outbox";
 const META_COLUMNS =
   "id, name, file_name, mime_type, size_bytes, expiry_date, note, folder, created_at, updated_at";
 
+export async function getAllDocumentsFromMirror(): Promise<VaultDocumentInterface[]> {
+  const db = await getDb();
+  return db.getAllAsync<VaultDocumentInterface>(
+    `SELECT ${META_COLUMNS} FROM vault_documents ORDER BY created_at DESC, id DESC`,
+  );
+}
+
 export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
   try {
     return await remote.getAllDocuments();
@@ -16,10 +23,7 @@ export async function getAllDocuments(): Promise<VaultDocumentInterface[]> {
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
   }
-  const db = await getDb();
-  return db.getAllAsync<VaultDocumentInterface>(
-    `SELECT ${META_COLUMNS} FROM vault_documents ORDER BY created_at DESC, id DESC`,
-  );
+  return getAllDocumentsFromMirror();
 }
 
 export type PreparedVaultFile = { uri: string; mime_type: string; file_name: string };

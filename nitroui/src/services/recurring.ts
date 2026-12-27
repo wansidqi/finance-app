@@ -11,13 +11,13 @@ import {
 } from "@/local/recurring-service";
 import type { TransactionInterface } from "@/interface/transaction";
 import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { invalidateTransactionQueries } from "./transaction";
+import { applyCreatedTransaction } from "./transaction";
 
 const REPEATS_KEY = ["repeats"];
 
-function refresh(queryClient: QueryClient) {
+/** Repeat edits only affect the repeating list - not transactions/assets/liabilities. */
+function refreshRepeats(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: REPEATS_KEY });
-  invalidateTransactionQueries(queryClient);
 }
 
 /** Every repeat still running, soonest first. */
@@ -32,29 +32,35 @@ export const useRepeatTransaction = () => {
   return useMutation({
     mutationFn: ({ txn, frequency }: { txn: TransactionInterface; frequency: Frequency }) =>
       repeatTransaction(txn, frequency),
-    onSuccess: () => refresh(queryClient),
+    onSuccess: () => refreshRepeats(queryClient),
   });
 };
 
 export const useRecordRepeat = () => {
   const queryClient = useQueryClient();
-  return useMutation({ mutationFn: (id: number) => recordRepeat(id), onSuccess: () => refresh(queryClient) });
+  return useMutation({
+    mutationFn: (id: number) => recordRepeat(id),
+    onSuccess: (created) => {
+      refreshRepeats(queryClient);
+      applyCreatedTransaction(queryClient, created);
+    },
+  });
 };
 
 export const useSkipRepeat = () => {
   const queryClient = useQueryClient();
-  return useMutation({ mutationFn: ({ id, all }: { id: number; all?: boolean }) => skipRepeat(id, all), onSuccess: () => refresh(queryClient) });
+  return useMutation({ mutationFn: ({ id, all }: { id: number; all?: boolean }) => skipRepeat(id, all), onSuccess: () => refreshRepeats(queryClient) });
 };
 
 export const useStopRepeat = () => {
   const queryClient = useQueryClient();
-  return useMutation({ mutationFn: (id: number) => stopRepeat(id), onSuccess: () => refresh(queryClient) });
+  return useMutation({ mutationFn: (id: number) => stopRepeat(id), onSuccess: () => refreshRepeats(queryClient) });
 };
 
 export const useUpdateRepeat = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, patch }: { id: number; patch: RepeatPatch }) => updateRepeat(id, patch),
-    onSuccess: () => refresh(queryClient),
+    onSuccess: () => refreshRepeats(queryClient),
   });
 };

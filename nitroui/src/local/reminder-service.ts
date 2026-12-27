@@ -114,6 +114,15 @@ function rowToDto(row: ReminderRow, now: Date): ReminderInterface {
   };
 }
 
+export async function getAllRemindersFromMirror(): Promise<ReminderInterface[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<ReminderRow>(
+    "SELECT * FROM payment_reminders ORDER BY next_due_date ASC",
+  );
+  const now = new Date();
+  return rows.map((row) => rowToDto(row, now));
+}
+
 export async function getAllReminders(): Promise<ReminderInterface[]> {
   try {
     return await remote.getAllReminders();
@@ -122,12 +131,7 @@ export async function getAllReminders(): Promise<ReminderInterface[]> {
     noteOfflineFallback();
   }
   await advanceOverdueRecurringReminders();
-  const db = await getDb();
-  const rows = await db.getAllAsync<ReminderRow>(
-    "SELECT * FROM payment_reminders ORDER BY next_due_date ASC",
-  );
-  const now = new Date();
-  return rows.map((row) => rowToDto(row, now));
+  return getAllRemindersFromMirror();
 }
 
 export async function getReminderById(id: number): Promise<ReminderInterface | null> {

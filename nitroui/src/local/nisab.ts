@@ -170,3 +170,9 @@ export async function value(): Promise<number> {
 export async function pricePerGram(): Promise<number> {
   return (await current()).pricePerGram;
 }
+
+/** Last cached gold price per gram (or the static fallback) without any network call. */
+export async function cachedPricePerGram(): Promise<number> {
+  const cached = await cacheGet();
+  return cached?.pricePerGram ?? FALLBACK_PRICE_PER_GRAM;
+}

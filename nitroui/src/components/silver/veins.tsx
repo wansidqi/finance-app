@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { View } from "nitro-ui-renderer";
 import { SvgXml } from "nitro-ui-svg";
 import { palette } from "../../constants/palette";
@@ -52,30 +52,43 @@ const LOWER = [
  * from the same markup (radial marble gradients + vein paths); `slice`
  * preserveAspectRatio maps to contentFit="cover".
  */
-export function Veins({ height, strength = 1 }: Props) {
-  const xml = useMemo(() => {
-    const ellipses = [
-      `<ellipse cx="250" cy="60" rx="190" ry="140" fill="url(#marbleA)"/>`,
-      `<ellipse cx="60" cy="250" rx="170" ry="150" fill="url(#marbleB)"/>`,
-      `<ellipse cx="290" cy="620" rx="170" ry="150" fill="url(#marbleA)"/>`,
-      `<ellipse cx="40" cy="800" rx="170" ry="150" fill="url(#marbleB)"/>`,
-    ].join("");
-    const main = [...MAIN, ...LOWER]
-      .map((d) => `<path d="${d}" fill="none" stroke="${palette.gold}" stroke-width="1.4" stroke-linecap="round" opacity="${0.5 * strength}"/>`)
-      .join("");
-    const fine = FINE.map(
-      (d) => `<path d="${d}" fill="none" stroke="${palette.goldDeep}" stroke-width="0.8" stroke-linecap="round" opacity="${0.55 * strength}"/>`,
-    ).join("");
-    return (
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 900" preserveAspectRatio="xMidYMin slice">` +
-      `<defs>` +
-      `<radialGradient id="marbleA" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${palette.verdigrisLt}" stop-opacity="${0.22 * strength}"/><stop offset="1" stop-color="${palette.verdigrisLt}" stop-opacity="0"/></radialGradient>` +
-      `<radialGradient id="marbleB" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${palette.verdigris}" stop-opacity="${0.28 * strength}"/><stop offset="1" stop-color="${palette.verdigris}" stop-opacity="0"/></radialGradient>` +
-      `</defs>${ellipses}${main}${fine}</svg>`
-    );
-    // palette is the live mutable object; screens remount on theme change.
+const xmlCache = new Map<string, string>();
+
+function buildVeinsXml(strength: number): string {
+  const key = `${strength}|${palette.gold}|${palette.goldDeep}|${palette.verdigris}|${palette.verdigrisLt}`;
+  const cached = xmlCache.get(key);
+  if (cached !== undefined) return cached;
+  const ellipses = [
+    `<ellipse cx="250" cy="60" rx="190" ry="140" fill="url(#marbleA)"/>`,
+    `<ellipse cx="60" cy="250" rx="170" ry="150" fill="url(#marbleB)"/>`,
+    `<ellipse cx="290" cy="620" rx="170" ry="150" fill="url(#marbleA)"/>`,
+    `<ellipse cx="40" cy="800" rx="170" ry="150" fill="url(#marbleB)"/>`,
+  ].join("");
+  const main = [...MAIN, ...LOWER]
+    .map((d) => `<path d="${d}" fill="none" stroke="${palette.gold}" stroke-width="1.4" stroke-linecap="round" opacity="${0.5 * strength}"/>`)
+    .join("");
+  const fine = FINE.map(
+    (d) => `<path d="${d}" fill="none" stroke="${palette.goldDeep}" stroke-width="0.8" stroke-linecap="round" opacity="${0.55 * strength}"/>`,
+  ).join("");
+  const xml =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 900" preserveAspectRatio="xMidYMin slice">` +
+    `<defs>` +
+    `<radialGradient id="marbleA" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${palette.verdigrisLt}" stop-opacity="${0.22 * strength}"/><stop offset="1" stop-color="${palette.verdigrisLt}" stop-opacity="0"/></radialGradient>` +
+    `<radialGradient id="marbleB" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${palette.verdigris}" stop-opacity="${0.28 * strength}"/><stop offset="1" stop-color="${palette.verdigris}" stop-opacity="0"/></radialGradient>` +
+    `</defs>${ellipses}${main}${fine}</svg>`;
+  if (xmlCache.size >= 32) xmlCache.clear();
+  xmlCache.set(key, xml);
+  return xml;
+}
+
+export const Veins = memo(function Veins({ height, strength = 1 }: Props) {
+  // palette is the live mutable object; screens remount on theme change, and
+  // the cache key includes the palette values so theme changes get new colors.
+  const xml = useMemo(
+    () => buildVeinsXml(strength),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [strength, palette.gold, palette.goldDeep, palette.verdigris, palette.verdigrisLt]);
+    [strength, palette.gold, palette.goldDeep, palette.verdigris, palette.verdigrisLt],
+  );
 
   return (
     <View
@@ -89,4 +102,4 @@ export function Veins({ height, strength = 1 }: Props) {
       <SvgXml xml={xml} contentFit="cover" layout={{ width: "100%", height: "100%" }} />
     </View>
   );
-}
+});

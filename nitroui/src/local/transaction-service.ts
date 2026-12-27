@@ -5,11 +5,12 @@ import {
   TransactionType,
 } from "@/interface/transaction";
 import { SQLiteBindValue } from "@/local/sqlite-adapter";
-import { adjustAllocationBalanceLocal } from "./asset-service";
+import { adjustAllocationBalanceLocal, getAllocations } from "./asset-service";
 import { getDb } from "./db";
 import { getOrCreateDeviceId } from "./device-identity";
 import * as remote from "./remote/transaction";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
+import { ServerApiError } from "./server-api";
 import { enqueueOp } from "./sync-outbox";
 import { resettleLiabilityLocal, unsettleLiabilityLocal } from "./liability-settlement";
 
@@ -64,13 +65,8 @@ function rowToDto(row: TransactionRow): TransactionInterface {
   };
 }
 
-export async function getAllTransactions(): Promise<TransactionInterface[]> {
-  try {
-    return await remote.getAllTransactions();
-  } catch (err) {
-    if (!isOfflineError(err)) throw err;
-    noteOfflineFallback();
-  }
+/** Server rows, else the on-device mirror (no network). */
+export async function getAllTransactionsFromMirror(): Promise<TransactionInterface[]> {
   const db = await getDb();
   // Newest day first, then the most recently added first within a day. The time of
   // day is deliberately ignored: a hand-added transaction is stored at the start of
@@ -86,6 +82,59 @@ export async function getAllTransactions(): Promise<TransactionInterface[]> {
   // Array.sort is stable, so the id order from the query holds inside each day.
   rows.sort((a, b) => days.get(b.id)! - days.get(a.id)!);
   return rows.map(rowToDto);
+}
+
+export async function getAllTransactions(): Promise<TransactionInterface[]> {
+  try {
+    return await remote.getAllTransactions();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+  }
+  return getAllTransactionsFromMirror();
+}
+
+/** Recent transactions touching any allocation of one account, local mirror only. */
+export async function getRecentTransactionsForAssetFromMirror(assetId: number, limit = 50): Promise<TransactionInterface[]> {
+  const db = await getDb();
+  const allocations = await db.getAllAsync<{ id: number }>(
+    "SELECT id FROM asset_allocations WHERE asset_id = ?",
+    assetId,
+  );
+  if (allocations.length === 0) return [];
+  const ids = new Set(allocations.map((a) => a.id));
+  const all = await getAllTransactionsFromMirror();
+  return all
+    .filter((t) => (t.allocation_id != null && ids.has(t.allocation_id)) || (t.to_allocation_id != null && ids.has(t.to_allocation_id)))
+    .slice(0, limit);
+}
+
+async function getRecentTransactionsForAssetLegacy(assetId: number, limit: number): Promise<TransactionInterface[]> {
+  // Older servers (e.g. an undeployed production) route /recent to /:id and
+  // answer 400/404. Fetch the ledger + this account's allocations and filter
+  // the same way as before, so the app keeps working against them.
+  const [all, allocations] = await Promise.all([getAllTransactions(), getAllocations(assetId)]);
+  const ids = new Set(allocations.map((a) => a.id));
+  return all
+    .filter((t) => (t.allocation_id != null && ids.has(t.allocation_id)) || (t.to_allocation_id != null && ids.has(t.to_allocation_id)))
+    .slice(0, limit);
+}
+
+export async function getRecentTransactionsForAsset(assetId: number, limit = 50): Promise<TransactionInterface[]> {
+  try {
+    return await remote.getRecentTransactionsForAsset(assetId, limit);
+  } catch (err) {
+    if (isOfflineError(err)) {
+      noteOfflineFallback();
+      return getRecentTransactionsForAssetFromMirror(assetId, limit);
+    }
+    // Older server without the /recent endpoint: /recent can fall through to
+    // /:id and fail as an invalid id (400), or a router may answer 404/405.
+    if (err instanceof ServerApiError && (err.status === 400 || err.status === 404 || err.status === 405)) {
+      return getRecentTransactionsForAssetLegacy(assetId, limit);
+    }
+    throw err;
+  }
 }
 
 export async function getTransactionById(id: number): Promise<TransactionInterface | null> {

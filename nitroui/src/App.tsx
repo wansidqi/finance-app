@@ -17,6 +17,7 @@ import { getDockSlots, getThemeSettings } from './local/ui-settings-service'
 import { customThemeAtom, themeIdAtom, themeReopen } from './state/theme.state'
 import { purgeLegacyDataSourceKey, shouldShowSignInGate } from './local/data-source'
 import { initServerSession, onServerSessionChange } from './local/server-session'
+import { hydrateQueryCacheFromMirror } from './services/mirror-hydrate'
 import { drainPendingBackgroundTasks } from './platform/background-tasks'
 import { addAppStateListener } from './platform/app-state'
 import { BackupForegroundSync } from './components/syncs/backup-foreground-sync'
@@ -319,7 +320,18 @@ function Tabs(props: { route?: { params?: { screen?: string } } }) {
 // (cold-start URL + live listener) -> the imperative nav helpers in
 // src/hooks/use-destination-nav.ts.
 export function App() {
-  const [queryClient] = useState(() => new QueryClient())
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            // Keep fresh data on screen across tab switches/remounts; mutations
+            // invalidate explicitly when data actually changed.
+            staleTime: 30_000,
+          },
+        },
+      }),
+  )
   const [themeLoaded, setThemeLoaded] = useState(false)
   const [sourceLoaded, setSourceLoaded] = useState(false)
   // Signed-out is always gated (mobile _layout parity).
@@ -370,8 +382,14 @@ export function App() {
     // Retired mode-flag cleanup: fire-and-forget, never blocks startup.
     void purgeLegacyDataSourceKey()
     initServerSession()
-      .then((s) => {
+      .then(async (s) => {
         signedIn = s !== null
+        if (signedIn) {
+          // Mirror-first paint: seed the query cache before the navigator mounts
+          // so the first frame already has the last synced data while queries
+          // refetch from the server in the background.
+          await hydrateQueryCacheFromMirror(queryClient).catch((err) => console.warn('Failed to hydrate mirror cache', err))
+        }
       })
       .catch((err) => console.warn('Failed to load server session', err))
       .finally(() => {
@@ -481,14 +499,10 @@ export function App() {
     return () => subscription.remove()
   }, [])
   const startupReady = themeLoaded && sourceLoaded
-  // Branded splash shows for a minimum beat (mobile MIN_SPLASH_MS) and
-  // until startup data is loaded; then the navigator mounts.
-  const [splashDone, setSplashDone] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setSplashDone(true), 1100)
-    return () => clearTimeout(timer)
-  }, [])
-  const ready = startupReady && splashDone
+  // The branded splash only covers the real startup work (theme, session,
+  // mirror hydration) — no artificial minimum hold, so the navigator mounts
+  // as soon as those resolve.
+  const ready = startupReady
   // Theme reopen (mobile _layout parity): applying a theme remounts the
   // tree on themeKey, which resets navigation to the Tabs root; when the
   // theme screens flagged themeReopen, push the pushed Theme screen again

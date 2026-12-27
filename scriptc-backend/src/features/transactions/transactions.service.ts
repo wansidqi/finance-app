@@ -141,6 +141,22 @@ export function list(userId: string): Promise<Row[]> {
   return crud.list(transactionsTable, userId, "DATE(occurred_at) DESC, id DESC");
 }
 
+/** Recent transactions touching any allocation of one account (Home's account activity). */
+export async function listRecent(userId: string, assetId: number, limit: number): Promise<Row[]> {
+  const rows = (await query(
+    `SELECT t.* FROM transactions t
+     WHERE t.user_id = ?
+       AND (
+         t.allocation_id IN (SELECT a.id FROM asset_allocations a WHERE a.asset_id = ? AND a.user_id = ?)
+         OR t.to_allocation_id IN (SELECT a.id FROM asset_allocations a WHERE a.asset_id = ? AND a.user_id = ?)
+       )
+     ORDER BY DATE(t.occurred_at) DESC, t.id DESC
+     LIMIT ${Math.max(1, Math.min(200, Math.floor(limit)))}`,
+    [userId, assetId, userId, assetId, userId],
+  )) as Row[];
+  return rows.map((r) => crud.shape(transactionsTable, r));
+}
+
 export function getById(userId: string, id: number): Promise<Row | null> {
   return crud.getById(transactionsTable, userId, id);
 }

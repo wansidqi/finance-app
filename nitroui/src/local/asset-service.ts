@@ -1,6 +1,6 @@
 import { AssetAllocation, AssetCategory, AssetInterface } from "@/interface/asset";
 import { getDb } from "./db";
-import { pricePerGram as goldPricePerGram } from "./nisab";
+import { cachedPricePerGram, pricePerGram as goldPricePerGram } from "./nisab";
 import * as remote from "./remote/asset";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
@@ -185,6 +185,13 @@ export async function getAssetHistory(assetId: number): Promise<AssetHistoryEntr
   );
 }
 
+export async function getAllAssetsFromMirror(): Promise<AssetInterface[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<AssetRow>("SELECT * FROM assets WHERE status = 'ACTIVE'");
+  const byAccount = groupByAccount(await loadAllocations(undefined, await cachedPricePerGram()));
+  return rows.map((r) => buildAccount(r, byAccount.get(r.id)));
+}
+
 export async function getAllAssets(): Promise<AssetInterface[]> {
   try {
     return await remote.getAllAssets(goldPricePerGram);
@@ -192,10 +199,7 @@ export async function getAllAssets(): Promise<AssetInterface[]> {
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
   }
-  const db = await getDb();
-  const rows = await db.getAllAsync<AssetRow>("SELECT * FROM assets WHERE status = 'ACTIVE'");
-  const byAccount = groupByAccount(await loadAllocations(undefined, await goldPricePerGram()));
-  return rows.map((r) => buildAccount(r, byAccount.get(r.id)));
+  return getAllAssetsFromMirror();
 }
 
 export async function getAssetById(id: number): Promise<AssetInterface | null> {
@@ -423,6 +427,25 @@ export async function getAllocations(assetId: number): Promise<AssetAllocation[]
   return loadAllocations(assetId, await goldPricePerGram());
 }
 
+/** Allocations of every ACTIVE account, oldest first, with their account's name/platform (mirror only). */
+export async function getAllAllocationsFromMirror(): Promise<
+  (AssetAllocation & { account_name: string; account_platform: string | null })[]
+> {
+  const db = await getDb();
+  const accounts = await db.getAllAsync<{ id: number; name: string; platform: string | null }>(
+    "SELECT id, name, platform FROM assets WHERE status = 'ACTIVE'",
+  );
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const all = await loadAllocations(undefined, await cachedPricePerGram());
+  return all
+    .filter((a) => byId.has(a.asset_id))
+    .map((a) => ({
+      ...a,
+      account_name: byId.get(a.asset_id)!.name,
+      account_platform: byId.get(a.asset_id)!.platform,
+    }));
+}
+
 /** Allocations of every ACTIVE account, oldest first, with their account's name/platform. */
 export async function getAllAllocations(): Promise<
   (AssetAllocation & { account_name: string; account_platform: string | null })[]
@@ -433,19 +456,7 @@ export async function getAllAllocations(): Promise<
     if (!isOfflineError(err)) throw err;
     noteOfflineFallback();
   }
-  const db = await getDb();
-  const accounts = await db.getAllAsync<{ id: number; name: string; platform: string | null }>(
-    "SELECT id, name, platform FROM assets WHERE status = 'ACTIVE'",
-  );
-  const byId = new Map(accounts.map((a) => [a.id, a]));
-  const all = await loadAllocations(undefined, await goldPricePerGram());
-  return all
-    .filter((a) => byId.has(a.asset_id))
-    .map((a) => ({
-      ...a,
-      account_name: byId.get(a.asset_id)!.name,
-      account_platform: byId.get(a.asset_id)!.platform,
-    }));
+  return getAllAllocationsFromMirror();
 }
 
 export async function addAllocation(data: AllocationInput & { asset_id: number }): Promise<AssetAllocation> {

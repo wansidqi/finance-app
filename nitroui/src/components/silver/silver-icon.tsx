@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { SvgXml } from "nitro-ui-svg";
 import { palette } from "../../constants/palette";
 import { ICON_PATHS } from "./icon-paths";
@@ -38,6 +39,6 @@ function iconXml(name: string): string | undefined {
   return xml;
 }
 
-export function SilverIcon({ name, size = 18, color = palette.ink }: { name: string; size?: number; color?: string }) {
+export const SilverIcon = memo(function SilverIcon({ name, size = 18, color = palette.ink }: { name: string; size?: number; color?: string }) {
   return <SvgXml xml={iconXml(name) ?? PLACEHOLDER} tintColor={color} layout={{ width: size, height: size }} />;
-}
+});

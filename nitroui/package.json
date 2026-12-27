@@ -64,6 +64,7 @@
   },
   "patchedDependencies": {
     "nitro-ui-cli@0.6.0": "patches/nitro-ui-cli@0.6.0.patch",
-    "nitro-ui-renderer@0.6.0": "patches/nitro-ui-renderer@0.6.0.patch"
+    "nitro-ui-renderer@0.6.0": "patches/nitro-ui-renderer@0.6.0.patch",
+    "nitro-ui-svg@0.1.0": "patches/nitro-ui-svg@0.1.0.patch"
   }
 }

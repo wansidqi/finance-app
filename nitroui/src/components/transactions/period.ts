@@ -77,9 +77,13 @@ export function shiftPeriod(p: Period, delta: number): Period {
 }
 
 export function inPeriod(p: Period, iso: string): boolean {
+  return inPeriodMs(p, new Date(iso).getTime());
+}
+
+/** `inPeriod` for a timestamp already parsed (NaN for an invalid date). */
+export function inPeriodMs(p: Period, ms: number): boolean {
   if (p.kind === "all") return true;
-  const t = new Date(iso).getTime();
-  return !Number.isNaN(t) && t >= p.start.getTime() && t < p.end.getTime();
+  return !Number.isNaN(ms) && ms >= p.start.getTime() && ms < p.end.getTime();
 }
 
 /** "Wed, 9 Dec 2026", "December 2026", "2026", "8 – 14 Dec 2026", "29 Dec 2025 – 4 Jan 2026". */
@@ -128,11 +132,19 @@ export function monthHeading(d: Date): string {
  * period, forward while this period ends before now or before the latest record.
  */
 export function stepBounds(p: Period, occurredAt: string[], now: Date): { canBack: boolean; canForward: boolean } {
+  return stepBoundsMs(
+    p,
+    occurredAt.map((iso) => new Date(iso).getTime()),
+    now.getTime(),
+  );
+}
+
+/** `stepBounds` for timestamps already parsed (NaN entries are ignored). */
+export function stepBoundsMs(p: Period, occurredMs: number[], nowMs: number): { canBack: boolean; canForward: boolean } {
   if (p.kind === "all") return { canBack: false, canForward: false };
   let earliest = Infinity;
   let latest = -Infinity;
-  for (const iso of occurredAt) {
-    const t = new Date(iso).getTime();
+  for (const t of occurredMs) {
     if (Number.isNaN(t)) continue;
     if (t < earliest) earliest = t;
     if (t > latest) latest = t;
@@ -140,6 +152,6 @@ export function stepBounds(p: Period, occurredAt: string[], now: Date): { canBac
   const end = p.end.getTime();
   return {
     canBack: earliest < p.start.getTime(),
-    canForward: end <= now.getTime() || end <= latest,
+    canForward: end <= nowMs || end <= latest,
   };
 }

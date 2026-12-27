@@ -154,7 +154,25 @@ export async function serverDownloadFile(path: string, destUri: string): Promise
   }
 }
 
-export const serverGet = <T = any>(path: string, opts?: RequestOptions) => serverRequest<T>("GET", path, undefined, opts);
+// Concurrent identical GETs share one in-flight request (e.g. Home's assets
+// query and the all-allocations query both fetching /api/assets/allocations).
+// Keyed by path + headers + the current session so accounts never share data.
+const inFlightGets = new Map<string, Promise<unknown>>();
+
+export const serverGet = <T = any>(path: string, opts?: RequestOptions): Promise<T> => {
+  const sessionToken = getServerSession()?.token ?? "";
+  const headerKey = opts?.headers ? JSON.stringify(Object.entries(opts.headers).sort()) : "";
+  const key = `${sessionToken}\u0000${stateKey ?? ""}\u0000${path}\u0000${headerKey}`;
+  const existing = inFlightGets.get(key);
+  if (existing) return existing as Promise<T>;
+  const request = serverRequest<T>("GET", path, undefined, opts);
+  inFlightGets.set(key, request);
+  const clear = () => {
+    if (inFlightGets.get(key) === request) inFlightGets.delete(key);
+  };
+  void request.then(clear, clear);
+  return request;
+};
 export const serverPost = <T = any>(path: string, body?: unknown, opts?: RequestOptions) => serverRequest<T>("POST", path, body ?? {}, opts);
 export const serverPut = <T = any>(path: string, body: unknown, opts?: RequestOptions) => serverRequest<T>("PUT", path, body, opts);
 export const serverPatch = <T = any>(path: string, body: unknown, opts?: RequestOptions) => serverRequest<T>("PATCH", path, body, opts);

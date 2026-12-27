@@ -4,6 +4,7 @@ import * as transactionsController from "./transactions.controller";
 export const transactionsRouter = new Router();
 
 transactionsRouter.add("GET", "/", transactionsController.list);
+transactionsRouter.add("GET", "/recent", transactionsController.listRecent);
 transactionsRouter.add("GET", "/:id", transactionsController.getById);
 transactionsRouter.add("POST", "/", transactionsController.create);
 transactionsRouter.add("POST", "/:id/link", transactionsController.link);

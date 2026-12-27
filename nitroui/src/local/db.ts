@@ -156,6 +156,17 @@ CREATE TABLE IF NOT EXISTS recurring_transactions (
 );
 `;
 
+/** Indexes the local mirror reads rely on; shared by fresh SCHEMA and migration 37. */
+const MIRROR_INDEXES_DDL = `
+CREATE INDEX IF NOT EXISTS idx_transactions_occurred_at ON transactions(occurred_at);
+CREATE INDEX IF NOT EXISTS idx_transactions_allocation ON transactions(allocation_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_to_allocation ON transactions(to_allocation_id);
+CREATE INDEX IF NOT EXISTS idx_asset_allocations_asset ON asset_allocations(asset_id);
+CREATE INDEX IF NOT EXISTS idx_liabilities_status ON liabilities(status);
+CREATE INDEX IF NOT EXISTS idx_payment_reminders_next_due_date ON payment_reminders(next_due_date);
+CREATE INDEX IF NOT EXISTS idx_goals_status ON goals(status);
+`;
+
 const SCHEMA = `
 ${SYNC_OUTBOX_DDL}
 ${ALLOCATIONS_DDL}
@@ -411,6 +422,7 @@ CREATE TABLE IF NOT EXISTS backup_metadata (
   error_message TEXT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+${MIRROR_INDEXES_DDL}
 `;
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -893,6 +905,13 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     // the hour. Existing rows keep NULL (recorded before this existed).
     version: 36,
     run: (db) => ensureColumn(db, "transactions", "origin_device_id", "origin_device_id TEXT"),
+  },
+  {
+    // Indexes for the local mirror's common reads (ordered ledgers, account
+    // balance lookups, active commitments/reminders/goals). Safe/idempotent;
+    // also present in SCHEMA for fresh installs.
+    version: 37,
+    run: (db) => db.execAsync(MIRROR_INDEXES_DDL),
   },
 ];
 

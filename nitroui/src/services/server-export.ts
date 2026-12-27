@@ -135,6 +135,81 @@ function toDeviceRow(row: Record<string, unknown>, columns: string[]): { names: 
   return { names, values };
 }
 
+/** Keep every batched INSERT comfortably under SQLite's bind-variable limit (999 on old builds). */
+const MAX_BIND_PARAMS = 500;
+
+interface RowPlan {
+  signature: string;
+  names: string[];
+  values: unknown[];
+  conflict: string;
+}
+
+/** Plans one INSERT row (and its conflict clause) for a plain table. */
+function planPlainRow(row: Record<string, unknown>, columns: string[]): RowPlan {
+  const { names, values } = toDeviceRow(row, columns);
+  return { signature: names.join("\u0001"), names, values, conflict: "" };
+}
+
+/** Plans one INSERT row for a metadata-only blob refresh (see copyServerDataToDevice). */
+function planMetadataBlobRow(row: Record<string, unknown>, columns: string[]): RowPlan {
+  const { names, values } = toDeviceRow(row, columns);
+  // New rows get an empty placeholder; existing rows keep their data column via
+  // the conflict-clause update (which excludes `data`). If an older server ignored
+  // blobs=0 and sent bytes anyway, update `data` normally.
+  const serverSentData = names.indexOf("data") >= 0;
+  if (columns.indexOf("data") >= 0 && !serverSentData) {
+    names.push("data");
+    values.push(new Uint8Array(0));
+  }
+  const updateCols = names.filter((name) => name !== "data" || serverSentData);
+  const conflict = updateCols.length > 0
+    ? ` ON CONFLICT(id) DO UPDATE SET ${updateCols.map((name) => `${name} = excluded.${name}`).join(", ")}`
+    : " ON CONFLICT(id) DO NOTHING";
+  return { signature: `${names.join("\u0001")}\u0002${conflict}`, names, values, conflict };
+}
+
+/**
+ * Inserts rows in multi-row INSERT statements, grouping consecutive rows with the
+ * same column signature + conflict clause so each statement has one column list.
+ * Rows with no columns or more columns than the parameter budget fall back to
+ * single-row statements, matching the old one-row-at-a-time SQL.
+ */
+async function insertRowsBatched(
+  txn: { runAsync: (sql: string, ...params: any[]) => Promise<unknown> },
+  table: string,
+  rows: Rows,
+  planRow: (row: Record<string, unknown>) => RowPlan,
+): Promise<void> {
+  let batch: { signature: string; names: string[]; conflict: string; rows: unknown[][]; maxRows: number } | null = null;
+
+  const flush = async () => {
+    if (!batch || batch.rows.length === 0) return;
+    const placeholder = `(${batch.names.map(() => "?").join(", ")})`;
+    const sql =
+      `INSERT INTO ${table} (${batch.names.join(", ")}) VALUES ${batch.rows.map(() => placeholder).join(", ")}${batch.conflict}`;
+    const params: unknown[] = [];
+    for (const row of batch.rows) {
+      for (const v of row) params.push(v);
+    }
+    await txn.runAsync(sql, ...(params as any[]));
+    batch = null;
+  };
+
+  for (const row of rows) {
+    const plan = planRow(row);
+    const width = Math.max(1, plan.names.length);
+    const maxRows = Math.max(1, Math.floor(MAX_BIND_PARAMS / width));
+    if (batch && batch.signature === plan.signature && batch.rows.length < batch.maxRows) {
+      batch.rows.push(plan.values);
+    } else {
+      await flush();
+      batch = { signature: plan.signature, names: plan.names, conflict: plan.conflict, rows: [plan.values], maxRows };
+    }
+  }
+  await flush();
+}
+
 function countRows(data: Record<string, Rows>, tables: ReplacedTable[]): number {
   let n = 0;
   for (const t of tables) if (!t.blob) n += data[t.name].length;
@@ -186,31 +261,12 @@ export async function copyServerDataToDevice(
       onProgress?.({ step: "write", table: t.name });
       const info = await txn.getAllAsync<{ name: string }>(`PRAGMA table_info(${t.name})`);
       const columns = info.map((c) => c.name);
-      for (const row of data[t.name]) {
-        const { names, values } = toDeviceRow(row, columns);
-        if (metadataOnly && t.blob) {
-          // New rows get an empty placeholder; existing rows keep their data column via
-          // the conflict-clause update (which excludes `data`). If an older server ignored
-          // blobs=0 and sent bytes anyway, update `data` normally.
-          const serverSentData = names.indexOf("data") >= 0;
-          if (columns.indexOf("data") >= 0 && !serverSentData) {
-            names.push("data");
-            values.push(new Uint8Array(0));
-          }
-          const updateCols = names.filter((name) => name !== "data" || serverSentData);
-          const conflict = updateCols.length > 0
-            ? ` ON CONFLICT(id) DO UPDATE SET ${updateCols.map((name) => `${name} = excluded.${name}`).join(", ")}`
-            : " ON CONFLICT(id) DO NOTHING";
-          await txn.runAsync(
-            `INSERT INTO ${t.name} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})${conflict}`,
-            ...(values as any[]),
-          );
-        } else {
-          await txn.runAsync(
-            `INSERT INTO ${t.name} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`,
-            ...(values as any[]),
-          );
-        }
+      const rows = data[t.name];
+      if (rows.length > 0) {
+        const planRow = metadataOnly && t.blob
+          ? (row: Record<string, unknown>) => planMetadataBlobRow(row, columns)
+          : (row: Record<string, unknown>) => planPlainRow(row, columns);
+        await insertRowsBatched(txn, t.name, rows, planRow);
       }
       report.tables[t.name] = data[t.name].length;
     }

@@ -25,13 +25,7 @@ export type LinkableAccount = {
  * Gold, stocks and crypto are valued by quantity and price, not moved by
  * payments, so they can't be linked.
  */
-export async function getLinkableAccounts(): Promise<LinkableAccount[]> {
-  try {
-    return await remote.getLinkableAccounts();
-  } catch (err) {
-    if (!isOfflineError(err)) throw err;
-    noteOfflineFallback(); // serve the mirror copy below
-  }
+export async function getLinkableAccountsFromMirror(): Promise<LinkableAccount[]> {
   const db = await getDb();
   const rows = await db.getAllAsync<{
     allocation_id: number;
@@ -68,6 +62,16 @@ export async function getLinkableAccounts(): Promise<LinkableAccount[]> {
  * default isn't a cash line that can move (e.g. ASB units, live gold) — its
  * first cash line. Null when the account has no cash line at all.
  */
+export async function getLinkableAccounts(): Promise<LinkableAccount[]> {
+  try {
+    return await remote.getLinkableAccounts();
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    noteOfflineFallback();
+  }
+  return getLinkableAccountsFromMirror();
+}
+
 export function paymentLine(accounts: LinkableAccount[], assetId: number): LinkableAccount | null {
   const lines = accounts.filter((a) => a.asset_id === assetId);
   return lines.find((a) => a.is_default) ?? lines[0] ?? null;

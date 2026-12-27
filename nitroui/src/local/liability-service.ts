@@ -62,6 +62,14 @@ function rowToDto(row: LiabilityRow): LiabilityInterface {
   };
 }
 
+export async function getAllLiabilitiesFromMirror(): Promise<LiabilityInterface[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<LiabilityRow>(
+    `${SELECT_LIABILITY} WHERE liabilities.status = 'ACTIVE'`,
+  );
+  return rows.map(rowToDto);
+}
+
 export async function getAllLiabilities(): Promise<LiabilityInterface[]> {
   try {
     return await remote.getAllLiabilities();
@@ -70,11 +78,7 @@ export async function getAllLiabilities(): Promise<LiabilityInterface[]> {
     noteOfflineFallback();
   }
   await advanceOverdueRecurringReminders();
-  const db = await getDb();
-  const rows = await db.getAllAsync<LiabilityRow>(
-    `${SELECT_LIABILITY} WHERE liabilities.status = 'ACTIVE'`,
-  );
-  return rows.map(rowToDto);
+  return getAllLiabilitiesFromMirror();
 }
 
 export async function getLiabilityById(id: number): Promise<LiabilityInterface | null> {

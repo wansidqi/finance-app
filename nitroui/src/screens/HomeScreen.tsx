@@ -36,6 +36,7 @@ import { SilverButton } from '../components/silver/silver-button'
 import { SilverIcon } from '../components/silver/silver-icon'
 import { VerdictFigure } from '../components/silver/verdict-figure'
 import { ErrorState, LoadingRows } from '../components/silver/screen-state'
+import { SkeletonLine } from '../components/silver/skeleton'
 import { categoryColor, CONTENT_INSET, palette } from '../constants/palette'
 import { mix } from '../constants/color-utils'
 import { duration, easeOut, haptic } from '../constants/motion'
@@ -59,7 +60,7 @@ import {
   useSetAccountTotal,
 } from '../services/asset'
 import { useGetLiabilities } from '../services/liability'
-import { useGetTransactions } from '../services/transaction'
+import { useRecentTransactionsForAsset } from '../services/transaction'
 import { useLinkableAccounts } from '../services/transaction-capture'
 import { useDueRepeats, useRecordRepeat, useSkipRepeat } from '../services/recurring'
 
@@ -390,8 +391,8 @@ function AccountListView({
   // paint order puts the first card on top during the pile-up (mobile zIndex).
   return (
     <View layout={{ flexDirection: 'column-reverse', gap: GAP }}>
-      {[...cards].reverse().map((card) => {
-        const i = cards.indexOf(card)
+      {[...cards].reverse().map((card, revIdx) => {
+        const i = cards.length - 1 - revIdx
         return (
           <ListCard key={card.assetId} i={i} progress={progress}>
             <View layout={{ width: pageW, height: CARD_H }}>
@@ -438,6 +439,26 @@ function rand01(n: number): number {
   return x - Math.floor(x)
 }
 
+// Grain SVG markup cached per width+height so every card with the same
+// dimensions shares one string instead of rebuilding ~65 lines per card.
+const grainXmlCache = new Map<string, string>()
+
+function buildGrainXml(width: number, height: number): string {
+  const key = `${width}x${height}`
+  const cached = grainXmlCache.get(key)
+  if (cached !== undefined) return cached
+  const lines: string[] = []
+  for (let i = 0; i < Math.ceil(height / 3); i++) {
+    const light = rand01(i + 1) > 0.45
+    const alpha = 0.03 + rand01(i + 91) * 0.07
+    const stroke = light ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha})`
+    lines.push(`<line x1="0" x2="${width}" y1="${i * 3}" y2="${i * 3}" stroke="${stroke}" stroke-width="1"/>`)
+  }
+  const xml = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">${lines.join('')}</svg>`
+  grainXmlCache.set(key, xml)
+  return xml
+}
+
 /** Mobile BrushedMetal face: diagonal tonal gradient, fine horizontal grain, sheen, top highlight, soft shadow. */
 function MetalFace({
   width,
@@ -452,16 +473,7 @@ function MetalFace({
 }) {
   // One SVG overlay of 1px grain lines every 3px (mobile renders ~65 Views;
   // a single SvgXml rasterises the same texture in one layer).
-  const grainXml = useMemo(() => {
-    const lines: string[] = []
-    for (let i = 0; i < Math.ceil(height / 3); i++) {
-      const light = rand01(i + 1) > 0.45
-      const alpha = 0.03 + rand01(i + 91) * 0.07
-      const stroke = light ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha})`
-      lines.push(`<line x1="0" x2="${width}" y1="${i * 3}" y2="${i * 3}" stroke="${stroke}" stroke-width="1"/>`)
-    }
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">${lines.join('')}</svg>`
-  }, [width, height])
+  const grainXml = useMemo(() => buildGrainXml(width, height), [width, height])
   return (
     <View
       layout={{ width, height, borderWidth: 1, overflow: 'hidden' }}
@@ -650,18 +662,23 @@ type RawData = {
   /** Null only when the allocations read failed (fallback leg, see header note). */
   allocations: (AssetAllocation & { account_name: string; account_platform: string | null })[] | null
   liabilities: { total_balance?: number | null }[]
-  transactions: TransactionInterface[]
   linkable: LinkableAccount[]
   due: Repeat[]
 }
 
 type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: RawData }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const shortDateCache = new Map<string, string | null>()
+
 function shortDate(iso: string): string | null {
+  const cached = shortDateCache.get(iso)
+  if (cached !== undefined || shortDateCache.has(iso)) return cached ?? null
   const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return null
-  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`
+  const result = Number.isNaN(d.getTime()) ? null : `${d.getDate()} ${MONTHS[d.getMonth()]}`
+  if (shortDateCache.size >= 500) shortDateCache.clear()
+  shortDateCache.set(iso, result)
+  return result
 }
 
 export function HomeScreen() {
@@ -688,7 +705,6 @@ export function HomeScreen() {
   const assetsQuery = useGetAssets()
   const allocationsQuery = useGetAllAllocations()
   const liabilitiesQuery = useGetLiabilities()
-  const transactionsQuery = useGetTransactions()
   const linkableQuery = useLinkableAccounts()
   const dueQuery = useDueRepeats()
   const { mutateAsync: recordRepeat } = useRecordRepeat()
@@ -706,7 +722,7 @@ export function HomeScreen() {
       assetsQuery.refetch(),
       allocationsQuery.refetch(),
       liabilitiesQuery.refetch(),
-      transactionsQuery.refetch(),
+      queryClient.refetchQueries({ queryKey: ['transactions', 'recent-asset'], type: 'active' }),
       linkableQuery.refetch(),
       dueQuery.refetch(),
     ])
@@ -718,7 +734,6 @@ export function HomeScreen() {
       assets: assetsQuery.data,
       allocations: allocationsQuery.data ?? null,
       liabilities: liabilitiesQuery.data ?? [],
-      transactions: transactionsQuery.data ?? [],
       linkable: linkableQuery.data ?? [],
       due: dueQuery.data ?? [],
     }
@@ -726,7 +741,6 @@ export function HomeScreen() {
     assetsQuery.data,
     allocationsQuery.data,
     liabilitiesQuery.data,
-    transactionsQuery.data,
     linkableQuery.data,
     dueQuery.data,
   ])
@@ -885,6 +899,9 @@ export function HomeScreen() {
   const frontIndexClamped = derived ? Math.min(frontIndex, Math.max(derived.cards.length - 1, 0)) : 0
   const displayIndex = dragIndex ?? frontIndexClamped
   const frontCard = derived && derived.cards.length > 0 ? derived.cards[frontIndexClamped] : null
+  // Only the front account's recent transactions are fetched for the activity
+  // plate - not the entire ledger like Activity/Reports.
+  const activityQuery = useRecentTransactionsForAsset(frontCard?.assetId ?? null)
 
   // DueRepeats describe() (mobile repeats.tsx), labels precomputed.
   const dueDisplay = useMemo(() => {
@@ -930,7 +947,7 @@ export function HomeScreen() {
     const line = new Map(readyData.linkable.map((l) => [l.allocation_id, l]))
     const assetId = frontCard.assetId
     const rows: ActivityRowDisplay[] = []
-    for (const txn of readyData.transactions) {
+    for (const txn of activityQuery.data ?? []) {
       const from = txn.allocation_id != null ? line.get(txn.allocation_id) : undefined
       const to = txn.to_allocation_id != null ? line.get(txn.to_allocation_id) : undefined
       const fromHere = from?.asset_id === assetId
@@ -964,7 +981,7 @@ export function HomeScreen() {
     // VISIBLE_ROWS (5) at once; older ones are in Activity.
     return { count: rows.length, visible: rows.slice(0, 5), rows: rows.slice(0, 50) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readyData, frontCard, hideAmounts])
+  }, [readyData, frontCard, hideAmounts, activityQuery.data])
 
   const pageW = winW > 0 ? winW - CONTENT_INSET * 2 : 320
   const stackCardW = pageW - STEP * 2
@@ -1595,7 +1612,12 @@ export function HomeScreen() {
                         </AppText>
                       </View>
                       <Plate>
-                        {frontActivity.rows.length === 0 ? (
+                        {activityQuery.isPending ? (
+                          <View layout={{ paddingVertical: 8 }}>
+                            <SkeletonLine width={150} lineHeight={20} barHeight={14} />
+                            <SkeletonLine width={96} lineHeight={16} barHeight={10} layout={{ marginTop: 4 }} />
+                          </View>
+                        ) : frontActivity.rows.length === 0 ? (
                           <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={3}>
                             Nothing recorded in this account yet. Payments you add or capture with it appear here.
                           </AppText>

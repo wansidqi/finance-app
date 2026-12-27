@@ -22,14 +22,14 @@ import { useErrorModal } from '../components/modal/useErrorModal'
 import { haptic } from '../constants/motion'
 import { CONTENT_INSET, palette } from '../constants/palette'
 import {
-  inPeriod,
+  inPeriodMs,
   monthHeading,
   PERIOD_KINDS,
   periodContaining,
   periodLabel,
   periodNearName,
   shiftPeriod,
-  stepBounds,
+  stepBoundsMs,
   type Period,
   type PeriodKind,
 } from '../components/transactions/period'
@@ -115,10 +115,46 @@ function signedAmount(t: TransactionInterface): number {
   return INFLOW_TRANSACTION_TYPES.includes(t.type) ? t.amount : -t.amount
 }
 
-function flowOf(list: TransactionInterface[]) {
+// Cached date formatters: constructing an Intl formatter per row is costly, so
+// the ledger's dates are parsed and formatted once per ledger change instead.
+const WEEK_DAY_FORMAT = new Intl.DateTimeFormat('en-MY', { weekday: 'short', day: 'numeric', month: 'short' })
+const WEEK_DAY_SHORT_FORMAT = new Intl.DateTimeFormat('en-MY', { weekday: 'short', day: 'numeric' })
+
+/** A transaction with its date parsing/formatting precomputed (keyed by the ledger). */
+type NormalizedTxn = {
+  txn: TransactionInterface
+  ms: number
+  valid: boolean
+  dayKey: string
+  monthKey: string
+  monthLabel: string
+  dateLabel: string
+  shortDateLabel: string
+}
+
+function normalizeTxn(txn: TransactionInterface): NormalizedTxn {
+  const d = new Date(txn.occurred_at)
+  const ms = d.getTime()
+  const valid = !Number.isNaN(ms)
+  if (!valid) {
+    return { txn, ms, valid, dayKey: 'unknown', monthKey: 'unknown', monthLabel: 'No date', dateLabel: 'No date', shortDateLabel: '' }
+  }
+  return {
+    txn,
+    ms,
+    valid,
+    dayKey: d.toDateString(),
+    monthKey: `${d.getFullYear()}-${d.getMonth()}`,
+    monthLabel: monthHeading(d),
+    dateLabel: WEEK_DAY_FORMAT.format(d),
+    shortDateLabel: WEEK_DAY_SHORT_FORMAT.format(d),
+  }
+}
+
+function flowOf(list: { txn: TransactionInterface }[]) {
   let totalIn = 0
   let totalOut = 0
-  for (const t of list) {
+  for (const { txn: t } of list) {
     const s = signedAmount(t)
     if (s > 0) totalIn += s
     else totalOut -= s
@@ -1173,19 +1209,22 @@ export function TransactionsScreen() {
     void queryClient.resetQueries({ queryKey: ['transactions'] })
   }, [queryClient])
 
-  const inView = useMemo(() => transactions.filter((t) => inPeriod(period, t.occurred_at)), [transactions, period])
+  // Parse and format each ledger row's date once per ledger change; period,
+  // tab, masking and paging then work from these precomputed values.
+  const normalized = useMemo(() => transactions.map(normalizeTxn), [transactions])
+  const occurredMs = useMemo(() => normalized.map((r) => r.ms), [normalized])
+  const inView = useMemo(() => normalized.filter((r) => inPeriodMs(period, r.ms)), [normalized, period])
   const bounds = useMemo(
-    () => stepBounds(period, transactions.map((t) => t.occurred_at), new Date()),
-    [transactions, period],
+    () => stepBoundsMs(period, occurredMs, Date.now()),
+    [period, occurredMs],
   )
   const earliest = useMemo(() => {
     let min = Infinity
-    for (const t of transactions) {
-      const ms = new Date(t.occurred_at).getTime()
-      if (!Number.isNaN(ms) && ms < min) min = ms
+    for (const r of normalized) {
+      if (r.valid && r.ms < min) min = r.ms
     }
     return Number.isFinite(min) ? new Date(min) : null
-  }, [transactions])
+  }, [normalized])
 
   // Keep looking at the same stretch of time when switching kind (mobile changeKind).
   const changeKind = (kind: PeriodKind) => {
@@ -1208,27 +1247,21 @@ export function TransactionsScreen() {
   const byMonth = period.kind === 'year' || period.kind === 'all'
   const visible = useMemo(() => inView.slice(0, shown), [inView, shown])
   const groups = useMemo(() => {
-    const out: { key: string; label: string; items: { txn: TransactionInterface; index: number }[]; net: number }[] = []
-    visible.forEach((txn, index) => {
-      const d = new Date(txn.occurred_at)
-      const valid = !Number.isNaN(d.getTime())
-      const key = !valid ? 'unknown' : byMonth ? `${d.getFullYear()}-${d.getMonth()}` : d.toDateString()
+    const out: { key: string; label: string; items: { row: NormalizedTxn; index: number }[]; net: number }[] = []
+    visible.forEach((row, index) => {
+      const key = !row.valid ? 'unknown' : byMonth ? row.monthKey : row.dayKey
       let g = out[out.length - 1]
       if (!g || g.key !== key) {
         g = {
           key,
-          label: !valid
-            ? 'No date'
-            : byMonth
-              ? monthHeading(d)
-              : d.toLocaleDateString('en-MY', { weekday: 'short', day: 'numeric', month: 'short' }),
+          label: !row.valid ? 'No date' : byMonth ? row.monthLabel : row.dateLabel,
           items: [],
           net: 0,
         }
         out.push(g)
       }
-      g.items.push({ txn, index })
-      g.net += signedAmount(txn)
+      g.items.push({ row, index })
+      g.net += signedAmount(row.txn)
     })
     return out
   }, [visible, byMonth])
@@ -1253,15 +1286,15 @@ export function TransactionsScreen() {
       : `${n > 0 ? '+' : n < 0 ? '-' : ''}${formatRM(Math.abs(n), { decimals: true })}`
 
   /** Mobile TransactionListItem labels, precomputed for the recycled cells. */
-  const toRowData = (t: TransactionInterface): TxnRowData => {
+  const toRowData = (row: NormalizedTxn): TxnRowData => {
+    const t = row.txn
     const isTransfer = t.type === 'transfer'
     const isIn = INFLOW_TRANSACTION_TYPES.includes(t.type)
     const label = t.description || (t.category ? categoryLabel(t.type, t.category) : TRANSACTION_TYPE_LABELS[t.type])
     const accountName = t.allocation_id != null ? accountNames.get(t.allocation_id) : undefined
     const toAccountName = t.to_allocation_id != null ? accountNames.get(t.to_allocation_id) : undefined
-    const day = byMonth ? new Date(t.occurred_at) : null
     const subtitle = [
-      day && !Number.isNaN(day.getTime()) ? day.toLocaleDateString('en-MY', { weekday: 'short', day: 'numeric' }) : null,
+      byMonth && row.valid ? row.shortDateLabel : null,
       isTransfer
         ? `${accountName ?? '?'} → ${toAccountName ?? '?'}`
         : t.description && t.category
@@ -1366,7 +1399,7 @@ export function TransactionsScreen() {
           height: gi === 0 ? 34 : 54,
           data: { label: g.label, netLabel: showNet && g.net !== 0 ? formatNetLabel(g.net) : null, strong: byMonth, first: gi === 0 },
         })
-        entries.push({ type: 'group', key: `p-${g.key}`, data: { rows: g.items.map(({ txn }) => toRowData(txn)) } })
+        entries.push({ type: 'group', key: `p-${g.key}`, data: { rows: g.items.map(({ row }) => toRowData(row)) } })
       })
       if (visible.length < inView.length) {
         entries.push({
@@ -1518,7 +1551,10 @@ export function TransactionsScreen() {
     }
   }
 
-  const duplicateRow = duplicateTxn != null ? toRowData(duplicateTxn) : null
+  const duplicateRow =
+    duplicateTxn != null
+      ? toRowData(normalized.find((r) => r.txn === duplicateTxn) ?? normalizeTxn(duplicateTxn))
+      : null
 
   return (
     <ScreenFrame

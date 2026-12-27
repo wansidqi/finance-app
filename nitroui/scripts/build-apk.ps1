@@ -335,6 +335,17 @@ if (-not $SkipBuild) {
   # Bake .env (plain-name config) into src/local/env.generated.ts so the
   # bundle carries it — the bundler itself does not inline env vars.
   # Release mode: DEV_RESET_SECRET is never emitted into release bundles.
+  # Preview/release builds always talk to production, regardless of the local
+  # dev DATA_API_URL in .env (debug builds keep using .env).
+  if ($isRelease) {
+    $prodSource = Join-Path $app 'src\local\data-source.ts'
+    $prodUrl = [regex]::Match((Get-Content $prodSource -Raw), 'PRODUCTION_SERVER_URL\s*=\s*"([^"]+)"').Groups[1].Value
+    if (-not $prodUrl) { Fail 'Could not read PRODUCTION_SERVER_URL from src/local/data-source.ts.' }
+    $env:DATA_API_URL = $prodUrl
+    Write-Host "Forcing preview data server: $prodUrl"
+  } else {
+    Remove-Item Env:DATA_API_URL -ErrorAction SilentlyContinue
+  }
   Write-Host 'Generating env module from .env...'
   Push-Location $app
   try { $code = Invoke-Native $bunExe @('scripts/gen-env.mjs') } finally { Pop-Location }
