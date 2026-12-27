@@ -1,7 +1,7 @@
 import { getServerUrl, SUPPORTED_API_VERSION } from "@/local/data-source";
 import { clearServerSession, getServerSession } from "@/local/server-session";
 import { getDb } from "@/local/db";
-import { clearMirrorStamp, getLastMirrorAt, getMirrorUserId, writeMirrorStamp } from "@/local/remote/offline";
+import { clearMirrorStamp, getLastMirrorAt, getMirrorUserId, noteRemoteSuccess, writeMirrorStamp } from "@/local/remote/offline";
 import { flushSyncOutbox, pendingOutboxCount } from "@/local/sync-outbox";
 import { cacheSeeded, getCachedSeeded } from "@/local/seed-state-cache";
 import * as Crypto from "@/platform/crypto";
@@ -371,6 +371,7 @@ export async function refreshServerMirror(): Promise<boolean> {
     const last = await getLastMirrorAt();
     if (last && flushed === 0 && Date.now() - new Date(last).getTime() < MIRROR_REFRESH_TTL_MS) return false;
     await copyServerDataToDevice(async () => {}, undefined, { tables: MIRROR_TABLES, rotateSourceId: false, includeBlobs: false });
+    noteRemoteSuccess();
     return true;
   } catch {
     return false;

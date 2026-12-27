@@ -1,6 +1,6 @@
 # Zakat Tracker (Nitro) — Android APK builds
 
-Two local Android builds, both pointing at the **production** data server:
+Two local Android builds, both pointing at the data server configured in `nitroui/.env` (this checkout is currently set to the local LAN server `http://192.168.100.106:3000`; production is `https://finance-server.sidqi.me`):
 
 | `-Env`   | Package (applicationId)            | Build type | Signing | JS | Output |
 | -------- | ---------------------------------- | ---------- | ------- | -- | ------ |
@@ -13,20 +13,26 @@ one is labelled "Zakat Tracker (Nitro Dev)"
 (`android/app/src/debug/res/values/strings.xml`). `bun run android` now installs
 that `.dev` package too; `--release` targets the `.nitro` package.
 
-> **Production data:** Nitro's bundler does not inline `EXPO_PUBLIC_*` (see the
-> note in `src/local/data-source.ts`), so `getServerUrl()` always falls back to
-> `PRODUCTION_SERVER_URL` — the production server at `finance-server.sidqi.me`
-> over HTTPS (via Cloudflare). Both APKs therefore read and write production
-> data; no Tailscale connection is needed for data.
+> **Data server:** Nitro's bundler does not inline `EXPO_PUBLIC_*` (see the
+> note in `src/local/data-source.ts`); `scripts/gen-env.mjs` bakes `DATA_API_URL`
+> from `nitroui/.env` into `src/local/env.generated.ts`. With the local-dev
+> `.env`, both dev sessions and local builds point at the local backend over the
+> LAN IP (`http://<lan-ip>:3000`, local MySQL), without Tailscale. When
+> `DATA_API_URL` is empty, `getServerUrl()` falls back to `PRODUCTION_SERVER_URL`
+> (`https://finance-server.sidqi.me`).
 
 ---
 
-## Connecting the dev client (Nearby / USB / tailnet)
+## Connecting the dev client (Nearby / LAN IP / USB / tailnet)
 
 The `dev` APK ships no JavaScript — it is a dev client that loads the bundle from
 `bun run start` and remembers whichever server you pick in **Dev Servers**
-(`shared_prefs/NitroUIDev.xml` → `lastServerURL`). Three ways to point it at this
-machine, in order of convenience.
+(`shared_prefs/NitroUIDev.xml` → `lastServerURL`). `scripts/start.ts` now defaults
+`NITRO_DEV_SERVER_URL` to this PC's LAN IPv4 (e.g. `http://192.168.x.x:8081`), so
+same-Wi-Fi devices work without Tailscale; MagicDNS is only a fallback when no LAN
+address is found. `nitroui/.env`'s `DATA_API_URL` similarly points at the local
+backend's LAN IP (`http://<lan-ip>:3000`) for local testing. Ways to point it at
+this machine, in order of convenience.
 
 ### Nearby (recommended — same Wi-Fi, no adb)
 
@@ -78,17 +84,19 @@ then tap **This computer** (`http://localhost:8081`) in **Dev Servers**. Note th
 any launch through the CLI's `a`/`shift+a` re-remembers `localhost`, which breaks
 the Nearby/tailnet URL until it is tapped again.
 
-### Tailnet (works from any network)
+### Tailnet (works from any network — optional, not required)
 
-Needs Tailscale connected on the phone. The launcher has no URL field, so inject
-the URL once — it is remembered like a tapped server:
+Only needed when the phone is not on the same Wi-Fi as this PC. Needs Tailscale
+connected on the phone. The launcher has no URL field, so inject the URL once —
+it is remembered like a tapped server:
 
 ```powershell
 adb shell am start -n com.lumvyr.zakattracker.nitro.dev/com.lumvyr.zakattracker.MainActivity --es NitroUIDevServerURL http://huawei-laptop.tail17f198.ts.net:8081
 ```
 
-`bun run start` advertises this MagicDNS name automatically (resolved per machine
-via `tailscale status --json`; override with `NITRO_DEV_SERVER_URL`). After the
+`bun run start` prefers the LAN IPv4 by default; when Tailscale is the only
+route (no LAN interface), it falls back to this MagicDNS name (resolved per
+machine via `tailscale status --json`; override with `NITRO_DEV_SERVER_URL`). After the
 one-time injection, launch from the icon — never tap the USB row, which forgets it.
 
 > **Data needs no Tailscale**, whichever route loads the JS: the API address is
@@ -239,8 +247,8 @@ value to register.
   Maven and NDK/CMake dependencies (several GB of tooling and C++
   intermediates) — allow ~10 minutes. Incremental builds are much faster.
 - **PowerShell 5.1+** (Windows 10/11 default is fine).
-- **Tailscale** app on the phone, connected — that is how the APKs reach the
-  production data server.
+- **Network:** local dev uses the PC's LAN IP (no Tailscale needed when phone and
+  PC share Wi-Fi); the standalone release APK reaches production over HTTPS.
 - Keep the checkout path short (`C:\...\finance-app\nitroui` is fine). Windows'
   260-character limit can break the C++ (ninja/CMake) step when the project sits
   inside a deep directory.
@@ -343,13 +351,14 @@ The debug APK does **not** embed JS — it is a dev client:
 
 ```powershell
 cd nitroui
-bun run start        # Nitro dev server, default http://rog.tail17f198.ts.net:8081
+bun run start        # Nitro dev server, default http://<lan-ip>:8081 (no Tailscale)
 ```
 
 Launch the app from the launcher (or `a` in the dev terminal). It restores the
 last dev-server URL; see `scripts/start.ts` and the notes in `MIGRATION_PLAN.md`
-about Tailscale, `adb reverse`, and the patched CLI. While it runs, it talks to
-**production** data through the dev server.
+about LAN/Tailscale, `adb reverse`, and the patched CLI. While it runs, it talks
+to the data server baked in `nitroui/.env` (`DATA_API_URL`, currently
+`http://192.168.100.106:3000` backed by local MySQL).
 
 The `nitro` release APK is standalone — no dev server needed.
 

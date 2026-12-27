@@ -1,9 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process'
 import os from 'node:os'
 
-// Default the NitroUI dev server to this PC's Tailscale MagicDNS name so
-// the phone loads JS/HMR over the tailnet and wireless debugging (adb)
-// can stay off day-to-day:
+// Default the NitroUI dev server to this PC's LAN IPv4 address so the phone
+// loads JS/HMR over the same Wi-Fi without Tailscale or adb reverse:
 // - Bundler: NITRO_DEV_SERVER_URL sets the advertised URL + port (the
 //   server itself binds all interfaces regardless).
 // - CLI `a`/`shift+a` Android launch: patched via Bun patchedDependencies
@@ -12,9 +11,25 @@ import os from 'node:os'
 // The dev host remembers the URL (lastServerURL), so plain icon launches
 // restore it. Override by setting NITRO_DEV_SERVER_URL in your shell, or
 // use `bun run start:raw` for upstream localhost defaults.
-// The name is resolved per machine instead of hardcoded: the tailnet has
-// several PCs (rog, huawei-laptop), and a hardcoded one is wrong on all
-// the others.
+// LAN IP comes first because loopback is only usable on this PC and Tailscale
+// needs the phone on the tailnet; fall back to MagicDNS / hostname only when
+// no LAN IPv4 interface is found.
+function lanUrl(): string | undefined {
+  const skipIface = /tailscale|wsl|vethernet|hyper-v|bluetooth|loopback|virtual|vmware|virtualbox|npcap/i
+  const skipAddr = (ip: string) => ip.startsWith('169.254.') || ip.startsWith('127.') || ip.startsWith('100.')
+  const candidates: string[] = []
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const net of list ?? []) {
+      if (net.family !== 'IPv4' || net.internal) continue
+      if (skipIface.test(name) || skipAddr(net.address)) continue
+      candidates.push(net.address)
+    }
+  }
+  const privateIp = candidates.find((ip) => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip))
+  const address = privateIp ?? candidates[0]
+  return address !== undefined ? `http://${address}:8081` : undefined
+}
+
 function magicDnsUrl(): string | undefined {
   try {
     const status = execFileSync('tailscale', ['status', '--json'], { encoding: 'utf8', timeout: 2000, windowsHide: true })
@@ -27,7 +42,7 @@ function magicDnsUrl(): string | undefined {
   return host.length > 0 ? `http://${host}:8081` : undefined
 }
 
-process.env.NITRO_DEV_SERVER_URL ??= magicDnsUrl() ?? 'http://localhost:8081'
+process.env.NITRO_DEV_SERVER_URL ??= lanUrl() ?? magicDnsUrl() ?? 'http://localhost:8081'
 
 // Data server (port 3000) is NOT set via process.env here: the Nitro
 // bundler does not inline env vars into the device bundle (verified — its

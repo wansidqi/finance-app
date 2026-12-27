@@ -123,8 +123,11 @@ export function normalizeServerUrl(input: string): string {
  *  the fallback to DEFAULT_SERVER_URL (rog) — there is no runtime
  *  server-address UI anymore (the saved URL is purged at startup). */
 export async function getServerUrl(): Promise<string | null> {
-  const saved = await SecureStore.getItemAsync(URL_KEY);
-  if (saved) return saved;
+  // Never trust a saved URL: the server-address UI is gone, so any stored
+  // value is a leftover from an older build (e.g. a Tailscale hostname that
+  // is unreachable without Tailscale). The build's baked DATA_API_URL (or
+  // PRODUCTION_SERVER_URL) is the single source of truth; startup still
+  // purges the legacy key.
   const baked = DATA_API_URL || process.env.DATA_API_URL;
   return baked ? baked.replace(/\/+$/, "") : PRODUCTION_SERVER_URL;
 }

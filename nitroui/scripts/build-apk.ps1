@@ -401,26 +401,33 @@ Copy-Item $apk $dest
 $dataSource = Join-Path $app 'src\local\data-source.ts'
 $dataSourceText = Get-Content $dataSource -Raw
 $server = [regex]::Match($dataSourceText, 'PRODUCTION_SERVER_URL\s*=\s*"([^"]+)"').Groups[1].Value
+$envGenerated = Join-Path $app 'src\local\env.generated.ts'
+$bakedServer = ''
+if (Test-Path $envGenerated) {
+  $bakedServer = [regex]::Match((Get-Content $envGenerated -Raw), 'DATA_API_URL\s*=\s*"([^"]*)"').Groups[1].Value
+}
+$effectiveServer = if ($bakedServer) { $bakedServer } else { $server }
+$serverSource = if ($bakedServer) { 'DATA_API_URL from .env' } else { 'PRODUCTION_SERVER_URL' }
 # The dev server URL lives in scripts/start.ts, not in data-source.ts:
 # DEFAULT_SERVER_URL there is the *data* server (same host, port 3000), so
 # appending a bundler port to it produced http://host:3000:8081.
 $startScript = Join-Path $app 'scripts\start.ts'
 $devServer = ''
 if (Test-Path $startScript) {
-  $devServer = [regex]::Match((Get-Content $startScript -Raw), "NITRO_DEV_SERVER_URL\s*\?\?=\s*'([^']+)'").Groups[1].Value
+  $devServer = [regex]::Match((Get-Content $startScript -Raw), "NITRO_DEV_SERVER_URL\s*\?\?=\s*[^\r\n]*?:\s*'([^']+)'").Groups[1].Value
 }
 
 Write-Host ''
 Write-Host "APK:          $dest"
 Write-Host "Package:      $packageId"
 Write-Host "Variant:      $variant"
-if ($server) {
-  Write-Host "Data server:  $server (PRODUCTION_SERVER_URL)"
+if ($effectiveServer) {
+  Write-Host "Data server:  $effectiveServer ($serverSource)"
 } else {
-  Write-Warning 'Could not read PRODUCTION_SERVER_URL from src/local/data-source.ts - verify which server this build talks to.'
+  Write-Warning 'Could not read DATA_API_URL / PRODUCTION_SERVER_URL - verify which server this build talks to.'
 }
 $getServerUrlBody = [regex]::Match($dataSourceText, 'export async function getServerUrl[\s\S]*?\n}').Value
-if ($getServerUrlBody -and $getServerUrlBody -notmatch 'PRODUCTION_SERVER_URL') {
+if (-not $bakedServer -and $getServerUrlBody -and $getServerUrlBody -notmatch 'PRODUCTION_SERVER_URL') {
   Write-Warning 'getServerUrl() no longer falls back to PRODUCTION_SERVER_URL - this build may not use the production API. Check src/local/data-source.ts.'
 }
 
@@ -455,4 +462,10 @@ if (-not $isRelease) {
   }
 }
 Write-Host ''
-Write-Host 'This build talks to PRODUCTION data. Be careful with edits while testing.'
+if ($effectiveServer -and $effectiveServer -match '^https://finance-server\.sidqi\.me/?$') {
+  Write-Host 'This build talks to PRODUCTION data. Be careful with edits while testing.'
+} elseif ($effectiveServer) {
+  Write-Host "This build talks to $effectiveServer. Be careful with edits while testing."
+} else {
+  Write-Host 'Verify which data server this build talks to before testing.'
+}
