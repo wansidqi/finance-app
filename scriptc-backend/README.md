@@ -28,7 +28,7 @@ Notes:
   gateway buckets are private, so reads use the authenticated API. Missing
   `S3_API_KEY` fails every file access loudly. `FILE_STORAGE_DIR` is only the
   legacy source directory for `scripts/migrate-files-to-s3.ts`.
-- scriptc is pinned by `SCRIPTC_VERSION` in the `Dockerfile` (0.5.2 at
+- scriptc is pinned by `SCRIPTC_VERSION` in the `Dockerfile` (0.6.0 at
   time of writing). Keep the compiler version and any
   `@scriptc/runtime-*` packs in sync.
 

@@ -19,7 +19,7 @@
 
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS builder
 
-ARG SCRIPTC_VERSION=0.5.2
+ARG SCRIPTC_VERSION=0.6.0
 ARG ZIG_VERSION=0.16.0
 # Automatic platform arg: amd64 or arm64 (the target being built).
 ARG TARGETARCH
