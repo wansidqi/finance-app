@@ -37,10 +37,11 @@ import { useDeleteLiability, useGetLiabilitiesById, usePayLiability, useUpdateLi
 // the shaped LiabilityDetailSkeletonLoader, as mobile.
 //
 // Divergences:
-// - No monthly payment set (0): the pay amount and the edit monthly-payment
-//   field default to the total balance (effectiveMonthlyPayment), and the
-//   pay-from choice is saved as soon as it changes — mobile only persists it
-//   when a payment is made.
+// - No monthly payment set (0): the pay amount and displayed monthly payment
+//   default to the total balance (effectiveMonthlyPayment), while the edit
+//   monthly-payment field stays blank so saving never turns that derived
+//   amount into an explicit monthly_payment; the pay-from choice is saved as
+//   soon as it changes — mobile only persists it when a payment is made.
 // - Edit fields are (re)seeded when entering edit mode; mobile seeds them
 //   once at mount, which can resurrect pre-payment balances and stale
 //   drafts. Payment amount / pay-from keep mobile's seed-once semantics
@@ -219,9 +220,9 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
     setEditCategory(isCommitmentOf(l) ? 'COMMITMENT' : 'DEBT')
     setEditName(l.name)
     setTotalBalanceText(l.total_balance?.toString() ?? '')
-    // No monthly payment set: default it to the total balance.
-    const effectiveMonthly = effectiveMonthlyPayment(l)
-    setMonthlyPaymentText(l.monthly_payment > 0 ? l.monthly_payment.toString() : effectiveMonthly > 0 ? effectiveMonthly.toString() : (l.monthly_payment?.toString() ?? ''))
+    // No monthly payment set (0): leave the field blank so it keeps following
+    // the total balance instead of freezing the derived amount on save.
+    setMonthlyPaymentText(l.monthly_payment > 0 ? l.monthly_payment.toString() : '')
     setReminderEnabled(!!l.reminder_due_date)
     setReminderDate(l.reminder_due_date ? String(l.reminder_due_date).slice(0, 10) : today())
     setEditSeedKey((k) => k + 1)
@@ -379,7 +380,8 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                 const l = state.liability
                 const isCommitment = isCommitmentOf(l)
                 const balance = l.total_balance ?? 0
-                const payment = l.monthly_payment ?? 0
+                // No monthly payment set: show the total balance (payable in full).
+                const payment = effectiveMonthlyPayment(l)
                 const monthsLeft = l.remaining_month
                 // Mobile's repayment ratio: one monthly payment as a share of balance.
                 const ratio = balance > 0 ? Math.min(1, Math.max(0, payment / balance)) : 0
@@ -516,7 +518,12 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                             </AppText>
                             {isEdit ? (
                               <View layout={INPUT_BOX_LAYOUT} style={INPUT_BOX_STYLE}>
-                                <MoneyInput value={monthlyPaymentText} onChangeText={setMonthlyPaymentText} layout={{ flex: 1 }} />
+                                <MoneyInput
+                                  value={monthlyPaymentText}
+                                  onChangeText={setMonthlyPaymentText}
+                                  placeholder={isCommitment ? '0.00' : 'Follows balance'}
+                                  layout={{ flex: 1 }}
+                                />
                               </View>
                             ) : (
                               <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={2}>

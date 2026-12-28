@@ -93,7 +93,8 @@ type FormatRM = (value: number, options?: { decimals?: boolean; alwaysShow?: boo
 
 function toRow(l: LiabilityInterface, formatRM: FormatRM, barPercent: number): LiabilityData {
   const isCommitment = isCommitmentOf(l)
-  const monthly = l.monthly_payment ?? 0
+  // No monthly payment set: falls back to the total balance (payable in full).
+  const monthly = effectiveMonthlyPayment(l)
   const balance = l.total_balance ?? 0
   const remainingMonths = l.remaining_month ?? 0
   const due = isDueDebt(l)
@@ -320,9 +321,9 @@ export function CommitmentsScreen() {
     )
   const commitments = liabilities
     .filter(isCommitmentOf)
-    .sort((a, b) => (b.monthly_payment ?? 0) - (a.monthly_payment ?? 0))
+    .sort((a, b) => effectiveMonthlyPayment(b) - effectiveMonthlyPayment(a))
   const totalDebt = debts.reduce((sum, l) => sum + (l.total_balance ?? 0), 0)
-  const totalMonthly = liabilities.reduce((sum, l) => sum + (l.monthly_payment ?? 0), 0)
+  const totalMonthly = liabilities.reduce((sum, l) => sum + effectiveMonthlyPayment(l), 0)
 
   const renderSection = (title: string, totalLabel: string, rows: LiabilityInterface[], valueOf: (l: LiabilityInterface) => number) => {
     if (rows.length === 0) return null
@@ -423,9 +424,9 @@ export function CommitmentsScreen() {
                 {renderSection('Debts', formatRM(debts.reduce((s, l) => s + (l.total_balance ?? 0), 0), { decimals: true }), debts, (l) => l.total_balance ?? 0)}
                 {renderSection(
                   'Commitments',
-                  `${formatRM(commitments.reduce((s, l) => s + (l.monthly_payment ?? 0), 0), { decimals: true })}/month`,
+                  `${formatRM(commitments.reduce((s, l) => s + effectiveMonthlyPayment(l), 0), { decimals: true })}/month`,
                   commitments,
-                  (l) => l.monthly_payment ?? 0,
+                  (l) => effectiveMonthlyPayment(l),
                 )}
               </>
             )}

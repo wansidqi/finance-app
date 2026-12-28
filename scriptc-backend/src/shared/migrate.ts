@@ -26,6 +26,26 @@ export async function runMigrations(): Promise<void> {
   await ensureTextColumn("assets", "platform", "TEXT NULL");
   await ensureTextColumn("goals", "name", "TEXT NOT NULL");
   await ensureTextColumn("liabilities", "name", "TEXT NULL");
+  // Same one-time repair as the phone's schema v38: an old edit form persisted
+  // the derived "no monthly payment set" balance as an explicit monthly_payment.
+  // A monthly payment larger than the debt left is its signature; clear it
+  // (0 = unset) so the liability follows total_balance again. Recorded in
+  // schema_migrations because later paydowns can legitimately leave an
+  // explicit monthly payment above the remaining balance.
+  await query("CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(128) PRIMARY KEY, applied_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3))");
+  await once("liability_monthly_payment_reset", async () => {
+    await query(
+      "UPDATE liabilities SET monthly_payment = 0 WHERE total_balance IS NOT NULL AND total_balance > 0 AND monthly_payment > total_balance",
+    );
+  });
+}
+
+/** Runs a one-time data fix and records it so later boots do not repeat it. */
+async function once(name: string, fn: () => Promise<void>): Promise<void> {
+  const rows = (await query("SELECT 1 FROM schema_migrations WHERE name = ? LIMIT 1", [name])) as unknown[];
+  if (rows.length > 0) return;
+  await fn();
+  await query("INSERT IGNORE INTO schema_migrations (name) VALUES (?)", [name]);
 }
 
 /** Widens a VARCHAR column to TEXT when an older CREATE TABLE left it narrow. */

@@ -100,13 +100,12 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved, embedded,
     setTotalBalance(
       liability?.total_balance != null ? toAmountText(liability.total_balance) : "",
     );
-    // No monthly payment set: default it to the total balance.
+    // No monthly payment set (0): leave the field blank so it keeps following
+    // the total balance instead of freezing the derived amount on save.
     setMonthlyPayment(
-      liability != null && liability.monthly_payment !== 0
+      liability != null && liability.monthly_payment > 0
         ? toAmountText(liability.monthly_payment)
-        : liability != null && (liability.total_balance ?? 0) > 0
-          ? toAmountText(liability.total_balance ?? 0)
-          : "",
+        : "",
     );
     const existingDue = liability?.reminder_due_date
       ? String(liability.reminder_due_date).slice(0, 10)
@@ -146,8 +145,9 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved, embedded,
     setAttempted(true);
     if (!isComplete) return;
     setBusy(true);
-    // No monthly payment entered: default it to the total balance.
-    const monthlyToSave = monthlyNum > 0 ? monthlyNum : balanceNum != null && balanceNum > 0 ? balanceNum : 0;
+    // No monthly payment entered: store 0 (unset), which follows the total
+    // balance — never persist the derived amount as an explicit monthly payment.
+    const monthlyToSave = monthlyNum > 0 ? monthlyNum : 0;
     const data: Partial<LiabilityInterface> = {
       name: name.trim(),
       category,
@@ -295,7 +295,7 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved, embedded,
                     RM
                   </AppText>
                   <MoneyInput
-                    placeholder="0.00"
+                    placeholder={category === "debt" ? "Follows total balance" : "0.00"}
                     value={monthlyPayment}
                     onChangeText={(v) => {
                       setMonthlyPayment(v);

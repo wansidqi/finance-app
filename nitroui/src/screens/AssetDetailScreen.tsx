@@ -34,7 +34,7 @@ import { categoryLabel, TRANSACTION_TYPE_LABELS } from '../components/transactio
 import type { AssetAllocation, AssetCategory, AssetInterface } from '../interface/asset'
 import { INFLOW_TRANSACTION_TYPES, type TransactionInterface } from '../interface/transaction'
 import { MALAYSIA_STATE_LABELS } from '../interface/nisab-state'
-import type { LiabilityInterface } from '../interface/liability'
+import { effectiveMonthlyPayment, type LiabilityInterface } from '../interface/liability'
 import type { ZakatTrackerDto } from '../interface/zakat'
 import type { AccountCaptureRule, LinkableAccount } from '../local/capture-account-service'
 import { round2 } from '../local/money'
@@ -1285,7 +1285,7 @@ function AccountLinks({
                   {l.name}
                 </AppText>
                 <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
-                  {`${formatRM(l.monthly_payment, { decimals: true })} / month`}
+                  {`${formatRM(effectiveMonthlyPayment(l), { decimals: true })} / month`}
                 </AppText>
                 <SilverIcon name="chevron-forward" size={16} color={palette.inkSoft} />
               </TapBox>

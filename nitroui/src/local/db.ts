@@ -913,6 +913,17 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     version: 37,
     run: (db) => db.execAsync(MIRROR_INDEXES_DDL),
   },
+  {
+    // Old edit forms persisted the derived "no monthly payment set" amount
+    // (the total balance) as an explicit monthly_payment, freezing it after
+    // later edits/payments. A monthly payment larger than the debt left is
+    // that bug's signature; clear it (0 = unset) so it follows total_balance.
+    version: 38,
+    run: (db) =>
+      db.execAsync(
+        "UPDATE liabilities SET monthly_payment = 0 WHERE total_balance IS NOT NULL AND total_balance > 0 AND monthly_payment > total_balance",
+      ),
+  },
 ];
 
 /** The schema version this build of the app understands — a restored backup newer than this can't be safely opened. */
