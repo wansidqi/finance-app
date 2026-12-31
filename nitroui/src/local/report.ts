@@ -1,6 +1,6 @@
-import { periodContaining, shiftPeriod, type Period, type PeriodKind } from "@/components/transactions/period";
+import { inPeriod, periodContaining, shiftPeriod, type Period, type PeriodKind } from "@/components/transactions/period";
 import { round2 } from "./money";
-import { IncomeCategory, SpendingCategory, TransactionInterface } from "@/interface/transaction";
+import { balanceDelta, IncomeCategory, SpendingCategory, TransactionInterface } from "@/interface/transaction";
 
 /**
  * Reports: monthly totals and breakdowns, computed from the transaction list
@@ -179,56 +179,84 @@ export function foldSlices<K extends string>(slices: Slice<K>[], max: number, ot
   return otherAmount > 0 ? [...kept, { key: otherKey, amount: round2(otherAmount), share: otherShare }] : kept;
 }
 
-/** Minimal allocation shape needed to estimate where kept cash sits by account. */
-export type AccountBalanceRow = { account_name: string; is_mine: boolean; amount: number };
+/** Minimal allocation lookup needed to attribute a transaction's line to its account name. */
+export type AccountRefRow = { id: number; account_name: string };
+
+export type AccountFlow = { name: string; flow: number };
 
 export type KeptAccountSlice = {
   key: string;
   name: string;
   /** Estimated share of `kept` allocated to this account. */
   amount: number;
-  /** Current positive is_mine balance used to weight the split. */
-  balance: number;
+  /** Net cash flow in the period used to weight the split. */
+  flow: number;
   folded: boolean;
 };
 
 /**
- * Split a positive `kept` amount across accounts in proportion to each
- * account's current positive balance (is_mine allocations summed by
- * account_name). At most `maxAccounts` slices are returned; the smallest
- * accounts are combined into "Other accounts". Returns [] when there is
- * nothing to split, so callers can fall back to one "Kept as cash" slice.
+ * Net movement of each account during `period`, from transactions linked to its
+ * lines (income/expense `applied_delta` on `allocation_id`, plus a transfer's
+ * `to_applied_delta` on `to_allocation_id`). Only accounts with at least one
+ * transaction in the period appear — dormant accounts with large balances are
+ * excluded. Sorted largest inflow first; outflows stay in the list with a
+ * negative flow so the user can see why they got no share of kept savings.
  */
-export function splitKeptByAccounts(
+export function accountFlowsInPeriod(
+  period: Period,
+  transactions: readonly TransactionInterface[],
+  allocations: readonly AccountRefRow[],
+): AccountFlow[] {
+  const nameById = new Map<number, string>();
+  for (const a of allocations) {
+    const name = a.account_name?.trim();
+    if (name) nameById.set(a.id, name);
+  }
+  const flows = new Map<string, number>();
+  const add = (allocationId: number | null | undefined, delta: number | null | undefined) => {
+    if (allocationId == null) return;
+    const name = nameById.get(allocationId);
+    if (!name) return;
+    if (!Number.isFinite(delta ?? NaN)) return;
+    flows.set(name, (flows.get(name) ?? 0) + (delta as number));
+  };
+  for (const t of transactions) {
+    if (!inPeriod(period, t.occurred_at)) continue;
+    add(t.allocation_id, t.applied_delta ?? balanceDelta(t.type, t.amount));
+    add(t.to_allocation_id, t.to_applied_delta ?? t.amount);
+  }
+  return [...flows.entries()]
+    .map(([name, flow]) => ({ name, flow: round2(flow) }))
+    .filter((x) => x.flow !== 0)
+    .sort((a, b) => b.flow - a.flow);
+}
+
+/**
+ * Split a positive `kept` amount across accounts in proportion to their net
+ * inflow during the period (only accounts with positive flow get a share).
+ * At most `maxAccounts` slices are returned; the smallest are folded into
+ * "Other accounts". Returns [] when there is nothing to split, so callers can
+ * fall back to one "Kept as cash" slice.
+ */
+export function splitKeptByAccountFlow(
   kept: number,
-  allocations: readonly AccountBalanceRow[],
+  flows: readonly AccountFlow[],
   maxAccounts: number,
 ): KeptAccountSlice[] {
   if (!Number.isFinite(kept) || kept <= 0 || maxAccounts <= 0) return [];
-  const balances = new Map<string, number>();
-  for (const a of allocations) {
-    if (!a.is_mine || !Number.isFinite(a.amount) || a.amount <= 0) continue;
-    const name = a.account_name?.trim();
-    if (!name) continue;
-    balances.set(name, (balances.get(name) ?? 0) + a.amount);
-  }
-  const positive = [...balances.entries()]
-    .filter(([, amount]) => amount > 0)
-    .sort((a, b) => b[1] - a[1]);
+  const positive = flows.filter((f) => f.flow > 0).sort((a, b) => b.flow - a.flow);
   if (positive.length === 0) return [];
 
-  const totalBalance = positive.reduce((sum, [, amount]) => sum + amount, 0);
-  let buckets: { name: string; balance: number; folded: boolean }[];
+  const totalFlow = positive.reduce((sum, f) => sum + f.flow, 0);
+  let buckets: { name: string; flow: number; folded: boolean }[];
   if (positive.length <= maxAccounts) {
-    buckets = positive.map(([name, balance]) => ({ name, balance, folded: false }));
+    buckets = positive.map((f) => ({ name: f.name, flow: f.flow, folded: false }));
   } else {
     const namedCount = Math.max(0, maxAccounts - 1);
-    const rest = positive
-      .slice(namedCount)
-      .reduce((sum, [, amount]) => sum + amount, 0);
+    const rest = positive.slice(namedCount).reduce((sum, f) => sum + f.flow, 0);
     buckets = [
-      ...positive.slice(0, namedCount).map(([name, balance]) => ({ name, balance, folded: false })),
-      { name: "Other accounts", balance: rest, folded: true },
+      ...positive.slice(0, namedCount).map((f) => ({ name: f.name, flow: f.flow, folded: false })),
+      { name: "Other accounts", flow: rest, folded: true },
     ];
   }
 
@@ -239,13 +267,13 @@ export function splitKeptByAccounts(
       const amount =
         i === buckets.length - 1
           ? round2(Math.max(0, kept - allocated))
-          : round2((b.balance / totalBalance) * kept);
+          : round2((b.flow / totalFlow) * kept);
       allocated += amount;
       return {
         key: b.folded ? "other-accounts" : `account:${b.name}`,
         name: b.name,
         amount,
-        balance: round2(b.balance),
+        flow: round2(b.flow),
         folded: b.folded,
       };
     })

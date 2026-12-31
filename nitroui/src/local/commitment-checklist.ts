@@ -1,10 +1,11 @@
 /**
- * Local-only monthly checklist for commitments (liabilities in category
- * COMMITMENT). By default a commitment counts as paid for a month when there
+ * Local-only monthly checklist for all liabilities (both debts and
+ * commitments). By default a liability counts as paid for a month when there
  * is an expense transaction in that month with `liability_id` set to it (Pay
- * now, or a manually matched payment). The user can override either direction
- * for a given month — tick "paid" without a transaction, or untick "paid"
- * despite one — and those overrides live in SQLite so they survive restarts.
+ * now, or a manually matched payment — `payLiability` sets `liability_id` for
+ * both debts and commitments). The user can override either direction for a
+ * given month — tick "paid" without a transaction, or untick "paid" despite
+ * one — and those overrides live in SQLite so they survive restarts.
  */
 import { periodContaining, inPeriod, type Period } from "@/components/transactions/period";
 import { effectiveMonthlyPayment, type LiabilityInterface } from "@/interface/liability";
@@ -80,11 +81,12 @@ export async function clearChecklistOverrides(month: string): Promise<void> {
 }
 
 /**
- * Resolves each commitment's effective paid status for `period`: linked expense
- * transactions first, then any manual override for that (month, liability).
+ * Resolves each liability's effective paid status for `period` (debts and
+ * commitments alike): linked expense transactions first, then any manual
+ * override for that (month, liability).
  */
 export function resolveChecklist(
-  commitments: LiabilityInterface[],
+  liabilities: LiabilityInterface[],
   transactions: TransactionInterface[],
   period: Period,
   overrides: ChecklistOverrides,
@@ -96,18 +98,20 @@ export function resolveChecklist(
     }
   }
 
-  return commitments.map((liability) => {
+  return liabilities.map((liability) => {
     const autoPaid = paidIds.has(liability.id);
     const override = overrides[liability.id];
     const manual = override !== undefined;
     const paid = manual ? Boolean(override) : autoPaid;
+    const status = manual ? (paid ? "Paid manually" : "Marked unpaid") : paid ? "Paid" : "Unpaid";
+    const kindLabel = String(liability.category ?? "").toLowerCase() === "commitment" ? "Commitment" : "Debt";
     return {
       liability,
       amount: effectiveMonthlyPayment(liability),
       autoPaid,
       paid,
       manual,
-      statusLabel: manual ? (paid ? "Paid manually" : "Marked unpaid") : paid ? "Paid" : "Unpaid",
+      statusLabel: `${kindLabel} • ${status}`,
     };
   });
 }

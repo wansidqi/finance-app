@@ -92,21 +92,29 @@ function ChecklistRowView({
           color={row.paid ? palette.verdigrisLt : palette.inkSoft}
         />
       </View>
-      <View layout={{ flex: 1, minHeight: 44, justifyContent: 'center' }} gestureRecognizers={[rowTap]}>
+      <View layout={{ flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center' }} gestureRecognizers={[rowTap]}>
         <View layout={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
           <AppText
             fontWeight="semibold"
             fontSize={15}
             lineHeight={20}
             color={row.paid ? palette.inkSoft : palette.inkBright}
-            layout={{ flex: 1 }}
+            layout={{ flex: 1, minWidth: 0 }}
             numberOfLines={1}
             ellipsizeMode="tail"
             iosRenderer="core-text"
           >
             {row.liability.name}
           </AppText>
-          <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
+          <AppText
+            fontWeight="semibold"
+            fontSize={14}
+            lineHeight={20}
+            color={palette.ink}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            iosRenderer="core-text"
+          >
             {`${formatRM(row.amount)}/month`}
           </AppText>
         </View>
@@ -116,6 +124,7 @@ function ChecklistRowView({
           color={manual ? palette.gold : palette.inkSoft}
           layout={{ marginTop: 2 }}
           numberOfLines={1}
+          ellipsizeMode="tail"
           iosRenderer="core-text"
         >
           {row.statusLabel}
@@ -136,19 +145,20 @@ function ChecklistRowView({
 }
 
 /**
- * Monthly paid/unpaid checklist for commitments, placed between HeroCard and
- * the Debts/Commitments sections. Auto-detects linked expense transactions for
- * the selected month; manual overrides (stored locally per month + liability)
- * take precedence and can be reset back to auto-detection.
+ * Monthly paid/unpaid checklist for all liabilities (debts and commitments),
+ * placed between HeroCard and the Debts/Commitments sections. Auto-detects
+ * linked expense transactions for the selected month; manual overrides
+ * (stored locally per month + liability) take precedence and can be reset
+ * back to auto-detection.
  */
 export function MonthlyChecklist({
-  commitments,
+  liabilities,
   formatRM,
   payOpenId,
   onTogglePay,
   onError,
 }: {
-  commitments: LiabilityInterface[]
+  liabilities: LiabilityInterface[]
   formatRM: FormatRM
   payOpenId: number | null
   onTogglePay: (id: number) => void
@@ -175,8 +185,8 @@ export function MonthlyChecklist({
     [transactions],
   )
   const rows = useMemo(
-    () => resolveChecklist(commitments, linkedTransactions, period, overrides),
-    [commitments, linkedTransactions, period, overrides],
+    () => resolveChecklist(liabilities, linkedTransactions, period, overrides),
+    [liabilities, linkedTransactions, period, overrides],
   )
   const paidCount = rows.filter((r) => r.paid).length
   const manualCount = Object.keys(overrides).length
@@ -213,7 +223,7 @@ export function MonthlyChecklist({
     },
   })
 
-  if (commitments.length === 0) return null
+  if (liabilities.length === 0) return null
 
   const step = (delta: number) => {
     setPeriod((p) => shiftPeriod(p, delta))

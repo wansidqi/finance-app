@@ -422,9 +422,9 @@ export function CommitmentsScreen() {
                     }`}
                   </AppText>
                 </HeroCard>
-                {commitments.length > 0 ? (
+                {liabilities.length > 0 ? (
                   <MonthlyChecklist
-                    commitments={commitments}
+                    liabilities={liabilities}
                     formatRM={formatRM}
                     payOpenId={payOpenId}
                     onTogglePay={(id) => setPayOpenId((open) => (open === id ? null : id))}

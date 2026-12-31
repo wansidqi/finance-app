@@ -35,11 +35,12 @@ import { useGetReliefSummary } from '../services/tax-relief'
 import { useGetTransactions } from '../services/transaction'
 import { useGetZakatCategories } from '../services/zakat'
 import {
+  accountFlowsInPeriod,
   buildPeriodHistory,
   buildPeriodReport,
   foldSlices,
   prepareTransactions,
-  splitKeptByAccounts,
+  splitKeptByAccountFlow,
   uncategorisedInPeriod,
   zakatPaidInYear,
   type ExpenseSliceKey,
@@ -559,6 +560,10 @@ export function ReportsScreen() {
   // Allocations fail soft: while loading (or on error) the Savings chart
   // falls back to one "Kept as cash" slice until they arrive.
   const allocations = allocationsQuery.data ?? []
+  const accountFlows = useMemo(
+    () => accountFlowsInPeriod(period, transactions, allocations),
+    [period, transactions, allocations],
+  )
   const zakatCats = zakatCatsQuery.data ?? []
   const relief = reliefQuery.data ?? []
   const [tab, setTab] = useState<Tab>('expenses')
@@ -641,7 +646,6 @@ export function ReportsScreen() {
         totalLabel: 'Total expenses',
         empty: `No expenses recorded ${phrase}.`,
         splitByAccounts: false,
-        accountBalances: [] as { key: string; name: string; balance: number; color: string }[],
       }
     }
     if (tab === 'income') {
@@ -652,7 +656,6 @@ export function ReportsScreen() {
         totalLabel: 'Total income',
         empty: `No income recorded ${phrase}.`,
         splitByAccounts: false,
-        accountBalances: [] as { key: string; name: string; balance: number; color: string }[],
       }
     }
     const { income, expenses, invested, kept } = report.savings
@@ -661,7 +664,7 @@ export function ReportsScreen() {
       { key: 'invested', amount: Math.min(invested, Math.max(0, income - expenses)), color: palette.verdigris },
     ].filter((p) => p.amount > 0)
     const accountColors = savingsAccountColors()
-    const accountSlices = splitKeptByAccounts(kept, allocations, Math.max(0, MAX_SAVINGS_SLICES - base.length))
+    const accountSlices = splitKeptByAccountFlow(kept, accountFlows, Math.max(0, MAX_SAVINGS_SLICES - base.length))
     const accountColor = (i: number, key: string) =>
       key === 'other-accounts' ? palette.inkFaint : accountColors[i % accountColors.length]
     const parts = [
@@ -679,15 +682,9 @@ export function ReportsScreen() {
       totalLabel: report.savings.net < 0 ? 'Overspent' : 'Saved',
       empty: `No income recorded ${phrase}, so there is nothing to split.`,
       splitByAccounts: accountSlices.length > 0,
-      accountBalances: accountSlices.map((s, i) => ({
-        key: s.key,
-        name: s.name,
-        balance: s.balance,
-        color: accountColor(i, s.key),
-      })),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, report, phrase, allocations])
+  }, [tab, report, phrase, accountFlows])
 
   const selected = chart.slices.find((s) => s.key === selectedSlice) ?? null
   const centerLabel = selected ? chart.labels[selected.key] : chart.totalLabel
@@ -844,26 +841,32 @@ export function ReportsScreen() {
                           : `You kept ${Math.round((net / report.savings.income) * 100)}% of your income ${phrase}.`}
                       </AppText>
                     ) : null}
-                    {tab === 'savings' && chart.splitByAccounts ? (
+                    {tab === 'savings' && accountFlows.length > 0 ? (
                       <View>
-                        <AppText color={palette.inkFaint} fontSize={12} lineHeight={18} layout={{ marginTop: 4 }}>
-                          Kept amount split by your current account balances.
-                        </AppText>
+                        {chart.splitByAccounts ? (
+                          <AppText color={palette.inkFaint} fontSize={12} lineHeight={18} layout={{ marginTop: 4 }}>
+                            {`Kept amount split by each account's net cash flow ${phrase}.`}
+                          </AppText>
+                        ) : null}
                         <View layout={{ height: 1, width: '100%', marginTop: 12 }} style={{ background: palette.hairlineSoft }} />
                         <AppText color={palette.inkSoft} fontWeight="semibold" fontSize={12} lineHeight={18} layout={{ marginTop: 10, marginBottom: 4 }}>
-                          Current account balances
+                          Account cash flow
                         </AppText>
-                        {chart.accountBalances.map((a) => (
-                          <View key={a.key} layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24 }}>
-                            <View layout={{ width: 8, height: 8 }} style={{ background: a.color, cornerRadius: 2 }} />
-                            <AppText color={palette.inkSoft} fontSize={12} lineHeight={18} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                              {a.name}
-                            </AppText>
-                            <AppText color={palette.ink} fontSize={12} lineHeight={18} numberOfLines={1} iosRenderer="core-text">
-                              {money(a.balance)}
-                            </AppText>
-                          </View>
-                        ))}
+                        {accountFlows.map((a) => {
+                          const sliceColor = chart.slices.find((s) => s.key === `account:${a.name}`)?.color
+                          const color = sliceColor ?? (a.flow < 0 ? palette.ember : palette.inkFaint)
+                          return (
+                            <View key={a.name} layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24 }}>
+                              <View layout={{ width: 8, height: 8 }} style={{ background: color, cornerRadius: 2 }} />
+                              <AppText color={palette.inkSoft} fontSize={12} lineHeight={18} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                                {a.name}
+                              </AppText>
+                              <AppText color={a.flow < 0 ? palette.ember : palette.ink} fontSize={12} lineHeight={18} numberOfLines={1} iosRenderer="core-text">
+                                {`${a.flow < 0 ? '-' : ''}${money(Math.abs(a.flow))}`}
+                              </AppText>
+                            </View>
+                          )
+                        })}
                       </View>
                     ) : null}
                     {tab === 'expenses' && untagged > 0 ? (

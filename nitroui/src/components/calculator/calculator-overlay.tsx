@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
-import { TapGestureRecognizer, View, useSafeAreaInsets } from 'nitro-ui-renderer';
+import {
+  GestureRecognizerState,
+  PanGestureRecognizer,
+  TapGestureRecognizer,
+  View,
+  useRootContext,
+  useSafeAreaInsets,
+  type ViewRef,
+} from 'nitro-ui-renderer';
 import { Clipboard } from 'nitro-ui-clipboard';
 import { haptic } from '../../constants/motion';
 import { palette } from '../../constants/palette';
@@ -54,6 +62,43 @@ const FAB_SIZE = 52;
 /** Dock bar height (64) + breathing room above it. */
 const DOCK_CLEARANCE = 64 + 14;
 const KEY_HEIGHT = 46;
+const PANEL_WIDTH = 320;
+/** Keep at least this much of the panel inside the horizontal safe area. */
+const MIN_VISIBLE_WIDTH = 80;
+/** Keep the draggable header this tall inside the vertical safe area. */
+const HEADER_VISIBLE_HEIGHT = 44;
+const DRAG_EDGE_MARGIN = 8;
+
+type Point = { x: number; y: number };
+type PanelFrame = { x: number; y: number; width: number; height: number };
+type SafeArea = { top: number; right: number; bottom: number; left: number };
+
+function clampRange(value: number, min: number, max: number): number {
+  return min > max ? (min + max) / 2 : Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Bounds the panel translation to the root view: at least `MIN_VISIBLE_WIDTH`
+ * stays inside the horizontal safe area, and the draggable header stays inside
+ * the vertical safe area so the user can always drag the panel back.
+ */
+function clampPanelOffset(
+  x: number,
+  y: number,
+  base: PanelFrame,
+  insets: SafeArea,
+  window: { width: number; height: number },
+): Point {
+  if (window.width <= 0 || window.height <= 0) return { x: 0, y: 0 };
+  const left = insets.left + DRAG_EDGE_MARGIN;
+  const right = window.width - insets.right - DRAG_EDGE_MARGIN;
+  const top = insets.top + DRAG_EDGE_MARGIN;
+  const bottom = window.height - insets.bottom - DRAG_EDGE_MARGIN;
+  return {
+    x: clampRange(x, left + MIN_VISIBLE_WIDTH - (base.x + base.width), right - MIN_VISIBLE_WIDTH - base.x),
+    y: clampRange(y, top - base.y, bottom - (base.y + HEADER_VISIBLE_HEIGHT)),
+  };
+}
 
 /** Rounds away binary-float noise and caps to 6 decimals / 12 significant digits. */
 function formatResult(value: number): string {
@@ -340,6 +385,7 @@ function ActionButton({
  */
 export function CalculatorOverlay({ active }: { active: boolean }) {
   const insets = useSafeAreaInsets();
+  const root = useRootContext();
   const store = useStore();
   const open = useAtomValue(calculatorOpenAtom);
   const setOpenAtom = useSetAtom(calculatorOpenAtom);
@@ -348,6 +394,12 @@ export function CalculatorOverlay({ active }: { active: boolean }) {
   const [calc, setCalc] = useState<CalcState>(INITIAL);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const panelRef = useRef<ViewRef>(null);
+  /** Cumulative translation applied to the panel wrapper, persisted across drags. */
+  const offsetRef = useRef<Point>({ x: 0, y: 0 });
+  const dragStartRef = useRef<Point>({ x: 0, y: 0 });
+  const draggingRef = useRef(false);
+  const baseFrameRef = useRef<PanelFrame>({ x: 0, y: 0, width: PANEL_WIDTH, height: 0 });
 
   const close = useCallback(() => setOpenAtom(false), [setOpenAtom]);
   useBackInterceptor(open && active, close);
@@ -360,6 +412,9 @@ export function CalculatorOverlay({ active }: { active: boolean }) {
     if (open) {
       setCalc(INITIAL);
       setCopied(false);
+      // Fresh centred position every time the calculator opens.
+      offsetRef.current = { x: 0, y: 0 };
+      panelRef.current?.setTranslation(0, 0, 0);
     }
   }, [open]);
 
@@ -432,6 +487,57 @@ export function CalculatorOverlay({ active }: { active: boolean }) {
     return recognizer;
   }, []);
 
+  // Latest insets/root for the once-created pan recognizer.
+  const dragLatest = useRef({ insets, root });
+  dragLatest.current = { insets, root };
+
+  const headerPan = useMemo(() => {
+    const recognizer = new PanGestureRecognizer();
+    recognizer.onPan = (r, view) => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (!draggingRef.current && (r.state === GestureRecognizerState.Began || r.state === GestureRecognizerState.Changed)) {
+        // getFrameInWindow includes the current translation, so subtract it to
+        // recover the centred frame used for clamping.
+        const frame = panel.getFrameInWindow();
+        const offset = offsetRef.current;
+        baseFrameRef.current = {
+          x: frame.x - offset.x,
+          y: frame.y - offset.y,
+          width: frame.width || PANEL_WIDTH,
+          height: frame.height,
+        };
+        dragStartRef.current = { ...offset };
+        draggingRef.current = true;
+      }
+      if (r.state === GestureRecognizerState.Began || r.state === GestureRecognizerState.Changed) {
+        const { x: dx, y: dy } = r.translation(view);
+        const { insets: currentInsets, root: currentRoot } = dragLatest.current;
+        const next = clampPanelOffset(
+          dragStartRef.current.x + dx,
+          dragStartRef.current.y + dy,
+          baseFrameRef.current,
+          currentInsets,
+          currentRoot.view.getFrame(),
+        );
+        offsetRef.current = next;
+        panel.setTranslation(next.x, next.y, 0);
+        return;
+      }
+      if (
+        r.state === GestureRecognizerState.Ended ||
+        r.state === GestureRecognizerState.Cancelled ||
+        r.state === GestureRecognizerState.Failed
+      ) {
+        // Followed the finger with clamping, so settle at the final offset.
+        draggingRef.current = false;
+        const { x, y } = offsetRef.current;
+        panel.setTranslation(x, y, 0);
+      }
+    };
+    return recognizer;
+  }, []);
+
   if (!active) return null;
 
   return (
@@ -482,63 +588,77 @@ export function CalculatorOverlay({ active }: { active: boolean }) {
               paddingBottom: insets.bottom + 16,
             }}
           >
-            <Plate radius={24} layout={{ width: 320, maxWidth: '100%' }}>
-              <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                <AppText fontWeight="semibold" fontSize={16} lineHeight={22} color={palette.inkBright} numberOfLines={1}>
-                  Calculator
-                </AppText>
-                <View
-                  layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
-                  style={{ cornerRadius: 16 }}
-                  gestureRecognizers={[closeTap]}
-                >
-                  <SilverIcon name="close" size={16} color={palette.inkSoft} />
-                </View>
-              </View>
-
-              <View
-                layout={{
-                  borderWidth: 1,
-                  minHeight: 72,
-                  paddingHorizontal: 14,
-                  paddingVertical: 8,
-                  marginBottom: 10,
-                  justifyContent: 'flex-end',
-                  overflow: 'hidden',
-                }}
-                style={{ background: palette.ground, borderColor: palette.hairlineSoft, cornerRadius: 14 }}
-              >
-                <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} layout={{ marginBottom: 2 }}>
-                  {calc.expression || ' '}
-                </AppText>
-                <AppText
-                  fontWeight="semibold"
-                  fontSize={28}
-                  lineHeight={34}
-                  color={calc.error ? palette.ember : palette.inkBright}
-                  numberOfLines={1}
-                >
-                  {formatDisplay(resultText)}
-                </AppText>
-              </View>
-
-              <View layout={{ gap: 7 }}>
-                {KEY_ROWS.map((row, rowIndex) => (
-                  <View key={rowIndex} layout={{ flexDirection: 'row', gap: 7 }}>
-                    {row.map((def) => (
-                      <CalcKey key={def.label} def={def} onPress={() => handleAction(def.action)} />
-                    ))}
+            <View ref={panelRef} layout={{ width: PANEL_WIDTH, maxWidth: '100%' }}>
+              <Plate radius={24}>
+                <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                  {/* Drag the header to reposition the panel; Close stays a separate tap target. */}
+                  <View
+                    layout={{ flex: 1, paddingVertical: 4, paddingRight: 8, gap: 4 }}
+                    gestureRecognizers={[headerPan]}
+                  >
+                    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View layout={{ width: 26, height: 4 }} style={{ background: palette.hairline, cornerRadius: 2 }} />
+                      <AppText fontSize={10} lineHeight={14} color={palette.inkFaint} numberOfLines={1}>
+                        Drag to move
+                      </AppText>
+                    </View>
+                    <AppText fontWeight="semibold" fontSize={16} lineHeight={22} color={palette.inkBright} numberOfLines={1}>
+                      Calculator
+                    </AppText>
                   </View>
-                ))}
-              </View>
+                  <View
+                    layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
+                    style={{ cornerRadius: 16 }}
+                    gestureRecognizers={[closeTap]}
+                  >
+                    <SilverIcon name="close" size={16} color={palette.inkSoft} />
+                  </View>
+                </View>
 
-              <View layout={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-                {hasTarget ? (
-                  <ActionButton label="Apply" tone="apply" disabled={!validResult} onPress={handleApply} />
-                ) : null}
-                <ActionButton label={copied ? 'Copied' : 'Copy'} tone="copy" disabled={!validResult} onPress={handleCopy} />
-              </View>
-            </Plate>
+                <View
+                  layout={{
+                    borderWidth: 1,
+                    minHeight: 72,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    marginBottom: 10,
+                    justifyContent: 'flex-end',
+                    overflow: 'hidden',
+                  }}
+                  style={{ background: palette.ground, borderColor: palette.hairlineSoft, cornerRadius: 14 }}
+                >
+                  <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} layout={{ marginBottom: 2 }}>
+                    {calc.expression || ' '}
+                  </AppText>
+                  <AppText
+                    fontWeight="semibold"
+                    fontSize={28}
+                    lineHeight={34}
+                    color={calc.error ? palette.ember : palette.inkBright}
+                    numberOfLines={1}
+                  >
+                    {formatDisplay(resultText)}
+                  </AppText>
+                </View>
+
+                <View layout={{ gap: 7 }}>
+                  {KEY_ROWS.map((row, rowIndex) => (
+                    <View key={rowIndex} layout={{ flexDirection: 'row', gap: 7 }}>
+                      {row.map((def) => (
+                        <CalcKey key={def.label} def={def} onPress={() => handleAction(def.action)} />
+                      ))}
+                    </View>
+                  ))}
+                </View>
+
+                <View layout={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+                  {hasTarget ? (
+                    <ActionButton label="Apply" tone="apply" disabled={!validResult} onPress={handleApply} />
+                  ) : null}
+                  <ActionButton label={copied ? 'Copied' : 'Copy'} tone="copy" disabled={!validResult} onPress={handleCopy} />
+                </View>
+              </Plate>
+            </View>
           </View>
         </View>
       ) : null}
