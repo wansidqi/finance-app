@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { List, ListDataSource, ScrollView, ScrollViewContent, TapGestureRecognizer, View, type ListRenderers } from 'nitro-ui-renderer'
 import { AppText } from '../components/silver/app-text'
-import { HeroCard } from '../components/silver/hero-card'
-import { VerdictFigure } from '../components/silver/verdict-figure'
 import { Plate } from '../components/silver/plate'
 import { ScreenFrame, DOCK_CLEARANCE } from '../components/silver/screen-frame'
 import { IconButton } from '../components/silver/icon-button'
@@ -56,8 +54,6 @@ import {
 import { useQueryClient } from '@tanstack/react-query'
 import { FREQUENCY_WORDS, formatDue, missedCount, type Repeat } from '../local/recurring-service'
 import { useFormatRM } from '../hooks/use-format-rm'
-import { useAnimatedNumber } from '../hooks/use-animated-number'
-import { useWindowWidth } from '../hooks/use-window-width'
 import {
   captureHealth,
   captureMode,
@@ -71,33 +67,35 @@ import {
 } from '../transaction-capture'
 import { addAppStateListener } from '../platform/app-state'
 
-// Pixel-exact port of mobile/components/transactions/index.tsx (+ flow-summary.tsx,
-// repeats.tsx, period.ts, skeleton-loader.tsx), restructured for nitro-ui-renderer:
+// Port of mobile/components/transactions/index.tsx (+ flow-summary.tsx,
+// repeats.tsx, period.ts, skeleton-loader.tsx) onto nitro-ui-renderer, then
+// distilled for scanability:
 //
-// - ScreenFrame (title + right controls, no hero) as mobile uses it; the dev-only
-//   DevTools wrench + sheet are centralised in ScreenFrame (mobile's per-screen
-//   DevTools slot), including the perf seed/wipe rows.
-// - PeriodBar pinned above the scrolling List (mobile pins it above its ScrollView),
-//   with the same Week/Month/Year/All pill + stepper bounds. Mobile's period tabs are
-//   min-h-40; kept at minHeight 44 here (touch-target floor) — deliberate divergence.
-// - The List (native recycled cells) replaces mobile's ScrollView so pull-to-refresh
-//   and large "All" lists keep working; cell types mirror mobile's flat body:
-//   FlowSummary hero, DueRepeats, ListSwitch, then per-day/per-month Plate groups
-//   (one List cell per group, rendering the real Plate). Sticky group headings have
-//   no List equivalent, so headings scroll with the list (their opaque STICKY_BG
-//   fill is kept). Entrance/layout animations (FadeIn/LinearTransition) are dropped:
-//   the renderer has no reanimated equivalent in these cells.
-// - Repeating tab: DueRepeats section + RepeatList (bare) as mobile, with
-//   RepeatSheet (the repeat editor) for editing an active repeat.
-// - Capture entry aligns to mobile: no attention banner. The header flash button
-//   (with alert dot on capture issue) opens the setup sheet; the "Auto" marker sits
-//   in the row subtitle; possible duplicates carry mobile's chip, whose tap opens the
-//   review sheet (Keep/Delete — mobile's Alert actions); needs-account captures are
-//   reached by tapping the row into the edit sheet, exactly as mobile presents them.
-// - Amounts: colors exactly as mobile (income verdigrisLt, everything else ink —
-//   expense is ink, NOT ember; masked amounts inkSoft). When amounts are hidden the
-//   mask is sign-less ("RM****") — a kept nitro behaviour; mobile keeps the sign.
-//   Tabular-nums fontVariant has no renderer equivalent and is dropped.
+// - ScreenFrame (title + right controls, no hero) carries the dev-only DevTools
+//   wrench + sheet centrally.
+// - The pinned band is navigation only: four segmented period pills (as on
+//   mobile) plus the period stepper. The net/in/out breakdown became one
+//   scroll-away 'flow' cell above the ledger, so the numbers don't eat fixed
+//   vertical space, and the period title never competes with a wide amount.
+//   Period pills stay minHeight 44 (touch floor); in All time the step buttons
+//   are omitted rather than leaving dead spacers, with "Since <month>" instead.
+// - Due repeats collapse into one notice strip; tapping it opens DueSheet with
+//   the same Record / Skip / Skip-all actions (progressive disclosure).
+// - The List (native recycled cells) keeps pull-to-refresh and "Show more" paging;
+//   cells are a flat body of notice, tabs, and per-day/per-month Plate groups.
+//   Group headings scroll with the list (no List equivalent for sticky headers).
+// - List tabs are plain labels with an underline; count pills are gone.
+// - Rows are two lines (title + one subtitle capped at two segments), notes stay
+//   in the edit sheet, and a possible duplicate is a quiet gold copy icon beside
+//   the amount whose tap opens the review sheet (Keep/Delete). Auto-captured rows
+//   show their "Auto" marker in the edit sheet and the review sheet when relevant.
+// - Repeating tab: RepeatList with RepeatSheet (the repeat editor).
+// - Capture: header flash button (alert dot on capture issue) opens setup sheet;
+//   needs-account captures are reached by tapping the row into the edit sheet.
+// - Amounts: colors as shipped (income verdigrisLt, everything else ink —
+//   expense is ink, NOT ember; masked amounts inkSoft). Hidden mask is sign-less
+//   ("RM****") — a kept nitro behaviour; mobile keeps the sign. Tabular-nums
+//   fontVariant has no renderer equivalent and is dropped.
 // - Kept nitro behaviours exceeding mobile: pull-to-refresh, "Show more" paging,
 //   ErrorState retry on initial load failure. All money labels are precomputed in
 //   the component through useFormatRM (hook semantics) and passed to the module-scope
@@ -105,8 +103,6 @@ import { addAppStateListener } from '../platform/app-state'
 
 /** Rows rendered before "Show more" (mobile PAGE_SIZE). */
 const PAGE_SIZE = 60
-/** Opaque stand-in for the screen's top gradient (mobile STICKY_BG). */
-const STICKY_BG = '#072024'
 const MASKED_AMOUNT = 'RM****'
 
 /** + for money in, - for money out, 0 for a transfer between the user's own lines. */
@@ -193,8 +189,6 @@ function describeRepeat(r: Repeat, names: Map<number, string>) {
 // List cell payloads (all labels precomputed in the component via useFormatRM)
 // ---------------------------------------------------------------------------
 
-type HeroData = { netAmount: string; netFlow: number; totalIn: number; totalOut: number }
-
 type DueRowData = {
   id: number
   title: string
@@ -204,18 +198,21 @@ type DueRowData = {
   skipLabel: string
   skipAllLabel: string | null
 }
-type DueData = { rows: DueRowData[] }
+/** One-line notice standing in for the whole DueRepeats block. */
+type DueData = { count: number; preview: string }
 
 type ListKind = 'all' | 'repeating'
-type SwitchData = { selected: ListKind; allCount: number; repeatingCount: number }
+type SwitchData = { selected: ListKind }
 
-type HeadingData = { label: string; netLabel: string | null; strong: boolean; first: boolean }
+/** Scroll-away flow breakdown for the selected period (Transactions tab only). */
+type FlowData = { netAmount: string; totalIn: number; totalOut: number }
+
+type HeadingData = { label: string; strong: boolean; first: boolean }
 
 type TxnRowData = {
   id: number
   title: string
   subtitle: string | null
-  note: string | null
   icon: string
   iconColor: string
   amountLabel: string
@@ -231,9 +228,9 @@ type EmptyPlateData = { text: string }
 type MoreData = { label: string }
 
 type Cells = {
-  hero: HeroData
   due: DueData
   switchTab: SwitchData
+  flow: FlowData
   heading: HeadingData
   group: GroupData
   repeatPlate: RepeatPlateData
@@ -242,10 +239,10 @@ type Cells = {
 }
 
 type CellEntry =
-  | { type: 'hero'; key: string; data: HeroData }
   | { type: 'due'; key: string; data: DueData }
   | { type: 'switchTab'; key: string; data: SwitchData }
-  | { type: 'heading'; key: string; data: HeadingData; height: number }
+  | { type: 'flow'; key: string; data: FlowData }
+  | { type: 'heading'; key: string; data: HeadingData }
   | { type: 'group'; key: string; data: GroupData }
   | { type: 'repeatPlate'; key: string; data: RepeatPlateData }
   | { type: 'emptyPlate'; key: string; data: EmptyPlateData }
@@ -255,6 +252,7 @@ type CellEntry =
 // re-pointed by TransactionsScreen each render, since recycled cells rebind by id.
 let onTxnTap: ((id: number) => void) | null = null
 let onDuplicateTap: ((id: number) => void) | null = null
+let onDueNoticeTap: (() => void) | null = null
 let onSwitchTap: ((kind: ListKind) => void) | null = null
 let onDueTap: ((action: 'record' | 'skip' | 'skipAll', id: number) => void) | null = null
 let onStopTap: ((id: number) => void) | null = null
@@ -291,200 +289,45 @@ const emptyPlateTap = tapFor(() => {
   onAddTap?.()
 })
 
-/** What the period came to: the net figure, how in and out split, and both totals (mobile FlowSummary). Figures tween on period switch (mobile rolls the verdict digits; the flow totals tween too here). */
-function FlowSummary({ data }: { data: HeroData }) {
-  const { formatRM, hideAmounts } = useFormatRM()
-  const total = data.totalIn + data.totalOut
-  const empty = total === 0
-  // Each side keeps a sliver so a tiny amount is still visible against a large one.
-  const inShare = empty ? 0.5 : Math.min(0.97, Math.max(0.03, data.totalIn / total))
-  // Mirrors the netAmount derivation in the screen component (sign after RM).
-  const formatNet = (n: number) =>
-    hideAmounts
-      ? formatRM(Math.abs(n), { decimals: true })
-      : `RM${n < 0 ? '-' : ''}${formatRM(Math.abs(n), { decimals: true }).replace(/^RM\s?/, '')}`
-
-  return (
-    <HeroCard>
-      <AppText fontWeight="medium" fontSize={14} lineHeight={20} color={palette.ink}>
-        Net flow
-      </AppText>
-      <View layout={{ marginTop: 4 }}>
-        <VerdictFigure amount={data.netAmount} animatedValue={data.netFlow} animatedFormat={formatNet} />
-      </View>
-
-      <View
-        layout={{ marginTop: 20, flexDirection: 'row', height: 6, gap: 2, overflow: 'hidden' }}
-        style={{ cornerRadius: 3, opacity: empty ? 0.4 : 1 }}
-      >
-        <View layout={{ flex: inShare }} style={{ background: palette.verdigrisLt }} />
-        <View layout={{ flex: 1 - inShare }} style={{ background: palette.trackOff }} />
-      </View>
-
-      <View layout={{ marginTop: 16, flexDirection: 'row' }}>
-        <FlowTotal label="Came in" value={data.totalIn} swatch={palette.verdigrisLt} />
-        <View layout={{ marginHorizontal: 16, width: 1 }} style={{ background: palette.hairlineSoft }} />
-        <FlowTotal label="Went out" value={data.totalOut} swatch={palette.trackOff} />
-      </View>
-    </HeroCard>
-  )
-}
-
-/** Per-glyph advances (em) of bundled PlusJakartaSans SemiBold (AppText's semibold face), for the FlowTotal shrink estimate. Digits are proportional, not tabular ('1' 0.392em, '0' 0.716em). */
-const FLOW_ADVANCE_EM: Record<string, number> = {
-  '0': 0.716,
-  '1': 0.392,
-  '2': 0.598,
-  '3': 0.611,
-  '4': 0.646,
-  '5': 0.615,
-  '6': 0.601,
-  '7': 0.554,
-  '8': 0.631,
-  '9': 0.601,
-  ',': 0.328,
-  '.': 0.347,
-  R: 0.654,
-  M: 0.874,
-  '-': 0.566,
-  '+': 0.642,
-}
-
-function flowCharWidthEm(c: string): number {
-  return FLOW_ADVANCE_EM[c] ?? 0.62
-}
-
-/** Scale an 18px flow total down to its half of the hero (0.94 safety, like VerdictFigure). */
-function flowAmountFontSize(amount: string, available: number): number {
-  const base = 18
-  let width = 0
-  for (const c of amount) width += flowCharWidthEm(c) * base
-  if (available <= 0 || width <= available * 0.94) return base
-  return Math.max(base * ((available * 0.94) / width), 9)
-}
-
-function FlowTotal({ label, value, swatch }: { label: string; value: number; swatch: string }) {
-  const windowW = useWindowWidth()
-  const { formatRM, hideAmounts } = useFormatRM()
-  const finalLabel = formatRM(value, { decimals: true })
-  const shown = useAnimatedNumber(value, (n) => formatRM(n, { decimals: true }), !hideAmounts)
-  // Half the hero content box: screen insets + HeroCard padding, less the 1px
-  // divider and its 16px margins (33). Mobile shrinks this amount with
-  // adjustsFontSizeToFit; the renderer has no equivalent, so estimate instead
-  // against the same hero geometry VerdictFigure's shrink assumes — at 18px
-  // unscaled, RM10,003,257,066.00 ellipsizes inside its half.
-  const halfW = windowW > 0 ? (windowW - CONTENT_INSET * 2 - 44 - 33) / 2 : 0
-  const fontSize = flowAmountFontSize(finalLabel, halfW)
-  return (
-    <View layout={{ flex: 1 }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <View layout={{ width: 8, height: 8 }} style={{ background: swatch, cornerRadius: 4 }} />
-        <AppText fontWeight="regular" fontSize={13} lineHeight={18} color={palette.inkSoft}>
-          {label}
-        </AppText>
-      </View>
-      <AppText fontWeight="semibold" fontSize={fontSize} lineHeight={Math.round(fontSize * (24 / 18))} color={palette.inkBright} layout={{ marginTop: 4 }} numberOfLines={1}>
-        {shown}
-      </AppText>
-    </View>
-  )
-}
-
 const renderers: ListRenderers<Cells> = {
-  hero: ({ item }) => (
-    <View layout={{ marginTop: 8 }}>
-      <FlowSummary data={item.data} />
-    </View>
-  ),
-
-  due: ({ item }) => (
-    <View layout={{ marginTop: 28 }}>
-      <View layout={{ marginBottom: 8, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
-        <AppText fontWeight="semibold" fontSize={17} lineHeight={24} color={palette.inkBright}>
-          Due
-        </AppText>
-        <AppText fontWeight="regular" fontSize={13} lineHeight={20} color={palette.inkSoft}>
-          Repeats waiting for you
-        </AppText>
-      </View>
-      <Plate>
-        {item.data.rows.map((r, i) => (
-          <View key={r.id}>
-            {i > 0 ? <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} /> : null}
-            <View layout={{ paddingVertical: 10 }}>
-              <View layout={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                <View layout={{ flex: 1, paddingRight: 16 }}>
-                  <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
-                    {r.title}
-                  </AppText>
-                  <AppText fontWeight="regular" fontSize={13} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={1}>
-                    {r.detailLine}
-                  </AppText>
-                </View>
-                <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
-                  {r.amountLabel}
-                </AppText>
-              </View>
-              {r.busy ? (
-                // No ActivityIndicator in the renderer; mobile's spinner becomes an ellipsis.
-                <View layout={{ marginTop: 8, minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}>
-                  <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
-                    …
-                  </AppText>
-                </View>
-              ) : (
-                <View layout={{ marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View
-                    layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}
-                    style={{ background: palette.verdigris, cornerRadius: 999 }}
-                    gestureRecognizers={[tapCached(`due-record-${r.id}`, () => onDueTap?.('record', r.id))]}
-                  >
-                    <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkBright}>
-                      Record
-                    </AppText>
-                  </View>
-                  <View
-                    layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
-                    gestureRecognizers={[tapCached(`due-skip-${r.id}`, () => onDueTap?.('skip', r.id))]}
-                  >
-                    <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
-                      {r.skipLabel}
-                    </AppText>
-                  </View>
-                  {r.skipAllLabel != null ? (
-                    <View
-                      layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
-                      gestureRecognizers={[tapCached(`due-skipAll-${r.id}`, () => onDueTap?.('skipAll', r.id))]}
-                    >
-                      <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
-                        {r.skipAllLabel}
-                      </AppText>
-                    </View>
-                  ) : null}
-                </View>
-              )}
-            </View>
+  due: ({ item }) => {
+    const d = item.data
+    return (
+      <View layout={{ marginTop: 12 }}>
+        <Plate padded={false} radius={14}>
+          <View
+            layout={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 }}
+            gestureRecognizers={[tapCached('due-open', () => onDueNoticeTap?.())]}
+          >
+            <View layout={{ width: 8, height: 8 }} style={{ background: palette.gold, cornerRadius: 4 }} />
+            <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.ink} numberOfLines={1}>
+              {d.count === 1 ? '1 repeat due' : `${d.count} repeats due`}
+            </AppText>
+            <AppText fontWeight="regular" fontSize={13} lineHeight={18} color={palette.inkSoft} layout={{ flex: 1 }} numberOfLines={1}>
+              {d.preview}
+            </AppText>
+            <SilverIcon name="chevron-forward" size={16} color={palette.inkSoft} />
           </View>
-        ))}
-      </Plate>
-    </View>
-  ),
+        </Plate>
+      </View>
+    )
+  },
 
   switchTab: ({ item }) => {
     const d = item.data
-    const tabs: { key: ListKind; label: string; count: number }[] = [
-      { key: 'all', label: 'Transactions', count: d.allCount },
-      { key: 'repeating', label: 'Repeating', count: d.repeatingCount },
+    const tabs: { key: ListKind; label: string }[] = [
+      { key: 'all', label: 'Transactions' },
+      { key: 'repeating', label: 'Repeating' },
     ]
     return (
-      <View layout={{ marginTop: 28, marginBottom: 8 }}>
-        <View layout={{ flexDirection: 'row', gap: 28 }}>
-          {tabs.map(({ key, label, count }) => {
+      <View layout={{ marginTop: 16 }}>
+        <View layout={{ flexDirection: 'row', gap: 24 }}>
+          {tabs.map(({ key, label }) => {
             const selected = key === d.selected
             return (
               <View
                 key={key}
-                layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                layout={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
                 gestureRecognizers={[tapCached(`switch-${key}`, () => onSwitchTap?.(key))]}
               >
                 <AppText
@@ -496,20 +339,33 @@ const renderers: ListRenderers<Cells> = {
                 >
                   {label}
                 </AppText>
-                <View
-                  layout={{ minWidth: 22, paddingHorizontal: 6, alignItems: 'center' }}
-                  style={{ background: selected ? palette.verdigrisDeep : palette.plate, cornerRadius: 999 }}
-                >
-                  <AppText fontWeight={selected ? 'semibold' : 'regular'} fontSize={12} lineHeight={20} color={selected ? palette.inkBright : palette.inkSoft}>
-                    {String(count)}
-                  </AppText>
-                </View>
                 {selected ? <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2 }} style={{ background: palette.verdigrisLt }} /> : null}
               </View>
             )
           })}
         </View>
-        <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 1 }} style={{ background: palette.hairlineSoft }} />
+        <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} />
+      </View>
+    )
+  },
+
+  /** One scroll-away line for the period's net, in and out — kept out of the pinned band. */
+  flow: ({ item }) => {
+    const d = item.data
+    return (
+      <View layout={{ marginTop: 12 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+          <AppText fontWeight="regular" fontSize={12} lineHeight={18} color={palette.inkSoft}>
+            Net
+          </AppText>
+          <AppText fontWeight="semibold" fontSize={17} lineHeight={24} color={palette.inkBright} textAlign="end" layout={{ flex: 1 }} numberOfLines={1}>
+            {d.netAmount}
+          </AppText>
+        </View>
+        <View layout={{ marginTop: 4, flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+          <FlowMini label="In" value={d.totalIn} swatch={palette.verdigrisLt} />
+          <FlowMini label="Out" value={d.totalOut} swatch={palette.trackOff} />
+        </View>
       </View>
     )
   },
@@ -517,28 +373,10 @@ const renderers: ListRenderers<Cells> = {
   heading: ({ item }) => {
     const d = item.data
     return (
-      <View
-        layout={{
-          flexDirection: 'row',
-          alignItems: 'baseline',
-          justifyContent: 'space-between',
-          gap: 12,
-          paddingHorizontal: 4,
-          paddingBottom: 10,
-          paddingTop: d.first ? 4 : 24,
-        }}
-        style={{ background: STICKY_BG }}
-      >
-        {/* The label flexes (and ellipsizes) so a huge group net keeps its full
-            width — the txn-row pattern — instead of both texts overflowing. */}
-        <AppText fontWeight="semibold" fontSize={d.strong ? 15 : 13} lineHeight={20} color={d.strong ? palette.inkBright : palette.inkSoft} layout={{ flex: 1 }} numberOfLines={1}>
+      <View layout={{ paddingHorizontal: 4, paddingBottom: 8, paddingTop: d.first ? 6 : 18 }}>
+        <AppText fontWeight={d.strong ? 'semibold' : 'medium'} fontSize={d.strong ? 15 : 13} lineHeight={20} color={d.strong ? palette.inkBright : palette.inkSoft} numberOfLines={1}>
           {d.label}
         </AppText>
-        {d.netLabel != null ? (
-          <AppText fontWeight="medium" fontSize={13} lineHeight={20} color={palette.inkSoft} numberOfLines={1}>
-            {d.netLabel}
-          </AppText>
-        ) : null}
       </View>
     )
   },
@@ -549,53 +387,42 @@ const renderers: ListRenderers<Cells> = {
       {item.data.rows.map((r, i) => (
         <View key={r.id}>
           {i > 0 ? <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} /> : null}
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 14, minHeight: 68 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10, minHeight: 56 }}>
             <View
-              layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
-              style={{ background: palette.plateHi, cornerRadius: 18 }}
+              layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: palette.plateHi, cornerRadius: 16 }}
               gestureRecognizers={[tapCached(`txn-icon-${r.id}`, () => onTxnTap?.(r.id))]}
             >
-              <SilverIcon name={r.icon} size={17} color={r.iconColor} />
+              <SilverIcon name={r.icon} size={16} color={r.iconColor} />
             </View>
-            <View layout={{ flex: 1 }}>
-              {/* Row tap sits on the texts+amount row; the duplicate chip below it is a
-                  sibling tap target, so the two never double-fire (Commitments pattern). */}
-              <View
-                layout={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}
-                gestureRecognizers={[tapCached(`txn-row-${r.id}`, () => onTxnTap?.(r.id))]}
-              >
-                <View layout={{ flex: 1, gap: 2 }}>
-                  <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
-                    {r.title}
-                  </AppText>
-                  {r.subtitle != null ? (
-                    <AppText fontWeight="regular" fontSize={13} lineHeight={18} color={palette.inkSoft} numberOfLines={1}>
-                      {r.subtitle}
-                    </AppText>
-                  ) : null}
-                  {r.note != null ? (
-                    <AppText fontWeight="regular" fontSize={12} lineHeight={16} color={palette.inkFaint} numberOfLines={1}>
-                      {r.note}
-                    </AppText>
-                  ) : null}
-                </View>
-                <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={r.amountColor} numberOfLines={1}>
-                  {r.amountLabel}
+            {/* The row tap covers title/subtitle/amount; the duplicate icon is a
+                sibling tap target, so the two never double-fire. */}
+            <View
+              layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+              gestureRecognizers={[tapCached(`txn-row-${r.id}`, () => onTxnTap?.(r.id))]}
+            >
+              <View layout={{ flex: 1, gap: 1 }}>
+                <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
+                  {r.title}
                 </AppText>
-              </View>
-              {r.duplicate ? (
-                <View
-                  layout={{ marginTop: 4, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 2, borderWidth: 1 }}
-                  style={{ background: palette.plateHi, borderColor: palette.hairlineSoft, cornerRadius: 999 }}
-                  gestureRecognizers={[tapCached(`dup-${r.id}`, () => onDuplicateTap?.(r.id))]}
-                >
-                  <SilverIcon name="copy-outline" size={11} color={palette.gold} />
-                  <AppText fontWeight="semibold" fontSize={11} lineHeight={16} color={palette.inkSoft}>
-                    Possible duplicate
+                {r.subtitle != null ? (
+                  <AppText fontWeight="regular" fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1}>
+                    {r.subtitle}
                   </AppText>
-                </View>
-              ) : null}
+                ) : null}
+              </View>
+              <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={r.amountColor} numberOfLines={1}>
+                {r.amountLabel}
+              </AppText>
             </View>
+            {r.duplicate ? (
+              <View
+                layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
+                gestureRecognizers={[tapCached(`dup-${r.id}`, () => onDuplicateTap?.(r.id))]}
+              >
+                <SilverIcon name="copy-outline" size={16} color={palette.gold} />
+              </View>
+            ) : null}
           </View>
         </View>
       ))}
@@ -603,7 +430,7 @@ const renderers: ListRenderers<Cells> = {
   ),
 
   repeatPlate: ({ item }) => (
-    <Plate>
+    <Plate layout={{ marginTop: 12 }}>
       {item.data.emptyText != null ? (
         <AppText fontWeight="regular" fontSize={14} lineHeight={20} color={palette.inkSoft}>
           {item.data.emptyText}
@@ -648,7 +475,7 @@ const renderers: ListRenderers<Cells> = {
   // module-scope tap recognizer: binding this cell allocates no native
   // recognizers (SilverButton creates a tap + long-press pair per instance).
   emptyPlate: ({ item }) => (
-    <Plate>
+    <Plate layout={{ marginTop: 12 }}>
       <AppText fontWeight="regular" fontSize={14} lineHeight={20} color={palette.inkSoft}>
         {item.data.text}
       </AppText>
@@ -667,7 +494,7 @@ const renderers: ListRenderers<Cells> = {
   ),
 
   more: ({ item }) => (
-    <View layout={{ marginTop: 20 }}>
+    <View layout={{ marginTop: 16 }}>
       <SilverButton label={item.data.label} variant="secondary" full onPress={() => onShowMoreTap?.()} />
     </View>
   ),
@@ -677,9 +504,9 @@ function createDataSource() {
   const byJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   return new ListDataSource<Cells>({
     isContentEqualByType: {
-      hero: (a, b) => byJson(a.data, b.data),
       due: (a, b) => byJson(a.data, b.data),
       switchTab: (a, b) => byJson(a.data, b.data),
+      flow: (a, b) => byJson(a.data, b.data),
       heading: (a, b) => byJson(a.data, b.data),
       group: (a, b) => byJson(a.data, b.data),
       repeatPlate: (a, b) => byJson(a.data, b.data),
@@ -690,7 +517,7 @@ function createDataSource() {
 }
 
 // ---------------------------------------------------------------------------
-// PeriodBar (mobile: pinned above the list) + its loading skeleton
+// Pinned period navigation, and its loading skeleton
 // ---------------------------------------------------------------------------
 
 function PeriodTab({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
@@ -712,12 +539,10 @@ function PeriodTab({ label, selected, onPress }: { label: string; selected: bool
 
 function StepButton({
   icon,
-  hidden,
   enabled,
   onPress,
 }: {
   icon: 'chevron-back' | 'chevron-forward'
-  hidden: boolean
   enabled: boolean
   onPress: () => void
 }) {
@@ -731,18 +556,29 @@ function StepButton({
       }),
     [],
   )
-  // Hidden keeps its 44px so the label stays centred on the same axis in every period.
-  if (hidden) return <View layout={{ width: 44, height: 44 }} />
   return (
-    <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }} style={{ opacity: enabled ? 1 : 0.3 }} gestureRecognizers={[tap]}>
+    <View layout={{ width: 40, height: 44, alignItems: 'center', justifyContent: 'center' }} style={{ opacity: enabled ? 1 : 0.3 }} gestureRecognizers={[tap]}>
       <SilverIcon name={icon} size={20} color={palette.verdigrisLt} />
     </View>
   )
 }
 
+function FlowMini({ label, value, swatch }: { label: string; value: number; swatch: string }) {
+  const { formatRM } = useFormatRM()
+  return (
+    <View layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <View layout={{ width: 6, height: 6 }} style={{ background: swatch, cornerRadius: 3 }} />
+      <AppText fontWeight="regular" fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1}>
+        {`${label} ${formatRM(value, { decimals: true })}`}
+      </AppText>
+    </View>
+  )
+}
+
 /**
- * The time the screen covers: Week, Month, Year or All, then the period itself
- * with steps back and forward. In All the label stays so nothing below jumps.
+ * The stretch of time on screen, pinned above the list: segmented period pills
+ * (distinct from the underline Transactions/Repeating list tabs) and a stepper.
+ * In All there is no stepping, so the full row carries "All time" + start month.
  */
 function PeriodBar({
   period,
@@ -760,9 +596,7 @@ function PeriodBar({
   since: Date | null
 }) {
   const isAll = period.kind === 'all'
-  const near = periodNearName(period, new Date())
   const title = isAll ? 'All time' : periodLabel(period)
-  const sub = isAll ? (since ? `Since ${monthHeading(since)}` : null) : near
 
   return (
     <View>
@@ -772,25 +606,33 @@ function PeriodBar({
         ))}
       </View>
 
-      <View layout={{ marginTop: 12, flexDirection: 'row', alignItems: 'center' }}>
-        <StepButton icon="chevron-back" hidden={isAll} enabled={canBack} onPress={() => onStep(-1)} />
-        <View layout={{ flex: 1, alignItems: 'center' }}>
-          <AppText fontWeight="semibold" fontSize={17} lineHeight={24} color={palette.inkBright} numberOfLines={1}>
-            {title}
-          </AppText>
-          {sub ? (
-            <AppText fontWeight="regular" fontSize={13} lineHeight={18} color={palette.inkSoft} numberOfLines={1}>
-              {sub}
+      <View layout={{ marginTop: 8, minHeight: 44, flexDirection: 'row', alignItems: 'center' }}>
+        {isAll ? (
+          <>
+            <AppText fontWeight="semibold" fontSize={17} lineHeight={24} color={palette.inkBright} layout={{ flex: 1 }} numberOfLines={1}>
+              {title}
             </AppText>
-          ) : null}
-        </View>
-        <StepButton icon="chevron-forward" hidden={isAll} enabled={canForward} onPress={() => onStep(1)} />
+            {since ? (
+              <AppText fontWeight="regular" fontSize={12} lineHeight={18} color={palette.inkSoft} numberOfLines={1}>
+                {`Since ${monthHeading(since)}`}
+              </AppText>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <StepButton icon="chevron-back" enabled={canBack} onPress={() => onStep(-1)} />
+            <AppText fontWeight="semibold" fontSize={17} lineHeight={24} color={palette.inkBright} textAlign="center" layout={{ flex: 1 }} numberOfLines={1}>
+              {title}
+            </AppText>
+            <StepButton icon="chevron-forward" enabled={canForward} onPress={() => onStep(1)} />
+          </>
+        )}
       </View>
     </View>
   )
 }
 
-/** Stands in for the pinned PeriodBar while loading (mobile TransactionsPeriodSkeleton). */
+/** Stands in for the pinned period bar while loading. */
 function PeriodSkeleton() {
   return (
     <View>
@@ -805,15 +647,83 @@ function PeriodSkeleton() {
           </View>
         ))}
       </View>
-      <View layout={{ marginTop: 12, flexDirection: 'row', alignItems: 'center' }}>
-        <View layout={{ width: 44, height: 44 }} />
-        <View layout={{ flex: 1, alignItems: 'center' }}>
-          <SkeletonLine width={132} lineHeight={24} barHeight={16} />
-          <SkeletonLine width={84} lineHeight={18} barHeight={11} />
-        </View>
-        <View layout={{ width: 44, height: 44 }} />
+      <View layout={{ marginTop: 8, minHeight: 44, flexDirection: 'row', alignItems: 'center' }}>
+        <SkeletonLine width={132} lineHeight={24} barHeight={15} />
       </View>
     </View>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Due repeats sheet: the actions mobile shows inline, behind one quiet notice.
+// ---------------------------------------------------------------------------
+
+function DueSheet({ visible, rows, onClose }: { visible: boolean; rows: DueRowData[]; onClose: () => void }) {
+  return (
+    <SheetHost visible={visible} onClose={onClose}>
+      <Sheet fill title="Due repeats" onClose={onClose}>
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ paddingBottom: 8 }}>
+            {rows.map((r, i) => (
+              <View key={r.id}>
+                {i > 0 ? <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} /> : null}
+                <View layout={{ paddingVertical: 12 }}>
+                  <View layout={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+                    <View layout={{ flex: 1, paddingRight: 12 }}>
+                      <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
+                        {r.title}
+                      </AppText>
+                      <AppText fontWeight="regular" fontSize={13} lineHeight={18} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={1}>
+                        {r.detailLine}
+                      </AppText>
+                    </View>
+                    <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
+                      {r.amountLabel}
+                    </AppText>
+                  </View>
+                  {r.busy ? (
+                    // No ActivityIndicator in the renderer; mobile's spinner becomes an ellipsis.
+                    <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 6 }}>
+                      …
+                    </AppText>
+                  ) : (
+                    <View layout={{ marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                      <View
+                        layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}
+                        style={{ background: palette.verdigris, cornerRadius: 999 }}
+                        gestureRecognizers={[tapCached(`due-record-${r.id}`, () => onDueTap?.('record', r.id))]}
+                      >
+                        <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkBright}>
+                          Record
+                        </AppText>
+                      </View>
+                      <View
+                        layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
+                        gestureRecognizers={[tapCached(`due-skip-${r.id}`, () => onDueTap?.('skip', r.id))]}
+                      >
+                        <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
+                          {r.skipLabel}
+                        </AppText>
+                      </View>
+                      {r.skipAllLabel != null ? (
+                        <View
+                          layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
+                          gestureRecognizers={[tapCached(`due-skipAll-${r.id}`, () => onDueTap?.('skipAll', r.id))]}
+                        >
+                          <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
+                            {r.skipAllLabel}
+                          </AppText>
+                        </View>
+                      ) : null}
+                    </View>
+                  )}
+                </View>
+              </View>
+            ))}
+          </ScrollViewContent>
+        </ScrollView>
+      </Sheet>
+    </SheetHost>
   )
 }
 
@@ -1178,6 +1088,7 @@ export function TransactionsScreen() {
   const [shown, setShown] = useState(PAGE_SIZE)
   const [list, setList] = useState<ListKind>('all')
   const [setupOpen, setSetupOpen] = useState(false)
+  const [dueSheetOpen, setDueSheetOpen] = useState(false)
   const [previewSkeleton, setPreviewSkeleton] = useState(false)
   const [duplicateTxn, setDuplicateTxn] = useState<TransactionInterface | null>(null)
   const [deletingTxn, setDeletingTxn] = useState<TransactionInterface | null>(null)
@@ -1247,8 +1158,8 @@ export function TransactionsScreen() {
   const byMonth = period.kind === 'year' || period.kind === 'all'
   const visible = useMemo(() => inView.slice(0, shown), [inView, shown])
   const groups = useMemo(() => {
-    const out: { key: string; label: string; items: { row: NormalizedTxn; index: number }[]; net: number }[] = []
-    visible.forEach((row, index) => {
+    const out: { key: string; label: string; items: NormalizedTxn[] }[] = []
+    visible.forEach((row) => {
       const key = !row.valid ? 'unknown' : byMonth ? row.monthKey : row.dayKey
       let g = out[out.length - 1]
       if (!g || g.key !== key) {
@@ -1256,17 +1167,13 @@ export function TransactionsScreen() {
           key,
           label: !row.valid ? 'No date' : byMonth ? row.monthLabel : row.dateLabel,
           items: [],
-          net: 0,
         }
         out.push(g)
       }
-      g.items.push({ row, index })
-      g.net += signedAmount(row.txn)
+      g.items.push(row)
     })
     return out
   }, [visible, byMonth])
-  // A group cut by "Show more" would show a partial total, so only full groups carry one.
-  const lastGroupComplete = visible.length === inView.length
 
   const loading = transactionsQuery.isPending || previewSkeleton
   const loadErrorMessage = transactionsQuery.isError
@@ -1280,10 +1187,33 @@ export function TransactionsScreen() {
   const netAmount = hideAmounts
     ? formatRM(Math.abs(netFlow), { decimals: true })
     : `RM${netFlow < 0 ? '-' : ''}${formatRM(Math.abs(netFlow), { decimals: true }).replace(/^RM\s?/, '')}`
-  const formatNetLabel = (n: number) =>
-    hideAmounts
-      ? formatRM(Math.abs(n))
-      : `${n > 0 ? '+' : n < 0 ? '-' : ''}${formatRM(Math.abs(n), { decimals: true })}`
+
+  /** Due repeat rows, shared by the notice strip and DueSheet. */
+  const dueRows = useMemo<DueRowData[]>(
+    () =>
+      dueRepeats.map((r) => {
+        const d = describeRepeat(r, repeatNames)
+        const waiting = missedCount(r)
+        return {
+          id: r.id,
+          title: d.title,
+          detailLine: `${d.detail} · due ${formatDue(r.next_due)}`,
+          amountLabel: hideAmounts ? MASKED_AMOUNT : `${d.sign}${formatRM(r.amount, { decimals: true })}`,
+          busy: dueBusyId === r.id,
+          skipLabel: `Skip this ${FREQUENCY_WORDS[r.frequency].unit}`,
+          skipAllLabel: waiting > 1 ? `Skip all ${waiting}` : null,
+        }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dueRepeats, repeatNames, hideAmounts, dueBusyId],
+  )
+  const dueNotice = useMemo<DueData>(
+    () => ({
+      count: dueRows.length,
+      preview: dueRows.length > 1 ? `${dueRows[0].title} · +${dueRows.length - 1} more` : dueRows[0]?.title ?? '',
+    }),
+    [dueRows],
+  )
 
   /** Mobile TransactionListItem labels, precomputed for the recycled cells. */
   const toRowData = (row: NormalizedTxn): TxnRowData => {
@@ -1293,16 +1223,12 @@ export function TransactionsScreen() {
     const label = t.description || (t.category ? categoryLabel(t.type, t.category) : TRANSACTION_TYPE_LABELS[t.type])
     const accountName = t.allocation_id != null ? accountNames.get(t.allocation_id) : undefined
     const toAccountName = t.to_allocation_id != null ? accountNames.get(t.to_allocation_id) : undefined
-    const subtitle = [
-      byMonth && row.valid ? row.shortDateLabel : null,
-      isTransfer
-        ? `${accountName ?? '?'} → ${toAccountName ?? '?'}`
-        : t.description && t.category
-          ? categoryLabel(t.type, t.category)
-          : null,
-      isTransfer ? null : (accountName ?? null),
-      t.capture_source ? 'Auto' : null,
-    ]
+    // At most two quiet segments: month/day when grouping by month, plus the
+    // account (or transfer route, or category, or Auto). Notes stay in the edit sheet.
+    const detail = isTransfer
+      ? `${accountName ?? '?'} → ${toAccountName ?? '?'}`
+      : accountName ?? (t.description && t.category ? categoryLabel(t.type, t.category) : null) ?? (t.capture_source ? 'Auto' : null)
+    const subtitle = [byMonth && row.valid ? row.shortDateLabel : null, detail]
       .filter(Boolean)
       .join(' · ')
     // A transfer is neither money in nor out, so it carries no sign. Masked amounts
@@ -1312,7 +1238,6 @@ export function TransactionsScreen() {
       id: t.id,
       title: label,
       subtitle: subtitle.length > 0 ? subtitle : null,
-      note: t.note,
       icon: rowIcon(t.type, t.category),
       iconColor: isIn ? palette.verdigrisLt : palette.inkSoft,
       amountLabel: hideAmounts ? MASKED_AMOUNT : `${sign}${formatRM(t.amount, { decimals: true })}`,
@@ -1328,44 +1253,22 @@ export function TransactionsScreen() {
       dataSource.replaceData([])
       return
     }
-    const entries: CellEntry[] = [
-      {
-        type: 'hero',
-        key: 'hero',
-        data: {
-          netAmount,
-          netFlow,
-          totalIn,
-          totalOut,
-        },
-      },
-    ]
-    if (dueRepeats.length > 0) {
-      entries.push({
-        type: 'due',
-        key: 'due',
-        data: {
-          rows: dueRepeats.map((r) => {
-            const d = describeRepeat(r, repeatNames)
-            const waiting = missedCount(r)
-            return {
-              id: r.id,
-              title: d.title,
-              detailLine: `${d.detail} · due ${formatDue(r.next_due)}`,
-              amountLabel: hideAmounts ? MASKED_AMOUNT : `${d.sign}${formatRM(r.amount, { decimals: true })}`,
-              busy: dueBusyId === r.id,
-              skipLabel: `Skip this ${FREQUENCY_WORDS[r.frequency].unit}`,
-              skipAllLabel: waiting > 1 ? `Skip all ${waiting}` : null,
-            }
-          }),
-        },
-      })
+    const entries: CellEntry[] = []
+    if (dueNotice.count > 0) {
+      entries.push({ type: 'due', key: 'due', data: dueNotice })
     }
     entries.push({
       type: 'switchTab',
       key: 'switch',
-      data: { selected: list, allCount: inView.length, repeatingCount: repeats.length },
+      data: { selected: list },
     })
+    if (list === 'all' && inView.length > 0) {
+      entries.push({
+        type: 'flow',
+        key: 'flow',
+        data: { netAmount, totalIn, totalOut },
+      })
+    }
     if (list === 'repeating') {
       entries.push({
         type: 'repeatPlate',
@@ -1391,15 +1294,12 @@ export function TransactionsScreen() {
       entries.push({ type: 'emptyPlate', key: 'empty', data: { text: `Nothing recorded ${emptyPhrase(period)}.` } })
     } else {
       groups.forEach((g, gi) => {
-        const showNet = gi < groups.length - 1 || lastGroupComplete
         entries.push({
           type: 'heading',
           key: `h-${g.key}`,
-          // pt-1 first / pt-6 after, pb-2.5, 20px line: 34 / 54 in total.
-          height: gi === 0 ? 34 : 54,
-          data: { label: g.label, netLabel: showNet && g.net !== 0 ? formatNetLabel(g.net) : null, strong: byMonth, first: gi === 0 },
+          data: { label: g.label, strong: byMonth, first: gi === 0 },
         })
-        entries.push({ type: 'group', key: `p-${g.key}`, data: { rows: g.items.map(({ row }) => toRowData(row)) } })
+        entries.push({ type: 'group', key: `p-${g.key}`, data: { rows: g.items.map(toRowData) } })
       })
       if (visible.length < inView.length) {
         entries.push({
@@ -1416,13 +1316,10 @@ export function TransactionsScreen() {
   }, [
     dataSource,
     hasData,
+    dueNotice,
     netAmount,
-    netFlow,
     totalIn,
     totalOut,
-    dueRepeats,
-    repeatNames,
-    dueBusyId,
     hideAmounts,
     list,
     inView,
@@ -1430,7 +1327,6 @@ export function TransactionsScreen() {
     confirmStopId,
     groups,
     byMonth,
-    lastGroupComplete,
     visible,
     period,
     accountNames,
@@ -1447,6 +1343,10 @@ export function TransactionsScreen() {
     const t = transactions.find((row) => row.id === id)
     if (!t) return
     setDuplicateTxn(t)
+  }
+  onDueNoticeTap = () => {
+    haptic.select()
+    setDueSheetOpen(true)
   }
   onSwitchTap = (kind) => {
     if (kind === list) return
@@ -1626,8 +1526,8 @@ export function TransactionsScreen() {
         <List
           dataSource={dataSource}
           renderers={renderers}
-          estimatedItemSize={68}
-          contentPadding={{ top: 8, right: CONTENT_INSET, bottom: DOCK_CLEARANCE, left: CONTENT_INSET }}
+          estimatedItemSize={58}
+          contentPadding={{ top: 4, right: CONTENT_INSET, bottom: DOCK_CLEARANCE, left: CONTENT_INSET }}
           refreshControl={{ onRefresh, refreshing, tintColor: palette.gold }}
           showsVerticalScrollIndicator={false}
           layout={{ flex: 1 }}
@@ -1647,10 +1547,12 @@ export function TransactionsScreen() {
         onClose={() => setEditingRepeat(null)}
       />
 
+      <DueSheet visible={dueSheetOpen} rows={dueRows} onClose={() => setDueSheetOpen(false)} />
       <CaptureSetupSheet visible={setupOpen} onClose={() => setSetupOpen(false)} />
 
       {/* Mobile offers Keep/Delete for a possible duplicate in an alert on the row
-          chip; nitro has no Alert, so the chip opens this sheet with the same actions.
+          chip; nitro has no Alert, so the gold icon beside the amount opens this
+          sheet with the same actions.
           Needs-account captures need no sheet: tapping the row opens the edit sheet
           (linking the account there clears the flag on save), as in mobile. */}
       <SheetHost visible={duplicateTxn != null} onClose={() => setDuplicateTxn(null)}>
