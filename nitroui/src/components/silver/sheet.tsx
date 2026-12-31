@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSetAtom } from "jotai";
 import {
   PanGestureRecognizer,
   TapGestureRecognizer,
@@ -9,6 +10,7 @@ import {
   useSafeAreaInsets,
 } from "nitro-ui-renderer";
 import { palette } from "../../constants/palette";
+import { calculatorOpenAtom } from "../../state/calculator.state";
 import { fontSansRegular, fontSansSemiBold } from "../../theme/fonts";
 import { DismissKeyboard } from "./dismiss-keyboard";
 import { SilverIcon } from "./silver-icon";
@@ -99,6 +101,7 @@ export function Sheet({ title, subtitle, onClose, children, header, footer, fill
   const drag = useContext(SheetDragContext);
   const formHeight = useFormSheetHeight();
 
+  const setCalculatorOpen = useSetAtom(calculatorOpenAtom);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const closeTap = useMemo(() => {
@@ -106,6 +109,11 @@ export function Sheet({ title, subtitle, onClose, children, header, footer, fill
     recognizer.onTap = () => onCloseRef.current();
     return recognizer;
   }, []);
+  const calcTap = useMemo(() => {
+    const recognizer = new TapGestureRecognizer();
+    recognizer.onTap = () => setCalculatorOpen(true);
+    return recognizer;
+  }, [setCalculatorOpen]);
 
   return (
     <View
@@ -162,11 +170,19 @@ export function Sheet({ title, subtitle, onClose, children, header, footer, fill
                 </Text>
               ) : null}
             </View>
-            <View
-              layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-              gestureRecognizers={[closeTap]}
-            >
-              <SilverIcon name="close" size={22} color={palette.ink} />
+            <View layout={{ flexDirection: "row", alignItems: "center" }}>
+              <View
+                layout={{ width: 40, height: 44, alignItems: "center", justifyContent: "center" }}
+                gestureRecognizers={[calcTap]}
+              >
+                <SilverIcon name="calculator-outline" size={20} color={palette.gold} />
+              </View>
+              <View
+                layout={{ width: 40, height: 44, alignItems: "center", justifyContent: "center" }}
+                gestureRecognizers={[closeTap]}
+              >
+                <SilverIcon name="close" size={22} color={palette.ink} />
+              </View>
             </View>
           </View>
         </GrabArea>

@@ -31,6 +31,7 @@ import { StateNisabSync } from './components/syncs/state-nisab-sync'
 import { ServerSignInGate } from './components/server-auth/server-sign-in-gate'
 import { consumeBackInterceptor, hasBackInterceptor } from './components/silver/sheet-host'
 import { ThemeVeil } from './components/theme-veil'
+import { CalculatorOverlay } from './components/calculator/calculator-overlay'
 import { registerBackupBackgroundTask } from './services/backup-background-task'
 import { registerReminderBackgroundTask } from './services/reminder-background-task'
 import { registerZakatBackgroundTask } from './services/zakat-background-task'
@@ -609,6 +610,9 @@ export function App() {
       ) : null}
       {ready && needsSignIn ? <ServerSignInGate /> : null}
       <ThemeVeil />
+      {/* Global floating calculator: last sibling so its FAB/scrim sit above
+          all navigation and screen content (hides while a sheet is open). */}
+      <CalculatorOverlay active={ready && !needsSignIn} />
       </View>
       </QueryClientProvider>
     </Provider>

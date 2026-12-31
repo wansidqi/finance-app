@@ -21,6 +21,7 @@ import { useErrorModal } from '../components/modal/useErrorModal'
 import { LiabilitySheet } from '../components/liability/liability-sheet'
 import { PayFromDropdown } from '../components/liability/pay-from'
 import { LiabilitySkeletonLoader } from '../components/liability/skeleton-loader'
+import { MonthlyChecklist } from '../components/commitments/monthly-checklist'
 import { CONTENT_INSET, palette } from '../constants/palette'
 import { duration, easeOut, haptic } from '../constants/motion'
 import { useFormatRM } from '../hooks/use-format-rm'
@@ -421,6 +422,15 @@ export function CommitmentsScreen() {
                     }`}
                   </AppText>
                 </HeroCard>
+                {commitments.length > 0 ? (
+                  <MonthlyChecklist
+                    commitments={commitments}
+                    formatRM={formatRM}
+                    payOpenId={payOpenId}
+                    onTogglePay={(id) => setPayOpenId((open) => (open === id ? null : id))}
+                    onError={showError}
+                  />
+                ) : null}
                 {renderSection('Debts', formatRM(debts.reduce((s, l) => s + (l.total_balance ?? 0), 0), { decimals: true }), debts, (l) => l.total_balance ?? 0)}
                 {renderSection(
                   'Commitments',

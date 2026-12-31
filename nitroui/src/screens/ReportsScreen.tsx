@@ -30,6 +30,7 @@ import { haptic } from '../constants/motion'
 import { CONTENT_INSET, palette } from '../constants/palette'
 import { useDestinationNav } from '../hooks/use-destination-nav'
 import { useFormatRM } from '../hooks/use-format-rm'
+import { useGetAllAllocations } from '../services/asset'
 import { useGetReliefSummary } from '../services/tax-relief'
 import { useGetTransactions } from '../services/transaction'
 import { useGetZakatCategories } from '../services/zakat'
@@ -38,6 +39,7 @@ import {
   buildPeriodReport,
   foldSlices,
   prepareTransactions,
+  splitKeptByAccounts,
   uncategorisedInPeriod,
   zakatPaidInYear,
   type ExpenseSliceKey,
@@ -96,6 +98,8 @@ function chartPoint(p: { start: Date; kind: PeriodKind; income: number; expenses
 }
 
 const MAX_SLICES = 5
+/** Savings shows Spent + Invested plus up to 5 account slices (7 total). */
+const MAX_SAVINGS_SLICES = 7
 
 const EXPENSE_LABELS: Record<string, string> = { ...SPENDING_CATEGORY_LABELS, commitments: 'Commitments' }
 const INCOME_LABELS: Record<string, string> = INCOME_CATEGORY_LABELS
@@ -103,6 +107,19 @@ const INCOME_LABELS: Record<string, string> = INCOME_CATEGORY_LABELS
 /** Series colours in mobile's fixed order; "Others" is always the neutral ink. */
 function seriesColors(): string[] {
   return [palette.verdigrisLt, palette.copper, palette.gold, palette.verdigris]
+}
+
+/** Distinct theme tokens for account slices; Spent/Invested keep gold/verdigris. */
+function savingsAccountColors(): string[] {
+  return [
+    palette.verdigrisLt,
+    palette.copper,
+    palette.inkSoft,
+    palette.goldDeep,
+    palette.ember,
+    palette.stock,
+    palette.trackOff,
+  ]
 }
 
 /** Root-view width in points (renderer has no useWindowDimensions; HomeScreen pattern). */
@@ -530,6 +547,7 @@ export function ReportsScreen() {
   const nav = useDestinationNav()
   const { formatRM, hideAmounts, setHideAmounts } = useFormatRM()
   const transactionsQuery = useGetTransactions()
+  const allocationsQuery = useGetAllAllocations()
   const zakatCatsQuery = useGetZakatCategories()
   const [period, setPeriod] = useState<Period>(() => periodContaining('month', new Date()))
   const [previewSkeleton, setPreviewSkeleton] = useState(false)
@@ -538,6 +556,9 @@ export function ReportsScreen() {
   // previous direct loads did); only a transactions failure is an error.
   const reliefQuery = useGetReliefSummary(year)
   const transactions = transactionsQuery.data ?? []
+  // Allocations fail soft: while loading (or on error) the Savings chart
+  // falls back to one "Kept as cash" slice until they arrive.
+  const allocations = allocationsQuery.data ?? []
   const zakatCats = zakatCatsQuery.data ?? []
   const relief = reliefQuery.data ?? []
   const [tab, setTab] = useState<Tab>('expenses')
@@ -619,6 +640,8 @@ export function ReportsScreen() {
         total: report.expenses.total,
         totalLabel: 'Total expenses',
         empty: `No expenses recorded ${phrase}.`,
+        splitByAccounts: false,
+        accountBalances: [] as { key: string; name: string; balance: number; color: string }[],
       }
     }
     if (tab === 'income') {
@@ -628,23 +651,43 @@ export function ReportsScreen() {
         total: report.income.total,
         totalLabel: 'Total income',
         empty: `No income recorded ${phrase}.`,
+        splitByAccounts: false,
+        accountBalances: [] as { key: string; name: string; balance: number; color: string }[],
       }
     }
     const { income, expenses, invested, kept } = report.savings
-    const parts = [
+    const base = [
       { key: 'spent', amount: Math.min(expenses, income), color: palette.gold },
       { key: 'invested', amount: Math.min(invested, Math.max(0, income - expenses)), color: palette.verdigris },
-      { key: 'kept', amount: Math.max(0, kept), color: palette.verdigrisLt },
     ].filter((p) => p.amount > 0)
+    const accountColors = savingsAccountColors()
+    const accountSlices = splitKeptByAccounts(kept, allocations, Math.max(0, MAX_SAVINGS_SLICES - base.length))
+    const accountColor = (i: number, key: string) =>
+      key === 'other-accounts' ? palette.inkFaint : accountColors[i % accountColors.length]
+    const parts = [
+      ...base,
+      ...(accountSlices.length > 0
+        ? accountSlices.map((s, i) => ({ key: s.key, amount: s.amount, color: accountColor(i, s.key) }))
+        : [{ key: 'kept', amount: Math.max(0, kept), color: palette.verdigrisLt }]),
+    ].filter((p) => p.amount > 0)
+    const labels: Record<string, string> = { spent: 'Spent', invested: 'Invested', kept: 'Kept as cash' }
+    for (const s of accountSlices) labels[s.key] = s.name
     return {
       slices: parts.map((p) => ({ ...p, share: income > 0 ? p.amount / income : 0 })),
-      labels: { spent: 'Spent', invested: 'Invested', kept: 'Kept as cash' } as Record<string, string>,
+      labels,
       total: report.savings.net,
       totalLabel: report.savings.net < 0 ? 'Overspent' : 'Saved',
       empty: `No income recorded ${phrase}, so there is nothing to split.`,
+      splitByAccounts: accountSlices.length > 0,
+      accountBalances: accountSlices.map((s, i) => ({
+        key: s.key,
+        name: s.name,
+        balance: s.balance,
+        color: accountColor(i, s.key),
+      })),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, report, phrase])
+  }, [tab, report, phrase, allocations])
 
   const selected = chart.slices.find((s) => s.key === selectedSlice) ?? null
   const centerLabel = selected ? chart.labels[selected.key] : chart.totalLabel
@@ -800,6 +843,28 @@ export function ReportsScreen() {
                           ? `You spent ${money(-net)} more than you earned ${phrase}.`
                           : `You kept ${Math.round((net / report.savings.income) * 100)}% of your income ${phrase}.`}
                       </AppText>
+                    ) : null}
+                    {tab === 'savings' && chart.splitByAccounts ? (
+                      <View>
+                        <AppText color={palette.inkFaint} fontSize={12} lineHeight={18} layout={{ marginTop: 4 }}>
+                          Kept amount split by your current account balances.
+                        </AppText>
+                        <View layout={{ height: 1, width: '100%', marginTop: 12 }} style={{ background: palette.hairlineSoft }} />
+                        <AppText color={palette.inkSoft} fontWeight="semibold" fontSize={12} lineHeight={18} layout={{ marginTop: 10, marginBottom: 4 }}>
+                          Current account balances
+                        </AppText>
+                        {chart.accountBalances.map((a) => (
+                          <View key={a.key} layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24 }}>
+                            <View layout={{ width: 8, height: 8 }} style={{ background: a.color, cornerRadius: 2 }} />
+                            <AppText color={palette.inkSoft} fontSize={12} lineHeight={18} layout={{ flex: 1 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
+                              {a.name}
+                            </AppText>
+                            <AppText color={palette.ink} fontSize={12} lineHeight={18} numberOfLines={1} iosRenderer="core-text">
+                              {money(a.balance)}
+                            </AppText>
+                          </View>
+                        ))}
+                      </View>
                     ) : null}
                     {tab === 'expenses' && untagged > 0 ? (
                       <TapBox onPress={() => nav.open('activity')} layout={{ marginTop: 16, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>

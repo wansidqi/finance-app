@@ -156,6 +156,22 @@ CREATE TABLE IF NOT EXISTS recurring_transactions (
 );
 `;
 
+/**
+ * Manual paid/unpaid overrides for the monthly commitment checklist. Normally
+ * a commitment's status for a month is derived from linked expense transactions
+ * (`transactions.liability_id`); a row here takes precedence for that month so
+ * the user can tick a commitment paid without a transaction or untick one that
+ * has a transaction. Local-only (no server mirror).
+ */
+const COMMITMENT_CHECKLIST_OVERRIDES_DDL = `
+CREATE TABLE IF NOT EXISTS commitment_checklist_overrides (
+  month TEXT NOT NULL, -- YYYY-MM (local calendar month)
+  liability_id INTEGER NOT NULL,
+  paid INTEGER NOT NULL, -- 0 or 1
+  PRIMARY KEY (month, liability_id)
+);
+`;
+
 /** Indexes the local mirror reads rely on; shared by fresh SCHEMA and migration 37. */
 const MIRROR_INDEXES_DDL = `
 CREATE INDEX IF NOT EXISTS idx_transactions_occurred_at ON transactions(occurred_at);
@@ -175,6 +191,7 @@ ${GOALS_DDL}
 ${PENDING_TRANSACTIONS_DDL}
 ${CAPTURE_ACCOUNT_RULES_DDL}
 ${RECURRING_TABLE}
+${COMMITMENT_CHECKLIST_OVERRIDES_DDL}
 CREATE TABLE IF NOT EXISTS assets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NULL,
@@ -923,6 +940,11 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
       db.execAsync(
         "UPDATE liabilities SET monthly_payment = 0 WHERE total_balance IS NOT NULL AND total_balance > 0 AND monthly_payment > total_balance",
       ),
+  },
+  {
+    // Manual paid/unpaid overrides for the monthly commitment checklist.
+    version: 39,
+    run: (db) => db.execAsync(COMMITMENT_CHECKLIST_OVERRIDES_DDL),
   },
 ];
 

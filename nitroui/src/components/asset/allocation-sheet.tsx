@@ -129,9 +129,7 @@ export function AllocationSheet({ visible, onClose, asset, allocation, onSaved }
       ? "Enter an amount"
       : !Number.isFinite(amountNum)
         ? "Enter a valid amount"
-        : amountNum === 0
-          ? "Amount can't be zero — delete the line instead"
-          : null;
+        : null;
   const quantityNum = quantity.trim() === "" ? null : Number(quantity);
   const qtyOk = quantityNum != null && Number.isFinite(quantityNum) && quantityNum > 0;
   const quantityError =

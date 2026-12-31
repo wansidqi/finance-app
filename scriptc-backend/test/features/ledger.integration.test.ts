@@ -42,12 +42,13 @@ d("accounts, allocations and the transaction ledger", () => {
   });
 
   test("allocation validation", async () => {
-    await expect(assets.addAllocation(user, { asset_id: accountId, category: "CASH", amount: 0 })).rejects.toMatchObject({ status: 400 });
+    const zero = await assets.addAllocation(user, { asset_id: accountId, category: "CASH", amount: 0 });
+    expect(zero?.amount).toBe(0);
     await expect(assets.addAllocation(user, { asset_id: accountId, category: "FOO", amount: 5 })).rejects.toMatchObject({ status: 400 });
     await expect(assets.addAllocation(user, { asset_id: 999999, category: "CASH", amount: 5 })).rejects.toMatchObject({ status: 404 });
   });
 
-  test("editing a line may set the amount to 0; creating one may not", async () => {
+  test("creating and editing a line may set the amount to 0", async () => {
     const zero = await assets.addAllocation(user, { asset_id: accountId, label: "Zero", category: "CASH", amount: 5 });
     const updated = await assets.updateAllocation(user, zero?.id as number, { amount: 0 });
     expect(updated?.amount).toBe(0);

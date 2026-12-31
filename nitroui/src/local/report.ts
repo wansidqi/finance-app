@@ -179,6 +179,79 @@ export function foldSlices<K extends string>(slices: Slice<K>[], max: number, ot
   return otherAmount > 0 ? [...kept, { key: otherKey, amount: round2(otherAmount), share: otherShare }] : kept;
 }
 
+/** Minimal allocation shape needed to estimate where kept cash sits by account. */
+export type AccountBalanceRow = { account_name: string; is_mine: boolean; amount: number };
+
+export type KeptAccountSlice = {
+  key: string;
+  name: string;
+  /** Estimated share of `kept` allocated to this account. */
+  amount: number;
+  /** Current positive is_mine balance used to weight the split. */
+  balance: number;
+  folded: boolean;
+};
+
+/**
+ * Split a positive `kept` amount across accounts in proportion to each
+ * account's current positive balance (is_mine allocations summed by
+ * account_name). At most `maxAccounts` slices are returned; the smallest
+ * accounts are combined into "Other accounts". Returns [] when there is
+ * nothing to split, so callers can fall back to one "Kept as cash" slice.
+ */
+export function splitKeptByAccounts(
+  kept: number,
+  allocations: readonly AccountBalanceRow[],
+  maxAccounts: number,
+): KeptAccountSlice[] {
+  if (!Number.isFinite(kept) || kept <= 0 || maxAccounts <= 0) return [];
+  const balances = new Map<string, number>();
+  for (const a of allocations) {
+    if (!a.is_mine || !Number.isFinite(a.amount) || a.amount <= 0) continue;
+    const name = a.account_name?.trim();
+    if (!name) continue;
+    balances.set(name, (balances.get(name) ?? 0) + a.amount);
+  }
+  const positive = [...balances.entries()]
+    .filter(([, amount]) => amount > 0)
+    .sort((a, b) => b[1] - a[1]);
+  if (positive.length === 0) return [];
+
+  const totalBalance = positive.reduce((sum, [, amount]) => sum + amount, 0);
+  let buckets: { name: string; balance: number; folded: boolean }[];
+  if (positive.length <= maxAccounts) {
+    buckets = positive.map(([name, balance]) => ({ name, balance, folded: false }));
+  } else {
+    const namedCount = Math.max(0, maxAccounts - 1);
+    const rest = positive
+      .slice(namedCount)
+      .reduce((sum, [, amount]) => sum + amount, 0);
+    buckets = [
+      ...positive.slice(0, namedCount).map(([name, balance]) => ({ name, balance, folded: false })),
+      { name: "Other accounts", balance: rest, folded: true },
+    ];
+  }
+
+  let allocated = 0;
+  return buckets
+    .map((b, i) => {
+      // Put any rounding remainder on the last slice so the split sums to `kept`.
+      const amount =
+        i === buckets.length - 1
+          ? round2(Math.max(0, kept - allocated))
+          : round2((b.balance / totalBalance) * kept);
+      allocated += amount;
+      return {
+        key: b.folded ? "other-accounts" : `account:${b.name}`,
+        name: b.name,
+        amount,
+        balance: round2(b.balance),
+        folded: b.folded,
+      };
+    })
+    .filter((s) => s.amount > 0);
+}
+
 /** Income and expenses for `count` months ending at (and including) `end`, oldest first. */
 export function buildHistory(
   transactions: TransactionInterface[],

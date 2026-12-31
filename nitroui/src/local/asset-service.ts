@@ -245,8 +245,7 @@ interface AllocationFields {
 }
 
 /** Validates a full allocation state (defaults already applied) and returns the values to store. */
-function validateAllocation(
-  f: {
+function validateAllocation(f: {
   label?: string | null;
   category: unknown;
   amount?: number | null;
@@ -257,9 +256,7 @@ function validateAllocation(
   is_mine?: boolean;
   use_live_gold_price?: boolean;
   note?: string | null;
-  },
-  keepStoredAmount = false,
-): AllocationFields {
+}): AllocationFields {
   const category = validateCategory(f.category);
   const quantity = validateOptionalNumber(f.quantity, "quantity");
   const cost = validateOptionalNumber(f.cost_basis, "cost");
@@ -268,11 +265,9 @@ function validateAllocation(
   if (live) {
     if (quantity == null || quantity <= 0) throw new Error("allocation live gold price needs a quantity above 0");
     amount = typeof f.amount === "number" && Number.isFinite(f.amount) ? f.amount : 0;
-  } else if (keepStoredAmount && typeof f.amount === "number" && Number.isFinite(f.amount)) {
-    amount = f.amount; // untouched legacy zero amount (e.g. a migrated item with no value)
   } else {
-    if (typeof f.amount !== "number" || !Number.isFinite(f.amount) || f.amount === 0) {
-      throw new Error("allocation amount must be a non-zero number");
+    if (typeof f.amount !== "number" || !Number.isFinite(f.amount)) {
+      throw new Error("allocation amount must be a number");
     }
     amount = f.amount;
   }

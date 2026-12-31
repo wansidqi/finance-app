@@ -29,6 +29,7 @@ const DEVICE_ONLY: Record<string, string> = {
   transactions_new: "temporary table used inside a migration",
   server_import_state: "which server this phone moved its data to, and when",
   sync_outbox: "queued offline writes waiting to push to the server",
+  commitment_checklist_overrides: "manual paid/unpaid overrides for the monthly commitment checklist, local to this phone",
 };
 
 /** Tables that exist only on the server, on purpose. */

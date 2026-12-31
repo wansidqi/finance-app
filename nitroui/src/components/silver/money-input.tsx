@@ -1,5 +1,11 @@
 import { forwardRef, useCallback, useEffect, useRef } from "react";
+import { useStore } from "jotai";
 import { TextInput, type TextInputProps, type TextInputRef } from "nitro-ui-renderer";
+import {
+  calculatorTargetAtom,
+  clearCalculatorTargetIfCurrent,
+  type CalculatorTargetSetter,
+} from "../../state/calculator.state";
 import { applyCentsEdit, displayMoney } from "./cents";
 
 type Props = {
@@ -65,6 +71,27 @@ export const MoneyInput = forwardRef<TextInputRef, Props>(function MoneyInput(
   // accepted edit (onBeforeTextChange) and commit (onTextChanged), so the
   // value-sync effect can tell "parent echoes my typing" from "parent reset".
   const lastShownRef = useRef(displayMoney(value));
+  // The renderer TextInput has no onFocus/onBlur, so editing is the signal that
+  // this field is the calculator's active target. The setter's identity is stable
+  // per field instance and forwards to the latest onChangeText; registering it
+  // does not change cents-first typing semantics at all.
+  const store = useStore();
+  const onChangeTextRef = useRef(onChangeText);
+  onChangeTextRef.current = onChangeText;
+  const targetSetterRef = useRef<CalculatorTargetSetter | null>(null);
+  if (targetSetterRef.current === null) {
+    targetSetterRef.current = (amount: string) => onChangeTextRef.current(amount);
+  }
+  const registerCalculatorTarget = () => {
+    store.set(calculatorTargetAtom, targetSetterRef.current);
+  };
+
+  useEffect(
+    () => () => {
+      if (targetSetterRef.current) clearCalculatorTargetIfCurrent(store, targetSetterRef.current);
+    },
+    [store],
+  );
 
   const setRefs = useCallback(
     (node: TextInputRef | null) => {
@@ -94,11 +121,13 @@ export const MoneyInput = forwardRef<TextInputRef, Props>(function MoneyInput(
       style={style}
       onBeforeTextChange={(edit) => {
         if (!editable) return edit.text;
+        registerCalculatorTarget();
         const shown = displayMoney(applyCentsEdit(edit.proposedText, allowNegative));
         lastShownRef.current = shown;
         return shown;
       }}
       onTextChanged={(change) => {
+        registerCalculatorTarget();
         lastShownRef.current = change.text;
         onChangeText(applyCentsEdit(change.text, allowNegative));
       }}
