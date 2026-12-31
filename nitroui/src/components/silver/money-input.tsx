@@ -83,7 +83,13 @@ export const MoneyInput = forwardRef<TextInputRef, Props>(function MoneyInput(
     targetSetterRef.current = (amount: string) => onChangeTextRef.current(amount);
   }
   const registerCalculatorTarget = () => {
-    store.set(calculatorTargetAtom, targetSetterRef.current);
+    // Never call store.set from onBeforeTextChange: that callback runs inside
+    // the native text-edit mutation, where a synchronous React re-render (the
+    // root-level calculator overlay subscribes to this atom) can blank/crash
+    // the renderer. onTextChanged fires after the edit commits instead.
+    if (store.get(calculatorTargetAtom) !== targetSetterRef.current) {
+      store.set(calculatorTargetAtom, targetSetterRef.current);
+    }
   };
 
   useEffect(
@@ -121,7 +127,6 @@ export const MoneyInput = forwardRef<TextInputRef, Props>(function MoneyInput(
       style={style}
       onBeforeTextChange={(edit) => {
         if (!editable) return edit.text;
-        registerCalculatorTarget();
         const shown = displayMoney(applyCentsEdit(edit.proposedText, allowNegative));
         lastShownRef.current = shown;
         return shown;

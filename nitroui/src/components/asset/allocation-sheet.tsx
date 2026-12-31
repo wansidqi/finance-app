@@ -122,14 +122,9 @@ export function AllocationSheet({ visible, onClose, asset, allocation, onSaved }
     if (category !== "GOLD") setLiveGold(false);
   }, [category]);
 
-  const amountNum = amount.trim() === "" ? null : Number(amount);
-  const amountError = useLive
-    ? null
-    : amountNum == null
-      ? "Enter an amount"
-      : !Number.isFinite(amountNum)
-        ? "Enter a valid amount"
-        : null;
+  // A blank amount reads as 0, so an allocation can be saved straight away.
+  const amountNum = amount.trim() === "" ? 0 : Number(amount);
+  const amountError = useLive || Number.isFinite(amountNum) ? null : "Enter a valid amount";
   const quantityNum = quantity.trim() === "" ? null : Number(quantity);
   const qtyOk = quantityNum != null && Number.isFinite(quantityNum) && quantityNum > 0;
   const quantityError =
@@ -159,7 +154,7 @@ export function AllocationSheet({ visible, onClose, asset, allocation, onSaved }
       const payload = {
         label: label.trim(),
         category,
-        amount: useLive ? 0 : amountNum!,
+        amount: useLive ? 0 : amountNum,
         quantity: quantityNum,
         unit: useLive ? "gram" : unit.trim() || null,
         cost_basis: showTrack ? costNum : null,
@@ -257,7 +252,7 @@ export function AllocationSheet({ visible, onClose, asset, allocation, onSaved }
                   allowNegative
                   editable={!busy}
                   derivedNote={useLive ? "Auto-computed from live gold price × weight" : undefined}
-                  hint={showAmountError || useLive ? undefined : "Type a minus for a withdrawal"}
+                  hint={showAmountError || useLive ? undefined : "Leave blank for 0 · type a minus for a withdrawal"}
                 />
                 {showAmountError ? <AppText {...errorText()}>{amountError}</AppText> : null}
               </View>
