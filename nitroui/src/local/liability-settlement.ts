@@ -53,6 +53,10 @@ export async function settleLiabilityLocal(
     ...(assetId !== undefined ? { pay_from_asset_id: assetId } : {}),
     // Only something with a balance left is paid down (and closed at zero); rent and bills have none.
     ...(balance > 0 ? { total_balance: left, ...(closed ? { status: "INACTIVE" as const } : {}) } : {}),
+    // Re-cap the stored monthly to what remains when it exceeded the balance
+    // before this payment (e.g. RM300 monthly on a RM100 debt -> 0 at close).
+    // Commitments have balance 0 and never enter this branch.
+    ...(balance > 0 && (liability.monthly_payment ?? 0) > left ? { monthly_payment: left } : {}),
   });
 }
 

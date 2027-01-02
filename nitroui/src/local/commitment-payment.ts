@@ -24,14 +24,25 @@ async function payLiabilityLocal(
   if (!liability) throw new Error("commitment not found");
   if (!(payment.amount > 0)) throw new Error("amount must be greater than zero");
 
-  const paidAt = payment.paidAt ?? new Date().toISOString();
-  const line = payment.assetId != null ? (paymentLine(await getLinkableAccounts(), payment.assetId)?.allocation_id ?? null) : null;
   // Stored as "commitment", "Commitment" or "COMMITMENT" depending on where it was created.
   const isDebt = String(liability.category).toLowerCase() !== "commitment";
+  // Product rule: a debt payment can never exceed the balance left. Cap here
+  // too (defense in depth) so offline/outbox replays and direct callers cannot
+  // overpay; commitments have no balance and are never capped. The input
+  // `payment` object is left unchanged.
+  let amount = payment.amount;
+  const balance = liability.total_balance ?? 0;
+  if (isDebt && balance > 0 && amount > balance) {
+    amount = Math.round(balance * 100) / 100;
+  }
+  if (!(amount > 0)) throw new Error("amount must be greater than zero");
+
+  const paidAt = payment.paidAt ?? new Date().toISOString();
+  const line = payment.assetId != null ? (paymentLine(await getLinkableAccounts(), payment.assetId)?.allocation_id ?? null) : null;
   const category = isDebt ? "debt" : "bills";
   const description = liability.name || (isDebt ? "Debt payment" : "Commitment");
 
-  const twin = await findCapturedTwinLocal({ type: "expense", amount: payment.amount, asset: payment.assetId, around: paidAt });
+  const twin = await findCapturedTwinLocal({ type: "expense", amount, asset: payment.assetId, around: paidAt });
   let txn: TransactionInterface | null;
   if (twin) {
     txn = await updateTransactionLocal(twin.id, { category, description, allocation_id: line ?? twin.allocation_id });
@@ -39,7 +50,7 @@ async function payLiabilityLocal(
   } else {
     txn = await createTransactionLocal({
       type: "expense",
-      amount: payment.amount,
+      amount,
       occurred_at: paidAt,
       description,
       category,
@@ -49,7 +60,7 @@ async function payLiabilityLocal(
   }
   if (!txn) throw new Error("failed to record the payment");
 
-  await settleLiabilityLocal(liability, payment.amount, paidAt, txn.id, payment.assetId);
+  await settleLiabilityLocal(liability, amount, paidAt, txn.id, payment.assetId);
 
   return (await getTransactionById(txn.id)) ?? txn;
 }

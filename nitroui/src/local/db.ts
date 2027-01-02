@@ -946,6 +946,22 @@ const MIGRATIONS: { version: number; run: (db: SQLite.SQLiteDatabase) => Promise
     version: 39,
     run: (db) => db.execAsync(COMMITMENT_CHECKLIST_OVERRIDES_DDL),
   },
+  {
+    // Product rule: a debt's monthly payment can never exceed the balance left.
+    // Rows left over from before the cap was computed (or synced from an older
+    // server) are re-capped to the remaining balance; commitments (no balance)
+    // are untouched.
+    version: 40,
+    run: (db) =>
+      db.execAsync(
+        `UPDATE liabilities
+           SET monthly_payment = total_balance
+         WHERE LOWER(COALESCE(category, '')) <> 'commitment'
+           AND total_balance IS NOT NULL
+           AND total_balance > 0
+           AND monthly_payment > total_balance`,
+      ),
+  },
 ];
 
 /** The schema version this build of the app understands — a restored backup newer than this can't be safely opened. */

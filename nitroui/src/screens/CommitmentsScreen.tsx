@@ -123,6 +123,7 @@ function toRow(l: LiabilityInterface, formatRM: FormatRM, barPercent: number): L
 function LiabilityRow({
   data: d,
   liability,
+  formatRM,
   isLast,
   payOpen,
   onTogglePay,
@@ -131,6 +132,7 @@ function LiabilityRow({
 }: {
   data: LiabilityData
   liability: LiabilityInterface
+  formatRM: FormatRM
   isLast: boolean
   payOpen: boolean
   onTogglePay: () => void
@@ -146,9 +148,11 @@ function LiabilityRow({
   }, [])
 
   // Inline pay form state (mobile LiabilityListItem, seeded at mount).
-  // No monthly payment set: default the amount to the total balance.
+  // No monthly payment set: default the amount to the total balance. The
+  // helper also caps a debt at the balance left, so a stale RM300 monthly on
+  // a RM100 debt seeds RM100 (never an overpayment).
   const effectiveMonthly = effectiveMonthlyPayment(liability)
-  const [paymentAmount, setPaymentAmount] = useState(effectiveMonthly > 0 ? effectiveMonthly.toString() : (liability.monthly_payment?.toString() || ''))
+  const [paymentAmount, setPaymentAmount] = useState(effectiveMonthly > 0 ? effectiveMonthly.toString() : '')
   const [isPaying, setIsPaying] = useState(false)
   const [payFrom, setPayFrom] = useState<number | null | undefined>(liability.pay_from_asset_id ?? undefined)
   const payMutation = usePayLiability(liability.id)
@@ -167,21 +171,29 @@ function LiabilityRow({
   }, [])
 
   const handlePay = async () => {
-    const amount = Number(paymentAmount)
-    if (!amount || amount <= 0) return
+    const parsedAmount = Number(paymentAmount)
+    if (!parsedAmount || parsedAmount <= 0) return
+    // Product rule: a debt payment can never exceed the balance left. Auto-cap
+    // (do not reject) and show the capped value in the field; commitments have
+    // no balance and are never capped.
+    let amount = parsedAmount
+    const isDebt = !isCommitmentOf(liability)
+    const balance = liability.total_balance ?? 0
+    if (isDebt && balance > 0 && amount > balance) {
+      amount = Math.round(balance * 100) / 100
+      setPaymentAmount(String(amount))
+    }
 
     try {
       setIsPaying(true)
       if (payFrom === undefined) return
       await payMutation.mutateAsync({ amount, assetId: payFrom })
-      // Reset to the monthly payment — or, when none is set, to what's left
-      // of the balance after this payment.
-      if ((liability.monthly_payment ?? 0) > 0) {
-        setPaymentAmount(liability.monthly_payment?.toString() || '')
-      } else {
-        const left = Math.max(0, (liability.total_balance ?? 0) - amount)
-        setPaymentAmount(left > 0 ? left.toString() : (liability.monthly_payment?.toString() || ''))
-      }
+      // Reset to the cap-aware suggestion for the balance left after this
+      // payment. For commitments (balance 0) the helper returns the stored
+      // monthly, matching the previous reset.
+      const left = Math.max(0, (liability.total_balance ?? 0) - amount)
+      const next = effectiveMonthlyPayment({ ...liability, total_balance: left })
+      setPaymentAmount(next > 0 ? String(next) : '')
       haptic.success()
       if (payOpen) onTogglePay()
     } catch (err) {
@@ -207,6 +219,11 @@ function LiabilityRow({
   }
 
   const payDisabled = isPaying || !Number(paymentAmount) || payFrom === undefined
+  // Quiet note when the stored monthly would overpay the remaining balance.
+  const showCapHint =
+    !isCommitmentOf(liability) &&
+    (liability.total_balance ?? 0) > 0 &&
+    (liability.monthly_payment ?? 0) > (liability.total_balance ?? 0)
 
   return (
     <View>
@@ -287,6 +304,11 @@ function LiabilityRow({
                 onPress={() => handlePay()}
               />
             </View>
+            {showCapHint ? (
+              <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
+                {`Capped at ${formatRM(liability.total_balance ?? 0, { decimals: true })} left`}
+              </AppText>
+            ) : null}
           </MotionView>
         ) : null}
       </AnimatePresence>
@@ -345,6 +367,7 @@ export function CommitmentsScreen() {
               key={l.id}
               data={toRow(l, formatRM, (valueOf(l) / max) * 100)}
               liability={l}
+              formatRM={formatRM}
               isLast={i === rows.length - 1}
               payOpen={payOpenId === l.id}
               onTogglePay={() => setPayOpenId(payOpenId === l.id ? null : l.id)}

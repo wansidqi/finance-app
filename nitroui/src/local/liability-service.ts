@@ -1,7 +1,7 @@
 import * as remote from "./remote/liabilities";
 import { isOfflineError, noteOfflineFallback } from "./remote/offline";
 import { enqueueOp } from "./sync-outbox";
-import { LiabilityInterface } from "@/interface/liability";
+import { effectiveMonthlyPayment, LiabilityInterface } from "@/interface/liability";
 import { SQLiteBindValue } from "@/local/sqlite-adapter";
 import { getDb } from "./db";
 import {
@@ -39,9 +39,16 @@ const SELECT_LIABILITY = `
 
 function rowToDto(row: LiabilityRow): LiabilityInterface {
   const totalBalance = row.total_balance ?? 0;
+  // Use the same cap-aware monthly as the UI: a stored monthly larger than the
+  // balance left must not produce a distorted (or sub-one-month) repayment span.
+  const effectiveMonthly = effectiveMonthlyPayment({
+    monthly_payment: row.monthly_payment,
+    total_balance: totalBalance,
+    category: row.category,
+  });
   const remainingMonth =
-    totalBalance !== 0 && row.monthly_payment !== 0
-      ? Math.ceil(totalBalance / row.monthly_payment)
+    totalBalance !== 0 && effectiveMonthly !== 0
+      ? Math.ceil(totalBalance / effectiveMonthly)
       : 0;
 
   return {

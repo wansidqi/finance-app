@@ -101,12 +101,19 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved, embedded,
       liability?.total_balance != null ? toAmountText(liability.total_balance) : "",
     );
     // No monthly payment set (0): leave the field blank so it keeps following
-    // the total balance instead of freezing the derived amount on save.
-    setMonthlyPayment(
-      liability != null && liability.monthly_payment > 0
-        ? toAmountText(liability.monthly_payment)
-        : "",
-    );
+    // the total balance instead of freezing the derived amount on save. A
+    // debt's stored monthly larger than the balance left is capped in the seed
+    // so the field never displays an amount that would overpay.
+    const seedBalance = liability?.total_balance ?? 0;
+    const rawMonthly = liability?.monthly_payment ?? 0;
+    const seededMonthly =
+      liability != null &&
+      String(liability.category ?? "").toLowerCase() !== "commitment" &&
+      seedBalance > 0 &&
+      rawMonthly > seedBalance
+        ? seedBalance
+        : rawMonthly;
+    setMonthlyPayment(seededMonthly > 0 ? toAmountText(seededMonthly) : "");
     const existingDue = liability?.reminder_due_date
       ? String(liability.reminder_due_date).slice(0, 10)
       : "";
@@ -147,7 +154,12 @@ export function LiabilitySheet({ visible, onClose, liability, onSaved, embedded,
     setBusy(true);
     // No monthly payment entered: store 0 (unset), which follows the total
     // balance — never persist the derived amount as an explicit monthly payment.
-    const monthlyToSave = monthlyNum > 0 ? monthlyNum : 0;
+    let monthlyToSave = monthlyNum > 0 ? monthlyNum : 0;
+    // Product rule: a debt's monthly payment can never exceed the balance left.
+    // Blank/unset (0) is preserved; only an entered excess is capped to balance.
+    if (category === "debt" && balanceNum != null && balanceNum > 0 && monthlyToSave > balanceNum) {
+      monthlyToSave = balanceNum;
+    }
     const data: Partial<LiabilityInterface> = {
       name: name.trim(),
       category,

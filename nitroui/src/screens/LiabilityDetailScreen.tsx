@@ -221,8 +221,14 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
     setEditName(l.name)
     setTotalBalanceText(l.total_balance?.toString() ?? '')
     // No monthly payment set (0): leave the field blank so it keeps following
-    // the total balance instead of freezing the derived amount on save.
-    setMonthlyPaymentText(l.monthly_payment > 0 ? l.monthly_payment.toString() : '')
+    // the total balance instead of freezing the derived amount on save. A
+    // stored monthly larger than the balance left is capped in the seed so the
+    // edit form never displays an impossible overpaying number.
+    const seedBalance = l.total_balance ?? 0
+    const rawMonthly = l.monthly_payment ?? 0
+    const cappedMonthly =
+      !isCommitmentOf(l) && seedBalance > 0 && rawMonthly > seedBalance ? seedBalance : rawMonthly
+    setMonthlyPaymentText(cappedMonthly > 0 ? cappedMonthly.toString() : '')
     setReminderEnabled(!!l.reminder_due_date)
     setReminderDate(l.reminder_due_date ? String(l.reminder_due_date).slice(0, 10) : today())
     setEditSeedKey((k) => k + 1)
@@ -231,9 +237,11 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
   useEffect(() => {
     if (!readyLiability || seededRef.current) return
     seededRef.current = true
-    // No monthly payment set: default the amount to the total balance.
+    // No monthly payment set: default the amount to the total balance. The
+    // helper caps debts at the balance left (a stale RM300 monthly on a RM100
+    // debt seeds RM100); commitments keep their stored monthly.
     const effectiveMonthly = effectiveMonthlyPayment(readyLiability)
-    setPaymentAmount(effectiveMonthly > 0 ? effectiveMonthly.toString() : (readyLiability.monthly_payment?.toString() || ''))
+    setPaymentAmount(effectiveMonthly > 0 ? effectiveMonthly.toString() : '')
     setPayFrom(readyLiability.pay_from_asset_id ?? undefined)
     seedEditFields(readyLiability)
     // seedEditFields reads only its argument; run once per first load.
@@ -262,19 +270,30 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
 
   const handlePay = async (amount: number) => {
     if (!amount || amount <= 0) return
+    // Product rule: a debt payment can never exceed the balance left. Auto-cap
+    // (do not reject) and show the capped value; commitments have no balance.
+    let paidAmount = amount
+    const payLiability = readyLiability
+    const payBalance = payLiability?.total_balance ?? 0
+    if (payLiability && !isCommitmentOf(payLiability) && payBalance > 0 && paidAmount > payBalance) {
+      paidAmount = Math.round(payBalance * 100) / 100
+      setPaymentAmount(String(paidAmount))
+    }
 
     try {
       setIsPaying(true)
       if (payFrom === undefined) return
-      await payMutation.mutateAsync({ amount, assetId: payFrom })
-      // Reset to the monthly payment — or, when none is set, to what's left
-      // of the balance after this payment.
-      if ((readyLiability?.monthly_payment ?? 0) > 0) {
-        setPaymentAmount(readyLiability?.monthly_payment?.toString() || '')
-      } else {
-        const left = Math.max(0, (readyLiability?.total_balance ?? 0) - amount)
-        setPaymentAmount(left > 0 ? left.toString() : (readyLiability?.monthly_payment?.toString() || ''))
-      }
+      await payMutation.mutateAsync({ amount: paidAmount, assetId: payFrom })
+      // Reset to the cap-aware suggestion for the balance left after this
+      // payment. For commitments (balance 0) the helper returns the stored
+      // monthly, matching the previous reset.
+      const left = Math.max(0, payBalance - paidAmount)
+      const next = effectiveMonthlyPayment({
+        monthly_payment: payLiability?.monthly_payment ?? 0,
+        total_balance: left,
+        category: payLiability?.category,
+      })
+      setPaymentAmount(next > 0 ? String(next) : '')
       setShowPay(false)
       settledOnce('Payment recorded in Activity')
     } catch (err) {
@@ -287,13 +306,21 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
 
   const handleSave = async () => {
     try {
+      const category = editCategory === 'COMMITMENT' ? 'commitment' : 'debt'
+      const balanceNum = totalBalanceText.trim() ? Number(totalBalanceText) : null
+      let monthlyToSave = monthlyPaymentText.trim() ? Number(monthlyPaymentText) : 0
+      // Product rule: a debt's monthly payment can't exceed the balance left.
+      // Blank stays 0 (unset -> follows balance); only an entered excess is capped.
+      if (category === 'debt' && balanceNum != null && balanceNum > 0 && monthlyToSave > balanceNum) {
+        monthlyToSave = balanceNum
+      }
       await updateMutation.mutateAsync({
         id: liabilityId,
         data: {
-          category: editCategory === 'COMMITMENT' ? 'commitment' : 'debt',
+          category,
           name: editName,
-          total_balance: totalBalanceText.trim() ? Number(totalBalanceText) : null,
-          monthly_payment: monthlyPaymentText.trim() ? Number(monthlyPaymentText) : 0,
+          total_balance: balanceNum,
+          monthly_payment: monthlyToSave,
           reminder_due_date: reminderEnabled ? reminderDate : null,
         },
       })
@@ -660,6 +687,11 @@ export function LiabilityDetailScreen({ route }: { route: { params: { id: string
                                           onPress={() => handlePay(Number(paymentAmount))}
                                         />
                                       </View>
+                                      {!isCommitment && (l.monthly_payment ?? 0) > balance && balance > 0 ? (
+                                        <AppText fontSize={12} lineHeight={16} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
+                                          {`Capped at ${formatRM(balance, { decimals: true })} left`}
+                                        </AppText>
+                                      ) : null}
                                     </View>
                                   </View>
                                 </MotionView>
