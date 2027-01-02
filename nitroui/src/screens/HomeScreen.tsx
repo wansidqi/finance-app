@@ -20,6 +20,7 @@ import { interpolate, clamp, type MotionValue } from 'nitro-motion'
 import { AppText } from '../components/silver/app-text'
 import { AssetSheet } from '../components/asset/asset-sheet'
 import { AllocationSheet, MoveMoneySheet, canMoveMoney } from '../components/asset/allocation-sheet'
+import { DueRepeatCard } from '../components/transactions/due-repeat-card'
 import { TransactionSheet } from '../components/transactions/transaction-sheet'
 import { categoryLabel, TRANSACTION_TYPE_LABELS } from '../components/transactions/category'
 import { AmountField } from '../components/silver/amount-field'
@@ -918,6 +919,8 @@ export function HomeScreen() {
         detail: r.type === 'transfer' ? where : `${kind} · ${where}`,
         dueLabel: formatDue(r.next_due),
         amountLabel: hideAmounts ? MASKED : `${sign}${formatRM(r.amount, { decimals: true })}`,
+        amount: r.amount,
+        sign,
         unit: FREQUENCY_WORDS[r.frequency].unit,
         waiting: missedCount(r),
       }
@@ -1396,59 +1399,23 @@ export function HomeScreen() {
                         {i > 0 ? (
                           <View layout={{ height: 1, marginBottom: 10 }} style={{ background: palette.hairlineSoft }} />
                         ) : null}
-                        <View layout={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                          <View layout={{ flex: 1, paddingRight: 16 }}>
-                            <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                              {d.title}
-                            </AppText>
-                            <AppText fontSize={13} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail" iosRenderer="core-text">
-                              {`${d.detail} · due ${d.dueLabel}`}
-                            </AppText>
-                          </View>
-                          <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1} iosRenderer="core-text">
-                            {d.amountLabel}
-                          </AppText>
-                        </View>
-                        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
-                          {dueBusyId === d.id ? (
-                            <View layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}>
-                              <AppText fontSize={14} lineHeight={20} color={palette.verdigrisLt} numberOfLines={1} iosRenderer="core-text">
-                                Working…
-                              </AppText>
-                            </View>
-                          ) : (
-                            <>
-                              <TapBox
-                                onPress={() => actDue(d.id, () => recordRepeat(d.id))}
-                                hapticSelect
-                                layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}
-                                style={{ background: palette.verdigris, cornerRadius: 999 }}
-                              >
-                                <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkBright} numberOfLines={1} iosRenderer="core-text">
-                                  Record
-                                </AppText>
-                              </TapBox>
-                              <TapBox
-                                onPress={() => actDue(d.id, () => skipRepeat({ id: d.id }))}
-                                layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
-                              >
-                                <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
-                                  {`Skip this ${d.unit}`}
-                                </AppText>
-                              </TapBox>
-                              {d.waiting > 1 ? (
-                                <TapBox
-                                  onPress={() => actDue(d.id, () => skipRepeat({ id: d.id, all: true }))}
-                                  layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
-                                >
-                                  <AppText fontSize={14} lineHeight={20} color={palette.inkSoft} numberOfLines={1} iosRenderer="core-text">
-                                    {`Skip all ${d.waiting}`}
-                                  </AppText>
-                                </TapBox>
-                              ) : null}
-                            </>
-                          )}
-                        </View>
+                        <DueRepeatCard
+                          id={d.id}
+                          title={d.title}
+                          detailLine={`${d.detail} · due ${d.dueLabel}`}
+                          amountLabel={d.amountLabel}
+                          amount={d.amount}
+                          sign={d.sign}
+                          masked={hideAmounts}
+                          maskedLabel={MASKED}
+                          unit={d.unit}
+                          waiting={d.waiting}
+                          busy={dueBusyId === d.id}
+                          onRecord={(id) => actDue(id, () => recordRepeat(id))}
+                          onSkip={(id, all) =>
+                            actDue(id, () => (all ? skipRepeat({ id, all: true }) : skipRepeat({ id })))
+                          }
+                        />
                       </View>
                     ))}
                   </Plate>

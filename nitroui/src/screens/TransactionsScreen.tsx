@@ -12,6 +12,7 @@ import { SheetHost } from '../components/silver/sheet-host'
 import { SkeletonLine } from '../components/silver/skeleton'
 import { EmptyState, ErrorState, LoadingRows } from '../components/silver/screen-state'
 import { QuickAddSheet } from '../components/silver/quick-add'
+import { DueRepeatCard } from '../components/transactions/due-repeat-card'
 import { TransactionSheet } from '../components/transactions/transaction-sheet'
 import { RepeatSheet } from '../components/transactions/repeat-sheet'
 import { ConfirmDeleteModal } from '../components/modal/confirm-delete-modal'
@@ -194,6 +195,10 @@ type DueRowData = {
   title: string
   detailLine: string
   amountLabel: string
+  amount: number
+  sign: string
+  unit: string
+  waiting: number
   busy: boolean
   skipLabel: string
   skipAllLabel: string | null
@@ -658,7 +663,7 @@ function PeriodSkeleton() {
 // Due repeats sheet: the actions mobile shows inline, behind one quiet notice.
 // ---------------------------------------------------------------------------
 
-function DueSheet({ visible, rows, onClose }: { visible: boolean; rows: DueRowData[]; onClose: () => void }) {
+function DueSheet({ visible, rows, onClose, hideAmounts }: { visible: boolean; rows: DueRowData[]; onClose: () => void; hideAmounts: boolean }) {
   return (
     <SheetHost visible={visible} onClose={onClose}>
       <Sheet fill title="Due repeats" onClose={onClose}>
@@ -668,55 +673,22 @@ function DueSheet({ visible, rows, onClose }: { visible: boolean; rows: DueRowDa
               <View key={r.id}>
                 {i > 0 ? <View layout={{ height: 1 }} style={{ background: palette.hairlineSoft }} /> : null}
                 <View layout={{ paddingVertical: 12 }}>
-                  <View layout={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                    <View layout={{ flex: 1, paddingRight: 12 }}>
-                      <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
-                        {r.title}
-                      </AppText>
-                      <AppText fontWeight="regular" fontSize={13} lineHeight={18} color={palette.inkSoft} layout={{ marginTop: 2 }} numberOfLines={1}>
-                        {r.detailLine}
-                      </AppText>
-                    </View>
-                    <AppText fontWeight="semibold" fontSize={15} lineHeight={20} color={palette.ink} numberOfLines={1}>
-                      {r.amountLabel}
-                    </AppText>
-                  </View>
-                  {r.busy ? (
-                    // No ActivityIndicator in the renderer; mobile's spinner becomes an ellipsis.
-                    <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft} layout={{ marginTop: 6 }}>
-                      …
-                    </AppText>
-                  ) : (
-                    <View layout={{ marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                      <View
-                        layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}
-                        style={{ background: palette.verdigris, cornerRadius: 999 }}
-                        gestureRecognizers={[tapCached(`due-record-${r.id}`, () => onDueTap?.('record', r.id))]}
-                      >
-                        <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkBright}>
-                          Record
-                        </AppText>
-                      </View>
-                      <View
-                        layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
-                        gestureRecognizers={[tapCached(`due-skip-${r.id}`, () => onDueTap?.('skip', r.id))]}
-                      >
-                        <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
-                          {r.skipLabel}
-                        </AppText>
-                      </View>
-                      {r.skipAllLabel != null ? (
-                        <View
-                          layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
-                          gestureRecognizers={[tapCached(`due-skipAll-${r.id}`, () => onDueTap?.('skipAll', r.id))]}
-                        >
-                          <AppText fontWeight="semibold" fontSize={14} lineHeight={20} color={palette.inkSoft}>
-                            {r.skipAllLabel}
-                          </AppText>
-                        </View>
-                      ) : null}
-                    </View>
-                  )}
+                  <DueRepeatCard
+                    id={r.id}
+                    title={r.title}
+                    detailLine={r.detailLine}
+                    amountLabel={r.amountLabel}
+                    amount={r.amount}
+                    sign={r.sign}
+                    masked={hideAmounts}
+                    maskedLabel={MASKED_AMOUNT}
+                    unit={r.unit}
+                    waiting={r.waiting}
+                    busy={r.busy}
+                    busyText="…"
+                    onRecord={(id) => onDueTap?.('record', id)}
+                    onSkip={(id, all) => onDueTap?.(all ? 'skipAll' : 'skip', id)}
+                  />
                 </View>
               </View>
             ))}
@@ -1194,11 +1166,16 @@ export function TransactionsScreen() {
       dueRepeats.map((r) => {
         const d = describeRepeat(r, repeatNames)
         const waiting = missedCount(r)
+        const sign = r.type === 'transfer' ? '' : INFLOW_TRANSACTION_TYPES.includes(r.type) ? '+' : '−'
         return {
           id: r.id,
           title: d.title,
           detailLine: `${d.detail} · due ${formatDue(r.next_due)}`,
           amountLabel: hideAmounts ? MASKED_AMOUNT : `${d.sign}${formatRM(r.amount, { decimals: true })}`,
+          amount: r.amount,
+          sign,
+          unit: FREQUENCY_WORDS[r.frequency].unit,
+          waiting,
           busy: dueBusyId === r.id,
           skipLabel: `Skip this ${FREQUENCY_WORDS[r.frequency].unit}`,
           skipAllLabel: waiting > 1 ? `Skip all ${waiting}` : null,
@@ -1547,7 +1524,7 @@ export function TransactionsScreen() {
         onClose={() => setEditingRepeat(null)}
       />
 
-      <DueSheet visible={dueSheetOpen} rows={dueRows} onClose={() => setDueSheetOpen(false)} />
+      <DueSheet visible={dueSheetOpen} rows={dueRows} onClose={() => setDueSheetOpen(false)} hideAmounts={hideAmounts} />
       <CaptureSetupSheet visible={setupOpen} onClose={() => setSetupOpen(false)} />
 
       {/* Mobile offers Keep/Delete for a possible duplicate in an alert on the row
